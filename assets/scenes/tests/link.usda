@@ -131,7 +131,6 @@ def Xform "LinkTest" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "link"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

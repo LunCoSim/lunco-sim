@@ -73,9 +73,7 @@ def Xform "AssemblyCollisionClearanceBuilderTest" (
         {
             double3 xformOp:translate = (0.0, 8.0, 0.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
-            def Cube "Shape" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
-            )
+            def Cube "Shape"
             {
                 string size = "not-a-number"
                 uniform token purpose = "guide"
@@ -84,7 +82,6 @@ def Xform "AssemblyCollisionClearanceBuilderTest" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "assembly-collision-clearance-builder"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

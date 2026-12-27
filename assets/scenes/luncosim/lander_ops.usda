@@ -272,7 +272,6 @@ def Xform "LanderTest" (
         doc = "Mission scenario: a non-physical prim that owns the mission state machine and finds vehicles by path, so orchestration is decoupled from any one entity. Phases: descent, then the joined engine-cutoff, flight-handoff and touchdown events, then deployment (joint detached, rover clear), then the three-gate course driven by the rover autopilot."
     )
     {
-        custom string lunco:scenario = "rover-surface-ops"
         def Scope "Mission" (
             prepend apiSchemas = ["LunCoProgramAPI"]
             doc = "Hot-reloadable Rhai orchestration: a declarative prelude task that times phases from simulation time (wait) and advances on state predicates (wait_until), without tick counting."

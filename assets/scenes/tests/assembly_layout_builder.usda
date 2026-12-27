@@ -49,7 +49,6 @@ def Xform "AssemblyLayoutBuilderTest" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "assembly-layout-builder"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

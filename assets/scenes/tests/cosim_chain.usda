@@ -65,8 +65,6 @@ def Xform "CosimChain" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "cosim-chain"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

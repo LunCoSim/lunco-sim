@@ -198,13 +198,11 @@ A *scenario* = a USD scene that bundles: the vehicles (referenced assets), the
 cosim wiring, **per-vehicle behavior scripts**, and **one orchestration script**
 that runs the mission state machine + objectives.
 
-Introduce a typed scenario root so tooling can recognize it:
+The root is a plain `Scope`; tooling recognizes the scenario by the program prim below it:
 
 ```
 def Scope "Scenario" ( kind = "component" )
 {
-    custom string lunco:scenario = "rover-surface-ops"
-
     def Scope "Mission" (prepend apiSchemas = ["LunCoProgramAPI"]) {                                     # orchestration
         uniform asset info:sourceAsset = @scenarios/rover_surface_ops.rhai@
         # …or author the state machine in place:

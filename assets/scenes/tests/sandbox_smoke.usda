@@ -16,8 +16,6 @@ def Xform "SandboxScene" (
 {
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "sandbox-smoke"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

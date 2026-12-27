@@ -23,7 +23,6 @@ def Xform "DocumentAudit"
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "assembly-document-audit"
         def Scope "Test" (prepend apiSchemas = ["LunCoProgramAPI"])
         {
             uniform token info:implementationSource = "sourceAsset"

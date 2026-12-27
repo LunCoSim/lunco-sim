@@ -17,7 +17,6 @@ def Xform "LandingLocationMarker" (
 )
 {
     uniform bool lunco:spawnable = true
-    custom string lunco:landingLocation = "true"
     uniform token lunco:interaction:left = "pass_through"
     uniform token lunco:interaction:right = "context"
 

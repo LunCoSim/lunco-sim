@@ -892,7 +892,8 @@ state who owns its collision contract. A supported enabled
 `PhysxVehicleWheelAPI` prim owns a support query, not a collision shape;
 physical wheel realization is selected by a standard revolute joint targeting
 the wheel and requires the authored body/collision pair. Intentional decoration must explicitly author
-`physics:collisionEnabled = false` or an inherited `purpose = "guide"`. When a
+`physics:collisionEnabled = false`, or an inherited `purpose = "guide"` without
+`PhysicsCollisionAPI`. When a
 body has a `purpose = "proxy"` shape, its `purpose = "render"` geometry is the
 visual description and is excluded from collision. Leaving visible vehicle
 geometry unannotated is an error reported by `vehicle-part-collision-contract`,
@@ -949,23 +950,44 @@ or `collision_groups.usda`, not only by checking subsequent motion.
 `UsdGeomImageable.purpose` is inherited and separates display geometry from
 collision geometry:
 
-| purpose | drawn | collided |
+| purpose | drawn | collided, with `PhysicsCollisionAPI` applied and enabled |
 |---|---|---|
-| `default` (nothing authored) | yes | yes |
-| `render` | yes | only when the body has no `proxy` |
-| `proxy` | **yes**, unless `proxyVisibility = "invisible"` | **yes — this is the collision shape** |
-| `guide` | no, unless `guideVisibility = "visible"` | never |
+| `default` (nothing authored) | yes | yes, also beside a `proxy` |
+| `render` | yes | yes, except in a body that has a `proxy` shape |
+| `proxy` | yes | yes |
+| `guide` | no, unless `guideVisibility = "visible"` | yes |
 
-Use `proxy` for an authored collision shape alongside `render` geometry. A
-`guide` prim is never a body or collider. `purpose` does not replace the frame
-contract in §2b; proxy geometry still inherits its authored frame.
+`purpose` alone never hides a `proxy`. LunCoSim draws default, render and proxy
+together and has no viewport switch per purpose. `purpose` does not replace the
+frame contract in §2b; proxy geometry still inherits its authored frame.
 
-A proxy shape is drawn like render geometry. To hide it, apply `VisibilityAPI`
-and author `uniform token proxyVisibility = "invisible"` on the proxy prim or
-an ancestor, as `assets/components/mobility/rover_wheel.usda` does. The nearest
+A hidden collider beside its render geometry is a `guide`, as OpenUSD
+recommends. Where the collider has to replace `render` shapes that collide
+themselves, it is `purpose = "proxy"` with `token visibility = "invisible"`, as
+`assembly_builder::collision_proxy_plan` authors it. A guide without
+`PhysicsCollisionAPI` is annotation.
+
+When the proxy has render children, as a wheel does, `visibility` would hide
+them too. Apply `VisibilityAPI` and author
+`uniform token proxyVisibility = "invisible"` instead, as
+`assets/components/mobility/rover_wheel.usda` does. The nearest
 authored `proxyVisibility`, `renderVisibility`, or `guideVisibility` opinion on
 the prim or an ancestor decides; the attribute is read only where
 `VisibilityAPI` is applied. `visibility = "invisible"` hides every purpose.
+
+### Round colliders keep a uniform scale
+
+UsdPhysics defines a Sphere, Cylinder, Cone or Capsule collider only under a
+uniform scale, its ancestors' scale included. State the true `radius` and
+`height` and leave the parent unscaled. LunCoSim collides an unevenly scaled one
+as a convex hull with coarser faces than the drawn shape, and cannot shear a shape
+that is turned by less than a quarter under an uneven scale.
+
+A flattened or stretched sphere stays the drawn shape without
+`PhysicsCollisionAPI`. Beside it, reference
+`lunco://components/collision/ellipsoid_hull.usda`, copy the translation and
+rotation, and author the semi-axes as `xformOp:scale`. A mesh collider may have a
+non-uniform scale.
 
 ### Validate and run the scene
 

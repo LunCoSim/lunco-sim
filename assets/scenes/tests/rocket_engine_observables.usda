@@ -34,8 +34,6 @@ def Xform "RocketEngineObservables" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "rocket-engine-observables"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

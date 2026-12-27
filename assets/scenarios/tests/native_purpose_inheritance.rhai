@@ -64,12 +64,13 @@ fn on_tick(me, ctx) {
             ops.push(add(group, "Shape", "Cube"));
             ops.push(apis(group + "/Shape", ["PhysicsCollisionAPI"]));
         }
-        ops.push(attr(ROOT + "/guide/Shape", "size", "double", "100"));
+        ops.push(attr(ROOT + "/guide/Shape", "size", "double", "6"));
         ops.push(attr(ROOT + "/render/Shape", "size", "double", "200"));
         ops.push(add(ROOT + "/guide", "ExplicitDefault", "Cube"));
         ops.push(attr(ROOT + "/guide/ExplicitDefault", "purpose", "token", "\"default\""));
         ops.push(apis(ROOT + "/guide/ExplicitDefault", ["PhysicsCollisionAPI"]));
         ops.push(add(ROOT + "/guide", "Decoration", "Cube"));
+        ops.push(attr(ROOT + "/guide/Decoration", "size", "double", "100"));
         ops.push(add(ROOT, "Uncovered", "Cube"));
         let queued = cmd("ApplyUsdOps", #{doc_id: this.doc, parent_gen: (), label: "Native purpose fixture", ops: ops});
         if queued == () || queued.id == () { throw("purpose fixture was not admitted"); }
@@ -83,15 +84,16 @@ fn on_tick(me, ctx) {
         if state == () || state.ok == false || state.physics_state_ready != true { return; }
         let paths = state.collider_source_paths;
         if paths == () { return; }
-        this.checks.push(t_true(!paths.contains(ROOT + "/guide/Shape"), "inherited guide is excluded from collision"));
+        this.checks.push(t_true(paths.contains(ROOT + "/guide/Shape") && !paths.contains(ROOT + "/guide/Decoration"),
+            "a guide collides exactly when it applies the collision schema"));
         this.checks.push(t_true(paths.contains(ROOT + "/proxy/Shape") && !paths.contains(ROOT + "/render/Shape"),
             "inherited proxy replaces inherited render collision geometry"));
-        this.checks.push(t_true(paths.contains(ROOT + "/guide/ExplicitDefault") && paths.contains(ROOT + "/Base") && paths.len() == 3,
+        this.checks.push(t_true(paths.contains(ROOT + "/guide/ExplicitDefault") && paths.contains(ROOT + "/Base") && paths.len() == 4,
             "explicit default overrides inherited guide and preserves default geometry"));
         let bounds = query("QueryUsdPrim", #{doc_id: this.doc, path: ROOT, collision_bounds: true}).collision_bounds;
-        this.checks.push(t_true(bounds != () && bounds.min[0] == -1.0 && bounds.max[0] == 1.0 &&
-            state.collider_local_bounds.min[0] == -1.0 && state.collider_local_bounds.max[0] == 1.0,
-            "native collision bounds and runtime cooking exclude guide and render extents"));
+        this.checks.push(t_true(bounds != () && bounds.min[0] == -3.0 && bounds.max[0] == 3.0 &&
+            state.collider_local_bounds.min[0] == -3.0 && state.collider_local_bounds.max[0] == 3.0,
+            "native collision bounds and runtime cooking include guide colliders and exclude render extents"));
         let topology = query("QueryUsdPrim", #{doc_id: this.doc, path: ROOT, topology: true}).topology;
         let inherited = #{};
         for part in topology.parts { inherited[part.path] = part.purpose; }
@@ -115,7 +117,7 @@ fn on_tick(me, ctx) {
         this.checks.push(t_true(!decoration, "lint respects inherited visual-only guide geometry"));
         this.checks.push(t_true(uncovered, "lint diagnoses uncovered default geometry"));
         let queued = cmd("ApplyUsdOp", #{doc_id: this.doc, parent_gen: (),
-            op: attr(ROOT + "/guide", "purpose", "token", "\"default\"")});
+            op: attr(ROOT + "/proxy", "purpose", "token", "\"default\"")});
         if queued == () || queued.id == () { throw("purpose edit was not admitted"); }
         this.pending = queued.id; this.phase = 4; return;
     }
@@ -124,12 +126,12 @@ fn on_tick(me, ctx) {
         track_entity_read(body);
         let state = query("QueryPhysicsState", #{id: body});
         let paths = state.collider_source_paths;
-        if paths == () || !paths.contains(ROOT + "/guide/Shape") { return; }
-        this.checks.push(t_true(paths.len() == 4 && !paths.contains(ROOT + "/render/Shape"),
+        if paths == () || !paths.contains(ROOT + "/render/Shape") { return; }
+        this.checks.push(t_true(paths.len() == 5 && paths.contains(ROOT + "/proxy/Shape"),
             "live ancestor purpose edit refreshes the admitted collider"));
         this.generation = assembly_edit::describe(this.doc).generation;
         let queued = cmd("ApplyUsdOp", #{doc_id: this.doc, parent_gen: this.generation,
-            op: attr(ROOT + "/guide", "purpose", "bool", "true")});
+            op: attr(ROOT + "/proxy", "purpose", "bool", "true")});
         if queued == () || queued.id == () { throw("negative purpose edit was not admitted"); }
         this.pending = queued.id; this.phase = 2;
     }

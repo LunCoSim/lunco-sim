@@ -77,13 +77,13 @@ fn finish(me, checks) {
                 return;
             }
         }
-        // A malformed annotation is inert until explicitly made physical.
+        // A malformed shape is inert until it gets the collision API.
         // Require the collider owner to reject it after the positive checks.
         print("Collision clearance checks completed: " + checks.len());
         expect_runtime_fault("usd-avian-collider-invalid");
-        cmd("ApplyUsdOp", #{doc_id: me.doc, op: #{SetAttribute: #{
+        cmd("ApplyUsdOp", #{doc_id: me.doc, op: #{SetApiSchemas: #{
             edit_target: "@runtime@", path: MALFORMED + "/Shape",
-            name: "purpose", type_name: "token", value: "\"default\"",
+            schemas: ["PhysicsCollisionAPI"],
         }}});
     }
 }
@@ -192,7 +192,7 @@ fn on_tick(me, ctx) {
             t_true(this.rotated_rejected == true,
                 "rotated blocker frames are rejected instead of guessed"),
             t_true(this.malformed_rejected == true,
-                "guide annotation must not supply physical collision bounds"),
+                "a guide shape without a collision API must not supply physical collision bounds"),
             t_true(this.duplicate_rejected == true,
                 "duplicate blocker paths are rejected"),
         ]);

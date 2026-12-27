@@ -514,8 +514,6 @@ A *scenario* is the scene that bundles vehicles (referenced assets) + cosim wiri
 ```usda
 def Scope "Scenario" ( kind = "component" )
 {
-    custom string lunco:scenario = "rover-surface-ops"
-
     def Scope "Mission" (prepend apiSchemas = ["LunCoProgramAPI"]) {
         uniform asset info:sourceAsset = @scenarios/rover_surface_ops.rhai@
         # Keep production mission logic in the referenced source asset.

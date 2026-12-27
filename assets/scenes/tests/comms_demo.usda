@@ -159,7 +159,6 @@ def Xform "CommsDemoScene" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "comms-demo"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

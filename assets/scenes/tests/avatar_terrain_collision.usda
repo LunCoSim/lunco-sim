@@ -40,7 +40,6 @@ def Xform "AvatarTerrainCollision" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "avatar-terrain-collision"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

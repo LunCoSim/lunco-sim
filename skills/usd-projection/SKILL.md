@@ -243,11 +243,10 @@ subtree deactivation/reactivation and terminal malformed-command rejection.
 Read inherited Imageable purpose through `UsdRead::purpose`, which exposes the
 native SDK type and `ImageableExt::compute_purpose` semantics in both live and
 prepared readers. Preserve its error result at physics, bounds, query, and lint
-boundaries. The production gate
-`lunco://scenarios/tests/native_purpose_inheritance.rhai`, attached through
-`RunScenarioAsset` to the settled replacement fixture, verifies guide exclusion,
-proxy/render selection, explicit-default overrides, collision bounds, lint,
-live ancestor edits, and terminal malformed-type rejection without mutation.
+boundaries. The scene test
+`native_purpose_inheritance` verifies that guide and proxy shapes collide and
+render shapes do not, explicit-default overrides, collision bounds, lint, live
+ancestor edits, and terminal malformed-type rejection without mutation.
 
 Read presentation visibility through `UsdRead::effective_visibility` and keep
 its error result. The SDK applies overall subtree pruning and standard

@@ -17,8 +17,6 @@ def Xform "ModelicaLint"
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "modelica-lint"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

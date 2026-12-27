@@ -58,7 +58,6 @@ def Xform "BatteryEmptyActuator" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "battery-empty-actuator"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

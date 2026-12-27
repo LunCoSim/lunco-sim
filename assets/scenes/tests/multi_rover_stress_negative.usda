@@ -12,7 +12,6 @@ def Xform "MultiRoverStress" (
     prepend apiSchemas = ["LunCoCatalogAPI"]
 )
 {
-    custom int lunco:roverCount = 3
     uniform bool lunco:spawnable = false
     def Cube "Ground" (
         prepend apiSchemas = ["PhysicsCollisionAPI", "LunCoTerrainAPI", "MaterialBindingAPI"]

@@ -20,7 +20,6 @@ def Xform "RhaiEventDeliveryNegative" (
         prepend apiSchemas = ["LunCoProgramAPI"]
     )
     {
-        custom string lunco:scenario = "rhai-event-delivery-negative"
         uniform token info:implementationSource = "sourceAsset"
         uniform asset info:sourceAsset = @lunco://scenarios/tests/rhai_event_delivery_negative.rhai@
     }

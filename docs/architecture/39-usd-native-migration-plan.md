@@ -39,13 +39,33 @@ Prove the "adopt USD-standard spelling" muscle on the safest items. All tier-1 p
   still render in browser/inspector. *Unblocks:* nothing; pure win.
 - **P0.2 — `lunco:layer`/render-selection → `UsdCollectionAPI` + `UsdGeomImageable.purpose`/`visibility`.**
   `openusd` has `usd/collection.rs`. *Verify:* grouping/visibility behavior unchanged.
-- **P0.3 — Author `kind`.** Add `kind="component"` to reusable part assets, `kind="assembly"` to composed
-  vehicles/robots (doc 38 §8.4/§A6). *Verify:* `is_model`/`is_group` reflect it; no runtime change.
+- **P0.3 — Author `kind` as a model hierarchy.** `kind="assembly"` on a composed vehicle, structure or scene
+  root; `kind="component"` on the root of a reusable part file (doc 38 §8.4/§A6). USD counts these prims as
+  models only when every ancestor is a `group` or an `assembly`, so an assembly that holds components needs
+  the chain between them:
+  - a prim that only groups models (a mount, a rocker, a route) authors `kind="group"`;
+  - a part referenced inside a `component` is a `subcomponent`: the referencing prim authors
+    `kind="subcomponent"`, which is stronger than the `component` of the part file;
+  - a prim that holds no model needs no `kind`.
+
+  The lint rule `kind-outside-model-hierarchy` reports each prim that breaks the chain. The shipped layers
+  have 303 such prims in 126 layers, counted by the strongest layer that authors the prim (148 without a
+  kind, 117 of kind `component`, 38 of kind `subcomponent`); 81 of the layers are test scenes and fixtures.
+  Repair the part files and rovers first, because their scenes repeat the finding.
+  `kind` starts no behaviour, but three readers use it: the kind that entity queries report, the explode
+  preview (needs `assembly`) and `vehicle-part-collision-contract` (an `assembly` that is a rigid body). Keep
+  `assembly` on vehicle roots. *Verify:* the lint rule is silent on the repaired layer.
 - **P0.4 [in place] — Rename `lunco:scale` → `lunco:factor`** (SSP term; doc 38 §14.1). The shipped
   assets and reader use `lunco:factor` with no legacy `lunco:scale` path; `lunco:offset` remains. Wiring
   math is covered by the factor/offset derivation tests. *Unblocks:* Phase 1 naming.
+- **P0.5 — No shape under a shape.** New parts put their shapes side by side under one `Xform`; the lint rule
+  `shape-under-shape` reports the others. A wheel prim is the recorded deviation (doc 21, *Standard schema
+  support boundaries*): it stays a `Cylinder` until `authored_wheel_collider` reads the collider from a child.
+  Moving the shipped parts changes prim paths, so it is one change per part with the references, overs,
+  material bindings, joint relationships and Rhai paths that name it. *Verify:* the lint rule and the stock
+  OpenUSD check are silent, and the part's own scene test passes.
 
-**Phase 0 done when:** four PRs merged, no behavior delta, team has seen a standard-schema adoption land.
+**Phase 0 done when:** five PRs merged, no behavior delta, team has seen a standard-schema adoption land.
 
 ---
 

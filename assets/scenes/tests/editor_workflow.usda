@@ -22,8 +22,6 @@ def Xform "EditorWorkflowTest"
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "editor-workflow"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

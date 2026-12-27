@@ -37,7 +37,6 @@ def Xform "SolarRoverTest" (
     }
     over "Scenario"
     {
-        custom string lunco:scenario = "solar-rover-energy-cycle"
         over "Mission" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

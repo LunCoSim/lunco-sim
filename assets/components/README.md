@@ -6,6 +6,7 @@ what they are so the spawn palette and text search expose a stable category:
 - `avionics/`, `comms/`, `gnc/`, `payload/`, `power/`, `thermal/`
 - `mobility/` for wheels, motors, gearboxes, and suspension
 - `cameras/` and `lights/` for reusable presentation hardware
+- `collision/` for hidden collider shapes that a part references beside its drawn shape
 - `environment/` for non-spawnable environment source/adaptor prims
 - `mounting/` for plug/socket examples and mounting hardware
 - `interfaces/` for explicit port-contract boundaries, such as the

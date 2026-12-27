@@ -35,8 +35,6 @@ def Xform "FreeFlightSpeedBoost" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "free-flight-speed-boost"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

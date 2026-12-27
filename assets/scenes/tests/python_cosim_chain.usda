@@ -19,8 +19,6 @@ def Xform "PythonCosimChain" (
 
     over "Scenario"
     {
-        custom string lunco:scenario = "python-cosim-chain"
-
         over "Test"
         {
             uniform asset info:sourceAsset = @lunco://scenarios/tests/python_cosim_chain.rhai@

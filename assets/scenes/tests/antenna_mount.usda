@@ -172,7 +172,6 @@ def Xform "AntennaMountTest" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "antenna-mount"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

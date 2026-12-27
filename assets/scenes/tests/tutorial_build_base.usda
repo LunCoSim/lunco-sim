@@ -10,8 +10,6 @@ def Xform "BuildBase" (
     prepend references = @lunco://tutorials/sandbox/build_base.usda@</BuildBase>
 )
 {
-    custom string lunco:scenario = "tutorial-build-base"
-
     def Scope "Scenario" (
         prepend apiSchemas = ["LunCoProgramAPI"]
     )

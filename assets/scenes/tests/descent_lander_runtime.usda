@@ -12,8 +12,6 @@ def Xform "LanderTest" (
     prepend references = @lunco://scenes/luncosim/lander_ops.usda@</LanderTest>
 )
 {
-    custom string lunco:scenario = "descent-lander-runtime-acceptance"
-
     def Scope "TestHost"
     {
         def Scope "Acceptance" (

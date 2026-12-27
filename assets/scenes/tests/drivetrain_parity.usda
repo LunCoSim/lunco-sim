@@ -83,7 +83,6 @@ def Xform "DrivetrainParity" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "drivetrain-parity"
         def Scope "ParityTest" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

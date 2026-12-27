@@ -824,8 +824,6 @@ Add it to `my_mission.usda`:
 ```usda
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "my-surface-ops"
-
         def Scope "Mission" (prepend apiSchemas = ["LunCoProgramAPI"]) {
         uniform asset info:sourceAsset = @lunco://scenarios/my_mission/mission.rhai@
         }

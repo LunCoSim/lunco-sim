@@ -75,8 +75,7 @@ def Xform "RoverComparison" (
         double size = 1.0
         double3 xformOp:translate = (0, -0.5, 0)
         # The plate contains the bounded comparison fixture. The rovers start at
-        # z = +2; the lane parent applies a uniform 0.4 Y/Z scale and the final
-        # berm is authored at local z = -40, so its far edge is still inside the
+        # z = +2 and the final berm is centred at z = -16, so its far edge is inside the
         # generous plate and the run-out cannot drive into empty space.
         double3 xformOp:scale = (40, 1, 120)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
@@ -108,22 +107,20 @@ def Xform "RoverComparison" (
 
     # Every obstacle group below is copied at x = -10, 0, +10.  Keep the three
     # copies numerically identical apart from X; that is the test's invariant.
-    # Keep the full seven-obstacle sequence but use a uniform Y/Z compression
-    # for the bounded headless comparison. X lane separation, grade ratios, and
-    # collision topology remain unchanged; each vehicle still sees a numerically
-    # identical copy of the same ordered course.
+    # Shapes state their size in metres and Lanes carries no scale: a cylinder
+    # collider has no meaning under a non-uniform one. The berm points are drawn
+    # at full size and each berm scales Y and Z by 0.4, which keeps the grade
+    # ratio and bounds the headless run.
     def Xform "Lanes"
     {
-        double3 xformOp:scale = (1, 0.4, 0.4)
-        uniform token[] xformOpOrder = ["xformOp:scale"]
         # Rounded ridges: a row of modest cylinders that checks wheel rotation,
         # contact retention, and suspension response without a vertical wall.
         def Cylinder "Ridge_Easy" (prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"])
         {
             uniform token axis = "X"
-            double radius = 0.18
+            double radius = 0.072
             double height = 4.0
-            double3 xformOp:translate = (-10, 0.08, 17)
+            double3 xformOp:translate = (-10, 0.032, 6.8)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             color3f[] primvars:displayColor = [(0.33, 0.30, 0.25)]
             bool physics:collisionEnabled = true
@@ -132,9 +129,9 @@ def Xform "RoverComparison" (
         def Cylinder "Ridge_Medium" (prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"])
         {
             uniform token axis = "X"
-            double radius = 0.18
+            double radius = 0.072
             double height = 4.0
-            double3 xformOp:translate = (0, 0.08, 17)
+            double3 xformOp:translate = (0, 0.032, 6.8)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             color3f[] primvars:displayColor = [(0.33, 0.30, 0.25)]
             bool physics:collisionEnabled = true
@@ -143,9 +140,9 @@ def Xform "RoverComparison" (
         def Cylinder "Ridge_Awful" (prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"])
         {
             uniform token axis = "X"
-            double radius = 0.18
+            double radius = 0.072
             double height = 4.0
-            double3 xformOp:translate = (10, 0.08, 17)
+            double3 xformOp:translate = (10, 0.032, 6.8)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             color3f[] primvars:displayColor = [(0.33, 0.30, 0.25)]
             bool physics:collisionEnabled = true
@@ -157,8 +154,8 @@ def Xform "RoverComparison" (
         def Cube "BlockLow_Easy" (prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"])
         {
             double size = 1.0
-            double3 xformOp:translate = (-10, 0.12, 9)
-            double3 xformOp:scale = (1.6, 0.24, 0.45)
+            double3 xformOp:translate = (-10, 0.048, 3.6)
+            double3 xformOp:scale = (1.6, 0.096, 0.18)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.39, 0.35, 0.29)]
             bool physics:collisionEnabled = true
@@ -167,8 +164,8 @@ def Xform "RoverComparison" (
         def Cube "BlockLow_Medium" (prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"])
         {
             double size = 1.0
-            double3 xformOp:translate = (0, 0.12, 9)
-            double3 xformOp:scale = (1.6, 0.24, 0.45)
+            double3 xformOp:translate = (0, 0.048, 3.6)
+            double3 xformOp:scale = (1.6, 0.096, 0.18)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.39, 0.35, 0.29)]
             bool physics:collisionEnabled = true
@@ -177,8 +174,8 @@ def Xform "RoverComparison" (
         def Cube "BlockLow_Awful" (prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"])
         {
             double size = 1.0
-            double3 xformOp:translate = (10, 0.12, 9)
-            double3 xformOp:scale = (1.6, 0.24, 0.45)
+            double3 xformOp:translate = (10, 0.048, 3.6)
+            double3 xformOp:scale = (1.6, 0.096, 0.18)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.39, 0.35, 0.29)]
             bool physics:collisionEnabled = true
@@ -187,8 +184,8 @@ def Xform "RoverComparison" (
         def Cube "BlockHigh_Easy" (prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"])
         {
             double size = 1.0
-            double3 xformOp:translate = (-10, 0.22, 3)
-            double3 xformOp:scale = (1.4, 0.44, 0.5)
+            double3 xformOp:translate = (-10, 0.088, 1.2)
+            double3 xformOp:scale = (1.4, 0.176, 0.2)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.45, 0.40, 0.32)]
             bool physics:collisionEnabled = true
@@ -197,8 +194,8 @@ def Xform "RoverComparison" (
         def Cube "BlockHigh_Medium" (prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"])
         {
             double size = 1.0
-            double3 xformOp:translate = (0, 0.22, 3)
-            double3 xformOp:scale = (1.4, 0.44, 0.5)
+            double3 xformOp:translate = (0, 0.088, 1.2)
+            double3 xformOp:scale = (1.4, 0.176, 0.2)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.45, 0.40, 0.32)]
             bool physics:collisionEnabled = true
@@ -207,8 +204,8 @@ def Xform "RoverComparison" (
         def Cube "BlockHigh_Awful" (prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"])
         {
             double size = 1.0
-            double3 xformOp:translate = (10, 0.22, 3)
-            double3 xformOp:scale = (1.4, 0.44, 0.5)
+            double3 xformOp:translate = (10, 0.088, 1.2)
+            double3 xformOp:scale = (1.4, 0.176, 0.2)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.45, 0.40, 0.32)]
             bool physics:collisionEnabled = true
@@ -229,8 +226,9 @@ def Xform "RoverComparison" (
             int[] faceVertexIndices = [0, 1, 3, 5, 7, 6, 4, 2, 0, 1, 9, 8, 6, 14, 15, 7, 0, 2, 4, 6, 14, 12, 10, 8, 1, 9, 11, 13, 15, 7, 5, 3, 8, 9, 11, 10, 10, 11, 13, 12, 12, 13, 15, 14]
             uniform token subdivisionScheme = "none"
             uniform token physics:approximation = "none"
-            double3 xformOp:translate = (-10, 0, -8)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
+            double3 xformOp:translate = (-10, 0, -3.2)
+            double3 xformOp:scale = (1, 0.4, 0.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.29, 0.27, 0.23)]
             rel material:binding:physics = </RoverComparison/PhysicsMaterials/Regolith>
         }
@@ -241,8 +239,9 @@ def Xform "RoverComparison" (
             int[] faceVertexIndices = [0, 1, 3, 5, 7, 6, 4, 2, 0, 1, 9, 8, 6, 14, 15, 7, 0, 2, 4, 6, 14, 12, 10, 8, 1, 9, 11, 13, 15, 7, 5, 3, 8, 9, 11, 10, 10, 11, 13, 12, 12, 13, 15, 14]
             uniform token subdivisionScheme = "none"
             uniform token physics:approximation = "none"
-            double3 xformOp:translate = (0, 0, -8)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
+            double3 xformOp:translate = (0, 0, -3.2)
+            double3 xformOp:scale = (1, 0.4, 0.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.29, 0.27, 0.23)]
             rel material:binding:physics = </RoverComparison/PhysicsMaterials/Regolith>
         }
@@ -253,8 +252,9 @@ def Xform "RoverComparison" (
             int[] faceVertexIndices = [0, 1, 3, 5, 7, 6, 4, 2, 0, 1, 9, 8, 6, 14, 15, 7, 0, 2, 4, 6, 14, 12, 10, 8, 1, 9, 11, 13, 15, 7, 5, 3, 8, 9, 11, 10, 10, 11, 13, 12, 12, 13, 15, 14]
             uniform token subdivisionScheme = "none"
             uniform token physics:approximation = "none"
-            double3 xformOp:translate = (10, 0, -8)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
+            double3 xformOp:translate = (10, 0, -3.2)
+            double3 xformOp:scale = (1, 0.4, 0.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.29, 0.27, 0.23)]
             rel material:binding:physics = </RoverComparison/PhysicsMaterials/Regolith>
         }
@@ -265,8 +265,9 @@ def Xform "RoverComparison" (
             int[] faceVertexIndices = [0, 1, 3, 5, 7, 6, 4, 2, 0, 1, 9, 8, 6, 14, 15, 7, 0, 2, 4, 6, 14, 12, 10, 8, 1, 9, 11, 13, 15, 7, 5, 3, 8, 9, 11, 10, 10, 11, 13, 12, 12, 13, 15, 14]
             uniform token subdivisionScheme = "none"
             uniform token physics:approximation = "none"
-            double3 xformOp:translate = (-10, 0, -20)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
+            double3 xformOp:translate = (-10, 0, -8)
+            double3 xformOp:scale = (1, 0.4, 0.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.29, 0.27, 0.23)]
             rel material:binding:physics = </RoverComparison/PhysicsMaterials/Regolith>
         }
@@ -277,8 +278,9 @@ def Xform "RoverComparison" (
             int[] faceVertexIndices = [0, 1, 3, 5, 7, 6, 4, 2, 0, 1, 9, 8, 6, 14, 15, 7, 0, 2, 4, 6, 14, 12, 10, 8, 1, 9, 11, 13, 15, 7, 5, 3, 8, 9, 11, 10, 10, 11, 13, 12, 12, 13, 15, 14]
             uniform token subdivisionScheme = "none"
             uniform token physics:approximation = "none"
-            double3 xformOp:translate = (0, 0, -20)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
+            double3 xformOp:translate = (0, 0, -8)
+            double3 xformOp:scale = (1, 0.4, 0.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.29, 0.27, 0.23)]
             rel material:binding:physics = </RoverComparison/PhysicsMaterials/Regolith>
         }
@@ -289,8 +291,9 @@ def Xform "RoverComparison" (
             int[] faceVertexIndices = [0, 1, 3, 5, 7, 6, 4, 2, 0, 1, 9, 8, 6, 14, 15, 7, 0, 2, 4, 6, 14, 12, 10, 8, 1, 9, 11, 13, 15, 7, 5, 3, 8, 9, 11, 10, 10, 11, 13, 12, 12, 13, 15, 14]
             uniform token subdivisionScheme = "none"
             uniform token physics:approximation = "none"
-            double3 xformOp:translate = (10, 0, -20)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
+            double3 xformOp:translate = (10, 0, -8)
+            double3 xformOp:scale = (1, 0.4, 0.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.29, 0.27, 0.23)]
             rel material:binding:physics = </RoverComparison/PhysicsMaterials/Regolith>
         }
@@ -301,8 +304,9 @@ def Xform "RoverComparison" (
             int[] faceVertexIndices = [0, 1, 3, 5, 7, 6, 4, 2, 0, 1, 9, 8, 6, 14, 15, 7, 0, 2, 4, 6, 14, 12, 10, 8, 1, 9, 11, 13, 15, 7, 5, 3, 8, 9, 11, 10, 10, 11, 13, 12, 12, 13, 15, 14]
             uniform token subdivisionScheme = "none"
             uniform token physics:approximation = "none"
-            double3 xformOp:translate = (-10, 0, -32)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
+            double3 xformOp:translate = (-10, 0, -12.8)
+            double3 xformOp:scale = (1, 0.4, 0.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.29, 0.27, 0.23)]
             rel material:binding:physics = </RoverComparison/PhysicsMaterials/Regolith>
         }
@@ -313,8 +317,9 @@ def Xform "RoverComparison" (
             int[] faceVertexIndices = [0, 1, 3, 5, 7, 6, 4, 2, 0, 1, 9, 8, 6, 14, 15, 7, 0, 2, 4, 6, 14, 12, 10, 8, 1, 9, 11, 13, 15, 7, 5, 3, 8, 9, 11, 10, 10, 11, 13, 12, 12, 13, 15, 14]
             uniform token subdivisionScheme = "none"
             uniform token physics:approximation = "none"
-            double3 xformOp:translate = (0, 0, -32)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
+            double3 xformOp:translate = (0, 0, -12.8)
+            double3 xformOp:scale = (1, 0.4, 0.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.29, 0.27, 0.23)]
             rel material:binding:physics = </RoverComparison/PhysicsMaterials/Regolith>
         }
@@ -325,8 +330,9 @@ def Xform "RoverComparison" (
             int[] faceVertexIndices = [0, 1, 3, 5, 7, 6, 4, 2, 0, 1, 9, 8, 6, 14, 15, 7, 0, 2, 4, 6, 14, 12, 10, 8, 1, 9, 11, 13, 15, 7, 5, 3, 8, 9, 11, 10, 10, 11, 13, 12, 12, 13, 15, 14]
             uniform token subdivisionScheme = "none"
             uniform token physics:approximation = "none"
-            double3 xformOp:translate = (10, 0, -32)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
+            double3 xformOp:translate = (10, 0, -12.8)
+            double3 xformOp:scale = (1, 0.4, 0.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.29, 0.27, 0.23)]
             rel material:binding:physics = </RoverComparison/PhysicsMaterials/Regolith>
         }
@@ -337,8 +343,9 @@ def Xform "RoverComparison" (
             int[] faceVertexIndices = [0, 1, 3, 5, 7, 6, 4, 2, 0, 1, 9, 8, 6, 14, 15, 7, 0, 2, 4, 6, 14, 12, 10, 8, 1, 9, 11, 13, 15, 7, 5, 3, 8, 9, 11, 10, 10, 11, 13, 12, 12, 13, 15, 14]
             uniform token subdivisionScheme = "none"
             uniform token physics:approximation = "none"
-            double3 xformOp:translate = (-10, 0, -40)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
+            double3 xformOp:translate = (-10, 0, -16)
+            double3 xformOp:scale = (1, 0.4, 0.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.35, 0.29, 0.20)]
             rel material:binding:physics = </RoverComparison/PhysicsMaterials/Regolith>
         }
@@ -349,8 +356,9 @@ def Xform "RoverComparison" (
             int[] faceVertexIndices = [0, 1, 3, 5, 7, 6, 4, 2, 0, 1, 9, 8, 6, 14, 15, 7, 0, 2, 4, 6, 14, 12, 10, 8, 1, 9, 11, 13, 15, 7, 5, 3, 8, 9, 11, 10, 10, 11, 13, 12, 12, 13, 15, 14]
             uniform token subdivisionScheme = "none"
             uniform token physics:approximation = "none"
-            double3 xformOp:translate = (0, 0, -40)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
+            double3 xformOp:translate = (0, 0, -16)
+            double3 xformOp:scale = (1, 0.4, 0.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.35, 0.29, 0.20)]
             rel material:binding:physics = </RoverComparison/PhysicsMaterials/Regolith>
         }
@@ -361,8 +369,9 @@ def Xform "RoverComparison" (
             int[] faceVertexIndices = [0, 1, 3, 5, 7, 6, 4, 2, 0, 1, 9, 8, 6, 14, 15, 7, 0, 2, 4, 6, 14, 12, 10, 8, 1, 9, 11, 13, 15, 7, 5, 3, 8, 9, 11, 10, 10, 11, 13, 12, 12, 13, 15, 14]
             uniform token subdivisionScheme = "none"
             uniform token physics:approximation = "none"
-            double3 xformOp:translate = (10, 0, -40)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
+            double3 xformOp:translate = (10, 0, -16)
+            double3 xformOp:scale = (1, 0.4, 0.4)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             color3f[] primvars:displayColor = [(0.35, 0.29, 0.20)]
             rel material:binding:physics = </RoverComparison/PhysicsMaterials/Regolith>
         }
@@ -394,7 +403,6 @@ def Xform "RoverComparison" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "rover-comparison"
         def Scope "Test" (prepend apiSchemas = ["LunCoProgramAPI"])
         {
             uniform token info:implementationSource = "sourceAsset"

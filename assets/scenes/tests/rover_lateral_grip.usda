@@ -81,7 +81,6 @@ def Xform "RoverLateralGrip" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "rover-lateral-grip"
         def Scope "LateralGripTest" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

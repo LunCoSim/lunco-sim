@@ -23,8 +23,6 @@ def Xform "AuthoredRuntimeContractsNegative" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "authored-runtime-contracts-negative"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

@@ -94,6 +94,8 @@ assets/components/
 │   ├── lunar_surface_camera.usda
 │   ├── rover_front_camera.usda
 │   └── visual_review_camera.usda
+├── collision/
+│   └── ellipsoid_hull.usda
 ├── comms/
 │   ├── antenna.usda
 │   ├── antenna_tracking.usda

@@ -191,8 +191,6 @@ def Xform "SandboxScene" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "g7-joints"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

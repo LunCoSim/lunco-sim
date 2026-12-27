@@ -71,7 +71,6 @@ def Xform "RouteNestedCollider" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "route-nested-collider"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

@@ -10,7 +10,6 @@ def Xform "World" (
 {
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "celestial-solar-source-lint"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

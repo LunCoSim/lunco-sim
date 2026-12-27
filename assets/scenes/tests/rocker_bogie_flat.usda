@@ -14,8 +14,6 @@ def Xform "RockerBogieFlat" (
 {
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "rocker-bogie-flat-drive"
-
         def Scope "Drive" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

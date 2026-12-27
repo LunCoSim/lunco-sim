@@ -58,8 +58,6 @@ def Xform "ComponentDetachTest"
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "component-detach"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

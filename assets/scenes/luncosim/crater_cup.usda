@@ -3125,7 +3125,7 @@ def Xform "World" (
             custom rel material:binding = </World/RangeFinishes/Titanium>
         }
         def Sphere "PressureVessel0" (
-            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            prepend apiSchemas = ["MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (1.18, 0.07, 0.0)
@@ -3134,7 +3134,14 @@ def Xform "World" (
             custom double3 xformOp:scale = (0.37, 0.64, 0.37)
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
             custom rel material:binding = </World/RangeFinishes/Ceramic>
-            bool physics:collisionEnabled = true
+        }
+        def Mesh "PressureVessel0Collider" (
+            prepend references = @lunco://components/collision/ellipsoid_hull.usda@</EllipsoidHull>
+        )
+        {
+            double3 xformOp:translate = (1.18, 0.07, 0.0)
+            double3 xformOp:scale = (0.37, 0.64, 0.37)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         }
         def Cylinder "TankBand0" (
             prepend apiSchemas = ["MaterialBindingAPI"]
@@ -3149,7 +3156,7 @@ def Xform "World" (
             custom rel material:binding = </World/RangeFinishes/Titanium>
         }
         def Sphere "PressureVessel1" (
-            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            prepend apiSchemas = ["MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (-1.18, 0.07, 0.0)
@@ -3158,7 +3165,14 @@ def Xform "World" (
             custom double3 xformOp:scale = (0.37, 0.64, 0.37)
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
             custom rel material:binding = </World/RangeFinishes/Ceramic>
-            bool physics:collisionEnabled = true
+        }
+        def Mesh "PressureVessel1Collider" (
+            prepend references = @lunco://components/collision/ellipsoid_hull.usda@</EllipsoidHull>
+        )
+        {
+            double3 xformOp:translate = (-1.18, 0.07, 0.0)
+            double3 xformOp:scale = (0.37, 0.64, 0.37)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         }
         def Cylinder "TankBand1" (
             prepend apiSchemas = ["MaterialBindingAPI"]
@@ -3173,7 +3187,7 @@ def Xform "World" (
             custom rel material:binding = </World/RangeFinishes/Titanium>
         }
         def Sphere "PressureVessel2" (
-            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            prepend apiSchemas = ["MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 0.07, 1.18)
@@ -3182,7 +3196,14 @@ def Xform "World" (
             custom double3 xformOp:scale = (0.37, 0.64, 0.37)
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
             custom rel material:binding = </World/RangeFinishes/Ceramic>
-            bool physics:collisionEnabled = true
+        }
+        def Mesh "PressureVessel2Collider" (
+            prepend references = @lunco://components/collision/ellipsoid_hull.usda@</EllipsoidHull>
+        )
+        {
+            double3 xformOp:translate = (0.0, 0.07, 1.18)
+            double3 xformOp:scale = (0.37, 0.64, 0.37)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         }
         def Cylinder "TankBand2" (
             prepend apiSchemas = ["MaterialBindingAPI"]
@@ -3197,7 +3218,7 @@ def Xform "World" (
             custom rel material:binding = </World/RangeFinishes/Titanium>
         }
         def Sphere "PressureVessel3" (
-            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            prepend apiSchemas = ["MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 0.07, -1.18)
@@ -3206,7 +3227,14 @@ def Xform "World" (
             custom double3 xformOp:scale = (0.37, 0.64, 0.37)
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
             custom rel material:binding = </World/RangeFinishes/Ceramic>
-            bool physics:collisionEnabled = true
+        }
+        def Mesh "PressureVessel3Collider" (
+            prepend references = @lunco://components/collision/ellipsoid_hull.usda@</EllipsoidHull>
+        )
+        {
+            double3 xformOp:translate = (0.0, 0.07, -1.18)
+            double3 xformOp:scale = (0.37, 0.64, 0.37)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         }
         def Cylinder "TankBand3" (
             prepend apiSchemas = ["MaterialBindingAPI"]
@@ -4647,7 +4675,7 @@ def Xform "World" (
                 custom rel material:binding = </World/RangeFinishes/Ceramic>
             }
             def Sphere "Head00" (
-                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+                prepend apiSchemas = ["MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (-0.46, 0.74, -0.96)
@@ -4655,8 +4683,16 @@ def Xform "World" (
                 double radius = 1.0
                 custom double3 xformOp:scale = (0.41, 0.41, 0.2)
                 color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
-                bool physics:collisionEnabled = true
+                custom bool physics:collisionEnabled = false
                 custom rel material:binding = </World/RangeFinishes/Ceramic>
+            }
+            def Mesh "Head00Collider" (
+                prepend references = @lunco://components/collision/ellipsoid_hull.usda@</EllipsoidHull>
+            )
+            {
+                double3 xformOp:translate = (-0.46, 0.74, -0.96)
+                double3 xformOp:scale = (0.41, 0.41, 0.2)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             }
             def Cylinder "Band00" (
                 prepend apiSchemas = ["MaterialBindingAPI"]
@@ -4672,7 +4708,7 @@ def Xform "World" (
                 custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Sphere "Head02" (
-                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+                prepend apiSchemas = ["MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (-0.46, 0.74, 0.96)
@@ -4680,8 +4716,16 @@ def Xform "World" (
                 double radius = 1.0
                 custom double3 xformOp:scale = (0.41, 0.41, 0.2)
                 color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
-                bool physics:collisionEnabled = true
+                custom bool physics:collisionEnabled = false
                 custom rel material:binding = </World/RangeFinishes/Ceramic>
+            }
+            def Mesh "Head02Collider" (
+                prepend references = @lunco://components/collision/ellipsoid_hull.usda@</EllipsoidHull>
+            )
+            {
+                double3 xformOp:translate = (-0.46, 0.74, 0.96)
+                double3 xformOp:scale = (0.41, 0.41, 0.2)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             }
             def Cylinder "Band02" (
                 prepend apiSchemas = ["MaterialBindingAPI"]
@@ -4710,7 +4754,7 @@ def Xform "World" (
                 custom rel material:binding = </World/RangeFinishes/Ceramic>
             }
             def Sphere "Head10" (
-                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+                prepend apiSchemas = ["MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (0.46, 0.74, -0.96)
@@ -4718,8 +4762,16 @@ def Xform "World" (
                 double radius = 1.0
                 custom double3 xformOp:scale = (0.3, 0.3, 0.2)
                 color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
-                bool physics:collisionEnabled = true
+                custom bool physics:collisionEnabled = false
                 custom rel material:binding = </World/RangeFinishes/Ceramic>
+            }
+            def Mesh "Head10Collider" (
+                prepend references = @lunco://components/collision/ellipsoid_hull.usda@</EllipsoidHull>
+            )
+            {
+                double3 xformOp:translate = (0.46, 0.74, -0.96)
+                double3 xformOp:scale = (0.3, 0.3, 0.2)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             }
             def Cylinder "Band10" (
                 prepend apiSchemas = ["MaterialBindingAPI"]
@@ -4735,7 +4787,7 @@ def Xform "World" (
                 custom rel material:binding = </World/RangeFinishes/Titanium>
             }
             def Sphere "Head12" (
-                prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+                prepend apiSchemas = ["MaterialBindingAPI"]
             )
             {
                 custom double3 xformOp:translate = (0.46, 0.74, 0.96)
@@ -4743,8 +4795,16 @@ def Xform "World" (
                 double radius = 1.0
                 custom double3 xformOp:scale = (0.3, 0.3, 0.2)
                 color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
-                bool physics:collisionEnabled = true
+                custom bool physics:collisionEnabled = false
                 custom rel material:binding = </World/RangeFinishes/Ceramic>
+            }
+            def Mesh "Head12Collider" (
+                prepend references = @lunco://components/collision/ellipsoid_hull.usda@</EllipsoidHull>
+            )
+            {
+                double3 xformOp:translate = (0.46, 0.74, 0.96)
+                double3 xformOp:scale = (0.3, 0.3, 0.2)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             }
             def Cylinder "Band12" (
                 prepend apiSchemas = ["MaterialBindingAPI"]
@@ -4933,7 +4993,7 @@ def Xform "World" (
             custom rel material:binding = </World/RangeFinishes/Graphite>
         }
         def Sphere "RetortDome" (
-            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+            prepend apiSchemas = ["MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 4.32, 0.3)
@@ -4941,8 +5001,15 @@ def Xform "World" (
             double radius = 1.0
             custom double3 xformOp:scale = (1.48, 0.67, 1.48)
             color3f[] primvars:displayColor = [(0.41999998688697815, 0.4300000071525574, 0.4399999976158142)]
-            bool physics:collisionEnabled = true
             custom rel material:binding = </World/RangeFinishes/Titanium>
+        }
+        def Mesh "RetortDomeCollider" (
+            prepend references = @lunco://components/collision/ellipsoid_hull.usda@</EllipsoidHull>
+        )
+        {
+            double3 xformOp:translate = (0.0, 4.32, 0.3)
+            double3 xformOp:scale = (1.48, 0.67, 1.48)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         }
         def Cylinder "ColdTrap" (
             prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
@@ -5610,7 +5677,7 @@ def Xform "World" (
             custom rel material:binding = </World/RangeFinishes/Ceramic>
         }
         def Sphere "Cap0" (
-            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+            prepend apiSchemas = ["MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 1.7, -1.8)
@@ -5618,8 +5685,15 @@ def Xform "World" (
             double radius = 1.0
             custom double3 xformOp:scale = (1.26, 1.26, 0.65)
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
-            bool physics:collisionEnabled = true
             custom rel material:binding = </World/RangeFinishes/Ceramic>
+        }
+        def Mesh "Cap0Collider" (
+            prepend references = @lunco://components/collision/ellipsoid_hull.usda@</EllipsoidHull>
+        )
+        {
+            double3 xformOp:translate = (0.0, 1.7, -1.8)
+            double3 xformOp:scale = (1.26, 1.26, 0.65)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         }
         def Cylinder "Strap0"
         {
@@ -5643,7 +5717,7 @@ def Xform "World" (
             custom rel material:binding = </World/RangeFinishes/Graphite>
         }
         def Sphere "Cap2" (
-            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+            prepend apiSchemas = ["MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 1.7, 1.8)
@@ -5651,8 +5725,15 @@ def Xform "World" (
             double radius = 1.0
             custom double3 xformOp:scale = (1.26, 1.26, 0.65)
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
-            bool physics:collisionEnabled = true
             custom rel material:binding = </World/RangeFinishes/Ceramic>
+        }
+        def Mesh "Cap2Collider" (
+            prepend references = @lunco://components/collision/ellipsoid_hull.usda@</EllipsoidHull>
+        )
+        {
+            double3 xformOp:translate = (0.0, 1.7, 1.8)
+            double3 xformOp:scale = (1.26, 1.26, 0.65)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         }
         def Cylinder "Strap2"
         {
@@ -5731,7 +5812,7 @@ def Xform "World" (
             custom rel material:binding = </World/RangeFinishes/Ceramic>
         }
         def Sphere "Cap0" (
-            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+            prepend apiSchemas = ["MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 1.7, -1.8)
@@ -5739,8 +5820,15 @@ def Xform "World" (
             double radius = 1.0
             custom double3 xformOp:scale = (1.0, 1.0, 0.65)
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
-            bool physics:collisionEnabled = true
             custom rel material:binding = </World/RangeFinishes/Ceramic>
+        }
+        def Mesh "Cap0Collider" (
+            prepend references = @lunco://components/collision/ellipsoid_hull.usda@</EllipsoidHull>
+        )
+        {
+            double3 xformOp:translate = (0.0, 1.7, -1.8)
+            double3 xformOp:scale = (1.0, 1.0, 0.65)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         }
         def Cylinder "Strap0"
         {
@@ -5764,7 +5852,7 @@ def Xform "World" (
             custom rel material:binding = </World/RangeFinishes/Graphite>
         }
         def Sphere "Cap2" (
-            prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+            prepend apiSchemas = ["MaterialBindingAPI"]
         )
         {
             custom double3 xformOp:translate = (0.0, 1.7, 1.8)
@@ -5772,8 +5860,15 @@ def Xform "World" (
             double radius = 1.0
             custom double3 xformOp:scale = (1.0, 1.0, 0.65)
             color3f[] primvars:displayColor = [(0.7699999809265137, 0.7599999904632568, 0.7099999785423279)]
-            bool physics:collisionEnabled = true
             custom rel material:binding = </World/RangeFinishes/Ceramic>
+        }
+        def Mesh "Cap2Collider" (
+            prepend references = @lunco://components/collision/ellipsoid_hull.usda@</EllipsoidHull>
+        )
+        {
+            double3 xformOp:translate = (0.0, 1.7, 1.8)
+            double3 xformOp:scale = (1.0, 1.0, 0.65)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         }
         def Cylinder "Strap2"
         {

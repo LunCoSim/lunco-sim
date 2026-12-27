@@ -55,8 +55,6 @@ def Xform "AssemblyWorkflowTest"
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "assembly-workflow"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

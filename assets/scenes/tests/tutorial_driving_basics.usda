@@ -10,8 +10,6 @@ def Xform "DrivingBasics" (
     prepend references = @lunco://tutorials/basic/driving_basics.usda@</DrivingBasics>
 )
 {
-    custom string lunco:scenario = "tutorial-driving-basics"
-
     def Scope "Scenario" (
         prepend apiSchemas = ["LunCoProgramAPI"]
     )

@@ -29,7 +29,6 @@ def Xform "RocketEngineObservables" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "modelica_variables_missing"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

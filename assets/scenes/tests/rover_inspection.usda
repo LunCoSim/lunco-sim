@@ -61,7 +61,6 @@ def Xform "RoverInspection" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "rover-inspection"
         def Scope "Inspect" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

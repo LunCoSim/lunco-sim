@@ -156,7 +156,6 @@ def Xform "AssemblyMountFrameRealignTest" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "assembly-mount-frame-realign"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

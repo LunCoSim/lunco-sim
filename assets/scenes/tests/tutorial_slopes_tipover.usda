@@ -10,8 +10,6 @@ def Xform "SlopeTest" (
     prepend references = @lunco://tutorials/basic/slope_test.usda@</SlopeTest>
 )
 {
-    custom string lunco:scenario = "tutorial-slopes-tipover"
-
     # The shared antenna remains in its passive, no-target default for this local mobility lesson.
 
     def Scope "Scenario" (

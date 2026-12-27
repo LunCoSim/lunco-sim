@@ -12,7 +12,6 @@ def Xform "RockerBogieDrive" (
 {
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "rocker-bogie-drive-nodiff"
         def Scope "Drive" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

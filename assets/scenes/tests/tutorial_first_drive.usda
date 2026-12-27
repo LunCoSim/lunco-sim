@@ -11,8 +11,6 @@ def Xform "FirstDrive" (
     prepend references = @lunco://tutorials/sandbox/first_drive.usda@</FirstDrive>
 )
 {
-    custom string lunco:scenario = "tutorial-first-drive"
-
     def Scope "Scenario" (
         prepend apiSchemas = ["LunCoProgramAPI"]
     )

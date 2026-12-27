@@ -179,7 +179,6 @@ def Xform "PrismaticSpringTest" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "prismatic-spring"
         def Scope "Mission" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

@@ -103,14 +103,15 @@ struct UsdGeometryPresentation;
 /// hosts after [`UsdProjectionPlugin`].
 ///
 /// Owns CPU mesh builds (`UsdGeomMesh`, gprims, NURBS patches, curves, point
-/// instances), quality retessellation and live primitive-dimension refresh.
-/// Headless and server hosts omit it; their scenes carry the same structure,
+/// instances), quality retessellation, live primitive-dimension refresh and the
+/// images of dome lights. Headless and server hosts omit it; their scenes carry the same structure,
 /// appearance intent, colliders and simulation state without meshes.
 pub struct UsdVisualPlugin;
 
 impl Plugin for UsdVisualPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(UsdGeometryPresentation)
+            .add_plugins(lunco_usd_bevy_light::dome::DomePresentationPlugin)
             .add_systems(PostUpdate, prune_primitive_mesh_requests)
             .add_systems(
                 Update,

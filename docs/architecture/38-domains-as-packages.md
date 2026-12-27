@@ -793,7 +793,7 @@ the SysML-v2→USD and USD→FMI projections become near-mechanical.
 
 ### 14.4 Keep `lunco:` (LunCo-specific — USD has no name), just tidy the namespaces
 
-`lunco:avatar`, `lunco:scenario`, `lunco:triggerZone`, `lunco:waypoint`,
+`lunco:avatar`, `lunco:triggerZone`, `lunco:waypoint`,
 `lunco:net:*`, `lunco:terrain:*`, `lunco:shadow:*`, `lunco:camera*` (camera
 role/look-at/pose metadata; behavior remains Rhai policy over the
 `UsdGeomCamera` prim), `lunco:link:*`, `lunco:celestial:*`,
@@ -884,8 +884,7 @@ volume. Nothing to promote to, so it is now declared properly as `LunCoLightAPI`
 (`crates/lunco-usd-authoring/schema/`) instead of being authored as a bare `custom` attribute.
 
 **`lunco:` glue that *stays* (tiers 2–3 — USD has no schema):** `lunco:light:range`, `lunco:link:*`, `lunco:celestial:*`,
-`lunco:net:*` (replication), `lunco:scenario`/
-`triggerZone`/`waypoint` (sequencing/scene semantics), `lunco:avatar` (role), LunCoRaycastAPI (raw physics queries), `lunco:terrain:*`/`shadow:*` (LunCo
+`lunco:net:*` (replication), `lunco:triggerZone`/`waypoint` (sequencing/scene semantics), `lunco:avatar` (role), LunCoRaycastAPI (raw physics queries), `lunco:terrain:*`/`shadow:*` (LunCo
 render params — a partial `UsdRenderSettings` alignment is possible but not standard), `info:*`
 (the SysML **allocation** / USD+FMI-future binding).
 

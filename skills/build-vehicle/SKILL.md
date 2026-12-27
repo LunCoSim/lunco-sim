@@ -43,6 +43,12 @@ translating frame and momentum conservation for two dynamic bodies.
 Native contact loads are physical impulse divided by the master interval; never
 scale them by substeps or the number of joint/contact passes.
 
+A wheel prim is a `Cylinder` with children, which is a recorded deviation from
+USD's rule that a shape is a leaf: a physical wheel's collider is read from the
+wheel prim itself. Do not copy this form to other parts. A new chassis, mount or
+housing is an `Xform` with its shapes side by side; `shape-under-shape` reports
+the nesting.
+
 For a detailed tire/rim, hide the wheel proxy with standard `VisibilityAPI`
 and give it one centered child with `purpose=render`. Group visual subparts
 under that child; it inherits the wheel frame and receives the measured roll

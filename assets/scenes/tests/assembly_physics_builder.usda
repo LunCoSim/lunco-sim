@@ -55,7 +55,6 @@ def Xform "AssemblyPhysicsBuilderTest" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "assembly-physics-builder"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

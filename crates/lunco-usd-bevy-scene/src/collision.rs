@@ -176,7 +176,7 @@ pub fn collision_aabb(
         if UsdReadObject::has_api_schema(reader, &path, "LunCoTriggerZoneAPI") {
             continue;
         }
-        if purpose == Purpose::Guide || (has_proxy && purpose == Purpose::Render) {
+        if has_proxy && purpose == Purpose::Render {
             continue;
         }
         if !UsdReadObject::has_api_schema(

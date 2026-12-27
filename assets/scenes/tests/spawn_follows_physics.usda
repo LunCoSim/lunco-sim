@@ -23,8 +23,6 @@ def Xform "SpawnFollowsPhysics" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "spawn-follows-physics"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

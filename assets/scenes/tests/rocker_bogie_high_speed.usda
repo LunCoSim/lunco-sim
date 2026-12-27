@@ -75,7 +75,6 @@ def Xform "RockerBogieHighSpeed" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "rocker-bogie-high-speed"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

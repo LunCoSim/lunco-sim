@@ -55,7 +55,6 @@ def Xform "JointAudit"
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "assembly-joint-audit"
         def Scope "Test" (prepend apiSchemas = ["LunCoProgramAPI"])
         {
             uniform token info:implementationSource = "sourceAsset"

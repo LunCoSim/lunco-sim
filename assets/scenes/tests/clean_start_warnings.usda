@@ -48,7 +48,6 @@ def Xform "CleanStart" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "clean-start-warnings"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

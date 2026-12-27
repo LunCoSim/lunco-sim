@@ -62,8 +62,6 @@ def Xform "LanderRcsTest" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "lander-rcs"
-
         def Scope "Mission" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

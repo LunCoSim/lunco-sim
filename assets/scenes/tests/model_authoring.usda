@@ -47,7 +47,7 @@ def Xform "ModelAuthoring" (
 
     def Xform "MotorModel"
     {
-        uniform asset info:sourceAsset = @lunco://models/test/motor.mo@
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Electrical/DCMotor.mo@
         float connectors:torque = 0
     }
 

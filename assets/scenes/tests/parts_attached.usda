@@ -72,7 +72,6 @@ def Xform "PartsAttached" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "parts-attached"
         def Scope "PartsTest" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

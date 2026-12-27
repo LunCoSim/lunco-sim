@@ -1744,12 +1744,32 @@ struct ColliderHierarchyPrefix {
     dirty: bool,
 }
 
+/// The scale of a parent along the axes of a child turned by `rotation`.
+///
+/// A cylinder along X is a turned Y cylinder: its height takes the parent's X
+/// scale. Exact for quarter turns. Any other turn under an uneven scale shears
+/// the shape, which no collider can follow; its axes then get their true lengths.
+fn scale_in_child_axes(scale: Vec3, rotation: Quat) -> Vec3 {
+    let even = scale.x == scale.y && scale.y == scale.z;
+    if even || rotation == Quat::IDENTITY {
+        return scale;
+    }
+    let axis = |axis: Vec3| {
+        let turned = rotation * axis;
+        let scaled = scale * turned;
+        scaled.length().copysign(scaled.dot(turned))
+    };
+    Vec3::new(axis(Vec3::X), axis(Vec3::Y), axis(Vec3::Z))
+}
+
 /// Recompute every collider's [`ColliderTransform`] from its entity path,
 /// without needing a `Transform` on the tree root (avian's version does).
 ///
-/// Semantics mirror avian's `propagate_collider_transforms` recursion exactly:
+/// Semantics mirror avian's `propagate_collider_transforms` recursion, except
+/// that avian multiplies the scales of turned nodes axis by axis:
 /// walking the path top-down, a plain node composes translation
-/// (`transform_point`), rotation, and scale; a RIGID-BODY node resets
+/// (`transform_point`), rotation, and scale, the scale turned into the node's
+/// own axes ([`scale_in_child_axes`]); a RIGID-BODY node resets
 /// translation/rotation and keeps the running scale (the body defines the
 /// collider frame; only ancestor scale survives into it). The tree root
 /// contributes nothing when it has no `Transform` — identity, exactly what
@@ -1864,7 +1884,7 @@ fn propagate_collider_transforms_rootless(
                         ColliderTransform {
                             translation: acc.transform_point(nt.translation),
                             rotation: acc.rotation * nt.rotation,
-                            scale: acc.scale * nt.scale,
+                            scale: scale_in_child_axes(acc.scale, tf.rotation) * nt.scale,
                         }
                     };
                 }
@@ -2279,6 +2299,32 @@ mod tests {
             .unwrap();
         assert_eq!(proxy.collider, collider);
         assert_eq!(proxy.body, None);
+    }
+
+    #[test]
+    fn a_turned_collider_takes_the_scale_of_its_own_axes() {
+        let mut app = App::new();
+        app.add_systems(Update, propagate_collider_transforms_rootless);
+        let parent = app
+            .world_mut()
+            .spawn(Transform::from_scale(Vec3::new(4.0, 0.5, 2.0)))
+            .id();
+        let mut spawn = |rotation: Quat| {
+            app.world_mut()
+                .spawn((
+                    Transform::from_rotation(rotation).with_scale(Vec3::new(1.0, 3.0, 1.0)),
+                    ColliderTransform::default(),
+                    ChildOf(parent),
+                ))
+                .id()
+        };
+        let straight = spawn(Quat::IDENTITY);
+        // Y becomes X, as for a cylinder along X
+        let along_x = spawn(Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2));
+        app.update();
+        let scale = |entity| app.world().get::<ColliderTransform>(entity).unwrap().scale;
+        assert_eq!(scale(straight), Vec3::new(4.0, 1.5, 2.0));
+        assert!(scale(along_x).abs_diff_eq(Vec3::new(0.5, 12.0, 2.0), 1.0e-5));
     }
 
     #[test]

@@ -84,8 +84,6 @@ def Xform "SixWheelTest" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "six-wheel"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

@@ -26,7 +26,6 @@ def Xform "BatteryMountsNegative" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "battery-mounts-negative"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

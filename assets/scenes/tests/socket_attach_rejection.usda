@@ -60,8 +60,6 @@ def Xform "SocketAttachRejection" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "socket-attach-rejection"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

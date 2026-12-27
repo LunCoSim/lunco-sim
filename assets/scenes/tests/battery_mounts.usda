@@ -46,7 +46,6 @@ def Xform "BatteryMountsTest" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "battery-mounts"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

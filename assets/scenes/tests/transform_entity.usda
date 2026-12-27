@@ -34,8 +34,6 @@ def Xform "TransformCommandTest" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "transform-entity"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

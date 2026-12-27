@@ -80,7 +80,6 @@ def Xform "PhysicalRoverControls" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "physical-rover-controls"
         def Scope "ControlsTest" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

@@ -19,7 +19,6 @@ def Xform "RhaiEventDelivery" (
         prepend apiSchemas = ["LunCoProgramAPI"]
     )
     {
-        custom string lunco:scenario = "rhai-event-delivery"
         uniform token info:implementationSource = "sourceAsset"
         uniform asset info:sourceAsset = @lunco://scenarios/tests/rhai_event_delivery.rhai@
     }

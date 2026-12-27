@@ -48,7 +48,7 @@
 //! strictly better version of the same thing, and summing both would
 //! double-count the sky.
 
-use bevy::asset::RenderAssetUsages;
+use bevy::asset::{AssetPath, RenderAssetUsages};
 use bevy::image::Image;
 use bevy::light::{EnvironmentMapLight, GeneratedEnvironmentMapLight, Skybox};
 use bevy::prelude::*;
@@ -77,14 +77,13 @@ pub enum DomeFormat {
 }
 
 /// A `DomeLight` that authored `inputs:texture:file`: the render-free *intent*,
-/// stamped on the dome prim's entity by `light.rs`. The texture is still
-/// loading at this point; [`project_dome_textures`] turns it into a
-/// [`DomeCubemap`] once it lands.
+/// stamped on the dome prim's entity by `light.rs`. It names the image and does
+/// not load it: only a host with [`DomePresentationPlugin`] can decode one, and
+/// [`project_dome_textures`] turns it into a [`DomeCubemap`] there.
 #[derive(Component, Clone)]
 pub struct UsdDomeEnvironment {
-    /// The authored HDRI, loading. `MAIN_WORLD`-only — it is CPU input to the
-    /// cubemap projection and is never itself rendered.
-    pub texture: Handle<Image>,
+    /// The authored HDRI.
+    pub texture: AssetPath<'static>,
     pub format: DomeFormat,
     /// `inputs:intensity` × 2^`inputs:exposure`.
     pub intensity: f32,
@@ -122,6 +121,14 @@ fn read_dome_format(
     }
 }
 
+/// The loading or loaded HDRI of a dome, and the path it came from. It is CPU
+/// input to the cubemap projection.
+#[derive(Component)]
+struct DomeSource {
+    path: AssetPath<'static>,
+    image: Handle<Image>,
+}
+
 /// The projected cubemap, ready to hand to a camera.
 #[derive(Component)]
 pub struct DomeCubemap(pub Handle<Image>);
@@ -132,7 +139,7 @@ pub struct DomeCubemap(pub Handle<Image>);
 #[derive(Component)]
 pub struct DomeProjection {
     task: Task<Option<Image>>,
-    texture: Handle<Image>,
+    texture: AssetPath<'static>,
     face_size: u32,
     tint: LinearRgba,
 }
@@ -152,7 +159,13 @@ pub struct DomeDirty;
 #[derive(Component)]
 pub struct DomeBoundCamera;
 
+/// Keeps the authored state of every dome up to date, in every host.
 pub struct DomePlugin;
+
+/// Presentation-host capability: loads the image of a dome, projects it and
+/// lights the cameras with it. A host without image loaders omits it and keeps
+/// the authored intent.
+pub struct DomePresentationPlugin;
 
 impl Plugin for DomePlugin {
     fn build(&self, app: &mut App) {
@@ -163,10 +176,23 @@ impl Plugin for DomePlugin {
             (
                 refresh_domes_from_scene_info,
                 apply_graphics_dome_quality.run_if(resource_changed::<RenderingQualitySettings>),
+            )
+                .chain(),
+        );
+    }
+}
+
+impl Plugin for DomePresentationPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (
+                load_dome_textures,
                 project_dome_textures,
                 bind_dome_to_cameras,
             )
-                .chain(),
+                .chain()
+                .after(apply_graphics_dome_quality),
         );
     }
 }
@@ -295,7 +321,7 @@ fn apply_graphics_dome_quality(
     }
 }
 
-/// Load a dome's HDRI.
+/// Load the HDRI of every dome that names another image than the one it holds.
 ///
 /// Deliberately a **plain** `load` with no `with_settings`. A `.hdr` is decoded
 /// by `HdrTextureLoader`, whose settings type is `()`, while `.png`/`.ktx2` go
@@ -305,11 +331,20 @@ fn apply_graphics_dome_quality(
 /// silently fall back to defaults. The defaults are what we want anyway:
 /// `RenderAssetUsages::default()` keeps the pixels in the main world, which is
 /// exactly the CPU access [`Equirect::flatten`] needs.
-fn load_dome_texture(
-    asset_server: &AssetServer,
-    path: bevy::asset::AssetPath<'static>,
-) -> Handle<Image> {
-    asset_server.load::<Image>(path)
+fn load_dome_textures(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    domes: Query<(Entity, &UsdDomeEnvironment, Option<&DomeSource>), Changed<UsdDomeEnvironment>>,
+) {
+    for (entity, dome, source) in &domes {
+        if source.is_some_and(|source| source.path == dome.texture) {
+            continue;
+        }
+        commands.entity(entity).try_insert(DomeSource {
+            path: dome.texture.clone(),
+            image: asset_server.load::<Image>(dome.texture.clone()),
+        });
+    }
 }
 
 /// Read a `DomeLight` prim's HDRI intent. `Ok(None)` when the prim authors no
@@ -380,7 +415,7 @@ pub fn read_dome_environment(
 
     let intensity = crate::light::read_intensity_with_exposure(reader, sdf_path)?;
     Ok(Some(UsdDomeEnvironment {
-        texture: load_dome_texture(asset_server, texture_path),
+        texture: texture_path,
         format: DomeFormat::LatLong,
         intensity,
         tint: {
@@ -410,7 +445,7 @@ fn project_dome_textures(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     pending: Query<
-        (Entity, &UsdDomeEnvironment),
+        (Entity, &UsdDomeEnvironment, &DomeSource),
         (
             Without<DomeProjection>,
             Or<(Without<DomeCubemap>, With<DomeDirty>)>,
@@ -418,12 +453,12 @@ fn project_dome_textures(
     >,
     mut running: Query<(Entity, &UsdDomeEnvironment, &mut DomeProjection)>,
 ) {
-    for (entity, dome) in &pending {
+    for (entity, dome, held) in &pending {
         // `Assets::get` is `Some` only once the loader has run. A failed load
         // never becomes `Some`, so this simply stays pending — the asset
         // server has already logged the error, and a scene whose HDRI is
         // missing renders exactly as it would with no dome at all.
-        let Some(source) = images.get(&dome.texture) else {
+        let Some(source) = images.get(&held.image) else {
             continue;
         };
 
@@ -434,7 +469,7 @@ fn project_dome_textures(
         if source.texture_descriptor.size.depth_or_array_layers == 6 {
             commands
                 .entity(entity)
-                .try_insert(DomeCubemap(dome.texture.clone()))
+                .try_insert(DomeCubemap(held.image.clone()))
                 .remove::<DomeDirty>();
             continue;
         }
@@ -551,6 +586,7 @@ pub fn refresh_dome_entity(
                 return;
             };
             e.remove::<UsdDomeEnvironment>();
+            e.remove::<DomeSource>();
             e.remove::<DomeCubemap>();
             e.remove::<DomeProjection>();
             e.remove::<DomeDirty>();
@@ -652,9 +688,8 @@ fn bind_dome_to_cameras(
                 .remove::<GeneratedEnvironmentMapLight>();
         }
     } else if new_source
-        || source.is_some_and(|source| {
-            source.intensity != dome.intensity || source.rotation != rotation
-        })
+        || source
+            .is_some_and(|source| source.intensity != dome.intensity || source.rotation != rotation)
     {
         let mut owner = commands.entity(dome_entity);
         if new_source {
@@ -708,7 +743,9 @@ fn same_environment(left: &EnvironmentMapLight, right: &EnvironmentMapLight) -> 
 }
 
 fn same_sky(left: &Skybox, right: &Skybox) -> bool {
-    left.image == right.image && left.brightness == right.brightness && left.rotation == right.rotation
+    left.image == right.image
+        && left.brightness == right.brightness
+        && left.rotation == right.rotation
 }
 
 /// A source equirect flattened to linear RGBA — the projection's input.
@@ -1079,7 +1116,7 @@ def DomeLight "Dome"
             .resource_mut::<Assets<Image>>()
             .add(Image::default());
         let dome = || UsdDomeEnvironment {
-            texture: Handle::default(),
+            texture: "textures/sky.exr".into(),
             format: DomeFormat::LatLong,
             intensity: 1.0,
             tint: LinearRgba::WHITE,
@@ -1121,7 +1158,7 @@ def DomeLight "Dome"
             .world_mut()
             .spawn((
                 UsdDomeEnvironment {
-                    texture: Handle::default(),
+                    texture: "textures/sky.exr".into(),
                     format: DomeFormat::LatLong,
                     intensity: 3.0,
                     tint: LinearRgba::WHITE,
@@ -1151,15 +1188,20 @@ def DomeLight "Dome"
         for &camera in &cameras {
             assert!(world.get::<GeneratedEnvironmentMapLight>(camera).is_none());
             assert!(world.get::<EnvironmentMapLight>(camera).is_none());
-            assert_eq!(world.get::<Skybox>(camera).unwrap().image, Some(cube.clone()));
+            assert_eq!(
+                world.get::<Skybox>(camera).unwrap().image,
+                Some(cube.clone())
+            );
         }
 
         // Bevy derives the filtered maps beside the request; stand in for it.
-        app.world_mut().entity_mut(dome).insert(EnvironmentMapLight {
-            diffuse_map: diffuse.clone(),
-            specular_map: specular.clone(),
-            ..default()
-        });
+        app.world_mut()
+            .entity_mut(dome)
+            .insert(EnvironmentMapLight {
+                diffuse_map: diffuse.clone(),
+                specular_map: specular.clone(),
+                ..default()
+            });
         app.update();
         let world = app.world();
         for &camera in &cameras {
@@ -1181,8 +1223,17 @@ def DomeLight "Dome"
         app.update();
         let world = app.world();
         assert!(world.get::<GeneratedEnvironmentMapLight>(dome).is_none());
-        assert_eq!(world.get::<EnvironmentMapLight>(dome).unwrap().specular_map, specular);
-        assert_eq!(world.get::<EnvironmentMapLight>(cameras[0]).unwrap().specular_map, specular);
+        assert_eq!(
+            world.get::<EnvironmentMapLight>(dome).unwrap().specular_map,
+            specular
+        );
+        assert_eq!(
+            world
+                .get::<EnvironmentMapLight>(cameras[0])
+                .unwrap()
+                .specular_map,
+            specular
+        );
 
         // A new cubemap has the filtered maps derived again; the cameras keep
         // the ones they have until then.
@@ -1190,15 +1241,26 @@ def DomeLight "Dome"
             .world_mut()
             .resource_mut::<Assets<Image>>()
             .add(Image::default());
-        app.world_mut().entity_mut(dome).insert(DomeCubemap(next.clone()));
+        app.world_mut()
+            .entity_mut(dome)
+            .insert(DomeCubemap(next.clone()));
         app.update();
         let world = app.world();
         assert!(world.get::<EnvironmentMapLight>(dome).is_none());
         assert_eq!(
-            world.get::<GeneratedEnvironmentMapLight>(dome).unwrap().environment_map,
+            world
+                .get::<GeneratedEnvironmentMapLight>(dome)
+                .unwrap()
+                .environment_map,
             next
         );
-        assert_eq!(world.get::<EnvironmentMapLight>(cameras[0]).unwrap().specular_map, specular);
+        assert_eq!(
+            world
+                .get::<EnvironmentMapLight>(cameras[0])
+                .unwrap()
+                .specular_map,
+            specular
+        );
         assert_eq!(world.get::<Skybox>(cameras[0]).unwrap().image, Some(next));
     }
 
@@ -1215,7 +1277,7 @@ def DomeLight "Dome"
         let default_dome = app
             .world_mut()
             .spawn(UsdDomeEnvironment {
-                texture: Handle::default(),
+                texture: "textures/sky.exr".into(),
                 format: DomeFormat::LatLong,
                 intensity: 2_000.0,
                 tint: LinearRgba::WHITE,
@@ -1226,7 +1288,7 @@ def DomeLight "Dome"
         let authored_dome = app
             .world_mut()
             .spawn(UsdDomeEnvironment {
-                texture: Handle::default(),
+                texture: "textures/sky.exr".into(),
                 format: DomeFormat::LatLong,
                 intensity: 23.0,
                 tint: LinearRgba::WHITE,

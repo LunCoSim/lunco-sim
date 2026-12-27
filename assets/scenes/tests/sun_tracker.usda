@@ -151,7 +151,6 @@ def Xform "SunTrackerTest" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "sun-tracker"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

@@ -72,8 +72,6 @@ def Xform "RoboticHandControls" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "robotic-hand-controls"
-
         def Scope "ControlsTest" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

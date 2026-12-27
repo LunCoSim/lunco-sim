@@ -284,7 +284,6 @@ def Xform "SolarRoverTest" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "solar-rover-ops"
         def Scope "Mission" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

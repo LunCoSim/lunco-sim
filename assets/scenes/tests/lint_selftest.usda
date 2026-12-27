@@ -630,8 +630,6 @@ def Xform "LintSelftest" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "lint-selftest"
-
         def Scope "LintTest" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

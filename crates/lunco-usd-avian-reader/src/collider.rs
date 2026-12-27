@@ -413,11 +413,6 @@ pub fn collect_body_colliders_from_usd(
         if reader.has_api_schema(&child_path, "LunCoTriggerZoneAPI") {
             continue;
         }
-        // `guide` is annotation — a debug axis, a sensor cone, a planned path. It
-        // is never physical, whatever geometry it happens to be made of.
-        if purpose == Purpose::Guide {
-            continue;
-        }
         // With a proxy present, the render geometry is NOT also a collider —
         // folding both in would collide the vehicle twice, once at each level of
         // detail, and the expensive one would win every contact.

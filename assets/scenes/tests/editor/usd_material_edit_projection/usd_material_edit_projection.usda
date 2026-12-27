@@ -36,7 +36,6 @@ def Xform "UsdMaterialEditProjection"
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "usd-material-edit-projection"
         def Scope "Test" (prepend apiSchemas = ["LunCoProgramAPI"])
         {
             uniform token info:implementationSource = "sourceAsset"

@@ -101,7 +101,6 @@ def Xform "SandboxRampPlacement" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "sandbox-ramp-placement"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

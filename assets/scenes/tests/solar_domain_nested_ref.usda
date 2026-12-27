@@ -180,7 +180,6 @@ def Xform "SolarDomainNestedRef" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "solar-domain-nested-ref"
         def Scope "Test" (prepend apiSchemas = ["LunCoProgramAPI"])
         {
             uniform token info:implementationSource = "sourceAsset"

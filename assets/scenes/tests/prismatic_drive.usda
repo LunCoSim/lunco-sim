@@ -85,7 +85,6 @@ def Xform "SandboxScene" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "prismatic-drive"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

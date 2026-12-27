@@ -1099,8 +1099,6 @@ Still open:
 
 - **Scenario as a Document?** Store scenario scripts as `ScriptDocument`
   (`language: Rhai`) for hot-reload/versioning/undo — reuse existing substrate. (Rec: yes.)
-- **Where scenarios live in USD** — a `lunco:scenario` prim attr (script id +
-  params) so a `.usd`/Twin carries its scenario, like terrain recipes? (Rec: yes.)
 - **Action-envelope shape** — exact serializable goal/feedback/result/cancel struct
   for ROS2 action interop (defer until ROS2 bridge work starts).
 

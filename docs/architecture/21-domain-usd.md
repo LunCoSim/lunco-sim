@@ -1450,6 +1450,8 @@ nothing here is a bug.
 | `instanceable = true` + prototypes | not read | same story one level down: every spawned copy is a full prim tree. |
 | `UsdCollectionAPI` | The composed stage reader resolves native collection membership for collision groups, environment probes and Modelica networks. | Readers with a known set of candidate prims can test those prims against the native membership query in candidate order. Modelica enumerates network roots and program prims once per stage revision and tests each network against those programs. |
 | `UsdGeomSubset` | not read | per-face material / collider subsets. No use case in the fleet yet. |
+| `purpose = "guide"` on a prim with `PhysicsCollisionAPI` | collided, not drawn | As OpenUSD recommends for a collision mesh beside its render mesh. A guide without the schema is annotation. |
+| A shape under a shape (`UsdGeomGprim` as a leaf) | drawn and collided: **deviation for a wheel prim only** | A physical wheel's collider is read from the prim that applies `PhysxVehicleWheelAPI` (`authored_wheel_collider`), so that prim is a `Cylinder`; its render root and strut parts are its children, because children of the wheel move with the hub. A physical wheel authored as an `Xform` has no collider and is refused. Every other new part puts its shapes side by side under one `Xform`. The migration is P0.5 of [39](39-usd-native-migration-plan.md). |
 | `proxyPrim` relationship | not read | `purpose` covers the case we have (a proxy SIBLING). The rel names a specific proxy for a specific render prim, which nothing authors. |
 | `extentsHint` | not read | model-level bounds cache. `extent` itself IS read (it is what `lunco:occluder` sizes from). |
 | `UsdSkel` | not read | no skinned geometry in the fleet. |

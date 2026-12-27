@@ -34,7 +34,6 @@ def Xform "WifiLinksTest" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "wifi-links"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

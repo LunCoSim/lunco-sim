@@ -58,8 +58,6 @@ def Xform "DiffRigTest" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "diff-rig"
-
         def Scope "DiffTest" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

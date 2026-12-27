@@ -65,7 +65,6 @@ use lunco_usd_bevy_stage::{
     TransformReadError, UsdInstanceMember, UsdInstanceRoot, UsdRead, UsdStageAsset,
 };
 use openusd::sdf::Path as SdfPath;
-use openusd_schemas::geom::Purpose;
 // UsdPhysics attribute + API-schema names as CONSTANTS, from openusd's own schema
 // module. Hand-written `"physics:…"` string literals are how `physics:friction`
 // (an attribute UsdPhysics does not define) got invented and lived here for
@@ -375,7 +374,7 @@ pub fn subtree_requires_stage_projection_reset(
         .map(|entity| entity.id())
         .collect();
 
-    // A guide or disabled shape can acquire physical participation through an
+    // A disabled shape can acquire physical participation through an
     // edit before it has a native body or collider. Its composed schemas still
     // belong to this owner and require the same graph-safe projection boundary.
     if world
@@ -1375,28 +1374,20 @@ fn extract_avian_prim(
         return;
     }
 
-    // `guide` geometry is annotation — a debug axis, a planned path, a sensor
-    // cone. It is never physical, whatever schemas happen to be on it, so it is
-    // refused a body and a collider both rather than being quietly collided with.
-    let purpose = match reader.purpose(sdf_path) {
-        Ok(purpose) => purpose,
-        Err(detail) => {
-            reject_collider_projection(
-                commands,
-                entity,
-                sdf_path,
-                faults,
-                holds,
-                ColliderProjectionError::Backend {
-                    prim: sdf_path.to_string(),
-                    detail,
-                },
-            );
-            return;
-        }
-    };
-    if purpose == Purpose::Guide {
-        commands.entity(entity).try_insert(UsdPhysicsProjected);
+    // Purpose says what is drawn. The applied physics schemas alone decide what a
+    // standalone prim is, so a `guide` with `PhysicsCollisionAPI` collides.
+    if let Err(detail) = reader.purpose(sdf_path) {
+        reject_collider_projection(
+            commands,
+            entity,
+            sdf_path,
+            faults,
+            holds,
+            ColliderProjectionError::Backend {
+                prim: sdf_path.to_string(),
+                detail,
+            },
+        );
         return;
     }
 
@@ -4454,8 +4445,8 @@ def Xform "Body" (prepend apiSchemas = "PhysicsRigidBodyAPI")
     /// would collide the vehicle at two levels of detail at once, and the
     /// expensive one would win every contact.
     ///
-    /// `guide` geometry is never physical at all: it is annotation, whatever
-    /// shape it happens to be.
+    /// A `guide` collides when it applies `PhysicsCollisionAPI`, as every other
+    /// shape does, and is annotation without it.
     const PURPOSES: &str = r#"#usda 1.0
 def Xform "Rig"
 {
@@ -4471,7 +4462,12 @@ def Xform "Rig"
             uniform token purpose = "proxy"
             double size = 2.0
         }
-        def Cube "AxisMarker" (prepend apiSchemas = ["PhysicsCollisionAPI"])
+        def Cube "Skid" (prepend apiSchemas = ["PhysicsCollisionAPI"])
+        {
+            uniform token purpose = "guide"
+            double size = 1.0
+        }
+        def Cube "AxisMarker"
         {
             uniform token purpose = "guide"
             double size = 1.0
@@ -4481,19 +4477,17 @@ def Xform "Rig"
 "#;
 
     #[test]
-    fn a_body_with_a_proxy_collides_the_proxy_and_never_the_guide() {
+    fn a_body_collides_its_proxy_and_its_guide_colliders() {
         let recipe = StageRecipe::from_source("t.usda", PURPOSES);
         let cs = CanonicalStage::from_recipe(&recipe).expect("build stage");
         let view = cs.view();
         let hull = SdfPath::new("/Rig/Hull").unwrap();
         let pieces = collect_body_colliders_from_usd(&view, &hull).expect("valid transforms");
-        assert_eq!(
-            pieces.len(),
-            1,
-            "expected exactly the proxy — got {} pieces, so the render mesh or the \
-             guide marker is being collided too",
-            pieces.len()
-        );
+        let paths: Vec<_> = pieces
+            .iter()
+            .map(|piece| piece.source_path.as_str())
+            .collect();
+        assert_eq!(paths, ["/Rig/Hull/Bounds", "/Rig/Hull/Skid"]);
     }
 
     /// The regression this exists for: a collider prim with no rigid-body ancestor

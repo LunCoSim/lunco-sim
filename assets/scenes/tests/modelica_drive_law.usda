@@ -67,7 +67,6 @@ def Xform "ModelicaDriveLaw" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "modelica-drive-law"
         def Scope "DriveLawTest" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

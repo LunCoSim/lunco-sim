@@ -67,7 +67,6 @@ def Xform "SixIndependentParity" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "six-independent-motion"
         def Scope "MotionTest" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

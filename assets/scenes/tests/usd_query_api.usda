@@ -23,8 +23,6 @@ def Xform "UsdQueryApi"
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "usd-query-api"
-
         def Scope "Test" (prepend apiSchemas = ["LunCoProgramAPI"])
         {
             uniform token info:implementationSource = "sourceAsset"

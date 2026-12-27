@@ -49,7 +49,6 @@ def Xform "LandingLegsTest" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "landing-legs"
         def Scope "Mission" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

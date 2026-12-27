@@ -87,7 +87,6 @@ def Xform "DrivetrainOverload" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "drivetrain-overload"
         def Scope "OverloadTest" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

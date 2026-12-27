@@ -41,8 +41,6 @@ def Xform "ModelicaBalloonEarth" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "modelica-balloon-earth"
-
         def Scope "BalloonTest" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

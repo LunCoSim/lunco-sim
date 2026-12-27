@@ -80,7 +80,6 @@ def Xform "AckermannParity" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "ackermann-parity"
         def Scope "ParityTest" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

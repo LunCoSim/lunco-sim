@@ -98,8 +98,6 @@ def Xform "DiagnosticVisualsTest" (
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "diagnostic-visuals"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

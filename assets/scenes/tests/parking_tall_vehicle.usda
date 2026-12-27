@@ -127,7 +127,6 @@ def Xform "ParkingTallVehicle" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "parking-tall-vehicle"
         def Scope "ParkingTest" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

@@ -36,8 +36,6 @@ def Xform "AnnotatedRocketStageTest"
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "annotated-rocket-stage"
-
         def Scope "AnnotatedRocketStageRuntime"
         (
             prepend apiSchemas = ["LunCoProgramAPI"]

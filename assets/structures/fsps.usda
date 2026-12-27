@@ -17,16 +17,21 @@ def Xform "Fsps" (
     uniform bool lunco:spawnable = true
 
     # Shadow shield — flattened sphere skirt at the base (the cone-berm fake).
-    def Sphere "ShadowShield" (
-        prepend apiSchemas = ["PhysicsCollisionAPI"]
-    )
+    def Sphere "ShadowShield"
     {
         double radius = 2.0
         double3 xformOp:translate = (0, 0.4, 0)
         double3 xformOp:scale = (1.0, 0.4, 1.0)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         color3f[] primvars:displayColor = [(0.28, 0.27, 0.26)]
-        bool physics:collisionEnabled = true
+    }
+    def Mesh "ShadowShieldCollider" (
+        prepend references = @lunco://components/collision/ellipsoid_hull.usda@</EllipsoidHull>
+    )
+    {
+        double3 xformOp:translate = (0, 0.4, 0)
+        double3 xformOp:scale = (2.0, 0.8, 2.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
     }
 
     def Cylinder "ReactorDrum" (

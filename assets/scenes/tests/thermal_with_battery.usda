@@ -61,7 +61,6 @@ def Xform "ThermalWithBatteryTest" (
     }
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "thermal-with-battery"
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )

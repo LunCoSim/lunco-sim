@@ -21,8 +21,6 @@ def Xform "AssemblyEditorProposalTest"
 
     def Scope "Scenario"
     {
-        custom string lunco:scenario = "assembly-editor-proposal"
-
         def Scope "Test" (
             prepend apiSchemas = ["LunCoProgramAPI"]
         )
