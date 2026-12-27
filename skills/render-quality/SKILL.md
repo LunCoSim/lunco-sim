@@ -630,6 +630,11 @@ interpolating temperature. Check its generator and the production thermal gate;
 wall cooling continues after delivered thrust reaches zero. Measure actual
 engine close-ups separately from whole-scene FPS.
 
+The haze of the Earth's air over distance is part of its computed sky, in both
+renderers. When a surface lacks it, check `ReadSky`, then the `fog_enabled` flag of
+its material, or `premultiplied_through_air` in a volume's shader. The tests
+`raster_air` and `path_traced_air` hold the renderers to the same values.
+
 Fog, haze or gas that is even inside a Sphere, Cylinder or Cube uses `outputs:volume`
 with `uniform_medium.wesl`; one look then holds in both renderers. A medium that changes from
 place to place declares `lunco.medium.v1`; read *Media given as functions* in

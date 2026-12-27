@@ -1,5 +1,6 @@
 //!@capability lunco.volume-depth.v1
 //!@capability lunco.volume-resolution.v1
+import bevy_pbr::air::haze::premultiplied_through_air;
 import bevy_pbr::render::{mesh_functions, forward_io::VertexOutput, mesh_view_bindings::view};
 @if((DEPTH_PREPASS))
 import super::volume_resolution::volume_scene_depth;
@@ -240,5 +241,7 @@ fn shade(input: VertexOutput, front: bool, depth: f32) -> vec4<f32> {
             light += blackbody_radiance(mat.surface_k*sqrt(sqrt(facing)))*clamp(mat.emissivity, 0.0, 1.0);
         }
     }
-    return vec4<f32>(light*view.exposure, 0.0);
+    // The near side of the vehicle stands for all of the glow in the air before it.
+    let near = near_world + from_m*normalize(direction);
+    return premultiplied_through_air(vec4<f32>(light*view.exposure, 0.0), near);
 }

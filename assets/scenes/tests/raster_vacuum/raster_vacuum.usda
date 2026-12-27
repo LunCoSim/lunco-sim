@@ -1,0 +1,78 @@
+#usda 1.0
+(
+    defaultPrim = "AirTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The boards of path_traced_vacuum for the rasterizer, with a half see-through board before the one at 50 km and black ground under a camera at 400 km. There is no sky, so there is no air. The scene raster_air adds a sky."
+)
+
+def Xform "AirTest" (
+    prepend references = @lunco://scenes/tests/path_traced_vacuum/path_traced_vacuum.usda@</AirTest>
+)
+{
+    over "Looks"
+    {
+        def Material "HalfBlack"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </AirTest/Looks/HalfBlack/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.0, 0.0, 0.0)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                float inputs:opacity = 0.5
+                token outputs:surface
+            }
+        }
+    }
+    def Cube "SeeThroughBoard" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "10 km away, before Board50. Thin and seen from the front, so one face of it is drawn."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (1227.85, 2.0, -10000.0)
+        float3 xformOp:scale = (240.0, 240.0, 1.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </AirTest/Looks/HalfBlack>
+    }
+    def Cube "Ground" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "40 km wide, behind the other cameras. The middle of its upper face is on the datum, which lies 392 m under the horizontal plane there."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (50000.0, -492.0, 50000.0)
+        float3 xformOp:scale = (40000.0, 200.0, 40000.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </AirTest/Looks/Black>
+    }
+    def Camera "SeeThrough" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (12.2785, 2.0, -100.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.1, 200000.0)
+    }
+    def Camera "High" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+        doc = "400 km above Ground."
+    )
+    {
+        double3 xformOp:translate = (50000.0, 400000.0, 50000.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (51000.0, -392.0, 50000.0)
+        float focalLength = 35.0
+        float2 clippingRange = (1.0, 2000000.0)
+    }
+    over "Scenario"
+    {
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/raster_air.rhai@
+    }
+}

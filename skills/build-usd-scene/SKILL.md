@@ -192,8 +192,9 @@ runtime prim or caching an entity id.
 - **A site on the Earth gets its sky by one reference:** `def DomeLight "Sky"
   (prepend references = @lunco://lighting/earth_sky.usda@</EarthSky>)`. It needs
   `LunCoAnchorAPI` with body 399 on the root and the shared Sun, follows both and
-  the camera's height, and lights the scene in both renderers. Author
-  `lunco:atmosphere:turbidity` for haze.
+  the camera's height, and lights the scene in both renderers. Distant ground
+  fades into this sky without a haze shell; `lunco:atmosphere:turbidity` sets how
+  soon. Do not add a haze volume of your own, or the air is drawn twice.
 - For a fixed catalogue backdrop, prepare `engine/celestial/stars` in Data &
   libraries and reference `lunco://components/environment/catalogue_sky.usda`.
   Check the sky across the +Z meridian and with the camera translated.

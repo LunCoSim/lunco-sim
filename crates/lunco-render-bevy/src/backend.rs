@@ -42,7 +42,6 @@ use lunco_settings::AppSettingsExt;
 use std::collections::HashMap;
 
 use crate::sample_ack::{ImageProblem, Missing, SampleAck, Waiting};
-use crate::traced_air::extract_traced_air;
 use crate::traced_functions::{Media, Surfaces, TracedFunctions, update_traced_functions};
 use crate::traced_media::{
     MediumAdmission, TracedMedia, admit_medium, extract_traced_media, kept_ranges, overrun_problem,
@@ -114,7 +113,6 @@ pub(crate) fn build(app: &mut App) {
             (
                 extract_sample_request,
                 extract_traced_media,
-                extract_traced_air,
                 report_what_the_tracer_lacks,
             ),
         )

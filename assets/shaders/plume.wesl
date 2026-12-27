@@ -1,4 +1,5 @@
 //!@capability lunco.shadow-receiver.surface.v1
+import bevy_pbr::air::haze::premultiplied_through_air;
 import bevy_pbr::render::{mesh_functions, forward_io::VertexOutput, mesh_view_bindings::view};
 @if((DEPTH_PREPASS))
 import bevy_pbr::render::mesh_view_bindings::depth_prepass_texture;
@@ -231,5 +232,5 @@ fn fragment(input: VertexOutput,@builtin(front_facing) front: bool,
         radiance+=plume_emission(p,plume,span)*ds*visibility;
     }
     }
-    @if((!(!DEPTH_PREPASS))) return vec4<f32>(radiance*view.exposure,0.0);
+    @if((!(!DEPTH_PREPASS))) return premultiplied_through_air(vec4<f32>(radiance*view.exposure,0.0),input.world_position.xyz);
 }

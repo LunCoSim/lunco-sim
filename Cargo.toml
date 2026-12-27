@@ -723,30 +723,29 @@ debug = "line-tables-only"
 strip = "none"
 
 [patch.crates-io]
-# Crisp UI text: subpixel glyph positions, whole-pixel quads, coverage correction.
-# Mixed-unit UI lengths (`Val::Calc`) resolved during layout.
-bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "d4f5a14a2f98097f93b68a6db0ab96bfdb022163" }
-bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "d4f5a14a2f98097f93b68a6db0ab96bfdb022163" }
-bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "d4f5a14a2f98097f93b68a6db0ab96bfdb022163" }
+# Bevy 0.20 with the changes of LunCoSim. They all live on the branch `luncosim`, so
+# every crate has the same commit; push there first and move all pins together.
+# - text, ui, ui_render: crisp text, lengths of mixed units (`Val::Calc`)
+# - camera, light: retained visibility, batched shadow casters, receiver-frame cascades
+# - render, shader, sprite_render, picking: retained instance buffers, exact picking reuse
+# - pbr: retained uniforms and shadow layers, the air of a planet before every surface
+# - solari: the path tracer with media, local lights and air
+bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "23a92853ce021183de0dff388d237ca14777c901" }
+bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "23a92853ce021183de0dff388d237ca14777c901" }
+bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "23a92853ce021183de0dff388d237ca14777c901" }
+bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "23a92853ce021183de0dff388d237ca14777c901" }
+bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "23a92853ce021183de0dff388d237ca14777c901" }
+bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "23a92853ce021183de0dff388d237ca14777c901" }
+bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "23a92853ce021183de0dff388d237ca14777c901" }
+bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "23a92853ce021183de0dff388d237ca14777c901" }
+bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "23a92853ce021183de0dff388d237ca14777c901" }
+bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "23a92853ce021183de0dff388d237ca14777c901" }
+bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "23a92853ce021183de0dff388d237ca14777c901" }
 # `TaffyTree` resolves `calc()` lengths through a caller-supplied function.
 taffy = { git = "https://github.com/LunCoSim/taffy", rev = "367f9e9efe2db88c966d79d548a9569358a7df8f" }
 openusd = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797eadfdb5e8759cb060b7733b7fc962747e" }
 openusd-schemas = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797eadfdb5e8759cb060b7733b7fc962747e" }
 openusd-build = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797eadfdb5e8759cb060b7733b7fc962747e" }
-# Native light adds receiver-frame cascade fitting to the receiver-culling renderer.
-bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "8671dfe743d284f074587862e03bcd3e0b79ecc6" }
-# Native mesh allocation facts and revisioned CPU instance-buffer storage.
-bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "5a51e73a6ed07e22ffd698604c71b3218f2c8f63" }
-# Exact picking hit reuse shares the validated native presentation branch.
-bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "b33d65990122c80aa73f835cd0c77d5a22ab4dd0" }
-# Exact retained camera visibility and batched local/directional shadow caster membership.
-bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "4f66e4bc7b04782681d454e400308b85e49df1c3" }
-bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "b29550ff050b735565c1adb23fdc8676f729bdf7" }
-# Native prepared uniforms and persistent shadow allocation/layer leases.
-bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "994611cd8cf2d286958a14daa1047622fafa436f" }
-bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "4cea221a4792adb3922abffd522b5c779b5b5c0f" }
-# Native forward composition and demand-driven raytracing acceleration structures.
-bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "d3809a45a26b1fb434499ec1576eb9a4825fde72" }
 # Orders the Flair style recalculation set after Bevy UI propagation; mixed-unit
 # `calc()`, `min()`, `max()` and `clamp()` lengths parse to `Val::Calc`.
 bevy_flair_style = { git = "https://github.com/LunCoSim/bevy_flair", rev = "9e8601ecbbee28b7b965400c2b7067a59aa87f57" }

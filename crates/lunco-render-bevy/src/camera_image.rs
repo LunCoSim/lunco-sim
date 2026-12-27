@@ -397,9 +397,11 @@ fn mark_scene_presented(
             Entity,
             &bevy::render::view::ExtractedView,
             &ImagePresentation,
+            crate::planet_air::AirOfView,
         ),
         With<ViewTarget>,
     >,
+    air: Option<Res<bevy::pbr::air::PlanetAir>>,
     volumes: Res<crate::volume_resolution::ReducedVolumes>,
     opaque: Res<
         bevy::render::render_phase::ViewBinnedRenderPhases<bevy::core_pipeline::core_3d::Opaque3d>,
@@ -416,7 +418,7 @@ fn mark_scene_presented(
     >,
     pipelines: Res<PipelineCache>,
 ) {
-    for (entity, view, receipt) in &views {
+    for (entity, view, receipt, (shows_air, has_air)) in &views {
         let opaque_items = ready_scene_bins(
             opaque.0.get(&view.retained_view_entity),
             &pipelines,
@@ -441,6 +443,7 @@ fn mark_scene_presented(
         let ready = opaque_items
             .zip(masked_items)
             .zip(transparent_items)
+            .filter(|_| crate::planet_air::air_is_drawn(air.as_deref(), shows_air, has_air))
             .map_or(0, |((opaque, masked), transparent)| {
                 opaque + masked + transparent
             });

@@ -61,6 +61,7 @@ use bevy::light::{EnvironmentMapLight, GeneratedEnvironmentMapLight, Skybox};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use lunco_core::AppSceneExt;
+use lunco_render::camera::CameraFeedCamera;
 use lunco_render::{RenderQualityProfile, RenderingQualitySettings, SceneCamera};
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneChangeBatch};
 use lunco_usd_bevy_stage::canonical::CanonicalStages;
@@ -716,7 +717,10 @@ fn bind_dome_to_cameras(
     )>,
     cameras: Query<
         (Entity, Option<&Skybox>, Option<&EnvironmentMapLight>),
-        (With<Camera3d>, With<SceneCamera>),
+        (
+            With<Camera3d>,
+            Or<(With<SceneCamera>, With<CameraFeedCamera>)>,
+        ),
     >,
     // Include a camera whose intent was removed so stale view components are
     // cleaned up during role transitions; only `cameras` is an authoring owner.
@@ -1269,13 +1273,22 @@ def DomeLight "Dome"
                 DomeCubemap(cube.clone()),
             ))
             .id();
-        let cameras: Vec<Entity> = (0..3)
+        let mut cameras: Vec<Entity> = (0..2)
             .map(|_| {
                 app.world_mut()
                     .spawn((Camera3d::default(), SceneCamera::default()))
                     .id()
             })
             .collect();
+        // A picture in the picture or another view of a take
+        cameras.push(
+            app.world_mut()
+                .spawn((
+                    Camera3d::default(),
+                    CameraFeedCamera(SceneCamera::default()),
+                ))
+                .id(),
+        );
         app.add_systems(Update, bind_dome_to_cameras);
         app.update();
 

@@ -266,16 +266,25 @@ parameters; the body registry owns the radius.
 - **Below the horizon** the dome shows lit ground of `groundAlbedo`, so the horizon
   has no gap behind the last terrain.
 - **Haze** is `turbidity`: 1 is pure air, 2 clear, 3 and more hazy. It acts on the
-  sky, the Sun and, under the path tracer, on what is far away.
-- **Between surfaces** the path tracer sends its rays through the same air: distant
-  ground is dimmed and gets the light that the air scatters, per colour, and fades
-  into the horizon. Mirrors show the same, and lamps and flames far away are dimmed. Objects throw
-  shadows into the air. A ray that leaves the scene takes the sky, which has this
-  light already, and the Sun's light on surfaces is dimmed once, for the height of
-  the camera. The rasterizer draws no haze. The dome publishes `SunlitAir`
-  (`lunco_environment::air`), and `lunco-render-bevy` hands it to the path tracer
-  (`traced_air.rs`). A scene without a computed sky has no air. The light of lamps
-  is not seen in the air: put a `uniform_medium.wesl` volume around them.
+  sky, the Sun and what is far away.
+- **Between the camera and what it sees** lies the same air, in both renderers:
+  distant ground is dimmed and gets the light that the air scatters, per colour, and
+  fades into the horizon. The background has this light already and gets no more, and
+  the Sun's light on surfaces is dimmed once, for the height of the camera. The dome
+  publishes `SunlitAir` (`lunco_environment::air`), and `lunco-render-bevy` hands it to
+  the renderer (`planet_air.rs`). A scene without a computed sky has no air and pays
+  nothing for it. The light of lamps is not seen in the air: put a
+  `uniform_medium.wesl` volume around them.
+- **The path tracer** also has the air between surfaces: mirrors show it, lamps and
+  flames far away are dimmed, and objects throw shadows into the air.
+- **The rasterizer** has the air before each surface, opaque or see-through, for every
+  camera of the scene, and no shadows in it: the air behind a mountain is as bright as
+  beside it. A mirror shows its picture without the air on the way to it, and what is
+  seen through a surface with transmission keeps the haze that it had. Preview surfaces, terrain, globes and WESL surfaces that end in
+  `main_pass_post_lighting_processing` have it without more. A WESL shader that returns
+  its own colour, such as a volume, calls
+  `bevy_pbr::air::haze::premultiplied_through_air(colour, position)` last, with the
+  place in the world that the colour comes from. Do not also draw a shell of haze.
 - **Exposure:** luminance is in cd/m². EV100 14 to 15 suits the day. The stars are
   photometric and need a night exposure or `starGain`.
 - **No sky** is named, not hidden: `sky-without-site`, `sky-of-another-body` (a site
@@ -288,7 +297,8 @@ parameters; the body registry owns the radius.
 A new picture is made off the frame when the height or the Sun moves by a step
 (`crates/lunco-usd-bevy-light/src/air_dome.rs`). A recording waits for it, so each
 image has its own sky. Tests: `sky_raster`, `sky_path_traced`, `sky_moon`,
-`sky_lint`, `path_traced_air`, `path_traced_air_no_site`, `path_traced_vacuum`. Model, sources and limits: [`open-daytime-sky`](../reviews/open-daytime-sky.md).
+`sky_lint`, `path_traced_air`, `path_traced_air_no_site`, `path_traced_vacuum`,
+`raster_air`, `raster_vacuum`. Model, sources and limits: [`open-daytime-sky`](../reviews/open-daytime-sky.md).
 
 ## Why not gizmos
 
@@ -628,7 +638,7 @@ geometry, sets another place:
 
 | Value | Drawn | Use |
 |---|---|---|
-| `behind` | before the other see-through surfaces, so they show on top | air, haze, fog: a volume round the camera or round other volumes |
+| `behind` | before the other see-through surfaces, so they show on top | fog, dust: a volume round the camera or round other volumes |
 | `normal` (default) | by the depth of the centre | separate objects and flames |
 | `front` | after the others, so it shows on top of them | a marker or glow that air must not cover |
 

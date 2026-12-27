@@ -344,7 +344,9 @@ lit without light samples and all of it with them.
 - **Not a medium of the list.** The air has no bound and is thin, so it is not
   tracked. Every ray that ends at a surface or at a collision in a medium gets the
   light that the air scatters into it and is dimmed per colour channel
-  (`S/scene/air.wesl`, `go_through_air` in `S/pathtracer/pathtracer.wesl`). Rays to lamps,
+  (`S/scene/air.wesl`, `go_through_air` in `S/pathtracer/pathtracer.wesl`). The model is
+  in `bevy_pbr::air`, which the [rasterizer](open-daytime-sky.md#haze-of-the-rasterizer)
+  uses too. Rays to lamps,
   emissive meshes and flames are dimmed too.
 - **Once only.** A ray that leaves the scene takes the environment map alone, which is
   the light of the whole air. With media this stays exact on average: a ray that a medium
@@ -356,7 +358,7 @@ lit without light samples and all of it with them.
 - **Owner:** `lunco_environment::air::Air`, authored by `LunCoAtmosphereAPI` on the
   sky's `DomeLight` ([the sky](open-daytime-sky.md)). The dome publishes the parameters,
   the tables and the Sun of the sky that it shows (`SunlitAir`);
-  `crates/lunco-render-bevy/src/traced_air.rs` narrows them to `f32` for the graphics card.
+  `crates/lunco-render-bevy/src/planet_air.rs` narrows them to `f32` for the graphics card.
 - **Method:** eight steps to each side of the lowest point of a ray, one for rays
   under 2 km. A step has the exact column of an exponential layer. One shadow ray per
   segment goes to the Sun from a step chosen by its light. Light that was scattered

@@ -1,0 +1,22 @@
+#usda 1.0
+(
+    defaultPrim = "AirTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The scene of raster_vacuum in the air of the Earth, with the Sun at 37 degrees: the air of path_traced_air, drawn by the rasterizer."
+)
+
+def Xform "AirTest" (
+    prepend apiSchemas = ["LunCoAnchorAPI"]
+    prepend references = @lunco://scenes/tests/raster_vacuum/raster_vacuum.usda@</AirTest>
+)
+{
+    int lunco:anchor:body = 399
+    double lunco:anchor:lat = 0.0
+    double lunco:anchor:lon = -78.5
+    def DomeLight "Sky" (
+        prepend references = @lunco://lighting/earth_sky.usda@</EarthSky>
+    )
+    {
+    }
+}

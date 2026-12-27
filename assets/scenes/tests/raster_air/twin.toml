@@ -1,0 +1,5 @@
+name = "raster_air"
+version = "0.1.0"
+
+[settings]
+"render.backend" = "raster"

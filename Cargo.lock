@@ -1299,7 +1299,7 @@ dependencies = [
 [[package]]
 name = "bevy_camera"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=4f66e4bc7b04782681d454e400308b85e49df1c3#4f66e4bc7b04782681d454e400308b85e49df1c3"
+source = "git+https://github.com/LunCoSim/bevy?rev=23a92853ce021183de0dff388d237ca14777c901#23a92853ce021183de0dff388d237ca14777c901"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2062,7 +2062,7 @@ dependencies = [
 [[package]]
 name = "bevy_light"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=b29550ff050b735565c1adb23fdc8676f729bdf7#b29550ff050b735565c1adb23fdc8676f729bdf7"
+source = "git+https://github.com/LunCoSim/bevy?rev=23a92853ce021183de0dff388d237ca14777c901#23a92853ce021183de0dff388d237ca14777c901"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2208,7 +2208,7 @@ checksum = "bff34eb29ff4b8a8688bc7299f14fb6b597461ca80fec03ed7d22939ab33e48f"
 [[package]]
 name = "bevy_pbr"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=994611cd8cf2d286958a14daa1047622fafa436f#994611cd8cf2d286958a14daa1047622fafa436f"
+source = "git+https://github.com/LunCoSim/bevy?rev=23a92853ce021183de0dff388d237ca14777c901#23a92853ce021183de0dff388d237ca14777c901"
 dependencies = [
  "arrayvec",
  "bevy_app",
@@ -2252,7 +2252,7 @@ dependencies = [
 [[package]]
 name = "bevy_picking"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=b33d65990122c80aa73f835cd0c77d5a22ab4dd0#b33d65990122c80aa73f835cd0c77d5a22ab4dd0"
+source = "git+https://github.com/LunCoSim/bevy?rev=23a92853ce021183de0dff388d237ca14777c901#23a92853ce021183de0dff388d237ca14777c901"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2376,7 +2376,7 @@ dependencies = [
 [[package]]
 name = "bevy_render"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=5a51e73a6ed07e22ffd698604c71b3218f2c8f63#5a51e73a6ed07e22ffd698604c71b3218f2c8f63"
+source = "git+https://github.com/LunCoSim/bevy?rev=23a92853ce021183de0dff388d237ca14777c901#23a92853ce021183de0dff388d237ca14777c901"
 dependencies = [
  "async-channel",
  "bevy_app",
@@ -2503,7 +2503,7 @@ dependencies = [
 [[package]]
 name = "bevy_shader"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=8671dfe743d284f074587862e03bcd3e0b79ecc6#8671dfe743d284f074587862e03bcd3e0b79ecc6"
+source = "git+https://github.com/LunCoSim/bevy?rev=23a92853ce021183de0dff388d237ca14777c901#23a92853ce021183de0dff388d237ca14777c901"
 dependencies = [
  "bevy_asset",
  "bevy_platform",
@@ -2536,7 +2536,7 @@ dependencies = [
 [[package]]
 name = "bevy_solari"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=d3809a45a26b1fb434499ec1576eb9a4825fde72#d3809a45a26b1fb434499ec1576eb9a4825fde72"
+source = "git+https://github.com/LunCoSim/bevy?rev=23a92853ce021183de0dff388d237ca14777c901#23a92853ce021183de0dff388d237ca14777c901"
 dependencies = [
  "bevy_anti_alias",
  "bevy_app",
@@ -2592,7 +2592,7 @@ dependencies = [
 [[package]]
 name = "bevy_sprite_render"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=4cea221a4792adb3922abffd522b5c779b5b5c0f#4cea221a4792adb3922abffd522b5c779b5b5c0f"
+source = "git+https://github.com/LunCoSim/bevy?rev=23a92853ce021183de0dff388d237ca14777c901#23a92853ce021183de0dff388d237ca14777c901"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2674,7 +2674,7 @@ dependencies = [
 [[package]]
 name = "bevy_text"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=d4f5a14a2f98097f93b68a6db0ab96bfdb022163#d4f5a14a2f98097f93b68a6db0ab96bfdb022163"
+source = "git+https://github.com/LunCoSim/bevy?rev=23a92853ce021183de0dff388d237ca14777c901#23a92853ce021183de0dff388d237ca14777c901"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2745,7 +2745,7 @@ dependencies = [
 [[package]]
 name = "bevy_ui"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=d4f5a14a2f98097f93b68a6db0ab96bfdb022163#d4f5a14a2f98097f93b68a6db0ab96bfdb022163"
+source = "git+https://github.com/LunCoSim/bevy?rev=23a92853ce021183de0dff388d237ca14777c901#23a92853ce021183de0dff388d237ca14777c901"
 dependencies = [
  "accesskit",
  "bevy_a11y",
@@ -2783,7 +2783,7 @@ dependencies = [
 [[package]]
 name = "bevy_ui_render"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=d4f5a14a2f98097f93b68a6db0ab96bfdb022163#d4f5a14a2f98097f93b68a6db0ab96bfdb022163"
+source = "git+https://github.com/LunCoSim/bevy?rev=23a92853ce021183de0dff388d237ca14777c901#23a92853ce021183de0dff388d237ca14777c901"
 dependencies = [
  "bevy_a11y",
  "bevy_app",

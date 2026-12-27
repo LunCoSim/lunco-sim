@@ -886,7 +886,7 @@ mod tests {
         assert_eq!(tables.sunlight(2.0, -0.02), DVec3::ZERO);
     }
 
-    /// The path tracer reads the tables by the coordinates that their
+    /// The graphics card reads the tables by the coordinates that their
     /// documentation gives.
     #[test]
     fn the_tables_are_read_by_their_documented_coordinates() {

@@ -1,5 +1,6 @@
 //!@capability lunco.volume-depth.v1
 //!@capability lunco.medium.uniform.v1
+import bevy_pbr::air::haze::premultiplied_through_air;
 import bevy_pbr::render::{mesh_functions, forward_io::VertexOutput, mesh_view_bindings::view};
 @if((DEPTH_PREPASS))
 import bevy_pbr::prepass::utils::prepass_depth;
@@ -92,7 +93,9 @@ fn shade(input: VertexOutput, front: bool, depth: f32) -> vec4<f32> {
         }
         light += mat.albedo*sun.illuminance*phase_function(clamp(mat.asymmetry, -0.95, 0.95), dot(direction, sun.direction))*stopped*sunlit/f32(SUN_STEPS);
     }
-    return vec4<f32>(light*view.exposure, stopped);
+    // The middle of the part in the medium stands for all of it in the air before it.
+    let middle = near_world + 0.5*(inside.x + inside.y)*direction;
+    return premultiplied_through_air(vec4<f32>(light*view.exposure, stopped), middle);
 }
 
 fn is_inside(p: vec3<f32>) -> bool {

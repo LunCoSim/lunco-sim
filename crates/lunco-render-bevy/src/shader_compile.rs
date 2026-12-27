@@ -291,6 +291,7 @@ pub fn mesh_shader_definitions() -> Vec<ShaderDefVal> {
         "MULTIPLE_LIGHT_PROBES_IN_ARRAY",
         "MULTIPLE_LIGHTMAPS_IN_ARRAY",
         "IRRADIANCE_VOLUMES_ARE_USABLE",
+        "PLANET_AIR",
     ]
     .into_iter()
     .map(ShaderDefVal::from)

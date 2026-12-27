@@ -64,11 +64,10 @@ With 32 steps per ray the luminance is within 2.5 % of 800 steps.
 
 ## Limits
 
-- **Haze under the path tracer only.** It draws the air between the camera and a
-  hill from the same `Air` and tables
+- **No shadows in the air of the rasterizer.** The path tracer has them
   ([aerial perspective](open-path-traced-media.md#step-5-aerial-perspective-done)). The
-  rasterizer shows the air behind the scene alone, so distant ground is too dark and
-  too clear there.
+  rasterizer also has no air in reflections or behind a surface with transmission, and
+  a surface that multiplies what is behind it gets none.
 - One sky for all cameras of a scene: that of the active camera drawn first.
 - One Sun for the scene, dimmed for that camera. Objects at another height get the
   same light.
@@ -80,23 +79,43 @@ With 32 steps per ray the luminance is within 2.5 % of 800 steps.
 - A picture of 1024² faces is 48 MB, uploaded for each step. A fast ascent or an
   orbit makes one after another, and the window shows each as it is ready.
 
+## Haze of the rasterizer
+
+- **One text.** `crates/bevy_pbr/src/air` of the Bevy fork owns the air on the graphics
+  card: the way of a ray and its transmittance (`path.wesl`), and the scattered light
+  (`light.wesl`). The path tracer and the rasterizer import both.
+- **Volume.** For each camera a compute pass fills 48 x 48 x 64 texels along the view
+  (`light_volume.wesl`), 1.2 MB, before the main pass. A texel holds the mean luminance
+  of the air over its ray, which is the scattered light divided by the light that is
+  taken away. That mean is smooth where the light itself is not. Its layers are even in
+  the logarithm of the distance in the air, up to the longest way that a ray can have.
+- **Fragment.** `through_air` (`haze.wesl`) computes the exact transmittance of its own
+  ray in four steps to each side of the lowest point and reads the mean from the volume.
+  So the horizon has no bands, and MSAA edges and transparency by layers (OIT) have the
+  haze of each fragment.
+- **Accuracy**, computed outside the engine against 128 steps, for lit grey surfaces up
+  to 2000 km away; the largest error in 95 % of the picture: 0.3 % for a camera at 2 m,
+  0.6 % at 10 km, 1.3 % at 50 km, 2 to 3 % at 400 km. In 0.5 % of the picture, along the
+  limb seen from 400 km, it can pass 8 %. The table of light that was scattered before
+  was a smooth stand-in of the same size.
+- **Rejected:** Bevy's `Atmosphere` computes its own tables and sky and draws its haze
+  over the depth picture, so see-through surfaces have none; `DistanceFog` has no
+  heights; `VolumetricFog` marches a box for each pixel. A volume of light and
+  transmittance is too coarse at the horizon and from orbit.
+
 ## Open
 
 1. The cost on the GPU and the time of a picture have not been measured.
-2. The twins still carry their own `earth_sky.wesl`, `sky.wesl` and `haze.wesl`.
+2. The twins still carry their own `earth_sky.wesl`, `sky.wesl` and `haze.wesl`. A twin
+   that takes `LunCoAtmosphereAPI` drops them, or its haze is drawn twice.
 
 ## Decisions for the owner
 
-1. **Haze in the raster picture.** Recommended, as a step of its own: a volume of
-   about 32³ cells along the camera's view, filled on the GPU from the tables of
-   `AirTables`, which opaque and see-through surfaces read by their depth. A pass over
-   the depth picture alone is smaller but leaves see-through surfaces without haze.
-   Neither shows shadows in the air.
-2. **Real stars.** Recommended: keep the synthetic field until a scene needs
+1. **Real stars.** Recommended: keep the synthetic field until a scene needs
    constellations, then bake the bright stars of a public catalogue through the
    asset pipeline.
-3. **Star brightness.** Recommended: keep `starGain` 1. A night shot sets its
+2. **Star brightness.** Recommended: keep `starGain` 1. A night shot sets its
    exposure; a picture with a lit planet and stars together authors a larger gain
    and is then not photometric.
-4. **Sunlight for power models.** Recommended: publish the air's transmittance to
+3. **Sunlight for power models.** Recommended: publish the air's transmittance to
    cosimulation as its own signal, when a twin needs solar power on the Earth.
