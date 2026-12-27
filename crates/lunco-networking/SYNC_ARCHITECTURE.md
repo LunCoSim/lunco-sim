@@ -277,7 +277,9 @@ Shape:
     as far ahead as the last. Every link also takes the chassis' acceleration
     along its travel over that time, from the chassis' two newest snapshots
     (`travel_acceleration`), so a vehicle that speeds up or slows down starts
-    at the host's speed. A vehicle at rest is seated where it is; one taken
+    at the host's speed, and the steady turn of its own velocity
+    (`crosswise_acceleration`), so a vehicle on a curve or a crest starts in
+    the host's direction. A vehicle at rest is seated where it is; one taken
     over while it rolls at 0.25 to 0.65 m/s starts within 1 mm of the host's
     state instead of 12 mm behind it. Until an input has been acknowledged a
     link takes its snapshot as sent. A wheel the host does not replicate keeps

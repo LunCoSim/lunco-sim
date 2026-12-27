@@ -1389,8 +1389,7 @@ const SEAT_ACCELERATION_WINDOW: f64 = 0.15;
 const SEAT_STEADY_ACCELERATION_MAX: f64 = 10.0;
 
 /// A body's acceleration along its direction of travel, from its two newest
-/// snapshots. The other components are the suspension's bounce and are left
-/// out. Zero without two snapshots inside [`SEAT_ACCELERATION_WINDOW`] and
+/// snapshots. [`crosswise_acceleration`] is the rest. Zero without two snapshots inside [`SEAT_ACCELERATION_WINDOW`] and
 /// above [`SEAT_STEADY_ACCELERATION_MAX`].
 fn travel_acceleration(buffer: &VecDeque<InterpSample>) -> DVec3 {
     let mut newest = buffer.iter().rev();
@@ -1409,6 +1408,35 @@ fn travel_acceleration(buffer: &VecDeque<InterpSample>) -> DVec3 {
     along * rate
 }
 
+/// A body's acceleration across its direction of travel, as far as its last two
+/// snapshot intervals agree on it: a vehicle that follows a curve or drives over
+/// a crest keeps turning its velocity, while a suspension that bounces reverses
+/// it. Zero without three snapshots, each inside [`SEAT_ACCELERATION_WINDOW`]
+/// of the next, and above [`SEAT_STEADY_ACCELERATION_MAX`].
+fn crosswise_acceleration(buffer: &VecDeque<InterpSample>) -> DVec3 {
+    let mut newest = buffer.iter().rev();
+    let (Some(new), Some(old), Some(older)) = (newest.next(), newest.next(), newest.next()) else {
+        return DVec3::ZERO;
+    };
+    let along = new.lv.normalize_or_zero();
+    let across = |to: &InterpSample, from: &InterpSample| {
+        let between = to.gen_t - from.gen_t;
+        (between > 0.0 && between <= SEAT_ACCELERATION_WINDOW).then(|| {
+            let acceleration = (to.lv - from.lv) / between;
+            acceleration - along * acceleration.dot(along)
+        })
+    };
+    let (Some(last), Some(before)) = (across(new, old), across(old, older)) else {
+        return DVec3::ZERO;
+    };
+    let size = last.length();
+    if size > SEAT_STEADY_ACCELERATION_MAX {
+        return DVec3::ZERO;
+    }
+    let direction = last.normalize_or_zero();
+    direction * before.dot(direction).clamp(0.0, size)
+}
+
 /// Seat a vehicle this client starts to simulate, its root and every link, on
 /// the state the host will have when it takes the input that `first_step`
 /// integrates here.
@@ -1419,8 +1447,9 @@ fn travel_acceleration(buffer: &VecDeque<InterpSample>) -> DVec3 {
 /// [`INTERP_MAX_EXTRAPOLATION`]. A vehicle at rest is seated where it is. One
 /// that rolls would otherwise start behind the host by its speed times that
 /// time. Every body also takes the root's [`travel_acceleration`] over that
-/// time, so a vehicle that speeds up or slows down starts at the host's speed.
-/// Before the first measurement a body takes its snapshot as sent. A
+/// time, so a vehicle that speeds up or slows down starts at the host's speed,
+/// and its own [`crosswise_acceleration`], so one on a curve or a crest starts
+/// in the host's direction. Before the first measurement a body takes its snapshot as sent. A
 /// link the host does not replicate (a vehicle wheel) keeps its place on the
 /// nearest body above it that was seated and moves with it. A wheel turns about
 /// its axle at the rate the host reports ([`crate::wheel_spin`]). The vehicle then starts its local
@@ -1503,6 +1532,13 @@ fn seat_on_newest_snapshot(
                 (starts_from - sample.gen_t).clamp(0.0, INTERP_MAX_EXTRAPOLATION)
             });
             let (to, turned) = advanced_pose(&sample, com, advance);
+            // The turn of its velocity is the body's own: a link on the ground
+            // does not share the chassis' vertical motion.
+            let acceleration = acceleration
+                + world
+                    .get::<lunco_core::GlobalEntityId>(body)
+                    .and_then(|gid| world.resource::<InterpBuffers>().0.get(&gid.get()))
+                    .map_or(DVec3::ZERO, crosswise_acceleration);
             Seat {
                 from: (position, rotation),
                 from_av,
@@ -5294,6 +5330,33 @@ mod pose_write_tests {
         world.insert_resource(lunco_core_session::NetworkRole::Host);
         world.run_system_once(bind_crash_judgement).unwrap();
         assert!(world.resource::<lunco_physics::JudgesCrashes>().0);
+    }
+
+    /// A steady turn of the velocity continues, by the smaller of the two last
+    /// changes; a bounce, an impact or a gap in the snapshots does not.
+    #[test]
+    fn only_a_steady_turn_of_the_velocity_continues() {
+        let after = |speeds: [(f64, f64); 3]| {
+            let buffer = speeds
+                .into_iter()
+                .map(|(gen_t, up)| InterpSample {
+                    gen_t,
+                    pos: Vec3::ZERO,
+                    rot: Quat::IDENTITY,
+                    pos_world: GridPos(DVec3::ZERO),
+                    lv: DVec3::new(100.0, up, 0.0),
+                    av: DVec3::ZERO,
+                    last_input_seq: 0,
+                    input_steps: 0,
+                })
+                .collect();
+            crosswise_acceleration(&buffer).y
+        };
+        assert!((after([(1.0, 0.1), (1.05, 0.05), (1.1, 0.0)]) + 1.0).abs() < 1e-3);
+        assert!((after([(1.0, 0.075), (1.05, 0.05), (1.1, 0.0)]) + 0.5).abs() < 1e-3);
+        assert_eq!(after([(1.0, 0.0), (1.05, 0.05), (1.1, 0.0)]), 0.0);
+        assert_eq!(after([(1.0, 2.0), (1.05, 1.0), (1.1, 0.0)]), 0.0);
+        assert_eq!(after([(0.5, 0.1), (1.05, 0.05), (1.1, 0.0)]), 0.0);
     }
 
     /// The step clock counts steps from its pair, and the pair is dropped
