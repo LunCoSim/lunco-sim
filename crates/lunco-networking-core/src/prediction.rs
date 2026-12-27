@@ -2161,10 +2161,12 @@ pub fn reconcile_owned_prediction(
         let err_m = (sample.pos - hs.pos).length();
         trace!(
             "[reconcile] gid={g:x} ack={ack} step={step} err_mm={:.1} verr_mm_s={:.1} \
-             host_speed={:.4} {decision:?}",
+             host_speed={:.4} err_xyz_mm={:.1?} verr_xyz_mm_s={:.1?} {decision:?}",
             err_m * 1000.0,
             (sample.lv - hs.lv).length() * 1000.0,
             sample.lv.length(),
+            (sample.pos - hs.pos) * 1000.0,
+            (sample.lv - hs.lv) * 1000.0,
         );
         if divergence.observe(g, crate::session::PredictionKind::Owned, err_m) {
             warn!(
@@ -2724,6 +2726,7 @@ pub fn drain_pending_corrections(
     >,
     q_parents: Query<&ChildOf>,
     timeline: Res<lunco_core_runtime::SimulationTimeline>,
+    mut corrected: MessageWriter<lunco_core_session::BodyPoseCorrected>,
 ) {
     let frac = 1.0 - (-timeline.secs_per_tick() / CORRECTION_TAU).exp(); // per-tick drain fraction
     // Corrected body → the pivot it turned about, its translation and its turn.
@@ -2756,6 +2759,7 @@ pub fn drain_pending_corrections(
             Quat::IDENTITY
         };
         moved.insert(e, (pivot, step, turn));
+        corrected.write(lunco_core_session::BodyPoseCorrected { body: e });
     }
     if moved.is_empty() {
         return;
@@ -3040,10 +3044,13 @@ impl Plugin for NetcodePredictionPlugin {
         // cm/deg per fixed tick, BEFORE the solve, so writeback + avian's
         // transform-interpolation render it smoothly. Game code never writes
         // `Transform` (which resets `bevy_transform_interpolation`'s easing — the
-        // cause of the hold-the-key client jitter).
+        // cause of the hold-the-key client jitter). It runs before the actuation
+        // systems, which read `BodyPoseCorrected` in the same step.
         app.add_systems(
             FixedUpdate,
-            drain_pending_corrections.run_if(lunco_core_runtime::not_rolling_back),
+            drain_pending_corrections
+                .before(lunco_core_runtime::ControlDacSet)
+                .run_if(lunco_core_runtime::not_rolling_back),
         );
     }
 }
@@ -3543,6 +3550,7 @@ mod pose_write_tests {
     fn reconcile_correction_writes_avian_rotation() {
         let mut world = World::new();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
+        world.init_resource::<Messages<lunco_core_session::BodyPoseCorrected>>();
         world.init_resource::<InterpBuffers>();
         world.init_resource::<PredictedStateLog>();
         world.init_resource::<lunco_core_session::OwnedInputLog>();
@@ -3664,6 +3672,7 @@ mod pose_write_tests {
     fn a_correction_moves_the_links_with_their_body() {
         let mut world = World::new();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
+        world.init_resource::<Messages<lunco_core_session::BodyPoseCorrected>>();
         let link = |world: &mut World, at: DVec3| {
             world
                 .spawn((
@@ -3689,6 +3698,12 @@ mod pose_write_tests {
         let other = link(&mut world, DVec3::new(20.0, 0.0, 0.0));
 
         world.run_system_once(drain_pending_corrections).unwrap();
+
+        let announced: Vec<_> = world
+            .resource_mut::<Messages<lunco_core_session::BodyPoseCorrected>>()
+            .drain()
+            .collect();
+        assert_eq!(announced, [lunco_core_session::BodyPoseCorrected { body }]);
 
         let position =
             |world: &World, entity: Entity| world.entity(entity).get::<Position>().unwrap().0;
