@@ -66,9 +66,12 @@ replication runtime; the deployment guide owns service and TLS facts.
 - Start a headless host with its Twin: `luncosim-server --twin DIR --host PORT
   --api PORT`. Without `--twin` or `--scene` the server has no scene and
   clients receive none.
-- A host publishes its open Twin only when `twin.toml` carries a `uuid`;
-  without one it logs `a twin.toml UUID is required`, sets
-  `NetStatus.last_error`, and clients receive no scene. A client mounts the
+- A host publishes its open Twin only when `twin.toml` carries a `uuid`. With
+  `--twin DIR` a headless host without one refuses to start; pass
+  `--add-twin-uuid` once to add it. A running host that opens such a Twin raises
+  `TWIN_UUID_MISSING` as an error in Recent Events and sets
+  `NetStatus.last_error`; `AddTwinUuid` adds the UUID, opens the Twin again and
+  publishes it to connected clients. A client mounts the
   published scene read-only without a workspace Twin, so its embedded scripts
   are owned by the scene alone.
 - Read either peer with the `NetworkStatus` query: role, endpoint, peers,

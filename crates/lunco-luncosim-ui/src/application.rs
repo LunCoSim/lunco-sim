@@ -788,6 +788,7 @@ impl GuiOptions {
             // The offscreen host reads the size when it creates its target.
             #[cfg(feature = "api-transport")]
             crate::offscreen::parse_record_size(args)?;
+            lunco_luncosim_runtime::add_startup_twin_uuid(args)?;
             Ok(options)
         })
     }
@@ -1178,6 +1179,7 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             // its runtime errors, telemetry warnings and command notices.
             app.add_plugins(lunco_status_core::status_bus::StatusBusPlugin);
             lunco_luncosim_runtime::mirror_status_history_to_presentation(app);
+            app.add_observer(crate::ui::offer_twin_uuid);
             // A retired script instance releases its HUD card, scene-view
             // leases and runtime markers in the window.
             lunco_luncosim_runtime::forward_event_to_presentation::<

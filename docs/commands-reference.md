@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**476 commands** across **66** crates. All documented.
+**477 commands** across **66** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -136,7 +136,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-workbench-perf-ui`](#lunco-workbench-perf-ui) (1 command)
 - [`lunco-workbench-text-editor`](#lunco-workbench-text-editor) (1 command)
 - [`lunco-workbench-window`](#lunco-workbench-window) (4 commands)
-- [`lunco-workspace`](#lunco-workspace) (17 commands)
+- [`lunco-workspace`](#lunco-workspace) (18 commands)
 
 ---
 
@@ -6500,6 +6500,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `path` | `String` |  Filesystem path of the Twin root (must contain `twin.toml`).  Empty asks for a picker. |
+
+#### `AddTwinUuid`
+
+ Add a UUID to the active Twin's `twin.toml` and open the Twin again, which
+ closes every other open folder like [`OpenTwin`].
+
+ The UUID is the Twin's identity for network clients, so a host needs one.
+ The Twin is opened again because a mounted source keeps the identity it was
+ opened with. Refused when the Twin has a UUID or a document has unsaved
+ changes.
+
+- *defined in:* `crates/lunco-workspace/src/open.rs`
+- *fields:* none — call with `AddTwinUuid` (no params)
 
 #### `CloseTwin`
 

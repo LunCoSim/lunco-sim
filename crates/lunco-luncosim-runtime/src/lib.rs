@@ -510,6 +510,47 @@ pub fn startup_scene_arg(args: &[String]) -> Result<Option<String>, String> {
     ))
 }
 
+/// Apply `--add-twin-uuid` to the `--twin` folder.
+pub fn add_startup_twin_uuid(args: &[String]) -> Result<(), String> {
+    if !args.iter().any(|arg| arg == "--add-twin-uuid") {
+        return Ok(());
+    }
+    let path = startup_twin_manifest(args)
+        .ok_or("`--add-twin-uuid` needs the Twin folder: pass `--twin <DIR>`")?;
+    let uuid = lunco_twin::TwinManifest::add_uuid_to_file(&path)
+        .map_err(|error| format!("`--add-twin-uuid`: {}: {error}", path.display()))?;
+    info!("{} has UUID {uuid}", path.display());
+    Ok(())
+}
+
+fn startup_twin_manifest(args: &[String]) -> Option<std::path::PathBuf> {
+    let index = args.iter().position(|arg| arg == "--twin")?;
+    let folder = args
+        .get(index + 1)
+        .filter(|value| !value.starts_with("--"))?;
+    Some(std::path::Path::new(folder).join(lunco_twin::MANIFEST_FILENAME))
+}
+
+/// Refuse a headless host whose `--twin` has no UUID: clients would connect
+/// and receive no scene. A window starts and offers to add the UUID.
+fn require_hosted_twin_uuid(args: &[String]) -> Result<(), String> {
+    let hosts = args
+        .iter()
+        .any(|arg| arg == "--host" || arg.starts_with("--host="));
+    let Some(path) = startup_twin_manifest(args).filter(|_| hosts) else {
+        return Ok(());
+    };
+    let manifest = lunco_twin::TwinManifest::read(&path)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if manifest.uuid.is_none() {
+        return Err(format!(
+            "cannot host this Twin: {} has no UUID. Start once with `--add-twin-uuid` to add one",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 /// Build the production headless simulation app with an optional fixed
 /// compute-pool size and an explicit startup scene.
 pub fn build_headless_app_with_scene(
@@ -555,6 +596,9 @@ fn add_headless_simulation(
 pub fn build_headless_app_with_threads(compute_threads: Option<usize>) -> std::io::Result<App> {
     let args: Vec<String> = std::env::args().collect();
     let scene_loading_cli = lunco_workspace::scene_settings::parse_scene_loading_cli(&args)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+    add_startup_twin_uuid(&args)
+        .and_then(|()| require_hosted_twin_uuid(&args))
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
     let startup_scene = startup_scene_arg(&args)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;

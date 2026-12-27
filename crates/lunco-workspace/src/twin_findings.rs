@@ -2,8 +2,8 @@
 //! `twin.toml`.
 //!
 //! A checker replaces its findings with [`TwinFindings::replace`]. A finding
-//! is raised once in Recent Events (as a warning `TelemetryEvent` named by the
-//! checker) when it first appears, and again after a scene change clears that
+//! is raised once in Recent Events (as a `TelemetryEvent` of its severity, named
+//! by the checker) when it first appears, and again after a scene change clears that
 //! history, because it belongs to the Twin rather than the scene. While it
 //! stands it is kept in `RuntimeDiagnostics` under the checker's producer.
 
@@ -12,10 +12,15 @@ use bevy::prelude::*;
 use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue};
 use std::collections::BTreeMap;
 
+/// Telemetry event of a host whose Twin has no UUID, which clients need as the
+/// Twin's identity. [`AddTwinUuid`](crate::AddTwinUuid) resolves it.
+pub const TWIN_UUID_MISSING: &str = "TWIN_UUID_MISSING";
+
 /// One problem in one open Twin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TwinFinding {
     pub twin: TwinId,
+    pub severity: lunco_core::DiagnosticSeverity,
     /// Stable code, such as `twin-setting-unknown`.
     pub code: String,
     /// What the finding is about, such as the setting key.
@@ -106,7 +111,11 @@ fn publish_twin_findings(
                 commands.trigger(TelemetryEvent {
                     name: entry.event.into(),
                     source: 0,
-                    severity: Severity::Warning,
+                    severity: match finding.severity {
+                        lunco_core::DiagnosticSeverity::Info => Severity::Info,
+                        lunco_core::DiagnosticSeverity::Warning => Severity::Warning,
+                        lunco_core::DiagnosticSeverity::Error => Severity::Error,
+                    },
                     data: TelemetryValue::String(message(&workspace, &finding)),
                     timestamp: 0.0,
                     sim_secs: 0.0,
@@ -126,7 +135,7 @@ fn publish_twin_findings(
             .iter()
             .map(|finding| lunco_core::RuntimeDiagnostic {
                 code: finding.code.clone(),
-                severity: lunco_core::DiagnosticSeverity::Warning,
+                severity: finding.severity,
                 producer: (*producer).to_owned(),
                 subject: finding.subject.clone(),
                 message: message(&workspace, finding),

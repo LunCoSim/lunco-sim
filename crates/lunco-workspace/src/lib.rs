@@ -62,7 +62,7 @@ pub mod twin_findings;
 pub mod ui_settings;
 
 pub use collision_settings::ContinuousCollisionSettings;
-pub use open::{ResetTwinSetting, SetTwinSetting, TwinSettingInput};
+pub use open::{AddTwinUuid, ResetTwinSetting, SetTwinSetting, TwinSettingInput};
 pub use physics_escape_settings::{
     FINITE_WORLD_ESCAPE_GUARD_KEY, PhysicsEscapeGuardSettings, ProjectPhysicsEscapeSettings,
     read_project_physics_escape_settings, twin_physics_escape_guard_setting,

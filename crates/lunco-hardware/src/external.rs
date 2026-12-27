@@ -352,6 +352,7 @@ fn announce_network_hosts(
                     if !lunco_twin::NetworkManifest::is_host_name(host) {
                         invalid.push(lunco_workspace::twin_findings::TwinFinding {
                             twin: *id,
+                            severity: lunco_core::DiagnosticSeverity::Warning,
                             code: "twin-network-host-invalid".to_owned(),
                             subject: host.clone(),
                             message: format!(

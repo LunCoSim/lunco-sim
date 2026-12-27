@@ -28,6 +28,7 @@ use lunco_networking_sync::sync::{
     ReplicationState, SnapshotMsg, SyncEnvelope, SyncInbox, SyncOutbox, TimeTransportMsg,
     VesselInputsMsg, ViewCenters, WheelSpinMsg, paused_system_entries,
 };
+use lunco_workspace::twin_findings::{TwinFinding, TwinFindings};
 use lunco_workspace::{Twin, TwinAdded, WorkspaceResource};
 
 /// Host-authoritative map: live connection (deterministic netcode peer key) →
@@ -487,6 +488,7 @@ pub(crate) fn setup_host(app: &mut App, prepared: PreparedHost) {
     app.add_observer(on_twin_added_host);
     app.add_observer(on_twin_closed_host);
     app.add_systems(PreUpdate, reconcile_host_scenario_owner);
+    app.add_systems(Update, report_missing_twin_uuid);
     app.add_systems(
         PreUpdate,
         release_silent_controllers
@@ -1585,7 +1587,10 @@ fn collect_scenario_input(
 ) -> Result<Option<ScenarioBuildInput>, String> {
     limits.validate().map_err(|error| error.to_string())?;
     let Some(manifest) = twin.manifest.as_ref() else {
-        return Ok(None);
+        return Err(format!(
+            "cannot host {}: the folder has no twin.toml",
+            twin.root.display()
+        ));
     };
     let Some(uuid) = manifest.uuid else {
         return Ok(None);
@@ -1835,7 +1840,7 @@ pub(crate) struct PendingScenarioManifest {
     // messages from this mount still need an explicit retirement on close.
     owner: Option<lunco_workspace::TwinId>,
     task: Option<Task<Result<ScenarioBuildOutput, String>>>,
-    preparation_error: Option<String>,
+    preparation_error: Option<PreparationError>,
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -1932,6 +1937,52 @@ fn reconcile_host_scenario_owner(
     }
 }
 
+/// Why no manifest build could start for the active Twin.
+enum PreparationError {
+    MissingUuid(String),
+    Failed(String),
+}
+
+/// Producer key of the host's finding about a Twin without a UUID.
+const TWIN_UUID_PRODUCER: &str = "networking.twin-uuid";
+
+/// Raise an error in Recent Events while the Twin this host serves has no UUID.
+fn report_missing_twin_uuid(
+    role: Res<lunco_core_session::NetworkRole>,
+    workspace: Option<Res<WorkspaceResource>>,
+    findings: Option<ResMut<TwinFindings>>,
+) {
+    let (Some(workspace), Some(mut findings)) = (workspace, findings) else {
+        return;
+    };
+    if !role.is_changed() && !workspace.is_changed() {
+        return;
+    }
+    let missing = workspace
+        .active_twin
+        .filter(|_| role.is_host())
+        .filter(|id| {
+            workspace
+                .twin(*id)
+                .and_then(|twin| twin.manifest.as_ref())
+                .is_some_and(|manifest| manifest.uuid.is_none())
+        })
+        .map(|twin| TwinFinding {
+            twin,
+            severity: lunco_core::DiagnosticSeverity::Error,
+            code: "twin-uuid-missing".to_owned(),
+            subject: "uuid".to_owned(),
+            message: "cannot be hosted: its twin.toml has no UUID, so clients receive no scene. \
+                      Add one with the AddTwinUuid command."
+                .to_owned(),
+        });
+    findings.replace(
+        TWIN_UUID_PRODUCER,
+        lunco_workspace::twin_findings::TWIN_UUID_MISSING,
+        missing.into_iter().collect(),
+    );
+}
+
 /// Spawn an off-thread manifest build for `twin`, replacing any in-flight one
 /// (a newer scenario supersedes a build still running for the previous one).
 fn spawn_manifest_build(
@@ -1947,8 +1998,9 @@ fn spawn_manifest_build(
     pending.task = None;
     pending.preparation_error = None;
     let Some(roots) = roots else {
-        pending.preparation_error =
-            Some("cannot build a scenario manifest without the Twin asset registry".into());
+        pending.preparation_error = Some(PreparationError::Failed(
+            "cannot build a scenario manifest without the Twin asset registry".into(),
+        ));
         return;
     };
     let logical_name = match roots
@@ -1957,8 +2009,9 @@ fn spawn_manifest_build(
     {
         Ok(name) => name,
         Err(error) => {
-            pending.preparation_error =
-                Some(format!("cannot admit scenario source identity: {error}"));
+            pending.preparation_error = Some(PreparationError::Failed(format!(
+                "cannot admit scenario source identity: {error}"
+            )));
             return;
         }
     };
@@ -1966,14 +2019,14 @@ fn spawn_manifest_build(
     {
         Ok(Some(input)) => input,
         Ok(None) => {
-            pending.preparation_error = Some(format!(
-                "cannot build a scenario manifest for {}: a twin.toml UUID is required",
+            pending.preparation_error = Some(PreparationError::MissingUuid(format!(
+                "cannot host {}: its twin.toml has no UUID",
                 twin.root.display()
-            ));
+            )));
             return;
         }
         Err(error) => {
-            pending.preparation_error = Some(error);
+            pending.preparation_error = Some(PreparationError::Failed(error));
             return;
         }
     };
@@ -2052,9 +2105,14 @@ fn drive_scenario_manifest(
         pending.preparation_error = None;
         return;
     }
-    if let Some(message) = pending.preparation_error.take() {
+    if let Some(error) = pending.preparation_error.take() {
+        let (PreparationError::MissingUuid(message) | PreparationError::Failed(message)) = &error;
         status.last_error = message.clone();
         warn!("[net] {message}");
+        let PreparationError::Failed(message) = error else {
+            // `report_missing_twin_uuid` raises it for as long as it stands.
+            return;
+        };
         commands.trigger(lunco_core::RuntimeError {
             name: "scenario-manifest-preparation-failed".into(),
             message,

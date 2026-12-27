@@ -74,6 +74,7 @@ fn check_twin_requirements(
                 .into_iter()
                 .map(|problem| TwinFinding {
                     twin: id,
+                    severity: lunco_core::DiagnosticSeverity::Warning,
                     code: problem.code().to_owned(),
                     subject: problem.component().to_owned(),
                     message: problem.message(),
