@@ -1049,9 +1049,7 @@ pub fn maintain_owned_locally(
         // never promote to a local `Dynamic` step (the wobble source) — the rover
         // stays a kinematic proxy. In `visual_predict` the render-lead adds back
         // responsiveness on the presentation layer only.
-        let mine = predicts_locally(owns, last_active, tick.0, PREDICT_GRACE_TICKS)
-            && !no_local_predict()
-            && !lead.enabled;
+        let mine = simulates_owned(owns, last_active, tick.0, &lead);
         match (mine, has_marker) {
             (true, false) => {
                 // Gaining ownership: mark it AND restore `Dynamic`. The marker
@@ -1068,35 +1066,7 @@ pub fn maintain_owned_locally(
                     last_active,
                     tick.0
                 );
-                commands
-                    .entity(e)
-                    .try_insert((lunco_core_session::OwnedLocally, RigidBody::Dynamic));
-                // SEED FROM AUTHORITY (predict-alignment, Stage 1): overwrite the
-                // INTERP_DELAY-stale interpolated pose the proxy carried with the
-                // FRESHEST authoritative snapshot, so the deterministic prediction
-                // starts where the host is — not ~2-3 ticks behind. Deferred through
-                // a world closure so it lands after the `Dynamic` flip; `Position`/
-                // `Rotation` are the physics truth the bridge syncs to `Transform`.
-                if let Some(s) = buffers.0.get(&gid.get()).and_then(|b| b.back()).copied() {
-                    let ent = e;
-                    commands.queue(move |world: &mut World| {
-                        let Ok(mut em) = world.get_entity_mut(ent) else {
-                            return;
-                        };
-                        if let Some(mut p) = em.get_mut::<Position>() {
-                            p.0 = s.pos_world.0;
-                        }
-                        if let Some(mut r) = em.get_mut::<Rotation>() {
-                            r.0 = s.rot;
-                        }
-                        if let Some(mut lv) = em.get_mut::<LinearVelocity>() {
-                            lv.0 = s.lv.as_vec3();
-                        }
-                        if let Some(mut av) = em.get_mut::<AngularVelocity>() {
-                            av.0 = s.av.as_vec3();
-                        }
-                    });
-                }
+                start_simulating(&mut commands, e);
             }
             (false, true) => {
                 info!(
@@ -1109,6 +1079,198 @@ pub fn maintain_owned_locally(
             }
             _ => {}
         }
+    }
+}
+
+/// Whether this client simulates a body ahead of the host at tick `now`: it owns
+/// the body, drove it within the grace window, and local prediction is on.
+fn simulates_owned(owns: bool, last_active: u64, now: u64, lead: &VisualLeadSettings) -> bool {
+    predicts_locally(owns, last_active, now, PREDICT_GRACE_TICKS)
+        && !no_local_predict()
+        && !lead.enabled
+}
+
+/// Hand a body to this client's solver, starting from the host's newest state
+/// instead of the delayed pose the proxy rendered. The seat is deferred through
+/// a world closure so it lands after the `Dynamic` flip; `Position` and
+/// `Rotation` are the physics truth the bridge syncs to `Transform`.
+fn start_simulating(commands: &mut Commands, body: Entity) {
+    commands
+        .entity(body)
+        .try_insert((lunco_core_session::OwnedLocally, RigidBody::Dynamic));
+    commands.queue(move |world: &mut World| seat_on_newest_snapshot(world, body));
+}
+
+/// Client-only: start simulating a vehicle in the fixed step that commits an
+/// active input for it.
+///
+/// The host commits a client's input in one fixed step and its drivetrain
+/// answers in the next. The client's copy answers on the same step only when
+/// the vehicle is already a simulated body in the step that commits the input:
+/// the wires into its model are live, its links are dynamic, and the solver has
+/// their contacts by the step that first applies force.
+/// [`maintain_owned_locally`] runs once per rendered frame, after that step.
+pub fn simulate_on_committed_control(
+    committed: On<lunco_core_session::PortControlCommitted>,
+    role: Res<lunco_core_session::NetworkRole>,
+    local: Res<lunco_core_session::LocalSession>,
+    reg: Res<lunco_core_session::SessionRegistry>,
+    tick: Res<lunco_core_runtime::SimTick>,
+    input_log: Res<lunco_core_session::OwnedInputLog>,
+    lead: Res<VisualLeadSettings>,
+    q_roots: Query<
+        (
+            &lunco_core::GlobalEntityId,
+            Has<lunco_core_session::OwnedLocally>,
+        ),
+        (
+            With<lunco_core_session::NetReplicate>,
+            Without<lunco_core_session::ArticulatedLink>,
+        ),
+    >,
+    q_vehicles: Query<(), With<lunco_core_session::ArticulatedVehicle>>,
+    q_links: Query<
+        (Entity, Has<lunco_core_session::OwnedLocally>),
+        With<lunco_core_session::ArticulatedLink>,
+    >,
+    q_parents: Query<&ChildOf>,
+    mut commands: Commands,
+) {
+    if !matches!(*role, lunco_core_session::NetworkRole::Client) {
+        return;
+    }
+    let root = committed.event().target;
+    let Ok((gid, simulated)) = q_roots.get(root) else {
+        return;
+    };
+    let last_active = input_log
+        .0
+        .get(&gid.get())
+        .map_or(0, |log| log.last_active_tick);
+    if simulated || !simulates_owned(reg.owns(local.0, gid.get()), last_active, tick.0, &lead) {
+        return;
+    }
+    info!(
+        "[predict] promote owned rover gid={} -> Dynamic at its input (tick {})",
+        gid.get(),
+        tick.0
+    );
+    for (link, simulated) in &q_links {
+        let vehicle = q_parents
+            .iter_ancestors(link)
+            .find(|ancestor| q_vehicles.contains(*ancestor));
+        if !simulated && vehicle == Some(root) {
+            commands
+                .entity(link)
+                .try_insert((lunco_core_session::OwnedLocally, RigidBody::Dynamic));
+        }
+    }
+    start_simulating(&mut commands, root);
+}
+
+/// Seat a body this client takes over, and the articulated links below it, on
+/// the newest state the host sent.
+///
+/// A body with a snapshot of its own takes that pose and velocity. A link the
+/// host does not replicate (a vehicle wheel) keeps its place on the nearest
+/// body above it that was seated, and moves with it. The vehicle then starts
+/// its local simulation in the host's configuration: suspension travel, steer
+/// angle and link velocities included.
+fn seat_on_newest_snapshot(world: &mut World, root: Entity) {
+    struct Seat {
+        from: (DVec3, Quat),
+        to: (DVec3, Quat),
+        lv: DVec3,
+        av: DVec3,
+    }
+    let vehicle_of = |world: &World, link: Entity| {
+        let mut depth = 0;
+        let mut cursor = link;
+        while let Some(parent) = world.get::<ChildOf>(cursor).map(ChildOf::parent) {
+            depth += 1;
+            if world
+                .get::<lunco_core_session::ArticulatedVehicle>(parent)
+                .is_some()
+            {
+                return Some((parent, depth));
+            }
+            cursor = parent;
+        }
+        None
+    };
+    // The root, then its links from the root outwards: a carried link reads the
+    // body above it after that body was seated.
+    let mut links = world.query_filtered::<Entity, With<lunco_core_session::ArticulatedLink>>();
+    let mut bodies: Vec<(usize, Entity)> = links
+        .iter(world)
+        .filter_map(|link| {
+            vehicle_of(world, link)
+                .filter(|(vehicle, _)| *vehicle == root)
+                .map(|(_, depth)| (depth, link))
+        })
+        .collect();
+    bodies.push((0, root));
+    bodies.sort_unstable_by_key(|(depth, body)| (*depth, body.to_bits()));
+
+    let mut seated: HashMap<Entity, Seat> = HashMap::new();
+    for (_, body) in bodies {
+        let (Some(position), Some(rotation)) = (
+            world.get::<Position>(body).map(|position| position.0),
+            world.get::<Rotation>(body).map(|rotation| rotation.0),
+        ) else {
+            continue;
+        };
+        let sample = world
+            .get::<lunco_core::GlobalEntityId>(body)
+            .and_then(|gid| world.resource::<InterpBuffers>().0.get(&gid.get()))
+            .and_then(|buffer| buffer.back())
+            .copied();
+        let seat = if let Some(sample) = sample {
+            Seat {
+                from: (position, rotation),
+                to: (sample.pos_world.0, sample.rot),
+                lv: sample.lv,
+                av: sample.av,
+            }
+        } else {
+            let mut cursor = body;
+            let carrier = loop {
+                let Some(parent) = world.get::<ChildOf>(cursor).map(ChildOf::parent) else {
+                    break None;
+                };
+                if let Some(carrier) = seated.get(&parent) {
+                    break Some(carrier);
+                }
+                cursor = parent;
+            };
+            let Some(carrier) = carrier else {
+                continue;
+            };
+            let turn = (carrier.to.1 * carrier.from.1.inverse()).normalize();
+            let to = carrier.to.0 + turn.as_dquat() * (position - carrier.from.0);
+            Seat {
+                from: (position, rotation),
+                to: (to, (turn * rotation).normalize()),
+                lv: carrier.lv + carrier.av.cross(to - carrier.to.0),
+                av: carrier.av,
+            }
+        };
+        let Ok(mut entity) = world.get_entity_mut(body) else {
+            continue;
+        };
+        if let Some(mut position) = entity.get_mut::<Position>() {
+            position.0 = seat.to.0;
+        }
+        if let Some(mut rotation) = entity.get_mut::<Rotation>() {
+            rotation.0 = seat.to.1;
+        }
+        if let Some(mut linear) = entity.get_mut::<LinearVelocity>() {
+            linear.0 = seat.lv.as_vec3();
+        }
+        if let Some(mut angular) = entity.get_mut::<AngularVelocity>() {
+            angular.0 = seat.av.as_vec3();
+        }
+        seated.insert(body, seat);
     }
 }
 
@@ -1126,8 +1288,7 @@ pub fn maintain_owned_locally(
 /// the links excludes them from the kinematic-proxy path
 /// (`force_kinematic_proxies`' `Without<OwnedLocally>` + `drive_kinematic_proxies`'
 /// `q_local_sim`) exactly like the root. Runs right after
-/// `maintain_owned_locally`; one tick of latency on a possession flip
-/// self-corrects. A link finds its vehicle as its nearest
+/// `maintain_owned_locally`. A link finds its vehicle as its nearest
 /// `ArticulatedVehicle` ancestor.
 pub fn propagate_owned_to_links(
     role: Res<lunco_core_session::NetworkRole>,
@@ -2159,14 +2320,20 @@ pub fn reconcile_owned_prediction(
         // on every compared snapshot, InSync included, so the gauge shows the
         // healthy baseline too.
         let err_m = (sample.pos - hs.pos).length();
+        // Along the host's travel: how far ahead the host is, and how much faster.
+        let heading = sample.lv.normalize_or_zero();
         trace!(
             "[reconcile] gid={g:x} ack={ack} step={step} err_mm={:.1} verr_mm_s={:.1} \
-             host_speed={:.4} err_xyz_mm={:.1?} verr_xyz_mm_s={:.1?} {decision:?}",
+             host_speed={:.4} host_ahead_mm={:.1} host_faster_mm_s={:.1} \
+             err_xyz_mm={:.1?} verr_xyz_mm_s={:.1?} host_turned_mrad={:.2?} {decision:?}",
             err_m * 1000.0,
             (sample.lv - hs.lv).length() * 1000.0,
             sample.lv.length(),
+            (sample.pos - hs.pos).dot(heading.as_vec3()) * 1000.0,
+            (sample.lv - hs.lv).dot(heading) * 1000.0,
             (sample.pos - hs.pos) * 1000.0,
             (sample.lv - hs.lv) * 1000.0,
+            (sample.rot * hs.rot.inverse()).to_scaled_axis() * 1000.0,
         );
         if divergence.observe(g, crate::session::PredictionKind::Owned, err_m) {
             warn!(
@@ -2966,6 +3133,7 @@ impl Plugin for NetcodePredictionPlugin {
                 .chain()
                 .in_set(lunco_core_runtime::NetcodeSet::Predict),
         );
+        app.add_observer(simulate_on_committed_control);
         // Step 1: velocity-drive kinematic RigidBody proxies toward the snapshot
         // curve in `FixedUpdate`, so it runs BEFORE avian's solver step
         // (`FixedPostUpdate`) and the commanded velocity enters this tick's contact
@@ -3718,6 +3886,157 @@ mod pose_write_tests {
         );
         assert_eq!(world.entity(wheel).get::<Rotation>().unwrap().0, turn);
         assert_eq!(position(&world, other), DVec3::new(20.0, 0.0, 0.0));
+    }
+
+    /// A vehicle taken over starts in the host's configuration: a body with a
+    /// snapshot takes it, a wheel without one moves with the link that carries
+    /// it, and another vehicle stays.
+    #[test]
+    fn a_takeover_seats_the_links_on_the_hosts_state() {
+        let mut world = World::new();
+        world.init_resource::<InterpBuffers>();
+        let mut body = |world: &mut World, gid: Option<u64>, at: DVec3| {
+            let mut entity = world.spawn((
+                Position(at),
+                Rotation::default(),
+                LinearVelocity::default(),
+                AngularVelocity::default(),
+            ));
+            if let Some(gid) = gid {
+                entity.insert(lunco_core::GlobalEntityId::from_raw(gid));
+            }
+            entity.id()
+        };
+        let chassis = body(&mut world, Some(1), DVec3::new(0.0, 1.0, 0.0));
+        let slider = body(&mut world, Some(2), DVec3::new(1.0, 0.5, 0.0));
+        let wheel = body(&mut world, None, DVec3::new(1.0, 0.3, 0.0));
+        let other = body(&mut world, None, DVec3::new(9.0, 0.3, 0.0));
+        world
+            .entity_mut(chassis)
+            .insert(lunco_core_session::ArticulatedVehicle);
+        world
+            .entity_mut(slider)
+            .insert((lunco_core_session::ArticulatedLink, ChildOf(chassis)));
+        world
+            .entity_mut(wheel)
+            .insert((lunco_core_session::ArticulatedLink, ChildOf(slider)));
+        world
+            .entity_mut(other)
+            .insert(lunco_core_session::ArticulatedLink);
+        let mut sample = |gid: u64, at: DVec3, lv: DVec3| {
+            world
+                .resource_mut::<InterpBuffers>()
+                .0
+                .entry(gid)
+                .or_default()
+                .push_back(InterpSample {
+                    gen_t: 1.0,
+                    pos: at.as_vec3(),
+                    rot: Quat::IDENTITY,
+                    pos_world: GridPos(at),
+                    lv,
+                    av: DVec3::ZERO,
+                    last_input_seq: 0,
+                    input_steps: 0,
+                });
+        };
+        // The host has the chassis 2 m on and the slider pressed in by 0.03 m.
+        sample(1, DVec3::new(2.0, 1.0, 0.0), DVec3::X);
+        sample(2, DVec3::new(3.0, 0.53, 0.0), DVec3::X);
+
+        seat_on_newest_snapshot(&mut world, chassis);
+
+        let position =
+            |world: &World, entity: Entity| world.entity(entity).get::<Position>().unwrap().0;
+        assert_eq!(position(&world, chassis), DVec3::new(2.0, 1.0, 0.0));
+        assert_eq!(position(&world, slider), DVec3::new(3.0, 0.53, 0.0));
+        assert!((position(&world, wheel) - DVec3::new(3.0, 0.33, 0.0)).length() < 1e-9);
+        assert_eq!(
+            world.entity(wheel).get::<LinearVelocity>().unwrap().0,
+            Vec3::X
+        );
+        assert_eq!(position(&world, other), DVec3::new(9.0, 0.3, 0.0));
+    }
+
+    /// The step that commits an active input for an owned vehicle hands the
+    /// vehicle and its links to the local solver. An input that is not active,
+    /// and another vehicle's link, leave the bodies followers.
+    #[test]
+    fn a_committed_active_input_starts_simulating_the_vehicle() {
+        const DRIVER: lunco_command_contracts::SessionId = lunco_command_contracts::SessionId(7);
+        let mut world = World::new();
+        world.insert_resource(lunco_core_session::NetworkRole::Client);
+        world.insert_resource(lunco_core_session::LocalSession(DRIVER));
+        world.insert_resource(lunco_core_runtime::SimTick(40));
+        world.init_resource::<lunco_core_session::SessionRegistry>();
+        world.init_resource::<lunco_core_session::OwnedInputLog>();
+        world.insert_resource(VisualLeadSettings {
+            enabled: false,
+            ..Default::default()
+        });
+        world.init_resource::<InterpBuffers>();
+        world.add_observer(simulate_on_committed_control);
+        let body = |world: &mut World| {
+            world
+                .spawn((
+                    RigidBody::Kinematic,
+                    Position::default(),
+                    Rotation::default(),
+                    LinearVelocity::default(),
+                    AngularVelocity::default(),
+                ))
+                .id()
+        };
+        let vehicle = |world: &mut World, gid: u64| {
+            let root = body(world);
+            world.entity_mut(root).insert((
+                lunco_core::GlobalEntityId::from_raw(gid),
+                lunco_core_session::NetReplicate,
+                lunco_core_session::ArticulatedVehicle,
+            ));
+            let wheel = body(world);
+            world
+                .entity_mut(wheel)
+                .insert((lunco_core_session::ArticulatedLink, ChildOf(root)));
+            world
+                .resource_mut::<lunco_core_session::SessionRegistry>()
+                .claim(DRIVER, gid)
+                .unwrap();
+            (root, wheel)
+        };
+        let (driven, driven_wheel) = vehicle(&mut world, 1);
+        let (idle, idle_wheel) = vehicle(&mut world, 2);
+        world
+            .resource_mut::<lunco_core_session::OwnedInputLog>()
+            .0
+            .entry(1)
+            .or_default()
+            .last_active_tick = 40;
+        let commit = |world: &mut World, target: Entity| {
+            world.trigger(lunco_core_session::PortControlCommitted {
+                target,
+                frame: lunco_core_session::InputFrame {
+                    seq: 1,
+                    tick: 40,
+                    producer: DRIVER,
+                    action: lunco_core_session::PortControlAction::Writes(Vec::new()),
+                    control_levels: Vec::new(),
+                    input_values: Vec::new(),
+                },
+            });
+            world.flush();
+        };
+        commit(&mut world, driven);
+        commit(&mut world, idle);
+
+        let simulated = |world: &World, entity: Entity| {
+            world
+                .entity(entity)
+                .contains::<lunco_core_session::OwnedLocally>()
+                && *world.entity(entity).get::<RigidBody>().unwrap() == RigidBody::Dynamic
+        };
+        assert!(simulated(&world, driven) && simulated(&world, driven_wheel));
+        assert!(!simulated(&world, idle) && !simulated(&world, idle_wheel));
     }
 
     /// Proxy interpolation must likewise write avian `Rotation`.

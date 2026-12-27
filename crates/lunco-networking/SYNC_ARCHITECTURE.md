@@ -265,6 +265,13 @@ Shape:
     is compared with the state the client predicted for the same instant: the
     snapshot carries the acknowledged input seq and the number of host steps
     that have integrated it.
+    The vehicle joins this set in the fixed step that commits an active input
+    for it (`simulate_on_committed_control`, on `PortControlCommitted`), so the
+    client's model, links and contacts take the input in the same step of the
+    input's life as the host's. It starts from the host's newest state
+    (`seat_on_newest_snapshot`): a link with a snapshot takes it, and a wheel
+    the host does not replicate keeps its place on the link that carries it.
+    `maintain_owned_locally` hands the vehicle back once it has come to rest.
   - *Predicted props & all remote rovers* (`PredictedDynamic`): run local avian
     `Dynamic`, **state**-reconciled per snapshot (no input seq). Remote rovers are
     predicted so they **yield** to a local push (mutual push), not just push.

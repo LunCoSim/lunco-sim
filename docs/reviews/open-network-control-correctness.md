@@ -8,12 +8,14 @@ contract has its two-peer cases. `scripts/net_smoke.sh` and
 
 Still open:
 
-- [ ] **A rover taken over from its proxy accelerates behind the host's.** The
-  client's rover runs 7 to 11 ms of travel behind the host's while it
-  accelerates, about 1 % of its speed, and the reconcile corrects what gathers.
-  In its first step as a dynamic body it gains 27 mm/s, the lunar gravity of
-  one step: a body that was kinematic has no contacts yet. Find whether the
-  rover can be taken over with its contacts in place.
+- [ ] **A followed vehicle's joints are solved on the client.** The solver
+  solves a joint between two kinematic bodies with both bodies' masses, so a
+  followed rover's suspension links sit 23 to 37 mm from the host's and its
+  wheels are placed from the authored chassis mount, not from the link that
+  carries them. A takeover no longer reads those poses.
+- [ ] **A takeover of a rolling vehicle starts one snapshot behind.** The
+  vehicle is seated on the newest snapshot as sent; at 0.38 m/s that is 12 mm,
+  which the reconcile then corrects.
 - [ ] **The opt-in replay (`LUNCO_ROLLBACK=1`) diverges in a full scene.** A
   driven rover ended 0.36 m from the host's, and the client reported other
   rovers' wheels 0.4 m inside the ground during the replays.
