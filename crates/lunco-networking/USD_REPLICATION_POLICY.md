@@ -95,9 +95,9 @@ prediction systems in `lunco-networking::prediction`:
   Stamped for the `lunco:net:*` opt-outs and for every vehicle wheel: a client places a
   followed vehicle's wheel on the replicated body that carries it (`WheelBodyMount`: the
   suspension slider, the knuckle or the chassis), so the wheel body is not replicated. The
-  placed wheel has the carrier's velocity at its hub and rolls at the rate the host's chassis
-  motion gives, so the solver's step keeps it on its carrier and a takeover starts with
-  wheels that turn at the ground's speed.
+  placed wheel has the carrier's velocity at its hub and turns about its axle at the rate the
+  host reports (`ReplicatedWheelSpin`), so the solver's step keeps it on its carrier and turns
+  the body itself. Its geometry follows the body, in the window as in the simulation.
 - `ArticulatedVehicle` — the root of a vehicle's joint tree; never single-body predicted. A
   followed rover is a fully pose-forced assembly: kinematic root and links, and its joints out
   of the client's solver (`FollowedJoint`, `hold_followed_joints`). The host has solved them;

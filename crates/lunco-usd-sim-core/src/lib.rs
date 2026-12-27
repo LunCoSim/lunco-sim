@@ -155,13 +155,13 @@ impl lunco_core::SceneResource for GroundColliderPending {}
 ///
 /// The vehicle projector owns the physical wheel, while render and editor
 /// systems consume this shared component to identify its visual child and
-/// reconstruct proxy motion. Keeping the data contract here prevents those
+/// place a followed wheel. Keeping the data contract here prevents those
 /// consumers from depending on the complete vehicle projector.
 #[derive(Component, Debug, Clone, Reflect)]
 #[reflect(Component)]
 pub struct PhysicalWheel {
-    /// Authored render root or generated primitive mesh child whose local
-    /// rotation is authored on a client proxy. `None` without either form.
+    /// Authored render root or generated primitive mesh child. It keeps its
+    /// rest pose and turns with the wheel body. `None` without either form.
     pub visual_entity: Option<Entity>,
     /// Rolling radius (m).
     pub wheel_radius: f32,
@@ -177,9 +177,6 @@ pub struct PhysicalWheel {
     /// The wheel prim's own generated primitive mesh is its visual: no authored
     /// render root exists, and `geometry_basis` mounts that mesh on the body.
     pub generated_visual: bool,
-    /// Integrated roll angle (rad), wrapped to `[0, 2π)`. Client display state;
-    /// unused on the host (the body carries the real rotation there).
-    pub spin_angle: f32,
 }
 
 #[cfg(test)]

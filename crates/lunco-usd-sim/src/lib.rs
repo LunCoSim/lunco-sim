@@ -1109,13 +1109,11 @@ impl Plugin for UsdSimPlugin {
         );
         app.init_scene_resource::<PendingUsdSimPrimWork>();
         app.add_systems(lunco_core::SceneTeardown, retire_joint_topology_work);
-        // Client-only: place a followed vehicle's wheels on their carriers, then
-        // derive the displayed roll. Chained so the roll layers on the placed
-        // body. Same `relative_speed > 0` gate as raycast wheels.
+        // Client-only: place a followed vehicle's wheels on their carriers. Same
+        // `relative_speed > 0` gate as raycast wheels.
         app.add_systems(
             FixedUpdate,
-            (reconstruct_proxy_wheels, animate_proxy_physical_wheels)
-                .chain()
+            reconstruct_proxy_wheels
                 .run_if(|t: Res<Time<Virtual>>| !t.is_paused() && t.relative_speed_f64() > 0.0),
         )
         .add_systems(Update, publish_wheel_axles)
@@ -4170,8 +4168,7 @@ fn setup_physical_wheel(
     // receives this projection from `lunco-usd-avian`; dynamics parameters never
     // become an implicit collision fallback.
     let collider = authored_collider;
-    // Visual mesh child id, captured so the client-proxy animator
-    // (`animate_proxy_physical_wheels`) can author its rotation directly.
+    // The visual child keeps its rest pose: the wheel body carries the roll.
     let visual_id = match render_root.or(mounted_visual) {
         Some(visual) => Some(visual),
         None => spawn_wheel_visual(
@@ -4203,7 +4200,6 @@ fn setup_physical_wheel(
                 axis_rot: wheel_axis_rot,
                 geometry_basis: visual_basis,
                 generated_visual: render_root.is_none(),
-                spin_angle: 0.0,
             },
             lunco_physics::PhysicsOrderKey(order_key),
             body_mount,
@@ -4340,16 +4336,32 @@ mod physical_wheel_geometry_tests {
 }
 
 /// World pose of a proxy wheel: the pose of the body that carries it composed
-/// with the wheel's authored pose in that body's frame. Returns
-/// `(position, rotation)`; the rotation is normalized.
+/// with the wheel's authored pose in that body's frame, turned about the axle
+/// as far as the wheel already is. Returns `(position, rotation)`; the rotation
+/// is normalized.
+///
+/// `axle` is the unit axle in the wheel's frame. Of the wheel's rotation
+/// relative to its mount only the turn about the axle is kept, so what is not
+/// roll never accumulates.
 fn proxy_wheel_pose(
     carrier_pos: DVec3,
     carrier_rot: DQuat,
     mount: &lunco_core::DTransform,
+    wheel_rot: DQuat,
+    axle: DVec3,
 ) -> (DVec3, DQuat) {
     let pos = carrier_pos + carrier_rot * mount.translation;
-    let rot = (carrier_rot * mount.rotation).normalize();
-    (pos, rot)
+    let unrolled = (carrier_rot * mount.rotation).normalize();
+    let relative = unrolled.inverse() * wheel_rot;
+    let about = axle * relative.xyz().dot(axle);
+    let roll = DQuat::from_xyzw(about.x, about.y, about.z, relative.w);
+    // A half turn across the axle has no roll to keep.
+    let roll = if roll.length_squared() > 1.0e-12 {
+        roll.normalize()
+    } else {
+        DQuat::IDENTITY
+    };
+    (pos, (unrolled * roll).normalize())
 }
 
 /// Publish the axle of every wheel body for the netcode, from the wheel's
@@ -4387,8 +4399,12 @@ fn publish_wheel_axles(
 /// the wheel's pose in that link's frame is authored ([`WheelBodyMount`]). The
 /// wheel is therefore a kinematic follower of its carrier: it travels with the
 /// suspension and turns with the steering, and its collider is where the host's
-/// wheel is. The displayed roll about the axle is
-/// `animate_proxy_physical_wheels`'.
+/// wheel is.
+///
+/// The wheel body itself rolls, as it does on the host: the solver's step turns
+/// it by its angular velocity, and this system keeps the turn about the axle
+/// while it re-seats the rest of the pose. Everything mounted on the wheel
+/// follows, in every World that is given the body's pose.
 ///
 /// The wheel also gets its own velocity. Its linear velocity is the carrier's
 /// at the hub, so the solver's step moves it along with its carrier instead of
@@ -4469,79 +4485,21 @@ fn reconstruct_proxy_wheels(
         if !matches!(rb, RigidBody::Kinematic) {
             commands.entity(e).try_insert(RigidBody::Kinematic);
         }
-        let (p, q) = proxy_wheel_pose(carrier_pos.0, carrier_rot.0.as_dquat(), &mount.local);
+        let axle = wheel.axis_rot.as_dquat() * DVec3::Y;
+        let (p, q) = proxy_wheel_pose(
+            carrier_pos.0,
+            carrier_rot.0.as_dquat(),
+            &mount.local,
+            rot.0.as_dquat(),
+            axle,
+        );
         pos.0 = p;
         rot.0 = q.as_quat();
         let carrier_centre = carrier_pos.0 + carrier_rot.0.as_dquat() * carrier_com.0.as_dvec3();
         let carrier_turn = carrier_ang.0.as_dvec3();
         lin.0 = (carrier_lin.0.as_dvec3() + carrier_turn.cross(p - carrier_centre)).as_vec3();
-        let roll = spin.map_or(DVec3::ZERO, |spin| {
-            q * wheel.axis_rot.as_dquat() * DVec3::Y * spin.rate
-        });
+        let roll = spin.map_or(DVec3::ZERO, |spin| q * axle * spin.rate);
         ang.0 = (carrier_turn + roll).as_vec3();
-    }
-}
-
-/// Spin a joint-wheel's visual on a replicated proxy when the wheel body itself
-/// is not per-link replicated.
-///
-/// With full articulated per-link replication
-/// (wheels carry `NetReplicate`, applied by `apply_net_replication`) the wheel **body** carries
-/// the host's true world rotation and the visual child (`ChildOf(wheel)`) inherits
-/// it — so this system would *double-apply* spin. It therefore skips
-/// `With<NetReplicate>` wheels (`Without<NetReplicate>` below) and only animates any
-/// wheel that lacks per-link replication.
-///
-/// The displayed roll integrates the rate the host reports for the wheel
-/// ([`lunco_core_session::ReplicatedWheelSpin`]). A wheel without a report keeps
-/// its roll.
-///
-/// Guarded to a **kinematic** carrier so it is a no-op on the host/owned rover and
-/// never fights the joint-driven body there.
-fn animate_proxy_physical_wheels(
-    // `Without<NetReplicate>`: replicated
-    // wheels carry their own spin via the body's world rotation, so skip them (see docstring).
-    mut q_wheels: Query<
-        (
-            &mut PhysicalWheel,
-            &lunco_mobility::WheelBodyMount,
-            &lunco_core_session::ReplicatedWheelSpin,
-        ),
-        Without<lunco_core_session::NetReplicate>,
-    >,
-    q_bodies: Query<&RigidBody, Without<PhysicalWheel>>,
-    mut q_visual: Query<&mut Transform, Without<PhysicalWheel>>,
-    time: Res<Time>,
-) {
-    use std::f64::consts::TAU;
-
-    let dt = time.delta_secs_f64();
-    if dt <= 0.0 {
-        return;
-    }
-
-    for (mut wheel, mount, spin) in q_wheels.iter_mut() {
-        if !matches!(q_bodies.get(mount.body), Ok(RigidBody::Kinematic)) {
-            continue;
-        }
-        // A standing wheel keeps its pose, so nothing downstream sees a change.
-        if spin.rate == 0.0 {
-            continue;
-        }
-        wheel.spin_angle = (f64::from(wheel.spin_angle) + spin.rate * dt).rem_euclid(TAU) as f32;
-
-        if let Some(visual_entity) = wheel.visual_entity
-            && let Ok(mut visual_tf) = q_visual.get_mut(visual_entity)
-        {
-            // Roll about the mechanical axle, then apply the geometry's
-            // own basis. Authored mesh points require no primitive basis.
-            let axle = (wheel.axis_rot * Vec3::Y).normalize();
-            let rotation =
-                (Quat::from_axis_angle(axle, wheel.spin_angle) * wheel.geometry_basis).normalize();
-            if visual_tf.rotation != rotation {
-                visual_tf.rotation = rotation;
-            }
-        }
     }
 }
 
@@ -6628,163 +6586,7 @@ mod dynamic_activation_tests {
 #[cfg(test)]
 mod proxy_wheel_tests {
     use super::*;
-    use bevy::time::Time;
-    use std::time::Duration;
-
-    /// Run `animate_proxy_physical_wheels` one tick with a wheel the host reports
-    /// at −4 rad/s, on a chassis of the given body type, returning the wheel's
-    /// resulting `spin_angle` and the visual child's rotation.
-    fn run_once(chassis_body: RigidBody) -> (f32, Quat) {
-        let mut app = App::new();
-        let mut time = Time::<()>::default();
-        time.advance_by(Duration::from_secs_f64(0.1));
-        app.insert_resource(time);
-
-        let chassis = app
-            .world_mut()
-            .spawn((
-                chassis_body,
-                Position(DVec3::ZERO),
-                Rotation::default(),
-                ComputedCenterOfMass::default(),
-                lunco_core::MobilityRoot,
-                lunco_port_core::OutputPorts::default(),
-            ))
-            .id();
-        let visual = app.world_mut().spawn(Transform::default()).id();
-        app.world_mut().spawn((
-            PhysicalWheel {
-                visual_entity: Some(visual),
-                wheel_radius: 0.5,
-                wheel_width: 0.3,
-                axis_rot: Quat::IDENTITY,
-                geometry_basis: Quat::IDENTITY,
-                generated_visual: true,
-                spin_angle: 0.0,
-            },
-            lunco_mobility::WheelBodyMount {
-                body: chassis,
-                local: lunco_core::DTransform::IDENTITY,
-            },
-            GlobalTransform::IDENTITY,
-            Rotation::default(),
-            lunco_core_session::ReplicatedWheelSpin { rate: -4.0 },
-            ChildOf(chassis),
-        ));
-
-        app.add_systems(Update, animate_proxy_physical_wheels);
-        app.update();
-
-        let spin = app
-            .world_mut()
-            .query::<&PhysicalWheel>()
-            .iter(app.world())
-            .next()
-            .unwrap()
-            .spin_angle;
-        let rot = app
-            .world()
-            .entity(visual)
-            .get::<Transform>()
-            .unwrap()
-            .rotation;
-        (spin, rot)
-    }
-
-    #[test]
-    fn kinematic_proxy_spins_and_rotates_visual() {
-        // −4 rad/s for one 0.1 s tick ⇒ −0.4 rad, wrapped to [0, TAU).
-        let (spin, rot) = run_once(RigidBody::Kinematic);
-        let expected = std::f32::consts::TAU - 0.4;
-        assert!(
-            (spin - expected).abs() < 1e-3,
-            "expected {expected}, got {spin}"
-        );
-        assert!(
-            rot.angle_between(Quat::IDENTITY) > 1e-3,
-            "visual child should be rotated, got {rot:?}"
-        );
-    }
-
-    #[test]
-    fn host_dynamic_chassis_is_noop() {
-        // On the host the joint motor spins the body; this system must not touch
-        // the wheel (else the visual double-rotates).
-        let (spin, rot) = run_once(RigidBody::Dynamic);
-        assert_eq!(spin, 0.0, "host chassis must be a no-op, got spin {spin}");
-        assert_eq!(rot, Quat::IDENTITY, "host visual must be untouched");
-    }
-
-    #[test]
-    fn replicated_wheel_is_noop() {
-        // With per-link replication the wheel BODY carries the host's true world
-        // rotation and the visual child inherits it; the proxy animator must
-        // skip a `NetReplicate` wheel (else the visual spin double-applies).
-        let mut app = App::new();
-        let mut time = Time::<()>::default();
-        time.advance_by(Duration::from_secs_f64(0.1));
-        app.insert_resource(time);
-
-        let chassis = app
-            .world_mut()
-            .spawn((
-                RigidBody::Kinematic,
-                Position(DVec3::ZERO),
-                Rotation::default(),
-                ComputedCenterOfMass::default(),
-                lunco_core::MobilityRoot,
-                lunco_port_core::OutputPorts::default(),
-            ))
-            .id();
-        let visual = app.world_mut().spawn(Transform::default()).id();
-        app.world_mut().spawn((
-            PhysicalWheel {
-                visual_entity: Some(visual),
-                wheel_radius: 0.5,
-                wheel_width: 0.3,
-                axis_rot: Quat::IDENTITY,
-                geometry_basis: Quat::IDENTITY,
-                generated_visual: true,
-                spin_angle: 0.0,
-            },
-            lunco_mobility::WheelBodyMount {
-                body: chassis,
-                local: lunco_core::DTransform::IDENTITY,
-            },
-            GlobalTransform::IDENTITY,
-            Rotation::default(),
-            lunco_core_session::ReplicatedWheelSpin { rate: -4.0 },
-            ChildOf(chassis),
-            // The discriminator under test: a per-link-replicated wheel.
-            lunco_core_session::NetReplicate,
-        ));
-
-        app.add_systems(Update, animate_proxy_physical_wheels);
-        app.update();
-
-        let spin = app
-            .world_mut()
-            .query::<&PhysicalWheel>()
-            .iter(app.world())
-            .next()
-            .unwrap()
-            .spin_angle;
-        let rot = app
-            .world()
-            .entity(visual)
-            .get::<Transform>()
-            .unwrap()
-            .rotation;
-        assert_eq!(
-            spin, 0.0,
-            "replicated wheel must be a no-op, got spin {spin}"
-        );
-        assert_eq!(
-            rot,
-            Quat::IDENTITY,
-            "replicated wheel visual must be untouched"
-        );
-    }
+    const AXLE: DVec3 = DVec3::X;
 
     #[test]
     fn net_override_vocabulary() {
@@ -6827,7 +6629,8 @@ mod proxy_wheel_tests {
             DVec3::ONE,
         )
         .unwrap();
-        let (p, q) = super::proxy_wheel_pose(DVec3::ZERO, DQuat::IDENTITY, &mount);
+        let (p, q) =
+            super::proxy_wheel_pose(DVec3::ZERO, DQuat::IDENTITY, &mount, mount.rotation, AXLE);
         assert!((p - mount.translation).length() < 1e-12, "p={p:?}");
         assert!(q.angle_between(mount.rotation) < 1e-12, "q={q:?}");
     }
@@ -6845,7 +6648,7 @@ mod proxy_wheel_tests {
             DVec3::ONE,
         )
         .unwrap();
-        let (p, q) = super::proxy_wheel_pose(carrier_pos, carrier_rot, &mount);
+        let (p, q) = super::proxy_wheel_pose(carrier_pos, carrier_rot, &mount, carrier_rot, AXLE);
         let expected = carrier_pos + DVec3::new(1.0, 0.0, 0.0);
         assert!(
             (p - expected).length() < 1e-9,
@@ -6853,5 +6656,29 @@ mod proxy_wheel_tests {
         );
         // A steered carrier turns the wheel with it.
         assert!(q.angle_between(carrier_rot) < 1e-9, "q={q:?}");
+    }
+
+    #[test]
+    fn a_proxy_wheel_keeps_its_roll_and_nothing_else() {
+        let mount =
+            lunco_core::DTransform::new(DVec3::ZERO, DQuat::from_rotation_y(0.3), DVec3::ONE)
+                .unwrap();
+        let carrier_rot = DQuat::from_rotation_z(0.1);
+        for roll in [0.0, 1.2, -2.9, 3.1] {
+            let rolled = carrier_rot * mount.rotation * DQuat::from_axis_angle(AXLE, roll);
+            let pose = |wheel_rot| {
+                super::proxy_wheel_pose(DVec3::ZERO, carrier_rot, &mount, wheel_rot, AXLE).1
+            };
+            assert!(pose(rolled).angle_between(rolled) < 1e-7, "roll {roll}");
+            // A wheel tilted off its mount goes back onto the axle.
+            let tilted = pose(
+                carrier_rot
+                    * mount.rotation
+                    * DQuat::from_rotation_y(0.05)
+                    * DQuat::from_axis_angle(AXLE, roll),
+            );
+            let axle = carrier_rot * mount.rotation * AXLE;
+            assert!((tilted * AXLE - axle).length() < 1e-9, "roll {roll}");
+        }
     }
 }

@@ -15,6 +15,8 @@ The gate checks, through each peer's own API:
   wheels) is where the host has it and is not moved by the client's solver,
   before a drive, after the host drove it and after the client parked it, and
   before a drive its chassis is turned exactly as the host's;
+- the wheel bodies of a rolling rover the client follows turn as far as the
+  host's do;
 - a rover driven by the host and a rover driven by the client end at the same
   position on both peers;
 - the client simulates the rover it drives itself, so its copy does not trail
@@ -125,6 +127,11 @@ RESTING_WATCH_S = 5.0
 # to 30 mm from the host's and moves at 0.5 m/s.
 LINK_POSE_TOLERANCE_M = 0.002
 LINK_REST_SPEED_MPS = 0.05
+# How long the wheels of a rolling rover are watched, the least they must turn on
+# the host in that time, and how far the client may differ, as a fraction.
+WHEEL_WATCH_S = 3.0
+WHEEL_TURN_MIN_RAD = 1.0
+WHEEL_TURN_TOLERANCE = 0.1
 # A followed chassis at rest is turned as the host's is, because a takeover
 # starts the client's own simulation from that rotation: 0.00 mrad is measured.
 # A rotation quantized on the wire is up to 2 mrad off, which turns a 9 m drive
@@ -531,6 +538,40 @@ def check_followed_bodies(
         )
 
 
+def check_followed_wheels_turn(host: ProductionSession, client: ProductionSession, bodies: dict[str, int]) -> None:
+    """The wheels of a rolling rover the client follows turn as far as the host's.
+
+    The window draws a wheel from its body's pose, so the body itself has to turn.
+    """
+    wheels = {path: body for path, body in bodies.items() if path.rsplit("/", 1)[-1].startswith("Wheel_")}
+    if not wheels:
+        raise RuntimeError(f"no wheel bodies in {sorted(bodies)}")
+    peers = {"host": host, "client": client}
+
+    def rotations() -> dict[tuple[str, str], list[float]]:
+        return {
+            (peer, path): execute(session, "QueryEntity", id=body)["rotation"]
+            for path, body in wheels.items()
+            for peer, session in peers.items()
+        }
+
+    turned = dict.fromkeys(((peer, path) for path in wheels for peer in peers), 0.0)
+    before = rotations()
+    end = time.monotonic() + WHEEL_WATCH_S
+    while time.monotonic() < end:
+        now = rotations()
+        for key in turned:
+            turned[key] += rotation_between(before[key], now[key])
+        before = now
+    for path in wheels:
+        on_host, on_client = turned["host", path], turned["client", path]
+        print(f"  {path} turned {on_host:.2f} rad on the host and {on_client:.2f} rad on the client")
+        if on_host < WHEEL_TURN_MIN_RAD:
+            raise RuntimeError(f"{path} does not roll on the host, so this check proves nothing")
+        if abs(on_client - on_host) > WHEEL_TURN_TOLERANCE * on_host:
+            raise RuntimeError(f"{path} turned {on_client:.2f} rad on the client, {on_host:.2f} rad on the host")
+
+
 def is_frozen(session: ProductionSession, rover: int) -> bool:
     before = position(session, rover)
     time.sleep(1.0)
@@ -776,6 +817,7 @@ def main() -> None:
             drive(host, scout, 7001, 0.3, 0.0)
             wait_until("the host-driven rover to move on both peers",
                        lambda: not is_frozen(host, scout) and not is_frozen(client, scout), 15, 0)
+            check_followed_wheels_turn(host, client, scout_bodies)
             execute(host, "SetTimeTransport", playing=False)
             wait_until("the pause to reach both peers", lambda: is_frozen(host, scout) and is_frozen(client, scout), 15, 0)
             apart = math.dist(position(host, scout), position(client, scout))
