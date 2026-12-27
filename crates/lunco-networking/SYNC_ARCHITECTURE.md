@@ -227,7 +227,7 @@ world stays coherent. Everything is stamped in **M6** sim-ticks, never wall-cloc
 
 **Server tick T:**
 1. **M6** advance sim-clock (respect warp/pause).
-2. **M4** commit the earliest pending producer tick of authenticated actions once per vessel, in stable target order, through the co-simulation input/hold owner. A vessel whose queue is past its waiting bound commits further producer ticks in the same fixed tick.
+2. **M4** commit the earliest pending producer tick of authenticated actions once per vessel when it is due, in stable target order, through the co-simulation input/hold owner. A vessel whose queue is past its waiting bound commits further producer ticks in the same fixed tick.
 3. **M3** apply + validate authoritative commands for T; assign `OpId`; append to op-log.
 4. Step **cosim** (consume async Modelica results) → step **avian** → authoritative state for T.
 5. **M2** capture snapshot, emit deltas (predicted-eligible + interpolated) + **M3** acks + **M6** clock beacon.
@@ -272,12 +272,15 @@ Shape:
     when it takes that input (`seat_on_newest_snapshot`). A link with a
     snapshot takes it, advanced along its own motion by the snapshot's age plus
     the `InputLead`: how far ahead the host is when it takes one of this
-    client's inputs, measured from each acknowledged input frame (the median
-    of the last eight). A vehicle at rest is seated where it is; one taken
-    over while it rolls at 0.5 m/s starts within 0.3 mm of the host's state
-    instead of 12 mm behind it. Until an input has been acknowledged a link
-    takes its snapshot as sent. A wheel the host does not replicate keeps its
-    place on the link that carries it and the roll it had as a follower.
+    client's inputs, measured from the newest acknowledged input frame. The
+    host keeps this client's spacing between inputs, so it takes the next one
+    as far ahead as the last. A vehicle at rest is seated where it is; one
+    taken over while it rolls at 0.5 m/s starts within 2 mm of the host's
+    state instead of 12 mm behind it. Until an input has been acknowledged a
+    link takes its snapshot as sent. A wheel the host does not replicate keeps
+    its place on the link that carries it and the roll it had as a follower.
+    The states predicted before the seat are dropped, so a snapshot that still
+    acknowledges an earlier input is not compared with them.
     `maintain_owned_locally` hands the vehicle back once it has come to rest.
   - *Predicted props & all remote rovers* (`PredictedDynamic`): run local avian
     `Dynamic`, **state**-reconciled per snapshot (no input seq). Remote rovers are
@@ -363,6 +366,18 @@ that tick, and it does not start in a faulted simulation.
   connection changes, or after `control_resend_window_secs`, which is reported
   as a warning. Only replicated bodies are tracked, because only they carry an
   acknowledgement.
+- **The host keeps the producer's spacing.** An action is due as many host
+  ticks after the previous one of its stream as its producer's tick advanced
+  between the two (`BufferedClientInputs::due`), so the host runs each input
+  for as many steps as the driver's own simulation did. Without that the two
+  differ by a tick or more at every changed input, which at 4 m/s is 70 mm.
+  The first action of a stream and an action that arrives later than its place
+  are committed at once; the following ones keep their spacing from it. An
+  action waits at most `BufferedClientInputs::MAX_HOLD_TICKS` (3) ticks, so a
+  stream settles up to that many ticks behind the arrival of its actions and
+  then absorbs arrival times that differ by less. A peer that misses ticks
+  (an overloaded machine) still differs by the travel in the missed ticks, and
+  the reconcile corrects it.
 - **Host control lag is bounded.** The host commits one producer tick per vessel
   and fixed tick. A host that ticks slower than its producer would let the queue
   grow, so a vessel with more than

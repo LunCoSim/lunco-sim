@@ -2099,16 +2099,34 @@ pub struct LocalDriveInput(pub HashMap<u64, (f64, f64)>);
 /// Host-side ordered actions from authenticated controlling sessions.
 /// Each action is consumed once. Persistent levels belong exclusively to
 /// `PortHolds`; the network queue does not retain a competing latched writer.
+///
+/// The queue keeps the producer's spacing: an action is due as many host ticks
+/// after the previous one as its producer ran between the two, so the host
+/// integrates each input for as many steps as the producer's own prediction
+/// did. An action that arrives later than that is due at once, and the ones
+/// after it keep their spacing from it. [`Self::due`] is the rule.
 #[derive(Resource, Default)]
 pub struct BufferedClientInputs {
     pub pending: HashMap<u64, std::collections::BTreeMap<u32, InputFrame>>,
     pub applied: HashMap<u64, u32>,
+    /// Per target: the producer tick of the last committed action and the host
+    /// tick that committed it.
+    paces: HashMap<u64, CommittedPace>,
+    /// Per target: the earliest waiting sequence and the host tick that first
+    /// found it not yet due.
+    held: HashMap<u64, (u32, u64)>,
     /// The producer of each target's current stream and its highest admitted `seq`.
     streams: HashMap<u64, (SessionId, u32)>,
     /// Highest `seq` of each producer's ended streams. Control frames travel on an
     /// unordered channel and a producer's counter never restarts, so a frame at or
     /// below this mark was sent under an earlier possession.
     fences: HashMap<(u64, SessionId), u32>,
+}
+
+#[derive(Clone, Copy)]
+struct CommittedPace {
+    producer_tick: u64,
+    host_tick: u64,
 }
 
 /// Whether `seq` may follow `highest`, the last sequence of the same stream
@@ -2146,6 +2164,13 @@ impl BufferedClientInputs {
     /// stays below it; a host that ticks slower than its producer exceeds it and
     /// consumes the excess in the same tick, so control lag stays at this bound.
     pub const MAX_WAITING_PER_TARGET: usize = 12;
+    /// Host ticks an action may wait for its producer's spacing. It is also
+    /// the delay a stream settles at: every action that arrives later than the
+    /// ones before moves the following ones back, up to this many ticks behind
+    /// their arrival, and from then on arrival times that differ by less are
+    /// absorbed. A producer whose tick moved on without steps of its own (it
+    /// adopted the host's tick) is not waited for longer either.
+    pub const MAX_HOLD_TICKS: u64 = 3;
 
     /// Waiting actions of one target.
     pub fn waiting(&self, gid: u64) -> usize {
@@ -2205,8 +2230,45 @@ impl BufferedClientInputs {
         pending.values().take(count).cloned().collect()
     }
 
-    /// Advance only the successfully applied ordered prefix.
-    pub fn commit(&mut self, gid: u64, seq: u32) -> Result<(), String> {
+    /// Whether the earliest waiting producer tick of `gid` is due at host tick
+    /// `now`: the first action of a stream and an action without a tick at
+    /// once, a later one when the host has run as many ticks since the
+    /// previous action as its producer had, or after
+    /// [`Self::MAX_HOLD_TICKS`] of waiting.
+    pub fn due(&mut self, gid: u64, now: u64) -> bool {
+        let Some((&seq, frame)) = self
+            .pending
+            .get(&gid)
+            .and_then(|pending| pending.first_key_value())
+        else {
+            return false;
+        };
+        let Some(pace) = self.paces.get(&gid) else {
+            return true;
+        };
+        if frame.tick <= pace.producer_tick {
+            return true;
+        }
+        if now
+            >= pace
+                .host_tick
+                .saturating_add(frame.tick - pace.producer_tick)
+        {
+            return true;
+        }
+        let since = match self.held.get(&gid) {
+            Some(&(held, since)) if held == seq => since,
+            _ => {
+                self.held.insert(gid, (seq, now));
+                now
+            }
+        };
+        now.saturating_sub(since) >= Self::MAX_HOLD_TICKS
+    }
+
+    /// Advance only the successfully applied ordered prefix. `now` is the host
+    /// tick whose step integrates the action first.
+    pub fn commit(&mut self, gid: u64, seq: u32, now: u64) -> Result<(), String> {
         let pending = self
             .pending
             .get_mut(&gid)
@@ -2214,11 +2276,21 @@ impl BufferedClientInputs {
         if pending.first_key_value().map(|(&first, _)| first) != Some(seq) {
             return Err("network input commit is not the earliest pending sequence".into());
         }
-        pending.remove(&seq);
+        let producer_tick = pending.remove(&seq).map_or(0, |frame| frame.tick);
         if pending.is_empty() {
             self.pending.remove(&gid);
         }
         self.applied.insert(gid, seq);
+        self.held.remove(&gid);
+        if producer_tick != 0 {
+            self.paces.insert(
+                gid,
+                CommittedPace {
+                    producer_tick,
+                    host_tick: now,
+                },
+            );
+        }
         Ok(())
     }
 
@@ -2227,6 +2299,8 @@ impl BufferedClientInputs {
     pub fn end_stream(&mut self, gid: u64) {
         self.pending.remove(&gid);
         self.applied.remove(&gid);
+        self.paces.remove(&gid);
+        self.held.remove(&gid);
         if let Some((producer, highest)) = self.streams.remove(&gid) {
             let fence = self.fences.entry((gid, producer)).or_default();
             *fence = (*fence).max(highest);
@@ -3330,10 +3404,10 @@ mod tests {
             !buf.peek_for_tick(R1).is_empty(),
             "the returning owner must be able to drive"
         );
-        buf.commit(R1, 5001).unwrap();
+        buf.commit(R1, 5001, 1).unwrap();
         applied.record(R1, Some(A), buf.cursor(R1));
         assert_eq!(applied.ack(R1), 5001);
-        buf.commit(R1, 5002).unwrap();
+        buf.commit(R1, 5002, 1).unwrap();
         applied.record(R1, Some(A), buf.cursor(R1));
         assert_eq!(applied.ack(R1), 5002, "and to keep being acked");
     }
@@ -3382,10 +3456,10 @@ mod tests {
             let frame = frames.remove(0);
             assert_eq!(buf.cursor(R1), expected_seq - 1);
             assert!(
-                buf.commit(R1, expected_seq + 1).is_err(),
+                buf.commit(R1, expected_seq + 1, 1).is_err(),
                 "cannot skip an earlier action"
             );
-            buf.commit(R1, expected_seq).unwrap();
+            buf.commit(R1, expected_seq, 1).unwrap();
             assert_eq!(buf.cursor(R1), expected_seq);
             applied.record(R1, Some(A), buf.cursor(R1));
             assert_eq!(
@@ -3403,6 +3477,66 @@ mod tests {
         // The queue consumes an action once; persistent values belong to the port owner.
         assert!(buf.peek_for_tick(R1).is_empty());
         assert_eq!(applied.slot(R1).seq, 3);
+    }
+
+    /// The host runs each input for as many ticks as its producer did: an
+    /// action waits for the producer's spacing from the previous one, a late
+    /// one is due at once and becomes the reference, and the wait is bounded.
+    #[test]
+    fn an_action_is_due_at_its_producers_spacing() {
+        let frame = |seq, tick| super::InputFrame {
+            tick,
+            ..control_frame(seq, vec![("steer".into(), 0.1)])
+        };
+        let mut buf = BufferedClientInputs::default();
+        assert!(!buf.due(R1, 500), "nothing waits");
+
+        buf.push(R1, frame(1, 100)).unwrap();
+        assert!(buf.due(R1, 500), "the first action of a stream");
+        buf.commit(R1, 1, 500).unwrap();
+
+        // Ten producer ticks later, and it arrives after only eight host ticks.
+        buf.push(R1, frame(2, 110)).unwrap();
+        assert!(!buf.due(R1, 508));
+        assert!(!buf.due(R1, 509));
+        assert!(buf.due(R1, 510));
+        buf.commit(R1, 2, 510).unwrap();
+
+        // The next one arrives 20 host ticks late; the one after it keeps its
+        // spacing from where that one was committed.
+        buf.push(R1, frame(3, 120)).unwrap();
+        assert!(buf.due(R1, 540));
+        buf.commit(R1, 3, 540).unwrap();
+        buf.push(R1, frame(4, 125)).unwrap();
+        assert!(!buf.due(R1, 544));
+        assert!(buf.due(R1, 545));
+        buf.commit(R1, 4, 545).unwrap();
+
+        // A producer tick that jumped is not waited for beyond the bound.
+        buf.push(R1, frame(5, 9_000)).unwrap();
+        let first_seen = 546;
+        assert!(!buf.due(R1, first_seen));
+        assert!(!buf.due(R1, first_seen + BufferedClientInputs::MAX_HOLD_TICKS - 1));
+        assert!(buf.due(R1, first_seen + BufferedClientInputs::MAX_HOLD_TICKS));
+        buf.commit(R1, 5, 552).unwrap();
+
+        // A producer tick that went back, and an action without a tick.
+        buf.push(R1, frame(6, 8_000)).unwrap();
+        assert!(buf.due(R1, 553));
+        buf.commit(R1, 6, 553).unwrap();
+        buf.push(R1, frame(7, 0)).unwrap();
+        assert!(buf.due(R1, 554));
+        buf.commit(R1, 7, 554).unwrap();
+        buf.push(R1, frame(8, 8_010)).unwrap();
+        assert!(
+            !buf.due(R1, 555),
+            "an action without a tick is no reference"
+        );
+
+        // A new stream starts without a reference.
+        buf.end_stream(R1);
+        buf.push(R1, frame(9, 8_500)).unwrap();
+        assert!(buf.due(R1, 556));
     }
 
     /// A vessel that changes hands must not hand the new owner the PREVIOUS owner's
@@ -3441,8 +3575,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(buf.peek_for_tick(R1)[0].seq, 1);
-        buf.commit(R1, 1).unwrap();
-        buf.commit(R1, 3).unwrap();
+        buf.commit(R1, 1, 1).unwrap();
+        buf.commit(R1, 3, 1).unwrap();
         assert!(
             buf.push(R1, control_frame(2, vec![("force_x".into(), 4.0)]))
                 .is_err()
@@ -3471,7 +3605,7 @@ mod tests {
         push(&mut buf, B, 1).unwrap();
         assert_eq!(buf.peek_for_tick(R1)[0].producer, B);
         buf.end_stream_unless_owned(R1, Some(B));
-        buf.commit(R1, 1).unwrap();
+        buf.commit(R1, 1, 1).unwrap();
         assert_eq!(buf.cursor(R1), 1);
         // A's gap is the baseline of a new stream, not a jump within one.
         push(&mut buf, A, 6 + MAX_SEQ_JUMP + 1).unwrap();
@@ -3498,7 +3632,7 @@ mod tests {
                 break;
             }
             for &seq in &group {
-                buf.commit(R1, seq).unwrap();
+                buf.commit(R1, seq, 1).unwrap();
             }
             groups.push(group);
         }

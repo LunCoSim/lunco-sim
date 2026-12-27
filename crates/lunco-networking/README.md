@@ -305,7 +305,8 @@ canonical summary of the shipped shape:
   invariant.)
 - Replay uses committed control frames from the co-simulation input owner. Writes
   and named/all releases share a per-vessel sequence; ingress only buffers, and
-  the host commits one earliest action per fixed tick. Acknowledged prefixes may
+  the host commits one earliest action per fixed tick, at the producer's
+  spacing from the action before it. Acknowledged prefixes may
   be retired without losing the sequence high watermark. Replay requires the
   same enrolled control surface and preserves unrelated authoritative state.
 - Atomic `SetPortsBatch` is available to authoritative simulation hosts and
