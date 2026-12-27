@@ -73,7 +73,9 @@ impl Plugin for LunCoSimOffscreenPlugin {
         // but the generic runtime-UI bridge still records authored hit regions.
         app.init_resource::<lunco_workbench_core::scene_pick::ScenePickGate>();
         crate::add_runtime_ui_layer(app);
-        // Labels authored on prims (`lunco:billboard`), in stills and takes.
+        app.insert_resource(crate::ui::PictureInterface::from_launch(true));
+        // Labels authored on prims (`lunco:billboard`), in stills and takes that
+        // show the interface.
         crate::offscreen_labels::install(app);
 
         // The offline recorder itself. The window gets it from

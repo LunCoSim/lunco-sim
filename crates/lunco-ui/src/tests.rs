@@ -1341,29 +1341,18 @@ fn a_pending_descendant_image_invalidates_a_previously_ready_surface() {
 #[test]
 fn perspective_filter_accepts_one_or_many_and_rejects_ambiguous_lists() {
     use super::*;
-    let mut layout = WorkbenchSnapshot::default();
-    layout.replace(
-        Some(lunco_workbench_core::PerspectiveId::new(
-            "twin/report-analysis",
-        )),
-        None,
-        vec![],
-        vec![],
-        vec![],
-        vec![],
-        vec![],
-    );
+    let active = Some("twin/report-analysis");
     for json in [
         r#""twin/report-analysis""#,
         r#"["sandbox_view","twin/report-analysis"]"#,
     ] {
         let filter: RuntimeUiPerspectiveFilter = serde_json::from_str(json).unwrap();
         assert!(filter.validates().is_ok());
-        assert!(filter.allows(Some(&layout)));
+        assert!(filter.allows(active));
         assert!(!filter.allows(None));
     }
     let other: RuntimeUiPerspectiveFilter = serde_json::from_str(r#""sandbox_view""#).unwrap();
-    assert!(!other.allows(Some(&layout)));
+    assert!(!other.allows(active));
     for json in [
         r#"[]"#,
         r#"["", "sandbox_view"]"#,
@@ -1793,6 +1782,53 @@ fn recording_candidates_obey_authored_gates_and_settings_before_mounting() {
 }
 
 #[test]
+fn a_picture_shows_the_surfaces_that_its_take_asks_for() {
+    let shown = |audience, twin_authored, owner, perspective: Option<&str>| {
+        let perspective = perspective.map(|id| RuntimeUiPerspectiveFilter::One(id.into()));
+        let gates = RuntimeUiGates {
+            audience,
+            ..Default::default()
+        };
+        let rules = SurfaceRules {
+            owner,
+            twin_authored,
+            perspective: perspective.as_ref(),
+            gate: Some("closed"),
+        };
+        runtime_ui_visibility_allows(rules, None, Some(&gates))
+    };
+    let workspace = RuntimeUiSurfaceOwner::Workspace;
+    let with_twin = RuntimeUiAudience::SceneWithTwin {
+        perspective: "view",
+    };
+    assert!(shown(with_twin, true, workspace, None));
+    assert!(shown(with_twin, true, workspace, Some("view")));
+    assert!(!shown(with_twin, true, workspace, Some("dashboard")));
+    assert!(!shown(with_twin, false, workspace, None));
+    assert!(!shown(RuntimeUiAudience::Operator, true, workspace, None));
+
+    let open = |audience, owner| {
+        let gates = RuntimeUiGates {
+            audience,
+            ..Default::default()
+        };
+        let rules = SurfaceRules {
+            owner,
+            twin_authored: true,
+            perspective: None,
+            gate: None,
+        };
+        runtime_ui_visibility_allows(rules, None, Some(&gates))
+    };
+    assert!(open(RuntimeUiAudience::Operator, workspace));
+    assert!(!open(RuntimeUiAudience::Scene, workspace));
+    assert!(open(
+        RuntimeUiAudience::Scene,
+        RuntimeUiSurfaceOwner::System
+    ));
+}
+
+#[test]
 fn manifest_accepts_viewport_dock_and_window_surfaces() {
     let manifest: RuntimeUiManifest = serde_json::from_str(
         r#"{
@@ -2123,6 +2159,7 @@ fn only_explicit_drag_handle_moves_its_draggable_surface_root() {
         .spawn((
             Node::default(),
             RuntimeUiSurface {
+                twin_authored: false,
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
                 layout_id: "view-switcher".to_owned(),
@@ -2235,6 +2272,7 @@ fn only_explicit_resize_handle_changes_resizable_surface_size() {
         .spawn((
             Node::default(),
             RuntimeUiSurface {
+                twin_authored: false,
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
                 layout_id: "resizable-window".to_owned(),
@@ -2449,6 +2487,7 @@ fn viewport_surface_does_not_blanket_scene_input() {
         .spawn((
             Node::default(),
             RuntimeUiSurface {
+                twin_authored: false,
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
                 layout_id: "hud".to_owned(),
@@ -2568,6 +2607,7 @@ fn non_recording_surface_does_not_wait_for_render_acknowledgement() {
             InlineStyle::default(),
             TemplateProperties::default().with("value", "initial"),
             RuntimeUiSurface {
+                twin_authored: false,
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
                 layout_id: "control-hud".to_owned(),
@@ -2665,6 +2705,7 @@ fn non_recording_surface_does_not_wait_for_render_acknowledgement() {
 #[test]
 fn presentation_generation_tracks_visibility_lifecycle_not_value_updates() {
     let mut surface = RuntimeUiSurface {
+        twin_authored: false,
         owner: RuntimeUiSurfaceOwner::Workspace,
         overlay: false,
         layout_id: "recorded".to_owned(),
@@ -2749,6 +2790,7 @@ fn mounted_surface_is_fully_despawned_when_exposure_or_user_visibility_turns_off
                 InlineStyle::default(),
                 TemplateProperties::default(),
                 RuntimeUiSurface {
+                    twin_authored: false,
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "terrain-progress".to_owned(),
@@ -2828,6 +2870,7 @@ fn retained_unmounted_surface_is_fully_despawned_when_exposure_turns_off() {
             InlineStyle::default(),
             TemplateProperties::default(),
             RuntimeUiSurface {
+                twin_authored: false,
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
                 layout_id: "terrain-progress".to_owned(),

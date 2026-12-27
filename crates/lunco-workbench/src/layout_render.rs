@@ -39,10 +39,15 @@ pub(super) fn render_layout(
         {
             presentation.set_loading_visible(false);
         }
-        // Presentation panels are deliberate scene overlays, just like a HUD;
-        // they survive clean capture without restoring any shell chrome.
         viewport::set_workbench_backdrop(world, backdrop_camera, None);
-        render_floating_panels(ctx, layout, world, theme, ctx.content_rect());
+        // Floating panels stand over the scene like a HUD, so they are in the
+        // pictures of a take that shows the interface, without any shell chrome.
+        let scene_alone = world
+            .get_resource::<lunco_ui::RuntimeUiGates>()
+            .is_some_and(|gates| gates.audience == lunco_ui::RuntimeUiAudience::Scene);
+        if !scene_alone {
+            render_floating_panels(ctx, layout, world, theme, ctx.content_rect());
+        }
         return;
     }
 

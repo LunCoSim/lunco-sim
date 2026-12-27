@@ -91,7 +91,8 @@ that value is the exposure namespace and must match a manifest namespace.
 `possessed` and `always`. Twin policy may replace visibility and presentation
 without changing Rust.
 
-Offline recording is Twin-owned. The `runtime.ui.recording` policy returns the
+A take shows surfaces only with `--record-ui` or `--windowed-ui`. Which of them it
+waits for is Twin-owned. The `runtime.ui.recording` policy returns the
 stable surface IDs required for the current capture, and the recorder validates
 the selected IDs against visible retained surfaces before capture.
 

@@ -32,7 +32,8 @@ pub(crate) fn install(app: &mut App) {
                 billboard_overlay::compute_billboard_occlusion,
                 billboard_overlay::draw_billboard_overlay,
             )
-                .chain(),
+                .chain()
+                .run_if(lunco_ui::scene_annotations_shown),
         )
         .add_systems(
             PostUpdate,

@@ -543,6 +543,17 @@ pub static LAUNCH_OPTIONS: &[LaunchOption] = &[
         help: "Log, when the take ends, where it spent its time.",
     },
     LaunchOption {
+        names: &["--record-ui"],
+        arity: Arity::Flag,
+        equals: false,
+        hosts: RENDERED,
+        needs: Some(Feature::Ui),
+        section: Section::Recording,
+        help: "Show the labels of prims and the Twin's own panels in\n\
+               the pictures. Without it a take, and each picture of\n\
+               --offscreen, shows the scene alone.",
+    },
+    LaunchOption {
         names: &["--record-allow-sleep"],
         arity: Arity::Flag,
         equals: false,
@@ -582,8 +593,8 @@ pub static LAUNCH_OPTIONS: &[LaunchOption] = &[
         hosts: WINDOW,
         needs: Some(Feature::Ui),
         section: Section::Recording,
-        help: "Keep the title bar, dock and workbench panels in a\n\
-               recording taken from the window.",
+        help: "Record the window as the user sees it: with its title\n\
+               bar, dock, panels and labels.",
     },
     LaunchOption {
         names: &["--host"],
@@ -1245,6 +1256,7 @@ mod tests {
                 "/World/Rover.speed,/World/Engine.thrust",
                 "--fresh-session",
                 "--record-profile",
+                "--record-ui",
                 "--record-allow-sleep",
                 "--render-quality=high",
                 "--no-load-default-scene",

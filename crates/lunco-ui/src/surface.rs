@@ -20,6 +20,7 @@ pub struct RuntimeUiSurface {
     pub(crate) owner: RuntimeUiSurfaceOwner,
     pub(crate) overlay: bool,
     /// Declared by the active Twin's manifest.
+    pub(crate) twin_authored: bool,
     pub(crate) template: Handle<HtmlTemplate>,
     pub(crate) stylesheet: Handle<StyleSheet>,
     pub(crate) bindings: HashMap<String, RuntimeUiBindingDefinition>,
@@ -173,6 +174,7 @@ impl RuntimeUiSurface {
             workspace: workspace_runtime.take(),
             owner: definition.owner,
             overlay: definition.overlay || definition.owner == RuntimeUiSurfaceOwner::System,
+            twin_authored: definition.twin_authored,
             template,
             stylesheet,
             bindings: initial_bindings.unwrap_or_else(|| definition.bindings.clone()),

@@ -117,7 +117,11 @@ pub(crate) fn update_runtime_ui_recording_contract(
     contract.recording_active = recording_active;
     contract.required_namespaces.clear();
     contract.error = None;
-    if !recording_active {
+    // A take of the scene alone waits for no surface.
+    let scene_alone = gates
+        .as_ref()
+        .is_some_and(|gates| gates.audience == RuntimeUiAudience::Scene);
+    if !recording_active || scene_alone {
         return;
     }
 

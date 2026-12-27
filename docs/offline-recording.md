@@ -145,6 +145,8 @@ luncosim --api 4101 --offscreen --render-quality high \
 | `--record-cameras PRIM,PRIM,...` | Record these cameras in one run, one output for each (§3, "Several cameras in one take"). Needs `--offscreen`; not together with `--camera`. |
 | `--record-signals PRIM.PORT,...` | Write these ports to a CSV beside the film, one row per picture (§3, "Signals beside the film"). |
 | `--fresh-session` | Start without the Twin's saved session (open documents, layout, views, runtime edits) and leave the saved one unchanged, so a take does not depend on how the Twin was last used. |
+| `--record-ui` | Show the labels of prims (`lunco:billboard`) and the Twin's own panels in the pictures. Without it a take shows the scene alone, and so does each picture of `--offscreen` (§3, "The interface in a take"). |
+| `--windowed-ui` | Record the window as the user sees it, with its title bar, dock, panels and labels. |
 | `--record-allow-sleep` | Let the computer go to sleep during the take. Without it a take holds the system's sleep inhibitor (`systemd-inhibit` on Linux, `caffeinate` on macOS), because a computer that sleeps loses the graphics device and with it the take. |
 | `--offscreen` | Windowless GPU mode. The scene renders into an offscreen target image; the process exits when the recording drains. Also usable with `--api` for a windowless interactive instance (API `CaptureScreenshot` reads the offscreen target). |
 | `--record-size WxH` | Offscreen target resolution (default 1280x720 — the windowed default, so offscreen takes match windowed ones). A value that is not two positive whole numbers ends the run with exit code 1 and a message; no other size is used in its place. |
@@ -199,9 +201,9 @@ own planetary LOD, floating render origin, projection, exposure, tonemapping,
 MSAA, HDR, bloom and environment. There is no second camera. Ordinary image
 cameras hold no lease and are not eligible for selection. The camera's format
 comes from its look (`scene_camera_format`), as in a window; only the finished
-picture is converted to the 8-bit capture image. Labels authored with
-`lunco:billboard` are painted on the same camera, over the runtime UI's free
-area (`lunco_luncosim_ui::offscreen_labels`).
+picture is converted to the 8-bit capture image. With `--record-ui`, labels
+authored with `lunco:billboard` are painted on the same camera, over the runtime
+UI's free area (`lunco_luncosim_ui::offscreen_labels`).
 Selection is never by entity order. A scene with no valid presentation camera fails the recording readiness contract
 and reports the exact camera diagnostic instead of producing an incorrectly framed or
 graded take.
@@ -351,6 +353,27 @@ is 33 ms a picture.
 Do not pace a take from outside (a CPU quota, a sleep) and do not record
 lead-in pictures to cut off afterwards: neither is needed.
 
+### The interface in a take
+
+A film shows the scene alone. Labels of prims and panels are for the operator, so a
+take leaves them out, from a window as with `--offscreen`; in the window they come
+back when the take ends. `--record-ui` puts the Twin's own panels and the labels into
+the pictures:
+
+- Panels are those of the Twin's runtime UI manifest that are visible in the scene
+  view. `--offscreen` has no workbench, so named gates count as open there and the
+  perspective as `sandbox_view`. The application's own HTML surfaces are never
+  in the picture. A take from a window also shows the workbench panels that float
+  over the scene.
+- `CaptureScreenshot` from `--offscreen` follows the same rule. From a window it
+  shows the window.
+- `--windowed-ui` records the whole window instead.
+- `ToggleInputOverlay` is separate: a film's script turns the key-press readout on
+  where it wants it.
+
+The rule is `RuntimeUiAudience` in `lunco_ui`; the test scenes are
+`offscreen_ui_drawn` and `recording_scene_alone`.
+
 ### Several cameras in one take
 
 `--record-cameras /World/CamA,/World/CamB` records every listed camera from one
@@ -380,8 +403,8 @@ luncosim --offscreen --scene scene.usda --record-offline out.mp4 \
   lens and image effects, and its own terrain detail. Each further camera costs
   its render targets, its images on the way to the disk and its draw; the scene
   is loaded and simulated once.
-- **What follows the first camera only:** the HUD and the billboard labels (they
-  are drawn into its picture and no other), the level of detail of a planet's globe, the
+- **What follows the first camera only:** with `--record-ui`, the Twin's panels and
+  the billboard labels (they are drawn into its picture and no other), the level of detail of a planet's globe, the
   planet's shadow edge and the orbit marks. The render origin follows it too, so
   a camera very far from it is drawn with less position precision. The shadow
   maps' range is fitted to what all cameras of the take see. Put the camera that

@@ -63,6 +63,7 @@ pub(crate) struct ViewPhases<'w> {
 }
 
 impl ViewPhases<'_> {
+    #[cfg(feature = "api-transport")]
     pub(crate) fn any_pipeline_waits(&self) -> bool {
         self.cache.waiting_pipelines().next().is_some()
     }

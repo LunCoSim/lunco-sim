@@ -176,11 +176,11 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
 - `--offscreen --api PORT` (without `--record-offline`) gives a windowless
   interactive instance: `StartOfflineRecording` / `CaptureScreenshot` work over
   HTTP and read the offscreen target.
-- A still or a take in `--offscreen` shows the labels authored with
-  `lunco:billboard` and a Twin's own HTML surfaces. It does not show surfaces
-  that need the workbench, which are those with
-  `"gate": "interactive_scene_view"` or `visible_in_perspective` in their
-  manifest.
+- A take, and each still of `--offscreen`, shows the scene alone. Add `--record-ui`
+  to show the labels authored with `lunco:billboard` and the panels of the Twin's
+  runtime UI manifest that belong to the scene view. The application's own
+  surfaces are never in the picture. A window recorded with `--windowed-ui` keeps
+  its whole interface.
 - Terrain appearance fixtures keep the DEM's authored elevation datum. Author
   the presentation camera near that datum; a camera aimed at elevation zero can
   validly cull every terrain tile. The terrain graphics gate also checks the
@@ -188,8 +188,9 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
 
 ## Which HUD a take must show: `runtime.ui.recording`
 
-The recorder can wait until chosen HTML surfaces are in the picture. While a
-take is active, the `runtime.ui.recording` policy receives
+The recorder can wait until chosen HTML surfaces are in the picture. This needs
+`--record-ui` or `--windowed-ui`: a take of the scene alone does not ask the
+policy. While a take is active, the `runtime.ui.recording` policy receives
 
 - `all_surface_ids`: every surface id of the runtime UI manifest;
 - `visible_surface_ids`: the ones the scene shows now;

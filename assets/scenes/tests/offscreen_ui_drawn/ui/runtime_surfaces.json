@@ -8,6 +8,8 @@
       "template": "ui/panel.html",
       "stylesheet": "ui/panel.css",
       "interactive": true,
+      "visible_in_perspective": "sandbox_view",
+      "gate": "interactive_scene_view",
       "placement": {
         "mode": "window",
         "anchor": "top_left",

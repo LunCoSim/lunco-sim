@@ -827,8 +827,12 @@ impl Plugin for SceneEditUiPlugin {
             .add_systems(
                 lunco_workbench_core::SceneOverlayContextPass,
                 (
-                    billboard_overlay::compute_billboard_occlusion,
-                    billboard_overlay::draw_billboard_overlay,
+                    (
+                        billboard_overlay::compute_billboard_occlusion,
+                        billboard_overlay::draw_billboard_overlay,
+                    )
+                        .chain()
+                        .run_if(lunco_ui::scene_annotations_shown),
                     crate::scene_drag::draw_viewport_rects,
                 )
                     .chain(),

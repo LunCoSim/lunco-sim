@@ -1,0 +1,3 @@
+#take-root { width: 100%; height: 100%; flex-direction: column; padding: 8px; }
+#take-ready { width: 200px; height: 48px; background-color: #f0f0f0; color: #202020; }
+#take-hidden { display: none; }

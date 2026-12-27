@@ -8,6 +8,9 @@
 # the frame recorder: a negative shader/material fixture may have no valid
 # color-phase item, and accepting an empty capture would weaken the ordinary
 # graphics readiness contract.
+#
+# `--record-ui` gives the pictures the Twin's panels and the labels, which the
+# default picture leaves out.
 
 set -uo pipefail
 
@@ -102,7 +105,7 @@ for scene in "${SCENES[@]}"; do
     echo "==> render-contract $name"
 
     LUNCOSIM_CONFIG="$REPO_ROOT/$LOG_DIR/config-${name}-${RUN_ID}" \
-        "$BIN" --api "$port" --offscreen --render-quality high --scene "$scene" </dev/null >"$log" 2>&1 &
+        "$BIN" --api "$port" --offscreen --record-ui --render-quality high --scene "$scene" </dev/null >"$log" 2>&1 &
     pid=$!
     started_at="$(date +%s)"
     verdict=""

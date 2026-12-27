@@ -2,10 +2,33 @@
 
 use super::*;
 
+/// Which surfaces the host draws now. A picture of a take has no operator, so it
+/// shows no controls unless the take asks for the Twin's interface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RuntimeUiAudience {
+    /// Someone at the window: each surface follows its own rules.
+    #[default]
+    Operator,
+    /// A picture of the scene alone. The system layer, which must stay reachable,
+    /// is still drawn.
+    Scene,
+    /// A picture of the scene with the Twin's own surfaces, as they stand beside
+    /// it: named gates are open, and a host without a workbench counts as showing
+    /// this perspective.
+    SceneWithTwin { perspective: &'static str },
+}
+
 /// Generic named visibility gates supplied by the host application.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct RuntimeUiGates {
     pub(crate) values: HashMap<String, bool>,
+    pub audience: RuntimeUiAudience,
+}
+
+/// `run_if` for what is painted over the scene as part of the interface, such as
+/// the labels of prims.
+pub fn scene_annotations_shown(gates: Option<Res<RuntimeUiGates>>) -> bool {
+    gates.is_none_or(|gates| gates.audience != RuntimeUiAudience::Scene)
 }
 
 impl RuntimeUiGates {
@@ -24,11 +47,23 @@ pub(crate) fn runtime_ui_is_allowed(
     gates: Option<&RuntimeUiGates>,
 ) -> bool {
     runtime_ui_visibility_allows(
-        surface.visible_in_perspective.as_ref(),
-        surface.gate.as_deref(),
+        SurfaceRules {
+            owner: surface.owner,
+            twin_authored: surface.twin_authored,
+            perspective: surface.visible_in_perspective.as_ref(),
+            gate: surface.gate.as_deref(),
+        },
         layout,
         gates,
     )
+}
+
+/// What a surface declares about where it shows.
+pub(crate) struct SurfaceRules<'a> {
+    pub(crate) owner: RuntimeUiSurfaceOwner,
+    pub(crate) twin_authored: bool,
+    pub(crate) perspective: Option<&'a RuntimeUiPerspectiveFilter>,
+    pub(crate) gate: Option<&'a str>,
 }
 
 /// One authored visibility predicate for mounting, retained rendering and the
@@ -36,14 +71,30 @@ pub(crate) fn runtime_ui_is_allowed(
 /// on mounting or render acknowledgement: required visible surfaces must still
 /// pass those later readiness fences before capture.
 pub(crate) fn runtime_ui_visibility_allows(
-    perspective: Option<&RuntimeUiPerspectiveFilter>,
-    gate: Option<&str>,
+    rules: SurfaceRules,
     layout: Option<&WorkbenchSnapshot>,
     gates: Option<&RuntimeUiGates>,
 ) -> bool {
-    let perspective_visible = perspective.is_none_or(|required| required.allows(layout));
-    let gate_visible = gate.is_none_or(|gate| gates.is_some_and(|gates| gates.allows(gate)));
-    perspective_visible && gate_visible
+    let active = layout.and_then(WorkbenchSnapshot::active_perspective);
+    let active = active.as_ref().map(|active| active.as_str());
+    let in_perspective = |active: Option<&str>| {
+        rules
+            .perspective
+            .is_none_or(|required| required.allows(active))
+    };
+    let audience = gates.map(|gates| gates.audience).unwrap_or_default();
+    match audience {
+        _ if rules.owner == RuntimeUiSurfaceOwner::System => {}
+        RuntimeUiAudience::Operator => {}
+        RuntimeUiAudience::Scene => return false,
+        RuntimeUiAudience::SceneWithTwin { perspective } => {
+            return rules.twin_authored && in_perspective(active.or(Some(perspective)));
+        }
+    }
+    in_perspective(active)
+        && rules
+            .gate
+            .is_none_or(|gate| gates.is_some_and(|gates| gates.allows(gate)))
 }
 
 pub(crate) fn runtime_surface_available(
@@ -66,8 +117,12 @@ pub(crate) fn runtime_surface_available(
         .get(namespace)
         .is_some_and(|exposure| exposure.visible)
         && runtime_ui_visibility_allows(
-            surface.visible_in_perspective.as_ref(),
-            surface.gate.as_deref(),
+            SurfaceRules {
+                owner: surface.owner,
+                twin_authored: surface.twin_authored,
+                perspective: surface.visible_in_perspective.as_ref(),
+                gate: surface.gate.as_deref(),
+            },
             layout,
             gates,
         )

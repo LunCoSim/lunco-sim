@@ -97,14 +97,11 @@ impl RuntimeUiPerspectiveFilter {
         Ok(())
     }
 
-    pub(crate) fn allows(&self, layout: Option<&WorkbenchSnapshot>) -> bool {
-        let Some(active) = layout.and_then(WorkbenchSnapshot::active_perspective) else {
-            return false;
-        };
-        match self {
-            Self::One(value) => active.as_str() == value,
-            Self::Many(values) => values.iter().any(|value| active.as_str() == value),
-        }
+    pub(crate) fn allows(&self, active: Option<&str>) -> bool {
+        active.is_some_and(|active| match self {
+            Self::One(value) => active == value,
+            Self::Many(values) => values.iter().any(|value| active == value),
+        })
     }
 }
 

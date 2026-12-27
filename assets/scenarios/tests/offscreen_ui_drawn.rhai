@@ -1,5 +1,9 @@
 // @timing presentation
-// A picture without a window shows the Twin's panel and the billboard labels.
+// A picture without a window shows the Twin's panel and the billboard labels when
+// the run asks for them with `--record-ui`, as the runner of these tests does.
+//
+// The panel shows beside the scene in the workbench: it has the gate and the
+// perspective of such a panel, and there is no workbench here.
 //
 // The button is found by its element id and its own rectangle is measured in
 // the picture, so the test fails when the interface is laid out and not drawn.

@@ -421,6 +421,42 @@ pub fn add_runtime_ui_layer(app: &mut App) {
         );
 }
 
+/// What the pictures of this run show besides the scene. A film is of the scene,
+/// and its author asks for more at the launch.
+#[derive(Resource)]
+pub(crate) struct PictureInterface {
+    audience: runtime_ui::RuntimeUiAudience,
+    /// The host has no window, so nobody sees a frame that is not a picture.
+    without_window: bool,
+}
+
+impl PictureInterface {
+    pub(crate) fn from_launch(without_window: bool) -> Self {
+        let given = |option: &str| std::env::args().any(|arg| arg == option);
+        let audience = if !without_window && given("--windowed-ui") {
+            runtime_ui::RuntimeUiAudience::Operator
+        } else if given("--record-ui") {
+            runtime_ui::RuntimeUiAudience::SceneWithTwin {
+                perspective: VIEW_PERSPECTIVE_ID,
+            }
+        } else {
+            runtime_ui::RuntimeUiAudience::Scene
+        };
+        Self {
+            audience,
+            without_window,
+        }
+    }
+
+    fn audience(&self, recording: bool) -> runtime_ui::RuntimeUiAudience {
+        if recording || self.without_window {
+            self.audience
+        } else {
+            runtime_ui::RuntimeUiAudience::Operator
+        }
+    }
+}
+
 fn sync_runtime_ui_capture_state(
     recording: Option<Res<lunco_capture::screenshot::OfflineRecordingState>>,
     mut state: ResMut<runtime_ui::RuntimeUiCaptureState>,
@@ -543,6 +579,7 @@ impl Plugin for LunCoSimUiPlugin {
         }
         #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
         updates::install(app);
+        app.insert_resource(PictureInterface::from_launch(false));
         if args.iter().any(|arg| arg == "--windowed-ui") {
             app.insert_resource(lunco_workbench::OfflineRecordingPresentation {
                 retain_workbench_chrome: true,
@@ -694,6 +731,7 @@ fn update_runtime_ui_gates(
     placeholder: Option<Res<ViewportPlaceholder>>,
     overlays: Option<Res<overlays::OverlaySettings>>,
     recording: Option<Res<lunco_capture::screenshot::OfflineRecordingState>>,
+    picture: Option<Res<PictureInterface>>,
     mut gates: ResMut<runtime_ui::RuntimeUiGates>,
     mut initialized: Local<bool>,
 ) {
@@ -718,6 +756,9 @@ fn update_runtime_ui_gates(
     next.set("interactive_scene_view", scene_visible);
     let overlay_enabled = overlays.is_some_and(|value| value.view_switcher.unwrap_or(false));
     let recording = recording.is_some_and(|value| value.active);
+    next.audience = picture
+        .map(|picture| picture.audience(recording))
+        .unwrap_or_default();
     next.set(
         "view_switcher",
         scene_visible && overlay_enabled && !recording,

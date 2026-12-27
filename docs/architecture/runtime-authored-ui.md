@@ -508,7 +508,7 @@ The fields are:
 | `built_in_hud` | Application manifest only: lists a dismissible surface in Built-in HUDs even when scene composition has not admitted it. Twin layers cannot assign this classification. Other dismissible runtime surfaces list under Twin HUDs for the active Twin. |
 | `visible_in_perspective` | Optional workbench perspective id or array of 1–32 distinct nonempty ids. The same filter gates interactive rendering and capture readiness; omission means unrestricted. |
 | `expected_in_scenes` | Optional 1–32 Twin-relative scene path patterns (`*` within a folder, `**` across folders, as in `[usd] scenes`), for a surface only some scenes publish: `["media/film/*.usda"]`. Any other scene may leave the namespace unpublished without a `surface-unbound` finding; omission means every scene must publish it. It decides only the finding: a surface shows wherever its namespace is published. |
-| `gate` | Optional named host gate. Unknown gates are closed. In LunCoSim, `interactive_scene_view` follows the main scene viewport’s visibility in the interactive workbench, including Twin-authored perspectives. It stays closed while the viewport shows the loading backdrop or the empty-scene card, so scene HUDs appear with the rendered scene. |
+| `gate` | Optional named host gate. Unknown gates are closed. In LunCoSim, `interactive_scene_view` follows the main scene viewport’s visibility in the interactive workbench, including Twin-authored perspectives. It stays closed while the viewport shows the loading backdrop or the empty-scene card, so scene HUDs appear with the rendered scene. In the pictures of a take with `--record-ui`, gates are open for the Twin's surfaces. |
 | `setting` | Optional namespaced boolean in the active Twin's `[settings]` table. The surface is hidden when the value is false. |
 | `owner` | `workspace` by default. See [surface ownership](#application-and-workspace-surface-ownership) for application lifetime, callback scope, and reserved identities. |
 | `overlay` | `false` by default. Set `true` for a surface that must paint above the desktop dock shell. Authored pickable regions reserve the matching pointer areas in the shell. Use `owner` independently for lifetime. |
@@ -753,7 +753,12 @@ projections and duplicate authored surface IDs are rejected visibly so one
 retained namespace cannot represent two subjects. Scene-derived snapshots are
 withdrawn synchronously at teardown, then rebuilt from the next active scene.
 
-Offline recording is Twin-owned. While capture is active, the
+A take shows the scene alone unless it is launched with `--record-ui` or
+`--windowed-ui` ([the interface in a take](../offline-recording.md#the-interface-in-a-take)).
+The host states this once, as `RuntimeUiGates::audience`, and the visibility
+predicate below applies it.
+
+Which surfaces a take waits for is Twin-owned. While a take that shows surfaces is active, the
 `runtime.ui.recording` policy receives typed lists of stable manifest IDs and
 currently visible IDs, and returns the IDs required in the shot. Candidate
 visibility uses the same exposure, perspective, named gate and Twin setting
