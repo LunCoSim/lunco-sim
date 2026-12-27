@@ -84,23 +84,29 @@ fn difference(a, b) {
     largest
 }
 
-fn hub_parts() { ["Tread", "Hub"] }
+// Under a wheel. The drum is the drawn tire.
+const TIRE = "Render/Drum";
+const TREAD = "Render/Tread";
+
+fn hub_parts() { ["Render/Tread", "Render/Hub"] }
 
 fn request() {
     let mounts = [];
+    let tires = [];
     let parts = [];
     let struts = [];
     for wheel in wheels() {
         mounts.push(wheel.path);
+        tires.push(`${wheel.path}/${TIRE}`);
         for part in hub_parts() { parts.push(`${wheel.path}/${part}`); }
         for part in ["SuspensionCasing", "SuspensionPiston", "SuspensionSpring"] {
             struts.push(`${wheel.path}/${part}`);
         }
     }
-    let read = |paths, drawn| request_query("ReadPresentationComponent",
-        #{ paths: paths, component: "GlobalTransform", drawn: drawn });
-    #{ tires: read.call(mounts, true), mounts: read.call(mounts, false),
-       parts: read.call(parts, false), struts: read.call(struts, false) }
+    let read = |paths| request_query("ReadPresentationComponent",
+        #{ paths: paths, component: "GlobalTransform" });
+    #{ tires: read.call(tires), mounts: read.call(mounts),
+       parts: read.call(parts), struts: read.call(struts) }
 }
 
 // The frames of one moment, or `()` while a read is pending.
@@ -126,12 +132,12 @@ fn moved_checks(first, second) {
         let path = wheel.path;
         for name in hub_parts() {
             let part = `${path}/${name}`;
-            let slip = difference(relative(first.tires[path], first.parts[part]),
-                relative(second.tires[path], second.parts[part]));
+            let slip = difference(relative(first.tires[`${path}/${TIRE}`], first.parts[part]),
+                relative(second.tires[`${path}/${TIRE}`], second.parts[part]));
             checks.push(t_true(slip < 0.01, `${part} keeps its place on the tire (moved ${slip})`));
         }
         if wheel.raycast {
-            let tread = `${path}/Tread`;
+            let tread = `${path}/${TREAD}`;
             let left = difference(relative(first.mounts[path], first.parts[tread]),
                 relative(second.mounts[path], second.parts[tread]));
             checks.push(t_true(left > 0.1,
@@ -153,8 +159,8 @@ fn strut_checks(now) {
         }
         let mount = now.mounts[path];
         let rise = |of| relative(mount, of)[10];
-        let hub = rise.call(now.tires[path]);
-        let tread = rise.call(now.parts[`${path}/Tread`]);
+        let hub = rise.call(now.tires[`${path}/${TIRE}`]);
+        let tread = rise.call(now.parts[`${path}/${TREAD}`]);
         checks.push(t_true((hub - tread).abs() < 0.001,
             `${path}: the tread is at the height of the tire (${tread}, ${hub})`));
         let piston = `${path}/SuspensionPiston`;
