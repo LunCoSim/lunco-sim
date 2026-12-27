@@ -247,10 +247,12 @@ arguments: `--camera Sweep`, not `"--camera Sweep"` (`--camera=Sweep` works too)
 | `--record-size <WxH>` | Set the offscreen render target size. Defaults to 1280x720. A bad value ends the run with exit code 1. |
 | `--record-preset <ultrafast\|veryfast\|medium>` | H.264 preset of a direct video take. Defaults to `ultrafast`. |
 | `--record-at <T1,T2,...>` | Take one picture at each of these simulation times (seconds since the scene's start, ascending), then stop; requires `--record-offline` and excludes `--record-frames`. |
+| `--record-signals <PRIM.PORT,...>` | Write these ports to a CSV beside the film, one row per picture with its number, simulation time and wall time; requires `--record-offline`. A prim or port the scene does not have ends the take with an error. See [Signals beside the film](../../offline-recording.md#signals-beside-the-film). |
 | `--record-allow-sleep` | Let the computer go to sleep during a take. Without it a take keeps the computer awake. |
 | `--record-profile` | Log, when the take ends, where it spent its time. |
 | `--windowed-ui` | Keep the title bar, dock and workbench panels in a recording taken from the window. |
 | `--vertical` | Open the window at 540x960, for vertical output. |
+| `--fresh-session` | Start without the Twin's saved session (open documents, layout, views, runtime edits) and leave the saved one unchanged. |
 | `--datasets` | With `--no-ui` or `luncosim-server`: install dataset provisioning. A run with the GPU always has it. |
 | `--offscreen` | Use the GPU-backed windowless capture path; combine with `--record-offline` for a one-shot take. |
 | `--vsync` | Pace presentation to the display refresh (FIFO). Without it the window presents uncapped (Mailbox, falling back to Immediate and then FIFO). |

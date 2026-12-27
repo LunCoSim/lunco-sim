@@ -153,7 +153,7 @@ fn on_tick(me, ctx) {
     let camera = find_path("/SceneWindows/Eye");
     if this.step == 0 {
         for channel in query("ListTelemetryChannels", #{ name: "linear_speed" }).channels {
-            if channel.active && channel.source != () && channel.samples.to_float() > 2.0 {
+            if channel.active && channel.source != () {
                 this.signal = #{ target_gid: channel.source, signal: channel.name, caption: "Measured" };
                 this.next();
                 return;

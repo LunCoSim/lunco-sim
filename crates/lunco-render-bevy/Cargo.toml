@@ -67,6 +67,7 @@ big_space = { workspace = true }
 lunco-status-core = { path = "../lunco-status-core" }
 naga = { workspace = true }
 wesl = { workspace = true }
+wgpu = { version = "30", default-features = false }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]

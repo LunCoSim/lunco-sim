@@ -12,11 +12,16 @@ const VERIFICATION = "SysmlRequirementConstraint::VerifyPayloadCapacity";
 import "lunco://scripting/tools/asset_preflight" as preflight;
 
 const TEST_KIND = "headless";
+// The query prepares off the simulation thread. A headless run is not paced to
+// real time and its `clock_snapshot()` counts simulated time only, so the wait is
+// bounded with `timestamp()`.
+const PREFLIGHT_WALL_S = 60.0;
+
 fn simulation_dependencies(me, ctx) {
     #{modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["AnalyzeSysml"], required_inputs: []}
 }
 fn on_start(me, ctx) {
-    this.done = false; this.elapsed = 0.0; this.preflight = preflight::requests();
+    this.done = false; this.started = timestamp(); this.preflight = preflight::requests();
     this.warm_index = 0;
     this.warm_requests = [
         #{query_name: "AnalyzeSysml", params: #{path: PATH,
@@ -25,8 +30,7 @@ fn on_start(me, ctx) {
 }
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.preflight.error != () || this.elapsed > 30.0 {
+    if this.preflight.error != () || this.started.elapsed > PREFLIGHT_WALL_S {
         this.done = true;
         report_verdict([if this.preflight.error != () { this.preflight.error } else { "SysML file query preparation timed out" }], "SYSML REQUIREMENT CONSTRAINT CHECKS", "SYSML_REQUIREMENT_CONSTRAINT_CHECKS");
         return;
@@ -79,7 +83,7 @@ fn on_tick(me, ctx) {
         && pass_result.requirement.ends_with("::payloadCapacity")
         && pass_result.verification == VERIFICATION
         && pass_result.required_constraint_definition == CONSTRAINT
-        && pass_result.constraint_fingerprint.starts_with("0x"),
+        && type_of(pass_result.constraint_fingerprint) == "u64",
         "pass evidence retains canonical SysML identities and constraint fingerprint"));
 
     let fail_check = sysml_requirements::constraint_check("payload-over-limit",

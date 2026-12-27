@@ -125,6 +125,8 @@ luncosim --api 4101 --offscreen --render-quality high \
 | `--record-frames N` | Stop automatically after N frames. |
 | `--record-profile` | Log at the end where the take spent its time (§3, "Where a take spends its time"). |
 | `--record-at T1,T2,...` | Take one picture at each of these simulation times instead of one every `1/fps`, then stop. Seconds since the scene's mission start, the `world_sim_s` a script reads; ascending. Nothing is drawn in between, so ten pictures of a ten-minute flight cost ten pictures. Picture `n` shows the last completed step at or before time `n`. The take fails if the first time has already passed when the scene is ready, or if a model compresses time inside itself: the engine sees scene seconds only. |
+| `--record-signals PRIM.PORT,...` | Write these ports to a CSV beside the film, one row per picture (§3, "Signals beside the film"). |
+| `--fresh-session` | Start without the Twin's saved session (open documents, layout, views, runtime edits) and leave the saved one unchanged, so a take does not depend on how the Twin was last used. |
 | `--record-allow-sleep` | Let the computer go to sleep during the take. Without it a take holds the system's sleep inhibitor (`systemd-inhibit` on Linux, `caffeinate` on macOS), because a computer that sleeps loses the graphics device and with it the take. |
 | `--offscreen` | Windowless GPU mode. The scene renders into an offscreen target image; the process exits when the recording drains. Also usable with `--api` for a windowless interactive instance (API `CaptureScreenshot` reads the offscreen target). |
 | `--record-size WxH` | Offscreen target resolution (default 1280x720 — the windowed default, so offscreen takes match windowed ones). A value that is not two positive whole numbers ends the run with exit code 1 and a message; no other size is used in its place. |
@@ -329,6 +331,36 @@ is 33 ms a picture.
 Do not pace a take from outside (a CPU quota, a sleep) and do not record
 lead-in pictures to cut off afterwards: neither is needed.
 
+### Signals beside the film
+
+`--record-signals /World/Rover.speed,/World/Engine.thrust` writes the values of
+these ports to `take.csv` beside `take.mp4`, or to `signals.csv` in a directory
+of pictures. A signal is the full prim path, a `.` and the name of a port as
+the Ports panel shows it: a model or script output, a joint's `angle`, or the
+state of a body (`position_x`, `velocity_y`, `speed`, `quat_w`, `angvel_z`).
+
+```text
+picture,sim_s,wall_s,/World/Rover.speed,/World/Engine.thrust
+0,0,0.004,0,1200
+1,0.03333333333333333,0.061,0.0125,1200
+```
+
+- There is one row for each written picture. `picture` is its number in the
+  take, `sim_s` its simulation time in seconds since the scene's mission start,
+  and `wall_s` the real time from the start of the take to the request for it.
+- The values are those of the simulation tick the picture shows, written as
+  `f64` without rounding. A port whose owner computes in single precision (the
+  state of a body) carries that precision. The World that simulates samples them in every update and stamps
+  them with the tick; the recorder asks for a picture only when it has the
+  sample of that tick.
+- A prim or port the scene does not have ends the take before the first
+  picture, with an error that names the signal and an error exit. A signal that
+  disappears during the take ends it in the same way.
+- A port that exists but has not produced a value yet leaves its field empty. A
+  port that has no value in any picture is an error at the end of the take.
+- The file is written when the take ends. A take that fails half way still
+  writes the rows of the pictures it wrote.
+
 ### Where a take spends its time
 
 `--record-profile` makes a take log, when it ends, what a picture cost:
@@ -465,6 +497,18 @@ admission is held. `StepSimulation` freezes physics, Modelica and simulation
 timers together. Requested cycles use the normal fixed runner and honor scene
 preparation, editor holds, participant barriers and terminal faults. Releasing
 the manual hold retires pending requests; it does not alter user pause or rate.
+
+**A held instant is one script step.** After the first grant of a take,
+`on_tick` and the task tree of a presentation script run once for each
+simulated instant, however many frames its picture takes: a path-traced picture
+of 128 samples and a raster picture see the same script steps. They run again
+at the same grant only if the simulation tick moves, as it does after
+`shot_step()`. `on_event` is delivered in every frame. Before the first grant
+(while the take is armed and during its first picture) and after the stop, the
+scripts step in every frame, because they prepare the scene then. So a wait
+inside a take ends at the next picture, and a script must not count its own
+steps to measure how long a picture takes. The
+`recording_presentation_hold.usda` scene test checks this.
 
 ---
 

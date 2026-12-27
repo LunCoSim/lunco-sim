@@ -21,8 +21,10 @@
 //! workspace folder becomes a data change, not new plumbing.
 
 use bevy::prelude::*;
-#[cfg(not(target_arch = "wasm32"))]
 use lunco_assets_runtime::library::LibraryLoadState;
+/// State of the library's editor index, which a presentation World mirrors
+/// beside [`SourceRootLoadStatus`].
+pub use lunco_modelica_library::source_library::LibraryEditorIndexState;
 #[cfg(target_arch = "wasm32")]
 use lunco_modelica_runtime::source_asset::read_text_sync;
 use lunco_modelica_runtime::{LoadSourceRootPayload, ModelicaChannels, ModelicaCommand};
@@ -93,7 +95,7 @@ fn publish_source_root_load_status(
 /// The source-root loader matches on this enum to pick the correct strategy.
 #[derive(Debug, Clone)]
 pub enum SourceRootKind {
-    /// The installed library artifact, with namespaces from its declaration index.
+    /// The installed library artifact, with namespaces from its file names.
     SourceLibrary,
     /// On-disk source root explicitly registered by the application or Twin.
     Disk {
@@ -289,13 +291,13 @@ pub enum SourceRootOwner {
 }
 
 /// What this host knows about the packages of its installable source library.
-/// They join the registry only when the library is installed and indexed.
+/// They join the registry only when the library is installed and parsed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum LibraryInventory {
     /// The registered roots are complete.
     #[default]
     Settled,
-    /// The library is being looked for, downloaded or indexed.
+    /// The library is being looked for, downloaded or parsed.
     Pending,
     /// The library is not on this computer. Installing it provides these packages.
     Installable(std::collections::BTreeSet<String>),
@@ -764,111 +766,103 @@ impl SourceRootRegistry {
     }
 }
 
+/// The background read of the generated editor index.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Resource, Default)]
-pub struct NativeLibraryIndexLoad {
-    task: Option<
-        bevy::tasks::Task<Result<lunco_modelica_index::visual_diagram::LibraryIndex, String>>,
-    >,
-    failed: bool,
-}
+struct NativeLibraryIndexLoad(
+    Option<bevy::tasks::Task<Result<lunco_modelica_index::visual_diagram::LibraryIndex, String>>>,
+);
 
-#[cfg(not(target_arch = "wasm32"))]
-impl NativeLibraryIndexLoad {
-    pub fn new() -> Self {
-        Self {
-            task: None,
-            failed: false,
-        }
-    }
-}
-
+/// Read the editor index off-thread while its state is `Loading`.
 #[cfg(not(target_arch = "wasm32"))]
 fn drive_native_library_index(
-    index_load: Option<ResMut<NativeLibraryIndexLoad>>,
-    state: Option<ResMut<LibraryLoadState>>,
-    mut commands: Commands,
+    mut index_load: ResMut<NativeLibraryIndexLoad>,
+    state: Option<ResMut<LibraryEditorIndexState>>,
 ) {
     use bevy::tasks::futures_lite::future;
 
-    let Some(mut index_load) = index_load else {
+    let Some(mut state) = state else {
         return;
     };
-
-    if index_load.failed || lunco_modelica_index::visual_diagram::library_index_available() {
+    if *state != LibraryEditorIndexState::Loading {
         return;
     }
-
-    if index_load.task.is_some() {
-        let result = {
-            let task = index_load
-                .task
-                .as_mut()
-                .expect("source library index task disappeared while being polled");
-            future::block_on(future::poll_once(task))
-        };
-        let Some(result) = result else {
-            return;
-        };
-        index_load.task = None;
-        match result {
-            Ok(index) => {
-                if lunco_modelica_index::visual_diagram::install_library_index(index) {
-                    info!("[source library] editor index loaded off-thread");
-                    commands.trigger(
-                        lunco_modelica_index::visual_diagram::LibraryEditorIndexBecameReady,
-                    );
-                }
-            }
-            Err(error) => {
-                index_load.failed = true;
-                error!("[source library] editor index load failed: {error}");
-                if let Some(mut state) = state {
-                    *state = LibraryLoadState::Failed(error);
-                }
-            }
-        }
+    if lunco_modelica_index::visual_diagram::library_index_available() {
+        *state = LibraryEditorIndexState::Ready;
         return;
     }
-
-    if !state.is_some_and(|state| state.is_ready()) {
-        return;
-    }
-
-    info!("[source library] loading editor index off-thread");
-    index_load.task =
-        Some(bevy::tasks::AsyncComputeTaskPool::get().spawn(async {
+    let Some(task) = index_load.0.as_mut() else {
+        info!("[source library] loading editor index off-thread");
+        index_load.0 = Some(bevy::tasks::AsyncComputeTaskPool::get().spawn(async {
             lunco_modelica_index::visual_diagram::load_library_index_from_assets()
         }));
+        return;
+    };
+    let Some(result) = future::block_on(future::poll_once(task)) else {
+        return;
+    };
+    index_load.0 = None;
+    *state = match result {
+        Ok(index) => {
+            if lunco_modelica_index::visual_diagram::install_library_index(index) {
+                info!("[source library] editor index loaded off-thread");
+            }
+            LibraryEditorIndexState::Ready
+        }
+        Err(error) => {
+            error!("[source library] editor index load failed: {error}");
+            LibraryEditorIndexState::Failed(error)
+        }
+    };
 }
 
 /// Registration identity of the installed source library.
 pub const LIBRARY_ROOT_ID: &str = "source-bundle";
 
-/// Publish installed library namespaces from its parsed declaration index.
-fn register_indexed_library_source_root(
-    _trigger: On<lunco_modelica_index::visual_diagram::LibraryEditorIndexBecameReady>,
+/// Top-level names of the installed library, or `None` while they are unknown.
+#[cfg(not(target_arch = "wasm32"))]
+fn installed_library_namespaces() -> Option<std::collections::BTreeSet<String>> {
+    Some(lunco_modelica_library::source_library::library_namespaces())
+}
+
+/// Top-level names of the installed library, or `None` while they are unknown.
+/// The browser keeps the sources compressed, so the names come from the index.
+#[cfg(target_arch = "wasm32")]
+fn installed_library_namespaces() -> Option<std::collections::BTreeSet<String>> {
+    lunco_modelica_index::visual_diagram::library_index_available().then(|| {
+        lunco_modelica_index::visual_diagram::library_class_library()
+            .iter()
+            .filter_map(|class| {
+                lunco_modelica_ast::modelica_path_parts(&class.name)
+                    .into_iter()
+                    .next()
+            })
+            .collect()
+    })
+}
+
+/// Register the installed library as a source root once it can compile. The
+/// editor index is not needed for that.
+fn register_library_source_root(
     mut registry: ResMut<SourceRootRegistry>,
     state: Option<ResMut<LibraryLoadState>>,
 ) {
-    let namespaces = lunco_modelica_index::visual_diagram::library_class_library()
-        .iter()
-        .filter_map(|class| {
-            lunco_modelica_ast::modelica_path_parts(&class.name)
-                .into_iter()
-                .next()
-        })
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    if namespaces.is_empty() {
-        let error = "installed library index has no declared namespaces";
-        bevy::log::error!("[source-roots] {error}");
-        if let Some(mut state) = state {
-            *state = LibraryLoadState::Failed(error.to_owned());
-        }
+    let Some(mut state) = state else {
+        return;
+    };
+    if !state.is_ready() || registry.roots.contains_key(LIBRARY_ROOT_ID) {
         return;
     }
+    let Some(namespaces) = installed_library_namespaces() else {
+        return;
+    };
+    if namespaces.is_empty() {
+        let error = "the installed library has no Modelica package";
+        bevy::log::error!("[source-roots] {error}");
+        *state = LibraryLoadState::Failed(error.to_owned());
+        return;
+    }
+    let namespaces = namespaces.into_iter().collect();
     let id = LIBRARY_ROOT_ID;
     registry.set_library(LibraryInventory::Settled);
     registry.roots.insert(
@@ -984,14 +978,10 @@ impl Plugin for ModelicaSourceRootsPlugin {
             PostUpdate,
             reload_relocated_source_roots.run_if(resource_changed::<PendingSourceRootReloads>),
         );
-        app.add_observer(register_indexed_library_source_root);
+        app.add_systems(Update, register_library_source_root);
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            app.add_systems(Update, drive_native_library_index);
-            if lunco_assets_runtime::library::primary_filesystem_library_root().is_some() {
-                app.init_resource::<NativeLibraryIndexLoad>();
-            }
-        }
+        app.init_resource::<NativeLibraryIndexLoad>()
+            .add_systems(Update, drive_native_library_index);
         app.add_observer(unload_twin_modelica_source_roots);
         app.add_systems(PreUpdate, flush_pending_source_root_unloads);
         register_twin_modelica_commands(app);
@@ -2034,6 +2024,57 @@ mod tests {
         assert!(!registry.namespaces_pending(["Modelica"]));
         let error = registry.resolve_source_root("Modelica").unwrap_err();
         assert!(error.contains("not registered") && error.contains("no connection"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_library_state_does_not_follow_a_failed_editor_index() {
+        let failed = LibraryEditorIndexState::Failed("unreadable index".into());
+        let mut app = App::new();
+        app.insert_resource(LibraryLoadState::Ready {
+            file_count: 1,
+            compressed_bytes: 0,
+            uncompressed_bytes: 0,
+        })
+        .insert_resource(failed.clone())
+        .init_resource::<NativeLibraryIndexLoad>()
+        .add_systems(Update, drive_native_library_index);
+        app.update();
+        assert!(app.world().resource::<LibraryLoadState>().is_ready());
+        assert_eq!(*app.world().resource::<LibraryEditorIndexState>(), failed);
+        assert!(app.world().resource::<NativeLibraryIndexLoad>().0.is_none());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_library_without_packages_is_a_failed_library() {
+        let mut app = App::new();
+        app.insert_resource(SourceRootRegistry::default())
+            .insert_resource(LibraryLoadState::NotStarted)
+            .add_systems(Update, register_library_source_root);
+        app.update();
+        assert!(matches!(
+            app.world().resource::<LibraryLoadState>(),
+            LibraryLoadState::NotStarted
+        ));
+
+        // No library is installed in this process, so it offers no names.
+        app.insert_resource(LibraryLoadState::Ready {
+            file_count: 0,
+            compressed_bytes: 0,
+            uncompressed_bytes: 0,
+        });
+        app.update();
+        assert!(matches!(
+            app.world().resource::<LibraryLoadState>(),
+            LibraryLoadState::Failed(_)
+        ));
+        assert!(
+            !app.world()
+                .resource::<SourceRootRegistry>()
+                .roots
+                .contains_key(LIBRARY_ROOT_ID)
+        );
     }
 
     #[test]

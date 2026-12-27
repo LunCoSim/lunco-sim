@@ -48,26 +48,106 @@ impl Plugin for PhysicsTelemetryPlugin {
     }
 }
 
+/// The component family that publishes a source's channels. A jointed wheel can
+/// be a rigid body and a wheel at once; each family has its own recorders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum SourceKind {
+    Body,
+    Wheel,
+}
+
+type SourceKey = (Entity, SourceKind);
+
 #[derive(Resource, Default)]
 pub struct PhysicsTelemetryState {
-    /// Next physics-time batch sample. The shared signal registry still applies
-    /// the final per-channel rate; this owner-level gate keeps the body query
-    /// out of fixed steps between telemetry batches.
+    /// Next physics-time batch sample. This owner-level gate keeps the body
+    /// query out of fixed steps between telemetry batches.
     next_sample_time: Option<f64>,
     last_sample_time: Option<f64>,
     sample_rate_hz: Option<f64>,
-    sources: HashMap<Entity, SourceRecorders>,
+    sources: HashMap<SourceKey, SourceRecorders>,
+    /// The channel recorded in each registry slot this recorder admitted.
+    slots: HashMap<usize, (SourceKey, PhysicsChannel)>,
 }
 
 impl SceneResource for PhysicsTelemetryState {}
 
-/// Retain post-step rigid-body kinematics in the shared signal registry.
+impl PhysicsTelemetryState {
+    /// Record from now on every channel whose history was read since the last
+    /// pass, starting with this one. A channel stays recorded for as long as
+    /// its source lives, so a history has no gaps after its first read.
+    fn take_demand(&mut self, signals: &mut SignalRegistry) {
+        signals.track_history_reads();
+        for slot in signals.take_history_reads() {
+            let Some(&(key, channel)) = self.slots.get(&slot) else {
+                continue;
+            };
+            let Some(source) = self.sources.get_mut(&key) else {
+                continue;
+            };
+            let recorder = &mut source.channels[channel as usize];
+            if recorder
+                .binding
+                .as_ref()
+                .is_some_and(|binding| binding.slot() == slot)
+            {
+                source.starting |= !recorder.demanded;
+                recorder.demanded = true;
+                source.demanded = true;
+            }
+        }
+    }
+
+    /// Forget a source whose component is gone. Its histories stay in the
+    /// registry.
+    fn retire(&mut self, key: SourceKey) {
+        let Some(source) = self.sources.remove(&key) else {
+            return;
+        };
+        for binding in source
+            .channels
+            .iter()
+            .filter_map(|channel| channel.binding.as_ref())
+        {
+            if self
+                .slots
+                .get(&binding.slot())
+                .is_some_and(|(owner, _)| *owner == key)
+            {
+                self.slots.remove(&binding.slot());
+            }
+        }
+    }
+
+    /// What this pass has to do for one source.
+    fn work(&self, facts: &SourceFacts, stamp: RecordingStamp, due: bool) -> SourceWork {
+        let source = self.sources.get(&facts.key);
+        SourceWork {
+            catalog: source.is_none_or(|source| source.catalog_is_stale(facts, stamp)),
+            record: source.is_some_and(|source| source.starting || due && source.demanded),
+        }
+    }
+
+    fn is_demanded(&self, key: SourceKey, channel: PhysicsChannel) -> bool {
+        self.sources
+            .get(&key)
+            .is_some_and(|source| source.channels[channel as usize].demanded)
+    }
+}
+
+/// Publish the kinematics channels of every moving body in the shared signal
+/// registry, and record the ones somebody reads.
+///
+/// Every channel is listed with its metadata and an empty history. Samples are
+/// recorded from the first read of a history on: a query, an export, or the
+/// window's signal demand, which reads through the same registry call.
 ///
 /// The system runs in `FixedLast` after native clock verification, so
 /// one retained sample corresponds to one integrated physics state. The
 /// shared registry policy applies the same rate, retention, and channel-limit
 /// rules as all other runtime recorders; display deadband never removes a
 /// simulation-time point from a history.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn retain_physics_telemetry(
     mut commands: Commands,
     settings: Option<Res<TelemetrySettings>>,
@@ -82,7 +162,6 @@ fn retain_physics_telemetry(
     mut removed_wheels: RemovedComponents<WheelRaycast>,
     mut sample_buffer: Local<Vec<PhysicsSample>>,
     mut queued_signal_sources: Local<HashSet<Entity>>,
-    sources: Query<(), Or<(With<RigidBody>, With<WheelRaycast>)>>,
     bodies: Query<
         (
             Entity,
@@ -113,28 +192,17 @@ fn retain_physics_telemetry(
     )>,
 ) {
     queued_signal_sources.clear();
-    let (Some(settings), Some(limit)) = (settings, limit) else {
-        state.next_sample_time = None;
-        state.last_sample_time = None;
-        state.sample_rate_hz = None;
-        state.sources.clear();
+    let state = &mut *state;
+    let (Some(settings), Some(limit), Some(signals)) = (settings, limit, signals.as_deref_mut())
+    else {
+        *state = PhysicsTelemetryState::default();
         return;
     };
     if !settings.enabled || !settings.default_rate_hz.is_finite() || settings.default_rate_hz <= 0.0
     {
-        state.next_sample_time = None;
-        state.last_sample_time = None;
-        state.sample_rate_hz = None;
-        state.sources.clear();
+        *state = PhysicsTelemetryState::default();
         return;
     }
-    let Some(signals) = signals.as_deref_mut() else {
-        state.next_sample_time = None;
-        state.last_sample_time = None;
-        state.sample_rate_hz = None;
-        state.sources.clear();
-        return;
-    };
 
     // `FixedLast` may run several times in one rendered frame. The
     // Bevy fixed accumulator is a cadence implementation detail, so its
@@ -150,51 +218,50 @@ fn retain_physics_telemetry(
     // State is keyed by the source entity, not by a display label. Bevy already
     // records component removals, so use that lifecycle signal instead of
     // rebuilding a live-entity set and retaining every map on every fixed tick.
-    // A body can also be a wheel, therefore only retire an entity once neither
-    // source remains; this preserves telemetry across a source transition.
-    let mut retire = |entity| {
-        if sources.contains(entity) {
-            return;
-        }
-        state.sources.remove(&entity);
-    };
     for entity in removed_bodies.read() {
-        retire(entity);
+        if !bodies.contains(entity) {
+            state.retire((entity, SourceKind::Body));
+        }
     }
     for entity in removed_wheels.read() {
-        retire(entity);
+        if !wheels.contains(entity) {
+            state.retire((entity, SourceKind::Wheel));
+        }
     }
+    state.take_demand(signals);
 
     let sample_interval = 1.0 / settings.default_rate_hz;
     if state.sample_rate_hz != Some(settings.default_rate_hz) {
         state.sample_rate_hz = Some(settings.default_rate_hz);
         state.next_sample_time = None;
     }
-    let restarted = state.last_sample_time.is_some_and(|last| time < last);
-    if restarted {
+    if state.last_sample_time.is_some_and(|last| time < last) {
+        // The clock restarted. The next append of each channel goes through the
+        // registry's backward-time rule, which restarts its history.
         state.next_sample_time = None;
+        for source in state.sources.values_mut() {
+            for channel in source.channels.iter_mut() {
+                channel.following = false;
+            }
+        }
     }
-    let sample_due = !state.next_sample_time.is_some_and(|next_sample_time| {
+    let due = !state.next_sample_time.is_some_and(|next_sample_time| {
         // The mission clock is derived from integer ticks, so a nominal
         // 0.1 s boundary can land a few ulps below the decimal value.
         // Treat that representation noise as due rather than delaying
         // the batch by another fixed step.
         time + sample_interval * 1.0e-9 < next_sample_time
     });
-    if sample_due {
+    if due {
         state.last_sample_time = Some(time);
         state.next_sample_time = Some(time + sample_interval);
     }
-    let admission = SampleAdmission {
+    let pass = RecordingPass {
         time,
-        due: sample_due,
-        restarted,
+        rate_hz: settings.default_rate_hz,
+        retention: settings.default_retention,
+        max_channels: limit.max_channels,
     };
-
-    // The registry owns the channel catalog. Snapshot its size once per fixed
-    // pass without walking every retained history.
-    let mut channel_count = signals.scalar_count();
-    let max_channels = limit.max_channels;
 
     for (
         entity,
@@ -216,18 +283,53 @@ fn retain_physics_telemetry(
         if body.is_static() {
             continue;
         }
-        let metadata_dirty = state
-            .sources
-            .get(&entity)
-            .is_none_or(|source| source.group_path != prim.path);
-        if !sample_due && !metadata_dirty {
-            continue;
-        }
         let linear_velocity = linear.map(|value| value.0.as_dvec3());
         let angular_velocity = angular.map(|value| value.0.as_dvec3());
         if linear_velocity.is_some_and(|value| !value.is_finite())
             || angular_velocity.is_some_and(|value| !value.is_finite())
         {
+            continue;
+        }
+        // Physics owns the interval, including constraints and contacts.
+        // Telemetry retains the completed result at its own configured rate.
+        let acceleration = acceleration.filter(|s| s.valid && s.tick == Some(tick.0));
+        let position = position
+            .map(|value| value.0)
+            .filter(|value| value.is_finite());
+        let rotation = rotation
+            .map(|value| value.0.as_dquat())
+            .filter(|value| value.is_finite());
+        let mass = mass.filter(|value| value.is_finite());
+        let center_of_mass = center_of_mass
+            .map(|value| value.0.as_dvec3())
+            .filter(|value| value.is_finite());
+        let inertia = inertia.map(|value| value.value());
+        let contact_graph = contact_graph
+            .as_deref()
+            .filter(|_| colliders.is_some_and(|colliders| !colliders.is_empty()));
+
+        let facts = SourceFacts {
+            key: (entity, SourceKind::Body),
+            owner: global_owner.copied(),
+            group_path: &prim.path,
+            groups: [
+                linear_velocity.is_some(),
+                angular_velocity.is_some(),
+                acceleration.is_some(),
+                acceleration.is_some_and(|s| s.specific_force_world.is_some()),
+                acceleration.is_some_and(|s| s.specific_force_body.is_some()),
+                position.is_some(),
+                rotation.is_some(),
+                mass.is_some(),
+                center_of_mass.is_some(),
+                inertia.is_some(),
+                contact_graph.is_some(),
+            ]
+            .into_iter()
+            .fold(0, |groups, offered| groups << 1 | u16::from(offered)),
+        };
+        let work = state.work(&facts, pass.stamp(signals), due);
+        if !work.any() {
             continue;
         }
 
@@ -247,10 +349,7 @@ fn retain_physics_telemetry(
                 angular_velocity.length(),
             ));
         }
-
-        // Physics owns the interval, including constraints and contacts.
-        // Telemetry retains the completed result at its own configured rate.
-        if let Some(acceleration) = acceleration.filter(|s| s.valid && s.tick == Some(tick.0)) {
+        if let Some(acceleration) = acceleration {
             for (channels, magnitude, vector) in [
                 (
                     LINEAR_ACCELERATION,
@@ -277,17 +376,10 @@ fn retain_physics_telemetry(
                 samples.extend(vector_channels(SPECIFIC_FORCE_BODY, force));
             }
         }
-
-        if let Some(position) = position
-            .map(|value| value.0)
-            .filter(|value| value.is_finite())
-        {
+        if let Some(position) = position {
             samples.extend(vector_channels(POSITION, position));
         }
-        if let Some(rotation) = rotation
-            .map(|value| value.0.as_dquat())
-            .filter(|value| value.is_finite())
-        {
+        if let Some(rotation) = rotation {
             samples.extend([
                 PhysicsSample::new(PhysicsChannel::OrientationQuatX, rotation.x),
                 PhysicsSample::new(PhysicsChannel::OrientationQuatY, rotation.y),
@@ -301,19 +393,16 @@ fn retain_physics_telemetry(
                 PhysicsSample::new(PhysicsChannel::Roll, roll),
             ]);
         }
-        if let Some(mass) = mass.filter(|value| value.is_finite()) {
+        if let Some(mass) = mass {
             samples.push(PhysicsSample::new(
                 PhysicsChannel::Mass,
                 f64::from(mass.value()),
             ));
         }
-        if let Some(center_of_mass) = center_of_mass
-            .map(|value| value.0.as_dvec3())
-            .filter(|value| value.is_finite())
-        {
+        if let Some(center_of_mass) = center_of_mass {
             samples.extend(vector_channels(CENTER_OF_MASS, center_of_mass));
         }
-        if let Some(inertia) = inertia.map(|value| value.value()) {
+        if let Some(inertia) = inertia {
             samples.extend([
                 PhysicsSample::new(PhysicsChannel::InertiaXx, f64::from(inertia.m00)),
                 PhysicsSample::new(PhysicsChannel::InertiaXy, f64::from(inertia.m01)),
@@ -323,9 +412,11 @@ fn retain_physics_telemetry(
                 PhysicsSample::new(PhysicsChannel::InertiaZz, f64::from(inertia.m22)),
             ]);
         }
+        // The contact walk is the one measurement with a cost of its own.
         if let Some(graph) = contact_graph
-            .as_deref()
-            .filter(|_| colliders.is_some_and(|colliders| !colliders.is_empty()))
+            && (work.catalog
+                || state.is_demanded(facts.key, PhysicsChannel::Contact)
+                || state.is_demanded(facts.key, PhysicsChannel::ContactForce))
         {
             let (contact, contact_force) = lunco_physics::contact_of(
                 graph,
@@ -338,18 +429,8 @@ fn retain_physics_telemetry(
             ]);
         }
 
-        if retain_samples(
-            signals,
-            settings.as_ref(),
-            max_channels,
-            entity,
-            global_owner.copied(),
-            &prim.path,
-            admission,
-            samples.drain(..),
-            &mut channel_count,
-            &mut state.sources,
-        ) && signal_source.is_none()
+        if retain_samples(signals, state, &pass, &facts, due, work.catalog, samples)
+            && signal_source.is_none()
             && queued_signal_sources.insert(entity)
         {
             commands.entity(entity).try_insert(SignalSource);
@@ -357,11 +438,14 @@ fn retain_physics_telemetry(
     }
 
     for (entity, prim, wheel, suspension, hits, global_owner, signal_source) in &wheels {
-        let metadata_dirty = state
-            .sources
-            .get(&entity)
-            .is_none_or(|source| source.group_path != prim.path);
-        if !sample_due && !metadata_dirty {
+        let facts = SourceFacts {
+            key: (entity, SourceKind::Wheel),
+            owner: global_owner.copied(),
+            group_path: &prim.path,
+            groups: 0,
+        };
+        let work = state.work(&facts, pass.stamp(signals), due);
+        if !work.any() {
             continue;
         }
         let contact = hits
@@ -388,18 +472,8 @@ fn retain_physics_telemetry(
             ),
             PhysicsSample::new(PhysicsChannel::WheelSurfaceSpeed, wheel.surface_speed()),
         ];
-        if retain_samples(
-            signals,
-            settings.as_ref(),
-            max_channels,
-            entity,
-            global_owner.copied(),
-            &prim.path,
-            admission,
-            samples,
-            &mut channel_count,
-            &mut state.sources,
-        ) && signal_source.is_none()
+        if retain_samples(signals, state, &pass, &facts, due, work.catalog, &samples)
+            && signal_source.is_none()
             && queued_signal_sources.insert(entity)
         {
             commands.entity(entity).try_insert(SignalSource);
@@ -468,7 +542,7 @@ physics_channels! {
         WheelAxleAngularVelocity => ("wheel.axle_angular_velocity", "rad/s", "Signed wheel axle angular velocity from the mobility model.", PhysicsSamplePresentation::Scalar),
         WheelSurfaceSpeed => ("wheel.surface_speed", "m/s", "Wheel contact-patch speed implied by axle angular velocity.", PhysicsSamplePresentation::Scalar),
         LinearAcceleration => ("linear_acceleration", "m/s^2", "Net acceleration of the body's centre of mass in the physics frame.", PhysicsSamplePresentation::Summary { group: "linear_acceleration", label: "magnitude", formula: "magnitude" }),
-        AngularAcceleration => ("angular_acceleration", "m/s^2", "Net angular acceleration of the body in the physics frame.", PhysicsSamplePresentation::Summary { group: "angular_acceleration", label: "magnitude", formula: "magnitude" }),
+        AngularAcceleration => ("angular_acceleration", "rad/s^2", "Net angular acceleration of the body in the physics frame.", PhysicsSamplePresentation::Summary { group: "angular_acceleration", label: "magnitude", formula: "magnitude" }),
     }
 }
 
@@ -520,14 +594,29 @@ impl PhysicsSample {
 #[derive(Default)]
 struct ChannelRecorder {
     binding: Option<ScalarRecordingBinding>,
-    refused: Option<(u64, usize)>,
     published_group: Option<u64>,
     global_owner: Option<GlobalEntityId>,
+    /// Somebody read the history, so its samples are recorded.
+    demanded: bool,
+    /// The newest sample was taken on the owner's cadence, which alone admits
+    /// the next one.
+    following: bool,
 }
+
+/// The registry membership and channel limit a source was cataloged under.
+type RecordingStamp = (u64, usize);
 
 struct SourceRecorders {
     group_path: String,
     group_revision: u64,
+    global_owner: Option<GlobalEntityId>,
+    /// Channel groups the source has offered.
+    groups: u16,
+    stamp: Option<RecordingStamp>,
+    /// Whether any channel is demanded.
+    demanded: bool,
+    /// Whether a channel was demanded since the last recorded pass.
+    starting: bool,
     channels: Box<[ChannelRecorder; PhysicsChannel::COUNT]>,
 }
 
@@ -536,14 +625,55 @@ impl SourceRecorders {
         Self {
             group_path: group_path.to_owned(),
             group_revision: 0,
+            global_owner: None,
+            groups: 0,
+            stamp: None,
+            demanded: false,
+            starting: false,
             channels: Box::new(std::array::from_fn(|_| ChannelRecorder::default())),
         }
     }
-    fn observe_path(&mut self, group_path: &str) {
-        if self.group_path != group_path {
-            self.group_path = group_path.to_owned();
+
+    /// Whether the listed channels may differ from what the source offers: it
+    /// has another path or identity, a value it did not have, or the registry
+    /// admitted or dropped recorders.
+    fn catalog_is_stale(&self, facts: &SourceFacts, stamp: RecordingStamp) -> bool {
+        self.stamp != Some(stamp)
+            || self.group_path != facts.group_path
+            || facts.groups & !self.groups != 0
+            || (facts.owner.is_some() && facts.owner != self.global_owner)
+    }
+
+    fn observe(&mut self, facts: &SourceFacts) {
+        if self.group_path != facts.group_path {
+            self.group_path = facts.group_path.to_owned();
             self.group_revision = self.group_revision.wrapping_add(1);
         }
+        self.groups |= facts.groups;
+        self.global_owner = facts.owner.or(self.global_owner);
+    }
+}
+
+/// What one source offers in this pass.
+struct SourceFacts<'a> {
+    key: SourceKey,
+    owner: Option<GlobalEntityId>,
+    group_path: &'a str,
+    /// One bit for each group of channels the source has a value for.
+    groups: u16,
+}
+
+#[derive(Clone, Copy)]
+struct SourceWork {
+    /// Admit the source's channels and publish their metadata.
+    catalog: bool,
+    /// Append samples to the demanded channels.
+    record: bool,
+}
+
+impl SourceWork {
+    fn any(self) -> bool {
+        self.catalog || self.record
     }
 }
 
@@ -584,146 +714,151 @@ impl PhysicsSamplePresentation {
     }
 }
 
-/// The pass's single cadence decision for every physics telemetry source.
-#[derive(Clone, Copy)]
-struct SampleAdmission {
+/// The time and shared recording policy of one pass, the same for every source.
+struct RecordingPass {
     time: f64,
-    /// The shared retention rate admits this pass's time.
-    due: bool,
-    /// The mission clock moved backwards; bound histories restart.
-    restarted: bool,
+    rate_hz: f64,
+    retention: usize,
+    max_channels: usize,
 }
 
+impl RecordingPass {
+    fn stamp(&self, signals: &SignalRegistry) -> RecordingStamp {
+        (signals.recording_revision(), self.max_channels)
+    }
+}
+
+/// List the source's channels when `catalog` is set, and append the samples of
+/// its demanded ones when the pass is `due`. A channel that is not on the
+/// cadence yet takes its first sample at once; the registry's rate rule spaces
+/// it from the next batch. Returns whether the source has a listed channel.
 fn retain_samples(
     signals: &mut SignalRegistry,
-    settings: &TelemetrySettings,
-    max_channels: usize,
-    entity: Entity,
-    global_owner: Option<GlobalEntityId>,
-    group_path: &str,
-    admission: SampleAdmission,
-    samples: impl IntoIterator<Item = PhysicsSample>,
-    channel_count: &mut usize,
-    sources: &mut HashMap<Entity, SourceRecorders>,
+    state: &mut PhysicsTelemetryState,
+    pass: &RecordingPass,
+    facts: &SourceFacts,
+    due: bool,
+    catalog: bool,
+    samples: &[PhysicsSample],
 ) -> bool {
     let _span = bevy::log::debug_span!("physics_telemetry_source_retention").entered();
-    let source = sources
-        .entry(entity)
-        .or_insert_with(|| SourceRecorders::new(group_path));
-    source.observe_path(group_path);
-    let mut retained = false;
+    let source = state
+        .sources
+        .entry(facts.key)
+        .or_insert_with(|| SourceRecorders::new(facts.group_path));
+    source.observe(facts);
+    let mut listed = false;
     for sample in samples {
-        if !sample.value.is_finite() {
-            continue;
-        }
         let slot = &mut source.channels[sample.channel as usize];
-        if let Some(binding) = slot.binding.as_ref() {
-            if slot.published_group == Some(source.group_revision)
-                && global_owner.is_none_or(|owner| slot.global_owner == Some(owner))
-            {
-                // The pass admitted its cadence once for every channel.
-                if !admission.due {
-                    continue;
-                }
-                let appended = if admission.restarted {
-                    signals.clear_bound_history(binding)
-                } else {
-                    Ok(())
-                }
-                .and_then(|()| {
-                    signals.append_bound_scalar(
-                        binding,
-                        admission.time,
-                        sample.value,
-                        settings.default_retention,
-                    )
-                });
-                match appended {
-                    Ok(written) => {
-                        retained |= written;
-                        continue;
-                    }
-                    Err(_) => {
-                        *slot = ChannelRecorder::default();
-                    }
-                }
-            } else if !signals.recording_is_current(binding) {
-                *slot = ChannelRecorder::default();
-            }
-        }
-        // Cold path only: resolve stable names and publish metadata on admission,
-        // owner change or changed USD group. A capacity refusal stays deferred
-        // until the shared recorder membership or configured cap changes.
-        let stamp = (signals.recording_revision(), max_channels);
-        if slot.binding.is_none() && slot.refused == Some(stamp) {
-            continue;
-        }
-        let descriptor = sample.channel.descriptor();
-        let signal = SignalRef::new(entity, descriptor.path);
-        if slot.binding.is_none()
-            && !physics_channel_allowed(signals, &signal, *channel_count, max_channels)
-        {
-            slot.refused = Some(stamp);
-            continue;
-        }
-        slot.refused = None;
-        if let Some(owner) = global_owner
-            && slot.global_owner != Some(owner)
-        {
-            signals.associate_global_owner(&signal, owner);
-            slot.global_owner = Some(owner);
-        }
-        if slot.published_group != Some(source.group_revision) {
-            let _span = bevy::log::debug_span!("physics_telemetry_channel_metadata").entered();
-            signals.update_meta(
-                signal.clone(),
-                SignalMeta {
-                    description: Some(descriptor.description.to_owned()),
-                    unit: Some(descriptor.unit.to_owned()),
-                    provenance: Some("avian".to_owned()),
-                    group_path: Some(source.group_path.clone()),
-                    presentation: descriptor.presentation.to_signal_presentation(),
-                    exposure: Default::default(),
-                    ..Default::default()
-                },
-            );
-            slot.published_group = Some(source.group_revision);
-        }
-        if let Some(binding) = slot.binding.as_ref() {
-            match signals.record_bound_scalar(
-                binding,
-                admission.time,
-                sample.value,
-                settings.default_rate_hz,
-                settings.default_retention,
+        if catalog {
+            let slots = &mut state.slots;
+            if !admit_channel(
+                signals,
+                slot,
+                pass,
+                facts,
+                sample.channel,
+                source.group_revision,
+                slots,
             ) {
-                Ok(written) => retained |= written,
-                Err(error) => error!("physics telemetry: {error}"),
+                continue;
             }
+        }
+        let Some(binding) = slot.binding.as_ref() else {
+            continue;
+        };
+        listed = true;
+        if !slot.demanded || slot.following && !due {
+            continue;
+        }
+        let written = if slot.following {
+            signals.append_bound_scalar(binding, pass.time, sample.value, pass.retention)
         } else {
-            // Preserve exact named admission/rate semantics for a new or retired
-            // history. Only take the binding after the history is live.
-            let written = signals.record_scalar_at_rate(
-                &signal,
-                admission.time,
+            signals.record_bound_scalar(
+                binding,
+                pass.time,
                 sample.value,
-                settings.default_rate_hz,
-                settings.default_retention,
-            );
-            retained |= written;
-            if written {
-                *channel_count = signals.scalar_count();
-            }
-            if signals.has_scalar_history(&signal) && signals.is_active(&signal) {
-                slot.binding = signals.admit_scalar(
-                    &signal,
-                    settings.default_retention,
-                    settings.max_channels,
-                );
-            }
+                pass.rate_hz,
+                pass.retention,
+            )
+        };
+        match written {
+            Ok(written) => slot.following |= written && due,
+            Err(error) => error!("physics telemetry: {error}"),
         }
     }
-    retained
+    source.starting = false;
+    if catalog {
+        source.stamp = Some(pass.stamp(signals));
+    }
+    listed
+}
+
+/// Hold a live recorder for one channel and publish its metadata and owner.
+/// Returns whether the channel is listed; a full catalog refuses it until the
+/// recorder membership or the limit changes.
+fn admit_channel(
+    signals: &mut SignalRegistry,
+    slot: &mut ChannelRecorder,
+    pass: &RecordingPass,
+    facts: &SourceFacts,
+    channel: PhysicsChannel,
+    group_revision: u64,
+    slots: &mut HashMap<usize, (SourceKey, PhysicsChannel)>,
+) -> bool {
+    if slot
+        .binding
+        .as_ref()
+        .is_some_and(|binding| !signals.recording_is_current(binding))
+    {
+        *slot = ChannelRecorder {
+            demanded: slot.demanded,
+            ..Default::default()
+        };
+    }
+    if slot.binding.is_some()
+        && slot.published_group == Some(group_revision)
+        && facts
+            .owner
+            .is_none_or(|owner| slot.global_owner == Some(owner))
+    {
+        return true;
+    }
+    let descriptor = channel.descriptor();
+    let signal = SignalRef::new(facts.key.0, descriptor.path);
+    if slot.binding.is_none() {
+        if !physics_channel_allowed(signals, &signal, signals.scalar_count(), pass.max_channels) {
+            return false;
+        }
+        let Some(binding) = signals.admit_scalar(&signal, pass.retention, pass.max_channels) else {
+            return false;
+        };
+        slots.insert(binding.slot(), (facts.key, channel));
+        slot.binding = Some(binding);
+    }
+    if let Some(owner) = facts.owner
+        && slot.global_owner != Some(owner)
+    {
+        signals.associate_global_owner(&signal, owner);
+        slot.global_owner = Some(owner);
+    }
+    if slot.published_group != Some(group_revision) {
+        let _span = bevy::log::debug_span!("physics_telemetry_channel_metadata").entered();
+        signals.update_meta(
+            signal,
+            SignalMeta {
+                description: Some(descriptor.description.to_owned()),
+                unit: Some(descriptor.unit.to_owned()),
+                provenance: Some("avian".to_owned()),
+                group_path: Some(facts.group_path.to_owned()),
+                presentation: descriptor.presentation.to_signal_presentation(),
+                exposure: Default::default(),
+                ..Default::default()
+            },
+        );
+        slot.published_group = Some(group_revision);
+    }
+    true
 }
 
 #[inline]
@@ -748,11 +883,21 @@ fn physics_channel_allowed(
 mod tests {
     use super::*;
 
-    fn due_at(time: f64) -> SampleAdmission {
-        SampleAdmission {
+    fn pass_at(time: f64, max_channels: usize) -> RecordingPass {
+        RecordingPass {
             time,
-            due: true,
-            restarted: false,
+            rate_hz: 1.0,
+            retention: 16,
+            max_channels,
+        }
+    }
+
+    fn body_facts(entity: Entity) -> SourceFacts<'static> {
+        SourceFacts {
+            key: (entity, SourceKind::Body),
+            owner: None,
+            group_path: "/Body",
+            groups: 1,
         }
     }
 
@@ -762,62 +907,51 @@ mod tests {
     fn settled_retention_benchmark() {
         let mut world = World::new();
         let entities: Vec<_> = (0..128).map(|_| world.spawn_empty().id()).collect();
-        let settings = TelemetrySettings {
-            default_rate_hz: 1.0,
-            default_retention: 16,
-            ..Default::default()
-        };
         let mut signals = SignalRegistry::default();
-        let mut metadata = HashMap::new();
-        let mut count = 0;
+        let mut state = PhysicsTelemetryState::default();
         let samples = vector_channels(LINEAR_VELOCITY, DVec3::new(1.0, 2.0, 3.0));
+        signals.track_history_reads();
         for &entity in &entities {
             retain_samples(
                 &mut signals,
-                &settings,
-                settings.max_channels,
-                entity,
-                None,
-                "/Body",
-                due_at(0.0),
-                vector_channels(LINEAR_VELOCITY, DVec3::new(1.0, 2.0, 3.0)),
-                &mut count,
-                &mut metadata,
+                &mut state,
+                &pass_at(0.0, 1024),
+                &body_facts(entity),
+                true,
+                true,
+                &samples,
             );
+            for sample in &samples {
+                let signal = SignalRef::new(entity, sample.channel.descriptor().path);
+                assert!(signals.scalar_history(&signal).is_some());
+            }
         }
+        state.take_demand(&mut signals);
         let began = std::time::Instant::now();
         for time in 1..=6000 {
+            let pass = pass_at(f64::from(time), 1024);
             for &entity in &entities {
                 assert!(retain_samples(
                     &mut signals,
-                    &settings,
-                    settings.max_channels,
-                    entity,
-                    None,
-                    "/Body",
-                    due_at(f64::from(time)),
-                    vector_channels(LINEAR_VELOCITY, DVec3::new(1.0, 2.0, 3.0)),
-                    &mut count,
-                    &mut metadata,
+                    &mut state,
+                    &pass,
+                    &body_facts(entity),
+                    true,
+                    false,
+                    &samples,
                 ));
             }
         }
         let elapsed = began.elapsed();
-        assert_eq!(count, 384);
-        let mut digest = 0xcbf29ce484222325u64;
+        assert_eq!(signals.scalar_count(), 384);
         for entity in entities {
             for sample in &samples {
                 let signal = SignalRef::new(entity, sample.channel.descriptor().path);
-                let history = signals.scalar_history(&signal).unwrap();
-                assert_eq!(history.len(), 16);
-                for point in history.iter() {
-                    digest = (digest ^ point.time.to_bits()).wrapping_mul(0x100000001b3);
-                    digest = (digest ^ point.value.to_bits()).wrapping_mul(0x100000001b3);
-                }
+                assert_eq!(signals.scalar_history(&signal).unwrap().len(), 16);
             }
         }
         println!(
-            "RETENTION_BENCH elapsed_ns={} samples=2304000 channels={} digest={digest:016x}",
+            "RETENTION_BENCH elapsed_ns={} samples=2304000 channels={}",
             elapsed.as_nanos(),
             signals.scalar_count()
         );
@@ -827,46 +961,38 @@ mod tests {
     fn channel_admission_follows_live_registry_after_limit_and_removal() {
         let mut world = World::new();
         let entity = world.spawn_empty().id();
-        let mut settings = TelemetrySettings {
-            default_rate_hz: 1.0,
-            max_channels: 1,
-            ..Default::default()
-        };
         let mut signals = SignalRegistry::default();
-        let mut metadata = HashMap::new();
-        let mut count = 0;
-        let mut record = |signals: &mut SignalRegistry, settings: &TelemetrySettings, time| {
-            // Production snapshots the live count at the start of each batch.
-            count = signals.scalar_count();
-            retain_samples(
-                signals,
-                settings,
-                settings.max_channels,
-                entity,
-                None,
-                "/Body",
-                due_at(time),
-                vector_channels(LINEAR_VELOCITY, DVec3::X),
-                &mut count,
-                &mut metadata,
-            )
+        let mut state = PhysicsTelemetryState::default();
+        let mut record = |signals: &mut SignalRegistry, time, max_channels| {
+            let pass = pass_at(time, max_channels);
+            let facts = body_facts(entity);
+            state.take_demand(signals);
+            let work = state.work(&facts, pass.stamp(signals), true);
+            work.any()
+                && retain_samples(
+                    signals,
+                    &mut state,
+                    &pass,
+                    &facts,
+                    true,
+                    work.catalog,
+                    &vector_channels(LINEAR_VELOCITY, DVec3::X),
+                )
         };
-        assert!(record(&mut signals, &settings, 0.0));
+        assert!(record(&mut signals, 0.0, 1));
         let signal = SignalRef::new(entity, "linear_velocity.x");
         assert_eq!(signals.scalar_count(), 1);
+        assert!(!signals.has_scalar_history(&SignalRef::new(entity, "linear_velocity.y")));
+        assert!(signals.scalar_history(&signal).unwrap().is_empty());
         assert!(
-            signals
-                .scalar_history(&SignalRef::new(entity, "linear_velocity.y"))
-                .is_none()
+            record(&mut signals, 1.0, 0),
+            "a lowered limit keeps the recorder"
         );
-        settings.max_channels = 0;
-        assert!(record(&mut signals, &settings, 1.0));
-        assert_eq!(signals.scalar_history(&signal).unwrap().len(), 2);
+        assert_eq!(signals.scalar_history(&signal).unwrap().len(), 1);
         signals.remove_signal(&signal);
-        assert!(!record(&mut signals, &settings, 2.0));
+        assert!(!record(&mut signals, 2.0, 0));
         assert_eq!(signals.scalar_count(), 0);
-        settings.max_channels = 1;
-        assert!(record(&mut signals, &settings, 3.0));
+        assert!(record(&mut signals, 3.0, 1));
         assert_eq!(signals.scalar_count(), 1);
         assert_eq!(
             signals.meta(&signal).unwrap().group_path.as_deref(),
@@ -912,8 +1038,9 @@ mod tests {
         assert_eq!(samples[2].channel.descriptor().path, "linear_velocity.z");
     }
 
-    #[test]
-    fn live_body_publishes_acceleration_under_its_usd_path() {
+    /// An app whose telemetry rate is 10 Hz over 60 Hz steps: a batch is due on
+    /// ticks 0, 6, 12 and so on.
+    fn recorder_app() -> App {
         let mut app = App::new();
         app.insert_resource(TelemetrySettings {
             default_rate_hz: 10.0,
@@ -926,13 +1053,37 @@ mod tests {
         .init_resource::<lunco_core_runtime::SimulationTimeline>()
         .init_resource::<PhysicsTelemetryState>()
         .add_systems(Update, retain_physics_telemetry);
+        app
+    }
+
+    fn run_tick(app: &mut App, tick: u64) {
+        app.world_mut().resource_mut::<SimTick>().0 = tick;
+        app.update();
+    }
+
+    /// Read a history, which demands it from the next pass on.
+    fn times(app: &App, signal: &SignalRef) -> Option<Vec<f64>> {
+        let history = app
+            .world()
+            .resource::<SignalRegistry>()
+            .scalar_history(signal)?;
+        Some(history.iter().map(|sample| sample.time).collect())
+    }
+
+    fn body_path() -> UsdPrimPath {
+        UsdPrimPath {
+            stage_handle: default(),
+            path: "/Rover".to_string(),
+        }
+    }
+
+    #[test]
+    fn a_body_lists_its_channels_and_records_the_ones_read() {
+        let mut app = recorder_app();
         let body = app
             .world_mut()
             .spawn((
-                UsdPrimPath {
-                    stage_handle: default(),
-                    path: "/Rover".to_string(),
-                },
+                body_path(),
                 RigidBody::Dynamic,
                 LinearVelocity(Vec3::ZERO),
                 AngularVelocity(Vec3::ZERO),
@@ -945,43 +1096,8 @@ mod tests {
             ))
             .id();
 
-        app.update();
-        app.world_mut().resource_mut::<SimTick>().0 = 1;
-        app.update();
-        assert_eq!(
-            app.world()
-                .resource::<SignalRegistry>()
-                .scalar_history(&SignalRef::new(body, "linear_velocity.x"))
-                .unwrap()
-                .len(),
-            1,
-            "a fixed step before the configured telemetry rate must not rebuild a batch"
-        );
-        app.world_mut().resource_mut::<SimTick>().0 = 6;
-        app.world_mut().get_mut::<LinearVelocity>(body).unwrap().0 = Vec3::X;
-        {
-            let mut sample = app
-                .world_mut()
-                .get_mut::<SolvedBodyAcceleration>(body)
-                .unwrap();
-            sample.linear_world = DVec3::X * 12.0;
-            sample.tick = Some(6);
-            sample.valid = true;
-        }
-        app.update();
-
-        let signal = SignalRef::new(body, "linear_acceleration.x");
+        run_tick(&mut app, 0);
         let registry = app.world().resource::<SignalRegistry>();
-        let sample = registry
-            .scalar_history(&signal)
-            .and_then(lunco_signal::ScalarHistory::back)
-            .expect("the second physics state has a measurable acceleration");
-        assert!((sample.value - 12.0).abs() < 1.0e-12);
-        assert!((sample.time - 0.1).abs() < 1.0e-12);
-        assert_eq!(
-            registry.meta(&signal).unwrap().group_path.as_deref(),
-            Some("/Rover")
-        );
         for channel in [
             "position.x",
             "orientation.quat.w",
@@ -993,57 +1109,91 @@ mod tests {
             "inertia.xx",
         ] {
             assert!(
-                registry
-                    .scalar_history(&SignalRef::new(body, channel))
-                    .is_some(),
+                registry.has_scalar_history(&SignalRef::new(body, channel)),
                 "missing generic rigid-body telemetry channel {channel}"
             );
         }
+        assert!(app.world().get::<SignalSource>(body).is_some());
+
+        let speed = SignalRef::new(body, "linear_velocity.x");
+        let unread = SignalRef::new(body, "linear_velocity.y");
+        assert_eq!(times(&app, &speed), Some(vec![]), "listed, not recorded");
+
+        run_tick(&mut app, 1);
+        assert_eq!(times(&app, &speed).unwrap().len(), 1, "recorded at once");
+        run_tick(&mut app, 2);
+        assert_eq!(times(&app, &speed).unwrap().len(), 1, "then at its rate");
+        let set_acceleration = |app: &mut App, tick: u64| {
+            let mut sample = app
+                .world_mut()
+                .get_mut::<SolvedBodyAcceleration>(body)
+                .unwrap();
+            sample.linear_world = DVec3::X * 12.0;
+            sample.tick = Some(tick);
+            sample.valid = true;
+        };
+        set_acceleration(&mut app, 6);
+        run_tick(&mut app, 6);
+        assert_eq!(
+            times(&app, &speed).unwrap().len(),
+            1,
+            "the batch is closer to the first sample than the rate allows"
+        );
+
+        // The acceleration has its first valid value at this tick.
+        let acceleration = SignalRef::new(body, "linear_acceleration.x");
+        assert_eq!(times(&app, &acceleration), Some(vec![]));
+        set_acceleration(&mut app, 12);
+        run_tick(&mut app, 12);
+        let registry = app.world().resource::<SignalRegistry>();
+        let sample = registry
+            .scalar_history(&acceleration)
+            .and_then(lunco_signal::ScalarHistory::back)
+            .expect("a read acceleration is recorded");
+        assert!((sample.value - 12.0).abs() < 1.0e-12);
+        assert!((sample.time - 0.2).abs() < 1.0e-12);
+        assert_eq!(
+            registry.meta(&acceleration).unwrap().group_path.as_deref(),
+            Some("/Rover")
+        );
+
+        // A demanded channel stays recorded without another read, and an
+        // unread one stays empty.
+        run_tick(&mut app, 18);
+        run_tick(&mut app, 24);
+        assert_eq!(times(&app, &speed).unwrap().len(), 4);
+        assert_eq!(times(&app, &unread), Some(vec![]));
+
+        // A clock that restarts restarts the history.
+        run_tick(&mut app, 0);
+        assert_eq!(times(&app, &speed), Some(vec![0.0]));
     }
 
     #[test]
     fn removed_body_retires_transient_state_but_preserves_history() {
-        let mut app = App::new();
-        app.insert_resource(TelemetrySettings::default())
-            .insert_resource(TelemetryChannelLimit::default())
-            .insert_resource(SignalRegistry::default())
-            .insert_resource(SimTick(0))
-            .insert_resource(MissionClock::default())
-            .init_resource::<lunco_core_runtime::SimulationTimeline>()
-            .init_resource::<PhysicsTelemetryState>()
-            .add_systems(Update, retain_physics_telemetry);
+        let mut app = recorder_app();
         let body = app
             .world_mut()
             .spawn((
-                UsdPrimPath {
-                    stage_handle: default(),
-                    path: "/Rover".to_string(),
-                },
+                body_path(),
                 RigidBody::Dynamic,
                 LinearVelocity(Vec3::X),
                 AngularVelocity(Vec3::ZERO),
             ))
             .id();
 
-        app.update();
+        run_tick(&mut app, 0);
         let signal = SignalRef::new(body, "linear_velocity.x");
-        assert!(
-            app.world()
-                .resource::<SignalRegistry>()
-                .scalar_history(&signal)
-                .is_some()
-        );
+        assert_eq!(times(&app, &signal), Some(vec![]));
+        run_tick(&mut app, 6);
+        assert_eq!(times(&app, &signal).unwrap().len(), 1);
 
         app.world_mut().entity_mut(body).remove::<RigidBody>();
-        app.update();
+        run_tick(&mut app, 12);
 
         let state = app.world().resource::<PhysicsTelemetryState>();
-        assert!(!state.sources.contains_key(&body));
-        assert!(
-            app.world()
-                .resource::<SignalRegistry>()
-                .scalar_history(&signal)
-                .is_some()
-        );
+        assert!(!state.sources.contains_key(&(body, SourceKind::Body)));
+        assert!(state.slots.is_empty());
+        assert_eq!(times(&app, &signal).unwrap().len(), 1);
     }
 }

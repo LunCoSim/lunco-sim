@@ -554,13 +554,6 @@ impl SourceLibraryIndexer {
     }
 }
 
-/// Library entry point. Same workflow the CLI binary uses; safe to
-/// invoke from inside the workbench (e.g. on a startup task that
-/// follows a successful source library download). Prints progress to stdout —
-/// callers that want structured progress should redirect stdout.
-///
-/// Non-cancellable; the workbench should call [`run_with_cancel`]
-/// when it wants to be able to interrupt a long indexing pass.
 /// The explicitly selected native source set as `(directory, package_prefix)`
 /// package roots plus standalone `.mo` files.
 ///
@@ -604,34 +597,45 @@ pub(crate) fn native_library_roots(
     (dirs, files)
 }
 
+/// Library entry point. Same workflow the CLI binary uses: parse the sources,
+/// publish the parsed bundle, build the editor index and optionally warm the
+/// compile caches. Prints progress to stdout.
 pub fn run(opts: Options) -> Result<(), String> {
-    run_with_cancel(opts, None)
+    let t_total = Instant::now();
+    let sources = prepare_sources(&opts, None)?;
+    build_editor_index(sources, None)?;
+
+    if opts.warm {
+        println!();
+        warm_compile_pass(&opts);
+    }
+
+    println!();
+    println!(
+        "[indexer] all done in {:.1}s",
+        t_total.elapsed().as_secs_f64()
+    );
+    Ok(())
 }
 
-/// Like [`run`] but checks `cancel` at phase boundaries and returns
-/// early when it observes `true`. The granularity is per-phase
-/// (`scan Modelica`, `scan companions`, `index_all`, `bundle write`),
-/// so a cancel during the long initial scan still waits for the
-/// directory walk to finish. Real per-file cancel would need
-/// instrumenting `LIBRARYIndexer::scan_dir`; phase-level is enough for
-/// the Settings → Assets → Cancel button.
-pub fn run_with_cancel(
-    opts: Options,
-    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-) -> Result<(), String> {
-    let cancelled = || {
-        cancel
-            .as_ref()
-            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
-    };
-    macro_rules! bail_if_cancelled {
-        () => {
-            if cancelled() {
-                return Err("source library indexing cancelled".into());
-            }
-        };
+/// The checked sources of one library, ready for [`build_editor_index`].
+pub(crate) struct PreparedSources(SourceLibraryIndexer);
+
+/// Stop between two steps once `cancel` is set.
+fn check_cancelled(cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<(), String> {
+    if cancel.is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Relaxed)) {
+        return Err("source library indexing cancelled".into());
     }
-    bail_if_cancelled!();
+    Ok(())
+}
+
+/// Parse every source of the library and publish the parsed bundle, which is
+/// all that the compiler needs. `cancel` is checked between packages.
+pub(crate) fn prepare_sources(
+    opts: &Options,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<PreparedSources, String> {
+    check_cancelled(cancel)?;
     let library_root = opts
         .source_root
         .clone()
@@ -643,7 +647,6 @@ pub fn run_with_cancel(
         ));
     }
 
-    let t_total = Instant::now();
     println!(
         "[indexer] scanning source roots at {:?} (verbose={})",
         library_root, opts.verbose
@@ -652,20 +655,17 @@ pub fn run_with_cancel(
     let mut indexer = SourceLibraryIndexer::new(library_root.clone());
     indexer.verbose = opts.verbose;
 
-    // Single source of truth for the native source set (source tree +
-    // companions + discovered third-party libraries), shared with source-root
-    // discovery. `native_library_roots` returns folder packages as `(dir,
-    // prefix)` and standalone companion files separately, since the indexer
-    // keys flat files by declared class name and folder packages by their
-    // `package.mo` `within` shape.
+    // Folder packages come as `(dir, prefix)` and standalone companion files
+    // separately, since the indexer keys flat files by declared class name and
+    // folder packages by their `package.mo` `within` shape.
     let (root_dirs, companion_files) = native_library_roots(&library_root);
     for (dir, prefix) in &root_dirs {
-        bail_if_cancelled!();
+        check_cancelled(cancel)?;
         println!("[indexer] scanning `{}` at {:?}", prefix, dir);
         indexer.scan_dir(dir, prefix);
     }
     for file in &companion_files {
-        bail_if_cancelled!();
+        check_cancelled(cancel)?;
         if let Ok(source) = fs::read_to_string(file) {
             indexer.files_scanned += 1;
             indexer.bytes_scanned += source.len();
@@ -689,7 +689,40 @@ pub fn run_with_cancel(
         indexer.files_scanned, scan_mb, scan_secs,
     );
 
-    bail_if_cancelled!();
+    // Native mirror of the wasm `parsed-*.bin.zst` artifact: bincode-serialised
+    // source snapshots that a session installs directly via
+    // `Session::replace_parsed_source_set`.
+    check_cancelled(cancel)?;
+    let bundle_path =
+        library_root.join(lunco_modelica_library::source_library::PARSED_LIBRARY_BUNDLE_FILE_NAME);
+    let t_bundle = Instant::now();
+    write_parsed_bundle(&bundle_path, &indexer.parsed_bundle).map_err(|e| {
+        format!(
+            "cannot publish parsed bundle {}: {e}",
+            bundle_path.display()
+        )
+    })?;
+    let mb = fs::metadata(&bundle_path)
+        .map(|m| m.len() as f64 / (1024.0 * 1024.0))
+        .unwrap_or(0.0);
+    println!(
+        "[indexer] wrote parsed bundle (zstd): {} docs, {:.1} MB in {:.1}s → {}",
+        indexer.parsed_bundle.len(),
+        mb,
+        t_bundle.elapsed().as_secs_f64(),
+        bundle_path.display()
+    );
+
+    Ok(PreparedSources(indexer))
+}
+
+/// Resolve the interface of every class and publish the editor index: the
+/// palette, the class search and the tree of bundled examples.
+pub(crate) fn build_editor_index(
+    PreparedSources(mut indexer): PreparedSources,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<(), String> {
+    check_cancelled(cancel)?;
     println!("[indexer] indexing components (resolving inheritance)...");
     let t_index = Instant::now();
     // Bulk-install all parsed defs into the engine session BEFORE
@@ -724,8 +757,9 @@ pub fn run_with_cancel(
         components: &'a [lunco_modelica_index::index::ClassEntry],
         bundled: &'a [lunco_modelica_index::package_tree::types::PackageNode],
     }
-    let output_path =
-        library_root.join(lunco_modelica_index::visual_diagram::LIBRARY_INDEX_FILE_NAME);
+    let output_path = indexer
+        .library_root
+        .join(lunco_modelica_index::visual_diagram::LIBRARY_INDEX_FILE_NAME);
     let index = LocalLibraryIndex {
         components: &components,
         bundled: &bundled_nodes,
@@ -741,52 +775,6 @@ pub fn run_with_cancel(
         components.len(),
         bundled_nodes.len(),
         output_path.display()
-    );
-
-    // Pre-parsed bundle for the workbench's fast path. Native mirror
-    // of the wasm `parsed-*.bin.zst` artifact: bincode-serialised
-    // source snapshots that the workbench installs directly via
-    // `Session::replace_parsed_source_set`, bypassing
-    // every per-file cache key concern.
-    bail_if_cancelled!();
-    // The package is native-only for this module, while the surrounding asset
-    // package keeps a wasm-safe empty library surface.
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let bundle_path = library_root
-            .join(lunco_modelica_library::source_library::PARSED_LIBRARY_BUNDLE_FILE_NAME);
-        let t_bundle = Instant::now();
-        match write_parsed_bundle(&bundle_path, &indexer.parsed_bundle) {
-            Ok(()) => {
-                let mb = fs::metadata(&bundle_path)
-                    .map(|m| m.len() as f64 / (1024.0 * 1024.0))
-                    .unwrap_or(0.0);
-                println!(
-                    "[indexer] wrote parsed bundle (zstd): {} docs, {:.1} MB in {:.1}s → {}",
-                    indexer.parsed_bundle.len(),
-                    mb,
-                    t_bundle.elapsed().as_secs_f64(),
-                    bundle_path.display()
-                );
-            }
-            Err(e) => {
-                return Err(format!(
-                    "cannot publish parsed bundle {}: {e}",
-                    bundle_path.display()
-                ));
-            }
-        }
-    }
-
-    if opts.warm {
-        println!();
-        warm_compile_pass(&opts);
-    }
-
-    println!();
-    println!(
-        "[indexer] all done in {:.1}s",
-        t_total.elapsed().as_secs_f64()
     );
     Ok(())
 }

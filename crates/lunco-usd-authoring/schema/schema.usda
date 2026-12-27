@@ -990,7 +990,11 @@ class "LunCoAnchorAPI" (
         doc = "Planetodetic longitude, degrees east."
     )
     double lunco:anchor:height = 0.0 (
-        doc = "Height above the reference surface, metres."
+        doc = "Height above the surface that `lunco:anchor:heightReference` names, metres."
+    )
+    token lunco:anchor:heightReference = "surface" (
+        doc = "What `lunco:anchor:height` is measured from. `surface` is the body's\n        reference surface. `terrain` is the scene's elevation map: the prim stands on\n        the ground at its latitude and longitude, upright along the local vertical, and\n        keeps its authored heading. Its authored translation is not used. A place\n        outside the map is refused. Only a prim below an anchored scene root can use\n        `terrain`; the root and a terrain prim define the frame that the map stands in."
+        allowedTokens = ["surface", "terrain"]
     )
 }
 

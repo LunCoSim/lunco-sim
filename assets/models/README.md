@@ -124,6 +124,11 @@ The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
 
+### 2.4.0 (2026-12-27)
+
+- Added `LunCo.Effects`: the models `EntryShockLayer`, `HeatShieldTile`, `CloudGrowth`,
+  `GroundCloud`, `VentPuff` and `ColdWallFog` and the function `tileConductivity`.
+
 ### 2.3.0 (2026-12-26)
 
 - Added `LunCo.Aerodynamics` with the model `SlenderBodyDrag`, the function

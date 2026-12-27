@@ -604,6 +604,38 @@ assumptions, the finite observation horizon, validity limits and production
 acceptance. Aggregate engines divide extensive inputs by `engine_count`;
 independent engine-out state needs one plume model per engine.
 
+### Entry glow, ground cloud and fog
+
+`entry_glow.wesl`, `smoke.wesl` and `mist.wesl` march a ray through a bounding
+Sphere or Cylinder in the prim's own axes. The bound is authored in metres and
+never scaled; its size equals the shader's `bound_m` (and `top_m`, or `wall_m` +
+`below_m`). They are `lunco.volume-depth.v1` volumes and end at opaque geometry.
+`LunCo.Effects` models drive them through connections on the bound. No script
+runs per frame, and the patterns move with model outputs, so pause, time scale
+and recording give the same picture. Output is luminance in cd/m2 times the
+camera's exposure. `entry_glow.wesl` returns alpha 0; the other two return the
+light from behind that they stop, as in the table above. A scene with a camera
+inside a cloud sets `lunco:surface:drawOrder` itself. Tests: `entry_glow`,
+`smoke_and_mist`.
+
+### Sunlight in a volume shader
+
+`sun_direction.wesl` gives a shader the scene's Sun:
+
+- `scene_sun()`: its direction in render axes, its illuminance in lux and its
+  place among the lights;
+- `sun_in_object(sun, local_from_world)`: the direction in the object's axes;
+- `sun_past_objects(sun, world, frag_coord)`: the share that opaque objects let
+  through.
+
+The Sun is the light the engine names in `material_response_light_mask`, so a
+fill light is never taken for it. Without a Sun the direction and the illuminance
+are zero. Render axes do not say which way is up at a site on a turning planet:
+compare the Sun with the object's axes. `site_up_object` in `smoke.wesl` and
+`mist.wesl` is the site's up in the object's axes, +Y unless authored.
+
+### Dimension or shader parameter
+
 The test is what the number means. If it is a dimension, scale the prim. If it is a
 parameter the appearance is a function of, wire it to a shader —
 [`visualize-physics-with-shaders`](../../skills/visualize-physics-with-shaders/SKILL.md).

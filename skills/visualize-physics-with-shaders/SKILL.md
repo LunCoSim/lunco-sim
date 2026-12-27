@@ -320,6 +320,10 @@ Unconnected scalar inputs on a Gprim are not material overrides. Connected
 Gprim shader ports are for live producers. Check the published runtime material
 port against USD when accepting a per-emitter constant such as `seed`.
 
+For a volume that lights itself with sunlight, import `sun_direction.wesl`: the Sun
+in render and object axes, its illuminance and the shadows of opaque objects. See
+[Sunlight in a volume shader](../../docs/architecture/50-usd-driven-visuals.md#sunlight-in-a-volume-shader).
+
 For a volume on an MSAA camera, avoid a `sample_index` input that duplicates the
 whole integration. `plume.wesl` shares its centre ray, reads covered depth exits,
 and averages segment visibility. Validate partial opaque coverage and inside

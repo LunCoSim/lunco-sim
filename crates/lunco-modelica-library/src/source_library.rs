@@ -39,6 +39,34 @@ use lunco_assets_runtime::library::InMemoryLibrary as LibraryInMemory;
 use lunco_assets_runtime::library::LibraryLoadPhase;
 use lunco_assets_runtime::library::{LibraryLoadState, LibrarySource as LibraryAssetSource};
 
+/// State of the generated editor index of the source library: the palette, the
+/// class search and the tree of bundled examples.
+///
+/// It is separate from [`LibraryLoadState`], which says whether models can
+/// compile against the library. A missing or failed index never blocks a
+/// compile.
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub enum LibraryEditorIndexState {
+    /// No library asks for an index.
+    #[default]
+    NotStarted,
+    /// The index is being generated from the library sources.
+    Building,
+    /// The generated index is being read.
+    Loading,
+    /// The index is resident.
+    Ready,
+    /// The index could not be built or read.
+    Failed(String),
+}
+
+impl LibraryEditorIndexState {
+    /// Return whether the index is being built or read.
+    pub fn is_pending(&self) -> bool {
+        matches!(self, Self::Building | Self::Loading)
+    }
+}
+
 /// Asset-library prefix for the Modelica source-library bundle.
 pub const SOURCE_LIBRARY_ASSET_ROOT: &str = "library";
 /// Name of the mutable manifest fetched before the source-library bundles.
@@ -600,8 +628,10 @@ struct WebLibraryIndexAssembly {
 thread_local! {
     static WEB_LIBRARY_INDEX: std::cell::RefCell<Option<WebLibraryIndexAssembly>> =
         const { std::cell::RefCell::new(None) };
-    static WEB_LIBRARY_INDEX_READY: std::cell::RefCell<Option<lunco_modelica_index::visual_diagram::LibraryIndex>> =
-        const { std::cell::RefCell::new(None) };
+    /// The assembled index or the error of the worker, until a World takes it.
+    static WEB_LIBRARY_INDEX_RESULT: std::cell::RefCell<
+        Option<Result<lunco_modelica_index::visual_diagram::LibraryIndex, String>>,
+    > = const { std::cell::RefCell::new(None) };
 }
 
 /// Receive one bounded editor-index chunk from the Modelica worker. Keeping
@@ -625,11 +655,12 @@ pub fn ingest_worker_library_index_chunk(
             let assembly = slot
                 .take()
                 .expect("source library index assembly disappeared while completing");
-            WEB_LIBRARY_INDEX_READY.with(|ready| {
-                *ready.borrow_mut() = Some(lunco_modelica_index::visual_diagram::LibraryIndex {
-                    components: assembly.components,
-                    bundled: assembly.bundled,
-                });
+            WEB_LIBRARY_INDEX_RESULT.with(|result| {
+                *result.borrow_mut() =
+                    Some(Ok(lunco_modelica_index::visual_diagram::LibraryIndex {
+                        components: assembly.components,
+                        bundled: assembly.bundled,
+                    }));
             });
         }
     });
@@ -638,7 +669,7 @@ pub fn ingest_worker_library_index_chunk(
 #[cfg(target_arch = "wasm32")]
 pub fn fail_worker_library_index(error: String) {
     WEB_LIBRARY_INDEX.with(|slot| *slot.borrow_mut() = None);
-    bevy::log::error!("[source library] editor index load failed: {error}");
+    WEB_LIBRARY_INDEX_RESULT.with(|result| *result.borrow_mut() = Some(Err(error)));
 }
 
 /// Publish a terminal worker failure to the Bevy-owned source library state. The worker
@@ -656,12 +687,20 @@ pub fn fail_worker_library(error: String) {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn drive_web_library_index(mut commands: Commands) {
-    let index = WEB_LIBRARY_INDEX_READY.with(|ready| ready.borrow_mut().take());
-    let Some(index) = index else { return };
-    if lunco_modelica_index::visual_diagram::install_library_index(index) {
-        bevy::log::info!("[source library] editor index loaded in bounded worker chunks");
-        commands.trigger(lunco_modelica_index::visual_diagram::LibraryEditorIndexBecameReady);
+fn drive_web_library_index(mut state: ResMut<LibraryEditorIndexState>) {
+    let result = WEB_LIBRARY_INDEX_RESULT.with(|result| result.borrow_mut().take());
+    match result {
+        None => {}
+        Some(Ok(index)) => {
+            if lunco_modelica_index::visual_diagram::install_library_index(index) {
+                bevy::log::info!("[source library] editor index loaded in bounded worker chunks");
+            }
+            *state = LibraryEditorIndexState::Ready;
+        }
+        Some(Err(error)) => {
+            bevy::log::error!("[source library] editor index load failed: {error}");
+            *state = LibraryEditorIndexState::Failed(error);
+        }
     }
 }
 
@@ -718,18 +757,66 @@ fn on_library_install_action(
     request.0 = true;
 }
 
-/// Source-language filtering belongs here, over the shared resident catalog.
+/// The installed library with its resident file catalog.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn source_file_count() -> usize {
-    let Some(primary_root) = lunco_assets_runtime::library::primary_filesystem_library_root()
-    else {
-        return 0;
-    };
+fn primary_library_source() -> Option<&'static LibraryAssetSource> {
+    let primary_root = lunco_assets_runtime::library::primary_filesystem_library_root()?;
     lunco_assets_runtime::library::global_library_sources()
         .iter()
         .find(|source| {
             matches!(source, LibraryAssetSource::Filesystem(root) if root.root() == primary_root)
         })
+}
+
+/// Top-level Modelica names the installed library provides, sorted. They come
+/// from its file names (MLS 13.4), so they are known before anything is parsed.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn library_namespaces() -> std::collections::BTreeSet<String> {
+    primary_library_source()
+        .map(|source| namespaces_of_files(source.base(), source.files()))
+        .unwrap_or_default()
+}
+
+/// The names `files`, relative to `root`, declare at the top level: the folder
+/// name of a package, or the stem of a single-file class. A `root` that is
+/// itself a package declares only its own name.
+#[cfg(not(target_arch = "wasm32"))]
+fn namespaces_of_files<'a>(
+    root: &std::path::Path,
+    files: impl Iterator<Item = &'a std::path::Path>,
+) -> std::collections::BTreeSet<String> {
+    use std::path::Path;
+
+    let name = |path: &Path| Some(path.file_name()?.to_str()?.to_owned());
+    let mut namespaces = std::collections::BTreeSet::new();
+    for file in files {
+        if file == Path::new("package.mo") {
+            return name(root).into_iter().collect();
+        }
+        let Some(parent) = file.parent() else {
+            continue;
+        };
+        if parent == Path::new("") {
+            if file.extension().is_some_and(|extension| extension == "mo") {
+                namespaces.extend(
+                    file.file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .map(str::to_owned),
+                );
+            }
+        } else if parent.components().count() == 1
+            && file.file_name().is_some_and(|file| file == "package.mo")
+        {
+            namespaces.extend(name(parent));
+        }
+    }
+    namespaces
+}
+
+/// Source-language filtering belongs here, over the shared resident catalog.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn source_file_count() -> usize {
+    primary_library_source()
         .into_iter()
         .flat_map(|source| source.files())
         .filter(|path| {
@@ -744,6 +831,7 @@ impl Plugin for SourceLibraryPlugin {
     fn build(&self, app: &mut App) {
         lunco_settings::ensure_download_settings(app);
         app.init_resource::<LibraryLoadState>();
+        app.init_resource::<LibraryEditorIndexState>();
         // Persisted user settings (the local-root override). Lives in
         // settings.json so the Settings menu and source resolver share one
         // source of truth.
@@ -782,6 +870,15 @@ impl Plugin for SourceLibraryPlugin {
                 }
             };
             app.insert_resource(state);
+            if primary_library_source().is_some_and(|source| {
+                source.files().any(|file| {
+                    file == std::path::Path::new(
+                        lunco_modelica_index::visual_diagram::LIBRARY_INDEX_FILE_NAME,
+                    )
+                })
+            }) {
+                app.insert_resource(LibraryEditorIndexState::Loading);
+            }
 
             // NO startup warm. Filling the parsed slot here would flip
             // `drive_source_bundle_bootstrap` onto its eager branch on every native launch,
@@ -853,6 +950,7 @@ struct LibraryLoadSlot(SharedSlot);
 fn drain_library_load_slot(
     slot: Res<LibraryLoadSlot>,
     mut state: ResMut<LibraryLoadState>,
+    mut index_state: ResMut<LibraryEditorIndexState>,
     worker_bridge: Res<ModelicaWorkerBridge>,
 ) {
     let mut inner = match slot.0.lock() {
@@ -892,6 +990,7 @@ fn drain_library_load_slot(
             return;
         }
         if let Some((sbytes, smeta)) = inner.pending_source_compressed.take() {
+            *index_state = LibraryEditorIndexState::Loading;
             worker_bridge.load_library_index(&sbytes);
             stash_compressed_source(sbytes, smeta);
         }
@@ -1132,6 +1231,37 @@ mod web {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn namespaces_come_from_the_file_names_of_the_library() {
+        use std::path::Path;
+
+        let names = |root: &str, files: &[&str]| {
+            namespaces_of_files(Path::new(root), files.iter().map(Path::new))
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(
+                "/cache/library",
+                &[
+                    "Complex.mo",
+                    "Modelica/Blocks/package.mo",
+                    "Modelica/package.mo",
+                    "Plain/Model.mo",
+                    "README.md",
+                    "library_index.json",
+                ]
+            ),
+            ["Complex", "Modelica"]
+        );
+        assert_eq!(
+            names("/work/Pack", &["Other.mo", "Sub/package.mo", "package.mo"]),
+            ["Pack"]
+        );
+        assert!(names("/cache/library", &["README.md"]).is_empty());
+    }
 
     #[test]
     fn parsed_bundle_preserves_source_and_ast_coordinates() {

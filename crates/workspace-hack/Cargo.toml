@@ -124,7 +124,7 @@ quote = { version = "1" }
 raw-window-handle = { version = "0.6", default-features = false, features = ["std"] }
 regex-automata = { version = "0.4" }
 regex-syntax = { version = "0.8" }
-rhai = { version = "1", features = ["metadata", "sync"] }
+rhai = { version = "1", features = ["internals", "metadata", "sync"] }
 rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "11a579f9554a5c85f9324f9c9c8c72c75e2c1801", features = ["wire-replay"] }
 rustc-hash = { version = "1" }
 serde = { version = "1", features = ["alloc", "derive", "rc"] }
@@ -266,7 +266,7 @@ quote = { version = "1" }
 raw-window-handle = { version = "0.6", default-features = false, features = ["std"] }
 regex-automata = { version = "0.4" }
 regex-syntax = { version = "0.8" }
-rhai = { version = "1", features = ["metadata", "sync"] }
+rhai = { version = "1", features = ["internals", "metadata", "sync"] }
 rhai_codegen = { version = "3", features = ["metadata", "sync"] }
 rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "11a579f9554a5c85f9324f9c9c8c72c75e2c1801", features = ["wire-replay"] }
 rustc-hash = { version = "1" }

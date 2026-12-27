@@ -85,6 +85,20 @@ impl TerrainHeightSampler {
         })
     }
 
+    /// Take terrains that a system has already queried, with the DEM sample
+    /// spacing as the step for normals.
+    pub fn of_terrains<'a>(
+        terrains: impl IntoIterator<Item = (Entity, &'a DemHeightField)>,
+    ) -> Self {
+        Self {
+            eps: None,
+            terrains: terrains
+                .into_iter()
+                .map(|(entity, field)| (entity, field.0.clone()))
+                .collect(),
+        }
+    }
+
     /// The ground at grid-absolute `(x, z)`, or `None` when no DEM covers it.
     pub fn sample(&self, x: f64, z: f64) -> Option<TerrainHeightSample> {
         let point = GridPos(DVec3::new(x, 0.0, z));

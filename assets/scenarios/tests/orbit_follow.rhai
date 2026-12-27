@@ -18,10 +18,9 @@
 //
 // Position: `viewport_position` of the satellite is where the window draws it,
 // with the celestial clock at 1x and at 1000x. The sphere is drawn unlit so
-// that its whole disc shows, and the camera backs off from the default framing,
-// which leaves the lower part of the disc under the status bar. The satellite
-// stays well below the middle of the window, so a position that is only the
-// middle of the view fails. A square around the reported position is measured
+// that its whole disc shows, and the camera backs off and aims above it. The
+// satellite stays well below the middle of the window, so a position that is
+// only the middle of the view fails. A square around the reported position is measured
 // with the sphere hidden, which gives the brightest pixel behind it, and then
 // shown; the pixels brighter than the background are the disc, and the centre
 // of their bounding box must lie within 1 pixel of the positions reported

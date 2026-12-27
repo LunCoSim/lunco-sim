@@ -1,0 +1,35 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "One running Modelica model whose only reference to its library is a dotted function call."
+)
+
+def Xform "World"
+{
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 1.0
+    }
+    def Scope "Sketch" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Sensors/SoilProbe/AnalogReadSketch.mo@
+        uniform bool lunco:program:realtimeSafe = true
+        custom double inputs:a0_volts = 2.5
+        custom double inputs:powered = 1.0
+        custom double outputs:frame_counts = 0.0
+        custom double outputs:frames_sent = 0.0
+    }
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/modelica_function_only_dependency.rhai@
+        uniform bool lunco:program:realtimeSafe = false
+    }
+}

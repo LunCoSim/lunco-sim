@@ -82,6 +82,10 @@ that owner is not linked and exposes the capability in `policy_status()`.
 | chassis-mounted Wi-Fi radio | `components/comms/wifi_radio.usda` |
 | powered science imager | `components/payload/science_camera.usda` |
 | lunar navigation camera grade | `components/cameras/lunar_surface_camera.usda` |
+| glow of an atmospheric entry | `components/environment/entry_glow.usda` |
+| dust and steam under a jet | `components/environment/ground_cloud.usda` |
+| fog off a cold tank | `components/environment/tank_fog.usda` |
+| puff at a vent | `components/environment/vent_puff.usda` |
 | mount-system demo part | `components/mounting/demo_probe.usda` |
 | configurable rover assembly | `vessels/rovers/skid_rover.usda` |
 | environment + tracking regression | `scenes/tests/sun_tracker.usda` |

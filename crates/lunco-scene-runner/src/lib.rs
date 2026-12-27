@@ -1948,7 +1948,8 @@ fn scene_dataset_admission(
             DatasetState::Cancelled => "its download was cancelled",
             _ if !may_download => {
                 "it is not on this computer and this run may not download it; \
-                 add --datasets to allow that"
+                 run `luncosim datasets fetch --twin DIR` first, or add --datasets \
+                 to allow that"
             }
             _ if !entry.spec.is_pinned() => {
                 "its download has no checksum, so it must be started by hand"
@@ -3144,6 +3145,32 @@ pub fn run() -> u8 {
     )
 }
 
+/// The functions that this program offers to authored scripts, for the
+/// pre-flight check of their calls. No application is built.
+pub fn preflight_script_functions(
+    hooks: &lunco_hooks::HookRegistry,
+) -> Result<lunco_scene_validation::script_check::ScriptFunctions, String> {
+    let engine = lunco_scripting_rhai_world::world_bridge::build_world_engine(
+        hooks,
+        &lunco_tools::ToolRegistry::default(),
+        Default::default(),
+    )?;
+    Ok(
+        lunco_scene_validation::script_check::ScriptFunctions::of_engine(&engine)
+            // The startup policy of a Twin runs in the policy host, which adds
+            // this function to the common ones.
+            .with_function("install_manifest_policy", 6),
+    )
+}
+
+/// Whether this build draws and its GPU can trace rays.
+fn ray_query_available() -> bool {
+    #[cfg(feature = "ui")]
+    return lunco_render_bevy::hardware_ray_tracing_available();
+    #[cfg(not(feature = "ui"))]
+    return false;
+}
+
 /// Print the authoritative scene-test catalog without constructing Bevy or a
 /// renderer. The shell gates consume this as `KIND<TAB>assets-relative-scene`,
 /// with a third column naming a required runtime this program cannot provide.
@@ -3181,6 +3208,7 @@ fn list_scene_tests() -> u8 {
             .replace(std::path::MAIN_SEPARATOR, "/");
         let missing = test.requires.filter(|requirement| match requirement {
             SceneTestRequirement::Python => !lunco_scripting::python_available(),
+            SceneTestRequirement::RayQuery => !ray_query_available(),
         });
         match missing {
             Some(runtime) => println!("{}\t{scene}\t{}", test.kind.as_str(), runtime.as_str()),
@@ -3243,7 +3271,9 @@ mod tests {
             &none,
         ));
         assert!(
-            error.contains("Star map") && error.contains("--datasets"),
+            error.contains("Star map")
+                && error.contains("--datasets")
+                && error.contains("luncosim datasets fetch --twin"),
             "{error}"
         );
         assert_eq!(

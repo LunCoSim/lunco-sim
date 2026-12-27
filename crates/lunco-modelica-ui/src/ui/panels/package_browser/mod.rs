@@ -11,6 +11,7 @@ use std::path::PathBuf;
 // view of the Twin panel shows it; this module owns loading and opening.
 use crate::package_tree::PackageTreeCache;
 use lunco_modelica_index::package_tree::types::PackageNode;
+use lunco_modelica_library::source_library::LibraryEditorIndexState;
 
 /// Open a class selected in the Modelica Twin-Browser section through the
 /// normal asynchronous document/tab loader.
@@ -106,14 +107,59 @@ pub fn on_source_bundle_became_ready(
     cache.reconcile_library_roots();
 }
 
-/// Refresh the bundled examples tree once the generated editor index arrives.
-/// The runtime model inventory is already available at boot, so this update
-/// only replaces its flat presentation with the richer authored tree.
-pub fn on_library_editor_index_became_ready(
-    _trigger: On<lunco_modelica_index::visual_diagram::LibraryEditorIndexBecameReady>,
+/// Tree id of the bundled examples, which the editor index describes.
+const BUNDLED_ROOT: &str = "bundled_root";
+
+/// Show the editor index of the library on the bundled examples: that it is
+/// still being prepared, its tree once it is ready, or why it failed. The flat
+/// model inventory stays in place until the tree arrives.
+///
+/// The tree removes a problem when the user presses it, which asks for the
+/// index again.
+pub fn follow_library_editor_index(
+    state: Option<Res<LibraryEditorIndexState>>,
     mut cache: ResMut<PackageTreeCache>,
+    #[cfg(not(target_arch = "wasm32"))] mut asked: Local<bool>,
+    #[cfg(not(target_arch = "wasm32"))] mut commands: Commands,
 ) {
-    refresh_bundled_tree(&mut cache, "LibraryEditorIndexBecameReady");
+    let Some(state) = state else {
+        return;
+    };
+    if !state.is_changed() {
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(*state, LibraryEditorIndexState::Failed(_))
+            && !*asked
+            && !cache.scan_errors.contains_key(BUNDLED_ROOT)
+        {
+            *asked = true;
+            commands.trigger(lunco_modelica_assets::native_library::RebuildModelicaLibraryIndex {});
+        }
+        return;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        *asked = false;
+    }
+    match &*state {
+        LibraryEditorIndexState::Failed(error) => {
+            cache
+                .scan_errors
+                .insert(BUNDLED_ROOT.to_owned(), error.clone());
+        }
+        _ => {
+            cache.scan_errors.remove(BUNDLED_ROOT);
+        }
+    }
+    for root in &mut cache.roots {
+        if let PackageNode::Category { id, is_loading, .. } = root
+            && id == BUNDLED_ROOT
+        {
+            *is_loading = state.is_pending();
+        }
+    }
+    if *state == LibraryEditorIndexState::Ready {
+        refresh_bundled_tree(&mut cache, "editor index ready");
+    }
 }
 
 fn refresh_bundled_tree(cache: &mut PackageTreeCache, source: &str) {
@@ -126,7 +172,7 @@ fn refresh_bundled_tree(cache: &mut PackageTreeCache, source: &str) {
     }
     for root in &mut cache.roots {
         if let PackageNode::Category { id, children, .. } = root {
-            if id == "bundled_root" {
+            if id == BUNDLED_ROOT {
                 *children = Some(fresh.to_vec());
                 break;
             }

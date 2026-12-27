@@ -77,7 +77,7 @@ fn drawn(charts, count) {
 
 fn channel(name) {
     for channel in query("ListTelemetryChannels", #{ name: name }).channels {
-        if channel.active && channel.source != () && channel.samples.to_float() > 2.0 { return channel; }
+        if channel.active && channel.source != () { return channel; }
     }
     ()
 }

@@ -216,7 +216,11 @@ reflection/structural world writes. A pose that follows a model belongs in a
 simulation-timed program: the window draws between two steps and needs the pose
 of each one. A program that runs once per frame skips steps when time runs
 fast, and the object swings against its orbit. When one script both drives such
-a pose and opens panels, split it in two. Timing metadata does not install schedules. Neither directive
+a pose and opens panels, split it in two. While a recorder holds a simulated
+instant, `on_tick` and the task tree of a presentation script run once for that
+instant, however many frames its picture takes; `on_event` is delivered in every
+frame. See [Offline recording](offline-recording.md#5-two-invariants-that-fail-silently).
+Timing metadata does not install schedules. Neither directive
 chooses the script's `Core`, `Application`, or `Twin` owner; Rust assigns that
 owner and the schedules that invoke it. A standalone Twin presentation program
 can start and handle navigation without a scene. Its exact Twin lease and its
@@ -813,6 +817,11 @@ finds the ground: `position` lies on the surface that `TerrainHeight` reports, a
 answers `#{ found: false }` where no DEM covers the place, and an error value
 (`ok: false`) for an invalid latitude or a scene without a site frame. Declare
 `GroundAtGeolocation` in `query_reads`.
+
+A prim that belongs to the scene needs no script: author `LunCoAnchorAPI` with
+`lunco:anchor:lat`, `lunco:anchor:lon` and
+`token lunco:anchor:heightReference = "terrain"`, and it
+[stands on that ground](architecture/57-dem-georeferencing.md#standing-a-prim-on-the-map).
 
 To follow or frame a body or a vehicle with a camera, author an aimed camera
 (doc 21, [Cameras](./architecture/21-domain-usd.md#cameras)) instead of computing
@@ -1742,6 +1751,11 @@ scoped to that hook.
 | One-shot eval | `RunRhai { code }` — runs once with full world access; stdout in the original deferred response |
 | Structured click tool | `RunRhaiTool { tool, args }` — invokes `on_click(context)` with typed values, pins the committed scene generation and retires queued input on reload; scene contexts include diagnostic `button` (`primary`, `secondary`, or `middle`) and settings-derived semantic `pointer_intents`; authored tools should use `pointer_intent(context, name)` |
 | Control | `SetScenarioPaused { target, paused }`, `StopScenario { target }` |
+
+To run one Modelica model for many parameter values, follow the
+[worked parameter sweep](../skills/run-modelica/SKILL.md#worked-example-a-parameter-sweep).
+To run one scene many times with other start values, use the
+[headless scenario batches](architecture/25-experiments.md#headless-scenario-batches-from-python).
 
 ## N. Examples index
 

@@ -32,6 +32,29 @@ use lunco_render::{
 use lunco_settings::AppSettingsExt;
 use std::collections::HashMap;
 
+/// Whether the GPU a run selects by default has the ray-query features of the
+/// path tracer. It asks the adapter only: no device and no window is created.
+#[cfg(not(target_family = "wasm"))]
+pub fn hardware_ray_tracing_available() -> bool {
+    let settings = bevy::render::settings::WgpuSettings::default();
+    let Some(backends) = settings.backends else {
+        return false;
+    };
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    descriptor.backends = backends;
+    let instance = wgpu::Instance::new(descriptor);
+    let options = wgpu::RequestAdapterOptions {
+        power_preference: settings.power_preference,
+        force_fallback_adapter: settings.force_fallback_adapter,
+        ..Default::default()
+    };
+    bevy::tasks::block_on(instance.request_adapter(&options)).is_ok_and(|adapter| {
+        adapter
+            .features()
+            .contains(SolariPlugins::required_wgpu_features())
+    })
+}
+
 /// Install only in the rendering host; no ray tracing dependency reaches physics.
 pub(crate) fn build(app: &mut App) {
     app.register_settings_section::<RendererSettings>()

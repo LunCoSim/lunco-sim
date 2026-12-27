@@ -301,6 +301,14 @@ use the explicit body/joint/mount planners when the part is movable. A
 successful Rhai plan is not permission to omit the frame, collider, mass, or
 generation contract.
 
+For one shape that has no physics yet, use `physics_proposal`:
+`physics_proposal::plan(doc, edit_target, #{ path, density_kg_m3, length_unit })`
+plans a collider, mass, centre and principal inertia for one closed Mesh, Cube or
+Cylinder below an Xform. It changes nothing; review `ops`, then send them through
+`assembly_edit::propose`. It refuses without a density or a length unit, and for
+open meshes, scaled parents, existing bodies and meshes above 2000 points or face
+corners.
+
 For an existing generic component whose geometry, frames, and mass must change
 together, use `component_editor::update_plan` with an explicit bundle recipe.
 Its `component_editor::update_context`/`selected_update_context` helpers are

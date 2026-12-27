@@ -814,8 +814,9 @@ the stage that moves it.
       The Modelica workbench (`ModelicaWorkbenchPlugin`) runs in the window
       over replicas. The simulation mirrors the engine's `ModelicaDocument`
       registry (with each host's undo and redo depths, so a replica offers
-      history it cannot apply), `LibraryLoadState`, the source-root
-      `ResourceContextHandle`, `ExperimentRegistry` and `ExperimentOrigins`,
+      history it cannot apply), `LibraryLoadState`,
+      `LibraryEditorIndexState`, the source-root `ResourceContextHandle`,
+      `ExperimentRegistry` and `ExperimentOrigins`,
       and forwards `ModelicaSessionStarted`, `ModelicaNotice`, `RunCompleted`,
       `RunFailed`, `RunCancelled`, `ExperimentRemoved`, `DocumentSaved` and
       `DocumentSaveFailed`. The engine owns the document commands
@@ -919,7 +920,11 @@ the stage that moves it.
       `SignalDemandSettings::release_after` (2 s, longer than the slowest
       interface refresh). It publishes the set, latest wins, only when it
       changes. A newly demanded slot is described again with its whole
-      history; afterwards it contributes its new `(slot, sample)` pairs. A
+      history; afterwards it contributes its new `(slot, sample)` pairs. The
+      simulation reads a demanded recorder through `scalar_history`, so a
+      native physics channel, which is recorded only when read, starts
+      recording with the window's demand
+      ([telemetry](telemetry-subsystem.md)). A
       released slot's replica keeps the samples it has, so a plot shown again
       draws its last curve until the whole history replaces it in one step.
       A recorder that stops publishing, as every signal of a restarting model

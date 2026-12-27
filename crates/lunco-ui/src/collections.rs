@@ -262,9 +262,9 @@ pub(crate) fn reconcile_runtime_ui_collections(
             let mut builder = RowBuilder::new(collection.row_height, lazy_hosts.get(host).ok());
             let mut ordered = Vec::with_capacity(values.len());
             let mut seen = HashSet::new();
-            // Whether the list kept a row, and whether its last row is a new one.
+            // Whether the list kept a row, and the first of the new rows that end it.
             let mut kept_row = false;
-            let mut appended_row = false;
+            let mut first_appended = None;
             let mut dropped = Vec::new();
             for value in values {
                 if let ExposureValue::Map(fields) = value {
@@ -312,7 +312,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
                 let entity = if let Some(entity) = drawn {
                     existing.remove(&key);
                     kept_row = true;
-                    appended_row = false;
+                    first_appended = None;
                     if let Ok(mut state) = properties.get_mut(entity) {
                         let previous = rows
                             .get(entity)
@@ -350,7 +350,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
                     }
                     entity
                 } else {
-                    appended_row = !existing.contains_key(&key);
+                    let redrawn = existing.contains_key(&key);
                     let mut state = TemplateProperties::default();
                     for (name, value) in &fields {
                         state.set(name, value);
@@ -368,7 +368,13 @@ pub(crate) fn reconcile_runtime_ui_collections(
                         Some(height) => row.insert((placeholder_node(height), RowPlaceholder)),
                         None => row.insert((Node::default(), HtmlNode(template.clone()))),
                     };
-                    row.id()
+                    let row = row.id();
+                    if redrawn {
+                        first_appended = None;
+                    } else {
+                        first_appended = first_appended.or(Some(row));
+                    }
+                    row
                 };
                 let field = |name: &str| {
                     let (_, value) = fields.iter().find(|(field, _)| field == name)?;
@@ -412,8 +418,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
             if host_was_reconciled
                 && initial_snapshot_applied
                 && kept_row
-                && appended_row
-                && let Some(target) = ordered.last().copied()
+                && let Some(target) = first_appended
             {
                 commands
                     .entity(host)

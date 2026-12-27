@@ -93,6 +93,18 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
   `--set /World/Rig/Chase.focalLength=85`. It holds for this run only and
   nothing is written to the Twin. An unknown prim or attribute, or a value of
   another type, ends the run with exit code 1 and names it.
+- **Numbers with the film: `--record-signals PRIM.PORT,...`** writes
+  `take.csv` beside `take.mp4` (`signals.csv` in a directory of pictures), one
+  row per picture: its number, simulation time, wall time and each port's value
+  at that picture, for example
+  `--record-signals /World/Rover.speed,/World/Rover.position_y`. Any port of
+  the Ports panel works: model and script outputs, joints, body states. A wrong
+  prim or port ends the run with an error before the first picture. Use it for
+  graphs and captions in the edit in place of reading values from the picture.
+- **The same start every time: `--fresh-session`.** The run ignores the Twin's
+  saved session (open documents, layout, views, runtime edits) and does not
+  change it. Use it when a take or a still must not depend on how the Twin was
+  last used.
 - **A mistyped option ends the run.** An argument that is no launch option and no
   value of one ends the launch with exit code 1 and names the closest option
   (`--record-fpz` → `--record-fps`). Pass an option and its value as separate
@@ -150,10 +162,76 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
 - `--offscreen --api PORT` (without `--record-offline`) gives a windowless
   interactive instance: `StartOfflineRecording` / `CaptureScreenshot` work over
   HTTP and read the offscreen target.
+- What a still or a take in `--offscreen` does not show: labels authored with
+  `lunco:billboard` (the window paints them with egui, which this mode does not
+  have), and HTML surfaces that need the workbench, which are those with
+  `"gate": "interactive_scene_view"` or `visible_in_perspective` in their
+  manifest. A Twin's own surface without these fields is drawn into the
+  picture. For billboard labels, record the window.
 - Terrain appearance fixtures keep the DEM's authored elevation datum. Author
   the presentation camera near that datum; a camera aimed at elevation zero can
   validly cull every terrain tile. The terrain graphics gate also checks the
   full PNG and far/middle/near bands for real relief, not just file creation.
+
+## Which HUD a take must show: `runtime.ui.recording`
+
+The recorder can wait until chosen HTML surfaces are in the picture. While a
+take is active, the `runtime.ui.recording` policy receives
+
+- `all_surface_ids`: every surface id of the runtime UI manifest;
+- `visible_surface_ids`: the ones the scene shows now;
+- `recording_active`: `true`;
+
+and returns the ids the take needs. While one of those surfaces is not yet
+mounted, laid out and drawn, the recorder holds the picture and names it in
+`visual_pending_reasons` of `GetOfflineRecordingStatus`. The policy does not
+show or hide anything: a surface that is visible is drawn whether it is listed
+or not. An id that is unknown, hidden or given twice, or that is not a string,
+refuses the whole answer: the status bus reports `runtime UI recording policy
+rejected: ...`, and the take goes on without waiting for any surface. So return
+only ids from `visible_surface_ids`. The policy applies to takes only, not to
+`CaptureScreenshot`. The default
+(`assets/scripting/policy/runtime_ui_recording.rhai`) returns `[]`: wait for no
+surface.
+
+Example: a Twin whose film needs its `flight-hud` surface. In the Twin,
+`policy/index.toml`:
+
+```toml
+kind = "lunco.policy.v1"
+scope = "twin"
+
+[startup]
+source = "recording.rhai"
+entry = "install"
+
+[[policies]]
+hook = "runtime.ui.recording"
+source = "recording.rhai"
+entry = "surfaces_of_the_take"
+skip_when_hook_unavailable = true
+```
+
+and `policy/recording.rhai`:
+
+```rhai
+fn install(policies) {
+    let order = [];
+    for policy in policies {
+        order.push(install_manifest_policy(policy.hook, policy.entry, policy.source,
+            policy.policy_file, policy.deterministic, policy.required));
+    }
+    order
+}
+
+// The HUD belongs to the flight scenes: ask for it only where it is visible.
+fn surfaces_of_the_take(facts) {
+    if "flight-hud" in facts.visible_surface_ids { ["flight-hud"] } else { [] }
+}
+```
+
+A Twin has one policy manifest, so add the entry to it if it exists. See
+[author-hook-policy](../author-hook-policy/SKILL.md).
 
 ## Scripted episodes (rhai)
 
@@ -171,7 +249,9 @@ Multi-shot episodes run on the shot sequencer — `shot_begin`/`shot_frame`/
 timing uses the recorder's `frame_index`. Declare `// @timing presentation`
 so sequencing continues while `StepSimulation` holds the shared physics, Modelica
 and simulation-timer clock. Explicit steps use the normal fixed-cycle runner
-and respect all admission barriers. The sequencer
+and respect all admission barriers. After the first grant, `on_tick` and the
+task tree run once for each picture's instant, not once per sample; events
+arrive in every frame. The sequencer
 contract: [`docs/offline-recording.md`](../../docs/offline-recording.md) §5–§9.
 
 ## Check progress / diagnose

@@ -810,6 +810,9 @@ struct Fsm {
 enum ScenarioPass {
     FixedTick,
     Presentation,
+    /// A presentation pass of a step that a recorder holds and that presentation
+    /// scripts have already seen: lifecycle and events, no `on_tick`.
+    HeldPresentation,
     PausedLifecycle,
     Startup,
 }
@@ -1247,6 +1250,30 @@ pub struct ScenarioDriver<R: ScenarioRuntime> {
     compile_sender: mpsc::Sender<CompileCompletion<R::PreparedCompile>>,
     compile_receiver: Mutex<mpsc::Receiver<CompileCompletion<R::PreparedCompile>>>,
     ready_compiles: Mutex<Vec<CompileCompletion<R::PreparedCompile>>>,
+    /// The held recording step the presentation scripts last ticked in.
+    presented_recording_step: Option<HeldRecordingStep>,
+}
+
+/// One simulated instant of a held recording clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HeldRecordingStep {
+    /// Grants the clock has applied since it was held.
+    grants: u64,
+    /// The simulation tick those grants have reached.
+    tick: u64,
+}
+
+/// The instant a recorder holds for its pictures. `None` while no recorder
+/// holds the clock, and before its first grant: the take is still being
+/// prepared, which may need the presentation scripts to run.
+fn held_recording_step(world: &World) -> Option<HeldRecordingStep> {
+    let clock = world.get_resource::<lunco_time::RecordingClock>()?;
+    (clock.held() && clock.advances() > 0).then(|| HeldRecordingStep {
+        grants: clock.advances(),
+        tick: world
+            .get_resource::<lunco_core_runtime::SimTick>()
+            .map_or(0, |tick| tick.0),
+    })
 }
 
 /// The window's first frame waits for the prepared scene, and starting its
@@ -1293,6 +1320,7 @@ impl<R: ScenarioRuntime> ScenarioDriver<R> {
             compile_sender,
             compile_receiver: Mutex::new(compile_receiver),
             ready_compiles: Mutex::new(Vec::new()),
+            presented_recording_step: None,
         }
     }
 
@@ -2016,8 +2044,22 @@ impl<R: ScenarioRuntime> ScenarioDriver<R> {
 
     /// Drive presentation programs through the same lifecycle and task interpreter.
     /// This pass never advances the shared simulation clock.
+    ///
+    /// While a recorder holds a simulated instant, `on_tick` runs once for that
+    /// instant however many frames the picture takes, so a picture of many
+    /// samples sees the same script steps as a picture of one. Events are
+    /// delivered in every frame.
     pub fn run_presentation(world: &mut World, language: ScriptLanguage) {
-        Self::run_with_pass(world, language, ScenarioPass::Presentation);
+        let step = held_recording_step(world);
+        let mut pass = ScenarioPass::Presentation;
+        if let Some(mut driver) = world.get_resource_mut::<Self>()
+            && driver.presented_recording_step != step
+        {
+            driver.presented_recording_step = step;
+        } else if step.is_some() && world.contains_resource::<Self>() {
+            pass = ScenarioPass::HeldPresentation;
+        }
+        Self::run_with_pass(world, language, pass);
     }
 
     /// Exclusive-system body for a paused simulation pass.
@@ -2223,7 +2265,10 @@ impl<R: ScenarioRuntime> ScenarioDriver<R> {
         }
         let scene_generation_available = committed_generation.is_some();
         let run_tick = matches!(pass, ScenarioPass::FixedTick | ScenarioPass::Presentation);
-        let presentation_pass = pass == ScenarioPass::Presentation;
+        let presentation_pass = matches!(
+            pass,
+            ScenarioPass::Presentation | ScenarioPass::HeldPresentation
+        );
         let startup_pass = pass == ScenarioPass::Startup;
         let pass_start_event_sequence = world
             .get_resource::<ScriptEventInbox>()
@@ -2574,7 +2619,7 @@ impl<R: ScenarioRuntime> ScenarioDriver<R> {
                 ) in work
             {
                 let program_context = scenario_program_context(world, directives.timing, lease);
-                let pass_context = if run_tick { program_context } else {
+                let pass_context = if run_tick || presentation_pass { program_context } else {
                     scenario_execution_context(world, lease, false)
                 };
                 let activation_context = program_context;

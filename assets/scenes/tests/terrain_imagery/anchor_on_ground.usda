@@ -1,0 +1,95 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Prims placed by latitude and longitude on the ground of the georeferenced Earth field of terrain_imagery_runtime.usda. Outside and OutsideCrate lie beyond the map and WrongToken names an unknown height reference; the scenario expects their refusal. The solar system supplies Earth, whose gravity the crates feel, and the terrain names Earth as its body, which Earth's ground collision needs."
+)
+
+def Xform "World" (
+    prepend references = @terrain_imagery_runtime.usda@</World>
+)
+{
+    over "ImageryGate"
+    {
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/anchor_on_ground.rhai@
+    }
+    def "SolarSystem" (
+        prepend references = @lunco://celestial/solar_system.usda@</SolarSystem>
+    )
+    {
+    }
+    over "Terrain" (
+        prepend apiSchemas = ["LunCoAnchorAPI"]
+    )
+    {
+        int lunco:anchor:body = 399
+    }
+    def Xform "Pin" (
+        prepend apiSchemas = ["LunCoAnchorAPI"]
+    )
+    {
+        int lunco:anchor:body = 399
+        double lunco:anchor:lat = 45.254
+        double lunco:anchor:lon = 20.405
+        token lunco:anchor:heightReference = "terrain"
+    }
+    def Xform "Mast" (
+        prepend apiSchemas = ["LunCoAnchorAPI"]
+    )
+    {
+        int lunco:anchor:body = 399
+        double lunco:anchor:lat = 45.254
+        double lunco:anchor:lon = 20.405
+        double lunco:anchor:height = 2.0
+        token lunco:anchor:heightReference = "terrain"
+    }
+    def Cube "Crate" (
+        prepend apiSchemas = ["LunCoAnchorAPI", "PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.0
+        float physics:mass = 50.0
+        bool physics:collisionEnabled = true
+        int lunco:anchor:body = 399
+        double lunco:anchor:lat = 45.2465
+        double lunco:anchor:lon = 20.396
+        double lunco:anchor:height = 1.0
+        token lunco:anchor:heightReference = "terrain"
+    }
+    def Xform "Outside" (
+        prepend apiSchemas = ["LunCoAnchorAPI"]
+    )
+    {
+        int lunco:anchor:body = 399
+        double lunco:anchor:lat = 45.3
+        double lunco:anchor:lon = 20.4
+        token lunco:anchor:heightReference = "terrain"
+    }
+    def Cube "OutsideCrate" (
+        prepend apiSchemas = ["LunCoAnchorAPI", "PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 300.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float physics:mass = 50.0
+        bool physics:collisionEnabled = true
+        int lunco:anchor:body = 399
+        double lunco:anchor:lat = 45.3
+        double lunco:anchor:lon = 20.4
+        double lunco:anchor:height = 1.0
+        token lunco:anchor:heightReference = "terrain"
+    }
+    def Xform "WrongToken" (
+        prepend apiSchemas = ["LunCoAnchorAPI"]
+    )
+    {
+        double3 xformOp:translate = (3.0, 200.0, 4.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        int lunco:anchor:body = 399
+        double lunco:anchor:lat = 45.254
+        double lunco:anchor:lon = 20.405
+        token lunco:anchor:heightReference = "sealevel"
+    }
+}

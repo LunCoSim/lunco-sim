@@ -84,10 +84,6 @@ index). It lives in `lunco-environment` and feeds Modelica through ordinary
 
 Demand-driven mirroring is implemented; the contract is in
 [`63-simulation-thread-ownership.md`](../architecture/63-simulation-thread-ownership.md).
-Open: recording 45 kinematics channels for each of 311 bodies every tick
-(`retain_physics_telemetry`, about 0.19 ms in Crater Cup) is simulation work
-that nothing reads unless a consumer asks. Per-body kinematics channels can
-become an authored or demanded recording set, using the same demand signal.
 
 ## 4. Shared compute pool
 

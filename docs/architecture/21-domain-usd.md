@@ -1862,16 +1862,17 @@ pause and rate apply to it. For a prim bound to another domain they are that
 domain's resolved time, for example the animation preview that
 `ControlAnimation` plays and seeks.
 
-Not established by reading the code, and not covered by a scene gate:
+`assets/scenarios/tests/timed_visibility_and_variant.rhai` covers both
+mechanisms in a running scene:
 
-- a show or hide transition at a later sample in a running scene (the gate
-  authors one sample at time code 0);
-- which time sampled visibility follows after a script sets the time
-  (`SetMissionEpoch`, or a `ControlAnimation` seek on a bound domain);
-- that geometry inside a variant appears or disappears in the projected scene
-  after a run-time selection (the gate reads composed attributes).
+- a show or hide at a later sample applies within one fixed step of its time code;
+- `SetMissionEpoch` starts mission time again, and unbound sampled visibility
+  follows it. A `ControlAnimation` seek does not move a prim without a binding;
+- a run-time variant selection replaces the projected geometry. Prims outside the
+  variant keep their identity and visibility, but can be spawned again: a script
+  calls `track_entity_read` again before it reads them.
 
-Each needs a run before a Twin relies on it.
+A prim bound to the animation-preview domain is not covered.
 
 ### Testing
 Production runtime acceptance tests load **real USD files** through the same

@@ -283,7 +283,7 @@ serves, at once. Production scenarios do not poll: they subscribe to
 `query_answered`, whose value is the request id, and read the answer there, and
 to `command_settled` for the commands they send to the window.
 The simulation outruns it, so bound presentation waits
-with `clock_snapshot().wall_elapsed_s`, not ticks. The `presentation_world`
+in real time with `timestamp()`, not ticks. The `presentation_world`
 gate covers follow, stall, recovery, mirrored runtime edits (replayed op and
 stage replacement), restart and retirement.
 
@@ -367,9 +367,10 @@ that timed out. When the wait is for worker threads (terrain, shaders, assets),
 a fixed time measures how busy the computer is: use `t_progress` and fail only
 after real time without any change. A headless run is not paced to real time, so
 simulated seconds can pass before a worker answers. Bound a wait that shows no
-progress, such as `ValidateAsset`, in wall time: compare
-`clock_snapshot().wall_elapsed_s` with its value at the start, as
-`axle_inertia_too_small_lint.rhai` does.
+progress, such as `ValidateAsset`, in real time: keep `timestamp()` at the start
+and compare its `.elapsed`, as `shape_under_shape_lint.rhai` does. The scene
+runner sets every clock of `clock_snapshot()`, so in a headless run
+`wall_elapsed_s` counts simulated time.
 
 `task(me, ctx)` only builds the tree and has no bound `this`; read and write
 `this` in the step closures or in `on_start`. `find_path` returns a negative id

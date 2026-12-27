@@ -810,6 +810,7 @@ fn send_mirrored_signals(
                 && entry.meta.is_some()
                 && entry.meta != state.meta.as_ref();
             mirror_recorder(
+                &registry,
                 entry,
                 state,
                 replaced,
@@ -833,7 +834,9 @@ fn send_mirrored_signals(
                 continue;
             };
             if entry.active && entry.is_recorder(&state.recorder) {
-                mirror_recorder(entry, state, false, false, true, &mut batch, &mut fresh);
+                mirror_recorder(
+                    &registry, entry, state, false, false, true, &mut batch, &mut fresh,
+                );
             }
         }
     }
@@ -851,8 +854,12 @@ fn send_mirrored_signals(
 
 /// Add what the window lacks of one recorder to `batch`: its description
 /// when it is new or changed, and, while it is demanded, its history since
-/// the last publication. An undemanded recorder sends no samples.
+/// the last publication. An undemanded recorder sends no samples. A demanded
+/// one is read through the registry, so a simulation producer that records only
+/// what is read (native physics telemetry) records it.
+#[allow(clippy::too_many_arguments)]
 fn mirror_recorder(
+    registry: &lunco_signal::SignalRegistry,
     entry: lunco_signal::ScalarEntryView<'_>,
     state: &mut SentSignal,
     replaced: bool,
@@ -887,7 +894,10 @@ fn mirror_recorder(
         }
         return;
     }
-    let back = entry.history.back().map(|sample| sample.time);
+    let back = registry
+        .scalar_history(entry.signal)
+        .and_then(lunco_signal::ScalarHistory::back)
+        .map(|sample| sample.time);
     let reset = match (state.last_time, back) {
         (None, _) => true,
         (Some(last), Some(back)) => back < last,
@@ -1258,12 +1268,10 @@ struct MirroredSignalDemand {
 /// sparkline or inspector reads [`lunco_signal::SignalRegistry::scalar_history`],
 /// and the replica's simulation slot stays demanded until it goes unread for
 /// [`SignalDemandSettings::release_after`]. The set is published to the
-/// simulation only when it changes.
-fn track_signal_reads(registry: Option<ResMut<lunco_signal::SignalRegistry>>) {
-    match registry {
-        Some(mut registry) => registry.track_history_reads(),
-        None => warn!("[presentation] no SignalRegistry: mirrored signals have no consumers"),
-    }
+/// simulation only when it changes. A host without a `SignalRegistry` shows no
+/// signals, so neither this nor [`publish_signal_demand`] runs there.
+fn track_signal_reads(mut registry: ResMut<lunco_signal::SignalRegistry>) {
+    registry.track_history_reads();
 }
 
 fn publish_signal_demand(world: &mut World) {
@@ -1272,10 +1280,9 @@ fn publish_signal_demand(world: &mut World) {
 }
 
 fn demand_read_signals(world: &mut World, now: Duration) {
-    let reads = match world.get_resource_mut::<lunco_signal::SignalRegistry>() {
-        Some(mut registry) => registry.take_history_reads(),
-        None => return,
-    };
+    let reads = world
+        .resource_mut::<lunco_signal::SignalRegistry>()
+        .take_history_reads();
     let release_after = world.resource::<SignalDemandSettings>().release_after;
     let slots = world.get_resource::<MirroredSignalSlots>();
     let read_slots: Vec<usize> = slots
@@ -2908,10 +2915,15 @@ impl Plugin for PresentationPlugin {
             published: Arc::from([]),
         })
         .init_resource::<SignalDemandSettings>()
-        .add_systems(PostStartup, track_signal_reads)
+        .add_systems(
+            PostStartup,
+            track_signal_reads.run_if(resource_exists::<lunco_signal::SignalRegistry>),
+        )
         .add_systems(
             Last,
-            publish_signal_demand.before(report_presentation_status),
+            publish_signal_demand
+                .run_if(resource_exists::<lunco_signal::SignalRegistry>)
+                .before(report_presentation_status),
         );
         app.insert_resource(SnapshotMirror::new(link.snapshots))
             .init_resource::<SimSnapshots>()
@@ -4157,6 +4169,41 @@ mod signal_mirror_tests {
         demand(&mut window, 21);
         publish(&mut simulation, &mut window, &receiver);
         assert_eq!(times(&window, &shown), Some(vec![2.5, 4.0]));
+    }
+
+    #[test]
+    fn a_window_demand_is_a_read_of_the_simulation_history() {
+        let (mut simulation, mut window, receiver) = mirror();
+        simulation
+            .world_mut()
+            .resource_mut::<SignalRegistry>()
+            .track_history_reads();
+        let shown = SignalRef::new(Entity::PLACEHOLDER, "speed");
+        let binding = simulation
+            .world_mut()
+            .resource_mut::<SignalRegistry>()
+            .admit_scalar(&shown, 8, 8)
+            .expect("an empty channel is admitted");
+        let reads = |simulation: &mut App| {
+            simulation
+                .world_mut()
+                .resource_mut::<SignalRegistry>()
+                .take_history_reads()
+        };
+        publish(&mut simulation, &mut window, &receiver);
+        assert!(
+            reads(&mut simulation).is_empty(),
+            "a listed channel is not read"
+        );
+
+        assert_eq!(times(&window, &shown), Some(vec![]));
+        demand(&mut window, 0);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(reads(&mut simulation), vec![binding.slot()]);
+
+        record(&mut simulation, &shown, 1.0);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(times(&window, &shown), Some(vec![1.0]));
     }
 
     #[test]

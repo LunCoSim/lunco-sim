@@ -1,0 +1,73 @@
+#usda 1.0
+(
+    defaultPrim = "VentPuff"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "VentPuff" (
+    doc = "White cloud at a vent that lets cold gas out. Place it on the hull at the vent, Y out of the hull, and connect flow_kgs of Growth. Another size needs bound_m and top_m of the Shader, and the same radius and height of Bound with half the height as its offset; Bound is never scaled."
+    kind = "component"
+)
+{
+    def Scope "Growth" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Effects/VentPuff.mo@
+        custom double inputs:flow_kgs = 0.0
+        custom double inputs:wind_x = 0.0
+        custom double inputs:wind_z = 0.0
+        custom double outputs:level = 0.0
+        custom double outputs:drift_x_m = 0.0
+        custom double outputs:drift_z_m = 0.0
+        custom double outputs:clock_sin = 0.0
+        custom double outputs:clock_cos = 0.0
+    }
+    def Scope "Looks"
+    {
+        def Material "Gas"
+        {
+            token outputs:surface.connect = </VentPuff/Looks/Gas/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/smoke.wesl@
+                float inputs:level = 0.0
+                float inputs:drift_x_m = 0.0
+                float inputs:drift_z_m = 0.0
+                float inputs:clock_sin = 0.0
+                float inputs:clock_cos = 1.0
+                float inputs:bound_m = 12.0
+                float inputs:top_m = 5.0
+                token outputs:surface
+            }
+        }
+    }
+    def Cylinder "Bound" (
+        prepend apiSchemas = ["MaterialBindingAPI", "LunCoSurfaceAPI"]
+    )
+    {
+        double radius = 12.0
+        double height = 5.0
+        uniform token axis = "Y"
+        double3 xformOp:translate = (0.0, 2.5, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform bool doubleSided = true
+        uniform token purpose = "render"
+        bool lunco:surface:additive = true
+        bool primvars:doNotCastShadows = true
+        rel material:binding = </VentPuff/Looks/Gas>
+        custom double inputs:level
+        double inputs:level.connect = </VentPuff/Growth.outputs:level>
+        custom double inputs:drift_x_m
+        double inputs:drift_x_m.connect = </VentPuff/Growth.outputs:drift_x_m>
+        custom double inputs:drift_z_m
+        double inputs:drift_z_m.connect = </VentPuff/Growth.outputs:drift_z_m>
+        custom double inputs:clock_sin
+        double inputs:clock_sin.connect = </VentPuff/Growth.outputs:clock_sin>
+        custom double inputs:clock_cos
+        double inputs:clock_cos.connect = </VentPuff/Growth.outputs:clock_cos>
+    }
+}

@@ -55,7 +55,8 @@ fn on_tick(me, ctx) {
         let label = "";
         if channel.name == this.physics_name && channel.provenance == "avian" { label = "physics"; }
         if channel.name == this.modelica_name && channel.model_class != () && channel.model_class != "" { label = "Modelica"; }
-        if label != "" && !selected.contains(label) && channel.samples.to_float() >= 3.0 {
+        // A native physics channel is recorded from its first read on.
+        if label != "" && !selected.contains(label) {
             let history = query("QueryTelemetryHistory", #{key: channel.key, limit: 10});
             if history_is_flat(history.samples) { selected[label] = #{channel: channel, history: history}; }
         }

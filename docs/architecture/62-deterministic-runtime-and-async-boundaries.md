@@ -1870,6 +1870,9 @@ The whole-simulation guarantee remains open because:
 
 These findings and their owner-specific file evidence are maintained in
 [`../reviews/open-deterministic-simulation-contract.md`](../reviews/open-deterministic-simulation-contract.md).
+The places in the source where order, identity, clock or floating-point results
+can differ between runs or machines are listed in
+[`../reviews/open-determinism-sources.md`](../reviews/open-determinism-sources.md).
 
 ## 10. Migration order
 

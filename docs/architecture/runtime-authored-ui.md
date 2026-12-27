@@ -585,8 +585,8 @@ workspace snapshot. Older position-only snapshots deserialize with no size
 override, and a surface without `resizable: true` continues to use its authored
 dimensions.
 
-A row added at the end of a list that keeps other rows requests `ScrollIntoView`
-after its new HUI template has a computed layout. The shared widget event scrolls the nearest authored
+When rows are added at the end of a list that keeps other rows, the first of them
+requests `ScrollIntoView` after its new HUI template has a computed layout. The shared widget event scrolls the nearest authored
 scroll area, including an enclosing form when the collection host itself does
 not overflow. Each collection's first published snapshot establishes its
 initial contents without moving the form, even when the snapshot arrives after

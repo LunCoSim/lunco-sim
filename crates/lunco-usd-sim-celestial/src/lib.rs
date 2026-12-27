@@ -16,6 +16,8 @@
 //!                                    # is the prim's core UsdGeom `extent`
 //! double lunco:anchor:lat = 40.4314    # + lon/height (shared with terrain
 //! int    lunco:anchor:body = 399       #   georef; body defaults to Moon 301)
+//! token  lunco:anchor:heightReference = "terrain"  # height above the ground of
+//!                                      #   the elevation map, not the sphere
 //! int    lunco:orbit:body = 301
 //! double lunco:orbit:semiMajorAxisM = 6540000   # + eccentricity/inclinationDeg/
 //!                                               #   raanDeg/argPeriapsisDeg/
@@ -42,7 +44,9 @@ use bevy::prelude::*;
 use lunco_hooks::HookValue as H;
 
 use lunco_celestial::frames::LPoint;
-use lunco_celestial::geo::{Geodetic, GeodeticAnchor, SiteAnchor};
+use lunco_celestial::geo::{
+    Geodetic, GeodeticAnchor, GeodeticAnchorRefused, GroundAnchor, SiteAnchor,
+};
 use lunco_celestial::kepler::{KeplerOrbit, KeplerianElements};
 use lunco_celestial::transform::LibrationAnchor;
 use lunco_usd_bevy_stage::read::UsdReadObject;
@@ -558,7 +562,7 @@ fn read_geodetic_anchor(
     reader: &ComposedReader<'_>,
     path: &SdfPath,
 ) -> Result<Option<GeodeticAnchor>, ()> {
-    let declared = ["lat", "lon", "height", "body"]
+    let declared = ["lat", "lon", "height", "body", "heightReference"]
         .iter()
         .any(|field| reader.has_authored_attribute(path, &format!("lunco:anchor:{field}")));
     if !declared {
@@ -583,6 +587,77 @@ fn decode_geodetic_anchor(
         body,
         geodetic: Geodetic::new(lat, lon, height),
     })
+}
+
+/// What an anchor's authored height is measured from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeightReference {
+    /// The body's reference surface.
+    Surface,
+    /// The ground of the scene's elevation map.
+    Terrain,
+}
+
+/// Read `lunco:anchor:heightReference`; omission is the schema's `surface`.
+fn read_height_reference(
+    reader: &ComposedReader<'_>,
+    path: &SdfPath,
+) -> Result<HeightReference, String> {
+    const ATTRIBUTE: &str = "lunco:anchor:heightReference";
+    match read_authored_token(reader, path, ATTRIBUTE) {
+        Ok(None) => Ok(HeightReference::Surface),
+        Ok(Some(token)) => match token.as_str() {
+            "surface" => Ok(HeightReference::Surface),
+            "terrain" => Ok(HeightReference::Terrain),
+            other => Err(format!(
+                "`{ATTRIBUTE}` is \"{other}\"; expected \"surface\" or \"terrain\""
+            )),
+        },
+        Err(()) => Err(format!("`{ATTRIBUTE}` is not a token")),
+    }
+}
+
+/// Where a prim's `lunco:anchor:*` fields put it.
+#[derive(Debug, Clone, Copy)]
+enum AnchorPlacement {
+    /// At a height above the body's reference surface.
+    Body(GeodeticAnchor),
+    /// At a height above the terrain.
+    Ground(GroundAnchor),
+}
+
+/// Decode the placement of one prim. The scene root and a terrain prim define
+/// the frame that the elevation map stands in, so neither can stand on it.
+fn read_anchor_placement(
+    reader: &ComposedReader<'_>,
+    path: &SdfPath,
+    is_scene_root: bool,
+    is_terrain: bool,
+) -> Result<Option<AnchorPlacement>, String> {
+    let reference = read_height_reference(reader, path)?;
+    if reference == HeightReference::Terrain && (is_scene_root || is_terrain) {
+        return Err(
+            "the scene root and a terrain prim cannot use `lunco:anchor:heightReference = \"terrain\"`: they define the frame of the elevation map"
+                .to_owned(),
+        );
+    }
+    let anchor = if is_scene_root {
+        read_scene_site_anchor(reader, path)
+    } else if is_terrain {
+        Ok(None)
+    } else {
+        read_geodetic_anchor(reader, path)
+    }
+    .map_err(|()| "invalid or ambiguous geodetic site declaration".to_owned())?;
+    Ok(anchor.map(|anchor| match reference {
+        HeightReference::Surface => AnchorPlacement::Body(anchor),
+        HeightReference::Terrain => AnchorPlacement::Ground(GroundAnchor {
+            body: anchor.body,
+            lat_deg: anchor.geodetic.lat_deg,
+            lon_deg: anchor.geodetic.lon_deg,
+            height_above_ground_m: anchor.geodetic.height_m,
+        }),
+    }))
 }
 
 /// A scene with one lunar DEM and a lunar body owns an ENU site frame even
@@ -717,16 +792,18 @@ pub fn insert_celestial_comms_components(
     // it from the scene and double-place the surface relative to the rover.
     // The scene root owns placement even when that root is itself terrain.
     let is_terrain = reader.has_api_schema(sdf_path, "LunCoTerrainAPI");
-    let anchor = if is_scene_root {
-        read_scene_site_anchor(reader, sdf_path)
-    } else if is_terrain {
-        Ok(None)
-    } else {
-        read_geodetic_anchor(reader, sdf_path)
-    };
-    match anchor {
-        Ok(Some(anchor)) => {
-            commands.entity(entity).try_insert(anchor);
+    match read_anchor_placement(reader, sdf_path, is_scene_root, is_terrain) {
+        Ok(Some(AnchorPlacement::Ground(anchor))) => {
+            commands
+                .entity(entity)
+                .try_insert(anchor)
+                .try_remove::<(GeodeticAnchor, GeodeticAnchorRefused)>();
+        }
+        Ok(Some(AnchorPlacement::Body(anchor))) => {
+            commands
+                .entity(entity)
+                .try_insert(anchor)
+                .try_remove::<(GroundAnchor, GeodeticAnchorRefused)>();
             // Root prim anchor = the scene's site frame.
             if is_scene_root {
                 commands.entity(entity).try_insert(SiteAnchor);
@@ -740,11 +817,18 @@ pub fn insert_celestial_comms_components(
                 );
             }
         }
-        Ok(None) => {}
-        Err(()) => warn!(
-            "[usd-celestial] {} has invalid or ambiguous geodetic site declaration; anchor refused",
-            prim_path_str
-        ),
+        Ok(None) => {
+            commands
+                .entity(entity)
+                .try_remove::<(GroundAnchor, GeodeticAnchorRefused)>();
+        }
+        Err(reason) => {
+            warn!("[usd-celestial] {prim_path_str} anchor refused: {reason}");
+            commands
+                .entity(entity)
+                .try_insert(GeodeticAnchorRefused { reason })
+                .try_remove::<GroundAnchor>();
+        }
     }
 
     // Epoch selection runs once from the completed scene transition, after the
@@ -1410,6 +1494,45 @@ def Xform "World"
         assert!(
             read_geodetic_anchor(&stage.view(), &path).is_err(),
             "a malformed latitude must not become latitude zero"
+        );
+    }
+
+    #[test]
+    fn height_reference_selects_the_placement() {
+        let read = |attrs: &str, is_scene_root: bool, is_terrain: bool| {
+            let source = format!(
+                r#"#usda 1.0
+def Xform "World"
+{{
+    def Xform "Body"
+    {{
+        double lunco:anchor:lat = 12.0
+        double lunco:anchor:height = 2.0
+        {attrs}
+    }}
+}}
+"#
+            );
+            let (stage, path) = view(&source);
+            read_anchor_placement(&stage.view(), &path, is_scene_root, is_terrain)
+        };
+        assert!(matches!(
+            read("", false, false),
+            Ok(Some(AnchorPlacement::Body(_)))
+        ));
+        let terrain = r#"token lunco:anchor:heightReference = "terrain""#;
+        let Ok(Some(AnchorPlacement::Ground(anchor))) = read(terrain, false, false) else {
+            panic!("`terrain` stands the prim on the ground");
+        };
+        assert_eq!(anchor.lat_deg, 12.0);
+        assert_eq!(anchor.height_above_ground_m, 2.0);
+        assert!(read(terrain, true, false).is_err());
+        assert!(read(terrain, false, true).is_err());
+        let unknown = r#"token lunco:anchor:heightReference = "sealevel""#;
+        assert!(
+            read(unknown, false, false)
+                .unwrap_err()
+                .contains("sealevel")
         );
     }
 

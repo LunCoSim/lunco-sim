@@ -17,7 +17,7 @@ use lunco_camera_core::{
     FollowAttitude, FollowTarget, FreeFlightCamera, OrbitCamera, SpringArmCamera, SurfaceCamera,
     SurfaceRelativeMode,
 };
-use lunco_celestial::CelestialBody;
+use lunco_celestial::{CelestialBody, kepler::KeplerOrbit};
 use lunco_celestial_spatial_core::{
     LocalGravityField, surface_axes_for_grid_position, surface_axes_in_grid,
 };
@@ -34,7 +34,17 @@ const REFERENCE_SUBJECT_RADIUS_M: f64 = 2.0;
 /// a kilometre-long structure still gets a usable boom.
 const SUBJECT_FRAMING_SCALE: (f64, f64) = (0.05, 50.0);
 
-/// Reads a subject's rendered bounds to size its follow framing.
+/// How the default follow view of one subject is sized and aimed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SubjectFraming {
+    /// Scale relative to the reference rover-sized subject.
+    scale: f64,
+    /// The subject is on an orbit, itself or through a prim above it. There is
+    /// no ground under it to keep in view, so the camera aims at its centre.
+    on_orbit: bool,
+}
+
+/// Reads a subject's rendered bounds and placement to frame its follow view.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct SubjectBounds<'w, 's> {
     children: Query<'w, 's, &'static Children>,
@@ -48,6 +58,8 @@ pub(crate) struct SubjectBounds<'w, 's> {
     >,
     transforms: Query<'w, 's, &'static GlobalTransform>,
     visibility: Query<'w, 's, &'static Visibility>,
+    parents: Query<'w, 's, &'static ChildOf>,
+    orbits: Query<'w, 's, (), With<KeplerOrbit>>,
 }
 
 impl SubjectBounds<'_, '_> {
@@ -83,12 +95,16 @@ impl SubjectBounds<'_, '_> {
         radius.filter(|r| *r > 0.0)
     }
 
-    /// Framing scale relative to the reference rover-sized subject.
-    fn framing_scale(&self, subject: Entity) -> f64 {
-        self.radius_m(subject).map_or(1.0, |radius| {
-            (radius / REFERENCE_SUBJECT_RADIUS_M)
-                .clamp(SUBJECT_FRAMING_SCALE.0, SUBJECT_FRAMING_SCALE.1)
-        })
+    fn framing(&self, subject: Entity) -> SubjectFraming {
+        SubjectFraming {
+            scale: self.radius_m(subject).map_or(1.0, |radius| {
+                (radius / REFERENCE_SUBJECT_RADIUS_M)
+                    .clamp(SUBJECT_FRAMING_SCALE.0, SUBJECT_FRAMING_SCALE.1)
+            }),
+            on_orbit: std::iter::once(subject)
+                .chain(self.parents.iter_ancestors(subject))
+                .any(|entity| self.orbits.contains(entity)),
+        }
     }
 }
 
@@ -196,7 +212,7 @@ fn apply_subject_camera(
     track_heading: bool,
     target_gravity: Option<GravityBody>,
     clear_control: bool,
-    framing_scale: f64,
+    framing: SubjectFraming,
     q_grids: &Query<&Grid>,
     q_parents: &Query<&ChildOf>,
     q_spatial: &Query<(Option<&CellCoord>, &Transform), Without<Embodiment>>,
@@ -217,10 +233,13 @@ fn apply_subject_camera(
         CameraFollow::Chase => (25.0, 3.0, -0.25),
         CameraFollow::Heading => (15.0, 2.0, -0.25),
     };
-    let distance = distance * framing_scale;
-    let vertical_offset =
-        focus_height.map_or(vertical_offset * framing_scale as f32, |height| height.0);
-    let zoom_range_m = lunco_camera_core::DEFAULT_FOLLOW_ZOOM_RANGE_M.map(|m| m * framing_scale);
+    let distance = distance * framing.scale;
+    let vertical_offset = match focus_height {
+        Some(height) => height.0,
+        None if framing.on_orbit => 0.0,
+        None => vertical_offset * framing.scale as f32,
+    };
+    let zoom_range_m = lunco_camera_core::DEFAULT_FOLLOW_ZOOM_RANGE_M.map(|m| m * framing.scale);
     let surface_frame = target_gravity.and_then(|gravity| {
         surface_target_frame(
             target_position,
@@ -399,7 +418,7 @@ pub(crate) fn on_bind_camera_target(
         track_heading,
         target_gravity,
         false,
-        bounds.framing_scale(request.target),
+        bounds.framing(request.target),
         &q_grids,
         &q_parents,
         &q_spatial,
@@ -501,7 +520,7 @@ pub(crate) fn on_follow_command(
         track_heading,
         target_gravity,
         true,
-        bounds.framing_scale(cmd.target),
+        bounds.framing(cmd.target),
         &q_grids,
         &q_parents,
         &q_spatial,
@@ -675,6 +694,32 @@ pub(crate) fn on_clear_camera_binding(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_subject_on_an_orbit_is_aimed_at_its_centre() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let rover = world.spawn_empty().id();
+        let satellite = world
+            .spawn(KeplerOrbit {
+                body: 399,
+                elements: lunco_celestial::kepler::KeplerianElements::default(),
+            })
+            .id();
+        let panel = world.spawn(ChildOf(satellite)).id();
+        for (subject, on_orbit) in [(rover, false), (satellite, true), (panel, true)] {
+            let framing = world
+                .run_system_once(move |bounds: SubjectBounds| bounds.framing(subject))
+                .unwrap();
+            assert_eq!(
+                framing,
+                SubjectFraming {
+                    scale: 1.0,
+                    on_orbit
+                }
+            );
+        }
+    }
 
     #[test]
     fn a_follow_asked_before_the_avatar_exists_fails_with_the_reason() {

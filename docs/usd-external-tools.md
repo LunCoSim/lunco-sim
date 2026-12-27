@@ -86,3 +86,22 @@ The test registers the shipped directory, asks the schema registry for every
 declared type, opens `assets/scenes/luncosim/sandbox_scene.usda` and checks
 that its LunCo schemas are known. It exits with 77 when `pxr` is not
 importable. The nightly workflow runs it in the `schema-plugin` job.
+
+### Every layer in the stock validator
+
+```sh
+/tmp/openusd/bin/pip install usd-core==26.11
+/tmp/openusd/bin/python scripts/tests/usd_validation_check.py
+```
+
+The check opens every tracked USD layer under `assets/` in stock OpenUSD, runs all
+`UsdValidation` validators and lists `lunco:` properties that no schema declares.
+It resolves `lunco://` paths to `assets/`. It compares the findings with
+`scripts/tests/fixtures/usd_validation_accepted.json`, where each rule has a
+status (`by-design`, `to-fix` or `open`) and a reason. A finding that is not in the
+file fails the check. A listed finding that is gone is reported and does not fail it. The nightly
+workflow runs it in the `usd-validation` job.
+
+After a change that removes or accepts findings, run it with `--write` and review
+the difference of the file. A rule that is new in the file needs a status and a
+reason before the check passes.

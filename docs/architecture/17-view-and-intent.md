@@ -330,7 +330,8 @@ surface, and it stays at a twentieth of the distance to the subject a spring
 arm or orbit camera follows, so a small spacecraft framed from metres away in
 orbit is not clipped by a plane sized for the planet below. A followed
 subject's rendered bounding radius scales its boom length, height and
-scroll-zoom range from the defaults tuned for a 2 m-radius rover. `lunco-avatar-camera` places avatar orbital cameras in explicit
+scroll-zoom range from the defaults tuned for a 2 m-radius rover; a subject on an
+orbit is [aimed at its centre](camera-follow-policy.md). `lunco-avatar-camera` places avatar orbital cameras in explicit
 body-centered inertial grids; the avatar runtime does not write
 celestial projection precision or orbital placement.
 The generic runtime consumes that contract without importing celestial or

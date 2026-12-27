@@ -1,0 +1,107 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Shapes without physics for the physics proposal: each part is an Xform with one shape."
+)
+
+def Xform "World"
+{
+    def DistantLight "Sun"
+    {
+    }
+    def Xform "Box"
+    {
+        def Mesh "Shape"
+        {
+            point3f[] points = [(-1, -0.5, -0.25), (1, -0.5, -0.25), (1, 0.5, -0.25), (-1, 0.5, -0.25), (-1, -0.5, 0.25), (1, -0.5, 0.25), (1, 0.5, 0.25), (-1, 0.5, 0.25)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 3, 7, 6, 2, 0, 4, 7, 3, 1, 2, 6, 5]
+            uniform token subdivisionScheme = "none"
+            double3 xformOp:translate = (0.0, 1.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    def Xform "Turned"
+    {
+        def Mesh "Shape"
+        {
+            point3f[] points = [(-1, -0.5, -0.25), (1, -0.5, -0.25), (1, 0.5, -0.25), (-1, 0.5, -0.25), (-1, -0.5, 0.25), (1, -0.5, 0.25), (1, 0.5, 0.25), (-1, 0.5, 0.25)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 3, 7, 6, 2, 0, 4, 7, 3, 1, 2, 6, 5]
+            uniform token subdivisionScheme = "none"
+            double3 xformOp:rotateXYZ = (0.0, 30.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+    }
+    def Xform "Wedge"
+    {
+        def Mesh "Shape"
+        {
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (0, 1, 1)]
+            int[] faceVertexCounts = [3, 3, 4, 4, 4]
+            int[] faceVertexIndices = [0, 2, 1, 3, 4, 5, 0, 1, 4, 3, 1, 2, 5, 4, 2, 0, 3, 5]
+            uniform token subdivisionScheme = "none"
+        }
+    }
+    def Xform "Can"
+    {
+        def Cylinder "Shape"
+        {
+            double radius = 0.5
+            double height = 2.0
+            uniform token axis = "Y"
+        }
+    }
+    def Xform "Patch"
+    {
+        def NurbsPatch "Shape" (
+            prepend references = @lunco://components/comms/antenna.usda@</CommsAntenna/YawHead/DishGimbal/DishHead/Reflector>
+        )
+        {
+        }
+    }
+    def Xform "Open"
+    {
+        def Mesh "Shape"
+        {
+            point3f[] points = [(-1, -0.5, -0.25), (1, -0.5, -0.25), (1, 0.5, -0.25), (-1, 0.5, -0.25), (-1, -0.5, 0.25), (1, -0.5, 0.25), (1, 0.5, 0.25), (-1, 0.5, 0.25)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 3, 7, 6, 2, 0, 4, 7, 3]
+            uniform token subdivisionScheme = "none"
+        }
+    }
+    def Xform "Scaled"
+    {
+        double3 xformOp:scale = (2.0, 2.0, 2.0)
+        uniform token[] xformOpOrder = ["xformOp:scale"]
+        def Mesh "Shape"
+        {
+            point3f[] points = [(-1, -0.5, -0.25), (1, -0.5, -0.25), (1, 0.5, -0.25), (-1, 0.5, -0.25), (-1, -0.5, 0.25), (1, -0.5, 0.25), (1, 0.5, 0.25), (-1, 0.5, 0.25)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 3, 7, 6, 2, 0, 4, 7, 3, 1, 2, 6, 5]
+            uniform token subdivisionScheme = "none"
+        }
+    }
+    def Xform "Body" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        bool physics:kinematicEnabled = true
+        def Mesh "Shape"
+        {
+            point3f[] points = [(-1, -0.5, -0.25), (1, -0.5, -0.25), (1, 0.5, -0.25), (-1, 0.5, -0.25), (-1, -0.5, 0.25), (1, -0.5, 0.25), (1, 0.5, 0.25), (-1, 0.5, 0.25)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 3, 7, 6, 2, 0, 4, 7, 3, 1, 2, 6, 5]
+            uniform token subdivisionScheme = "none"
+        }
+    }
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/physics_proposal.rhai@
+    }
+}

@@ -1721,7 +1721,7 @@ pub struct SourceRootChanged {
 /// `source_library::global_parsed_source_bundle()` is populated (the in-process slot holds the
 /// source-bearing AST snapshots; install is a clone plus the engine's
 /// source-set boundary, with no re-parsing. `LibraryLoadState::Ready` only means
-/// that the source tree/index is available; native fills the parsed slot lazily
+/// that the parsed sources are available to compile against; native fills the parsed slot lazily
 /// after a class is first opened, so using that UI state as the bootstrap gate
 /// would strand the shared engine before the actual AST source set exists. The
 /// system itself is target-agnostic — the native/web difference is **upstream**,

@@ -434,7 +434,7 @@ solve with CSV output:
 ```bash
 cargo run -p lunco-modelica-execution --bin modelica_run -- \
   assets/models/AnnotatedRocketStage.mo AnnotatedRocketStage.RocketStage \
-  --duration 30 --dt 0.001 --input valve_command=0.7 \
+  --duration 30 --dt 0.001 --input valve_opening=70 \
   --record altitude,velocity --output /tmp/run.csv
 ```
 
@@ -965,28 +965,91 @@ each trajectory retains its own admitted source. Require the authored
 ```bash
 # One run with a parameter override + custom bounds + a label:
 post '{"type":"ExecuteCommand","command":"RunExperiment","params":{
-  "doc_id":0, "class":"RocketStage",
-  "overrides":[{"name":"Isp","value":"300"}],
-  "inputs":[{"name":"throttle","value":"1.0"}],
-  "t_start":0, "t_end":120, "n_intervals":600,
+  "doc_id":<id>, "class":"AnnotatedRocketStage.RocketStage",
+  "overrides":[{"name":"dry_mass","value":"1200"}],
+  "inputs":[{"name":"valve_opening","value":"100"}],
+  "t_start":0, "t_end":30, "n_intervals":300,
   "solver":"bdf", "tolerance":1e-6,
-  "label":"Isp=300"
+  "label":"dry_mass=1200"
 }}'
 ```
 
-Sweep = loop the same call with different overrides + labels (one run each):
+### Worked example: a parameter sweep
+The question: how far does the mass of `SpringMass.mo` swing past its rest
+position, for four values of the damping `d`? Send every run first, keep
+the id each one returns, then collect the results by id. The scheduler runs
+several at once and queues the rest.
+
+Start a session of your own (`"$LUNCOSIM_BIN" --no-ui --api 4101`), then from the
+repository root:
 
 ```bash
-for isp in 280 300 320 340; do
-  post "{\"type\":\"ExecuteCommand\",\"command\":\"RunExperiment\",\"params\":{\"doc_id\":0,\"class\":\"RocketStage\",
-    \"overrides\":[{\"name\":\"Isp\",\"value\":\"$isp\"}],
-    \"t_end\":120,\"n_intervals\":600,\"label\":\"Isp=$isp\"}}"
-done
+PYTHONPATH=scripts/api python3 - <<'PY'
+import csv, sys, time
+from pathlib import Path
+from runtime import request_json
+
+PORT = 4101
+VALUES = [0.1, 0.5, 1.0, 2.0]
+
+def api(command, **params):
+    reply = request_json(PORT, {"type": "ExecuteCommand", "command": command, "params": params})
+    if reply.get("error"):
+        raise SystemExit(f"{command}: {reply['error']}")
+    return reply["data"]
+
+def wait(what, ready, seconds=120):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        value = ready()
+        if value:
+            return value
+        time.sleep(0.2)
+    raise SystemExit(f"{what}: no answer in {seconds} s")
+
+doc = api("OpenFile", path=str(Path("assets/models/SpringMass.mo").resolve()))["doc_id"]
+wait("parse", lambda: api("CompileStatus", doc_id=doc)["ast_parsed"])
+
+# "class" is a Python keyword, so it goes in through a dictionary.
+runs = {d: api("RunExperiment", doc_id=doc, t_end=5, n_intervals=500, label=f"d={d}",
+               overrides=[{"name": "d", "value": str(d)}],
+               **{"class": "SpringMass"})["experiment_id"]
+        for d in VALUES}
+
+def finished(run):
+    status = api("RunStatus", experiment_id=run)
+    return status if status["state"] in ("done", "failed", "cancelled") else None
+
+table = csv.writer(sys.stdout)
+table.writerow(["d", "state", "x_end", "x_min"])
+for d, run in runs.items():
+    status = wait(f"d={d}", lambda: finished(run))
+    if status["state"] != "done":
+        table.writerow([d, status["state"], status.get("error", ""), ""])
+        continue
+    x = api("GetExperimentResult", experiment_id=run, variables=["x"])["series"]["x"]
+    table.writerow([d, "done", x[-1], min(x)])
+PY
 ```
 
+Check the table before you use it: every row is `done`, and the lowest position
+`x_min` comes closer to zero as `d` grows. Equal rows mean that the override
+did not reach the model. Stop the session with the `Exit` command.
+
+To sweep two parameters, put both in `overrides` and loop over the pairs. Use
+one session for the whole sweep: it keeps the loaded libraries. The experiment
+history is bounded, so read each result before a long sweep pushes it out.
+
+A sweep of a whole scene (bodies, contacts, scripts) is not a `RunExperiment`.
+Use `run_batch` of `scripts/api/batch.py`, described in
+[`docs/architecture/25-experiments.md`](../../docs/architecture/25-experiments.md).
+The command-line `modelica_run` sets inputs with `--input`; it has no option for
+a parameter.
+
 `overrides` / `inputs` are `[{name, value}]` with **string values** (string
-injection, v1). `overrides` = top-level `parameter` literals; `inputs` =
-runtime input variables.
+injection, v1). Each value is one number or Boolean written as text; another text
+fails the run, and an empty one is skipped. `overrides` = top-level
+`parameter` literals; `inputs` = runtime input variables.
 
 ### Bounds & solver semantics
 - `t_start` / `t_end` — sim horizon (seconds). Default from model annotation.
@@ -1088,7 +1151,7 @@ for **every _visible run_ × every _picked variable_**. So:
 
 - **Variables** you pick (e.g. `altitude`, `velocity`) = which series shape.
 - **Runs** that are visible = which experiments overlay on top of each other.
-- A 4-run Isp sweep with 1 picked variable → 4 curves (one per Isp), auto-
+- A 4-run sweep with 1 picked variable → 4 curves (one per value), auto-
   labeled by run. Pick 2 variables → 8 curves. Comparison is the default.
 - New runs **overlay automatically** as they finish `Done` — no re-plotting.
 
@@ -1114,9 +1177,9 @@ once with the variables you care about, and each new run lands on the same axes.
 
 ### Typical end-to-end: sweep → compare
 ```bash
-# 1. sweep 4 runs (see §4 loop) with labels Isp=280..340
+# 1. sweep 4 runs (see the worked example in §4) with labels d=0.1..2.0
 # 2. open the comparison plot on the variable of interest
-post '{"type":"ExecuteCommand","command":"NewPlotPanel","params":{"title":"Isp sweep","signals":["altitude"],"source":0}}'
+post '{"type":"ExecuteCommand","command":"NewPlotPanel","params":{"title":"Damping sweep","signals":["x"],"source":0}}'
 # 3. confirm the runs landed, then screenshot for the human
 post '{"type":"ExecuteCommand","command":"ListRuns","params":{}}'
 curl -s -X POST $API -H "Content-Type: application/json" \
@@ -1472,10 +1535,16 @@ For Modelica execution acceptance, run `modelica_execution_smoke.rhai` through t
 ### Which library packages load
 
 The runtime loads a library package for a model when the model, or a class in
-its file, names the package in an `import`, an `extends` or a component type.
-A function call in an equation or a binding does not count. A model that uses a
-package only through function calls must import those functions, for example
-`import LunCo.Atmosphere.standardAtmosphere1976;`.
+its file, names the package in an `import`, an `extends`, a component type or a
+dotted function call in a declaration, an equation or an algorithm, such as
+`LunCo.Atmosphere.standardAtmosphere1976(h)`. Two limits remain:
+
+- A constant read by its full name does not select its library. Import it.
+- A call of two segments, such as `Medium.density(...)`, is read as a relative
+  name and selects no library where another file can declare that name: the file
+  has a `within` clause, or the class or one around it has an `extends` or an
+  `import A.*`. Write the full path of three or more segments, or import the
+  function. A call into the file's own top-level package counts at any length.
 
 An authored `within` clause sets the compiler namespace; it does not itself
 request an external source library. The Modelica AST adapter derives external

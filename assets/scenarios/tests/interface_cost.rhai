@@ -112,7 +112,7 @@ fn make_plot() {
     seq([
         wait_until(|m| {
             for channel in query("ListTelemetryChannels", #{ name: "linear_speed" }).channels {
-                if channel.active && channel.source != () && channel.samples.to_float() > 2.0 {
+                if channel.active && channel.source != () {
                     this.speed = #{ target_gid: channel.source, signal: channel.name, caption: "Speed" };
                     return true;
                 }

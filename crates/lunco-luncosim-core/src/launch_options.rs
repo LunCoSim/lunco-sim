@@ -391,6 +391,16 @@ pub static LAUNCH_OPTIONS: &[LaunchOption] = &[
                only.",
     },
     LaunchOption {
+        names: &["--fresh-session"],
+        arity: Arity::Flag,
+        equals: false,
+        hosts: RENDERED,
+        needs: Some(Feature::Ui),
+        section: Section::General,
+        help: "Start without the Twin's saved session (open documents,\n\
+               layout, views, runtime edits) and leave it unchanged.",
+    },
+    LaunchOption {
         names: &["--vertical"],
         arity: Arity::Flag,
         equals: false,
@@ -487,6 +497,18 @@ pub static LAUNCH_OPTIONS: &[LaunchOption] = &[
                (seconds since the scene's start, ascending) instead\n\
                of one every 1/fps, then stop. Nothing is drawn in\n\
                between.",
+    },
+    LaunchOption {
+        names: &["--record-signals"],
+        arity: Arity::Value("PRIM.PORT,..."),
+        equals: true,
+        hosts: RENDERED,
+        needs: Some(Feature::Ui),
+        section: Section::Recording,
+        help: "Write these ports to a CSV beside the film, one row per\n\
+               picture with its number, simulation time and wall time:\n\
+               /World/Rover.speed,/World/Engine.thrust. A prim or port\n\
+               the scene does not have ends the take with an error.",
     },
     LaunchOption {
         names: &["--record-profile"],
@@ -958,6 +980,7 @@ fn usage(command: Command, build: &Build) -> String {
                 "    luncosim --validate PATH…\n    \
                  luncosim rhai [--api PORT] [-e SNIPPET | -f FILE]\n    \
                  luncosim sun --lat DEG --lon DEG --utc TIME [--body moon|earth]\n    \
+                 luncosim datasets fetch|list --twin DIR\n    \
                  luncosim test --scene PATH\n",
             );
         }
@@ -981,6 +1004,10 @@ OTHER MODES (each has its own arguments):
     sun                  Print the Sun's azimuth and elevation over a place
                          (--lat, --lon, --utc; --body moon|earth, default moon)
                          and the lunco:time:epochJd of that moment.
+    datasets             Datasets of a Twin's Assets.toml (--twin DIR).
+                         `fetch` downloads, verifies and prepares all of them, or
+                         each --dataset NAME; exits 0 when they are available.
+                         `list` prints each one and whether it is installed.
     test --scene PATH    Run an authored scene's Rhai regression test headless.
                          Deterministic; exits 0=PASS, 1=FAIL, 2=no verdict.
 ";
@@ -1191,6 +1218,9 @@ mod tests {
                 "medium",
                 "--record-size",
                 "1920x1080",
+                "--record-signals",
+                "/World/Rover.speed,/World/Engine.thrust",
+                "--fresh-session",
                 "--record-profile",
                 "--record-allow-sleep",
                 "--render-quality=high",

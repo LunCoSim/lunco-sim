@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 
 /// CLI acquisition of an explicitly requested declaration and all its inputs.
 /// Runtime provisioning instead consumes the authored plan's ordered source IDs.
-#[cfg(not(target_arch = "wasm32"))]
 fn download_asset(
     entry: &AssetEntry,
     key: &str,
@@ -107,8 +106,7 @@ fn acquisition_plan(
 }
 
 /// Downloads every asset in one engine manifest group with a parallel download limit.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn download_all_for_group_with_limit(
+pub fn download_all_for_group_with_limit(
     group: &str,
     max_parallel: usize,
     settings: &DownloadSettings,
@@ -133,7 +131,6 @@ pub(crate) fn download_all_for_group_with_limit(
     )
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn download_entries_with_limit(
     label: &str,
     entries: Vec<(String, AssetEntry)>,
@@ -159,7 +156,7 @@ fn download_entries_with_limit(
     let planner = lunco_assets_catalog::bootstrap_hook(
         "scripting/policy/dataset_plan.rhai",
         "dataset_plan",
-        lunco_assets::datasets::DATASET_PLAN_HOOK,
+        crate::datasets::DATASET_PLAN_HOOK,
     )
     .map_err(|error| DownloadError::PolicyInvalid(error.to_string()))?;
     let mut sources: Vec<(
@@ -284,6 +281,7 @@ fn download_entries_with_limit(
                 if let Err(error) =
                     download_source(&entry, &key, settings, control, destination.as_deref())
                 {
+                    eprintln!("  ✗ {key}: {error}");
                     record_parallel_download_error(errors, error);
                 }
             });
@@ -298,7 +296,6 @@ fn download_entries_with_limit(
     Ok(())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn record_parallel_download_error(
     errors: &std::sync::Mutex<Vec<DownloadError>>,
     error: DownloadError,
@@ -315,7 +312,6 @@ fn record_parallel_download_error(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn finish_parallel_downloads(errors: std::sync::Mutex<Vec<DownloadError>>) -> Vec<DownloadError> {
     match errors.into_inner() {
         Ok(errors) => errors,
@@ -334,8 +330,7 @@ fn finish_parallel_downloads(errors: std::sync::Mutex<Vec<DownloadError>>) -> Ve
 /// Package targets are authored in `Assets.toml` beside the dataset. This is
 /// the same selection used by the staging command, so a package build cannot
 /// download one set of files and stage another set by accident.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn download_all_for_bundle_with_limit(
+pub fn download_all_for_bundle_with_limit(
     bundle: &str,
     max_parallel: usize,
     settings: &DownloadSettings,
@@ -364,8 +359,7 @@ pub(crate) fn download_all_for_bundle_with_limit(
 }
 
 /// Downloads all assets from a Twin folder's `Assets.toml` with a specified parallel limit.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn download_all_for_twin_with_limit(
+pub fn download_all_for_twin_with_limit(
     twin_root: &Path,
     max_parallel: usize,
     settings: &DownloadSettings,
@@ -377,19 +371,37 @@ pub(crate) fn download_all_for_twin_with_limit(
         println!("No assets declared in {}", twin_root.display());
         return Ok(());
     }
-    let entries: Vec<(String, AssetEntry)> = manifest.assets.into_iter().collect();
-    let label = format!("twin {}", twin_root.display());
+    download_for_twin(
+        twin_root,
+        manifest.assets.into_iter().collect(),
+        max_parallel,
+        settings,
+    )
+}
+
+/// Downloads the given entries of a Twin's catalog, with every source their
+/// preparation needs, into the caches that own them.
+pub(crate) fn download_for_twin(
+    twin_root: &Path,
+    entries: Vec<(String, AssetEntry)>,
+    max_parallel: usize,
+    settings: &DownloadSettings,
+) -> Result<(), DownloadError> {
     let local_cache_root = lunco_assets_core::twin_cache_dir(twin_root);
-    let destination_root = move |_entry: &AssetEntry| Some(local_cache_root.clone());
-    download_entries_with_limit(&label, entries, max_parallel, settings, destination_root)
+    download_entries_with_limit(
+        &format!("twin {}", twin_root.display()),
+        entries,
+        max_parallel,
+        settings,
+        |_| Some(local_cache_root.clone()),
+    )
 }
 
 /// Downloads a single asset by key from a **Twin folder's** `Assets.toml` —
 /// the `-a KEY` filter composed with `--twin <DIR>`. A twin that manifests
 /// every candidate terrain site would otherwise pull multiple GB of DTMs on
 /// each provisioning run just to refresh one site.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn download_one_for_twin(
+pub fn download_one_for_twin(
     twin_root: &Path,
     asset_key: &str,
     limit: usize,
@@ -416,8 +428,7 @@ pub(crate) fn download_one_for_twin(
 /// Use case: `cargo run -p lunco-assets -- download -a dejavu_sans`
 /// — pulls only the DejaVu font without refetching 20+ MB of NASA
 /// textures from an unrelated group.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn download_one_engine(
+pub fn download_one_engine(
     asset_key: &str,
     limit: usize,
     settings: &DownloadSettings,
@@ -442,11 +453,7 @@ pub(crate) fn download_one_engine(
 }
 
 /// Downloads every asset declared by every engine manifest group.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn download_all_engine(
-    limit: usize,
-    settings: &DownloadSettings,
-) -> Result<(), DownloadError> {
+pub fn download_all_engine(limit: usize, settings: &DownloadSettings) -> Result<(), DownloadError> {
     let manifests = lunco_assets_catalog::engine_catalogs()
         .map_err(|error| DownloadError::InvalidDeclaration(error.to_string()))?;
     let mut entries = Vec::new();
@@ -525,28 +532,15 @@ fn list_catalog(
 }
 
 /// List the policy-selected Twin catalog.
-pub(crate) fn list_for_twin(twin_root: &Path) -> Result<(), std::io::Error> {
-    let twin = match lunco_twin::TwinMode::open(twin_root).map_err(std::io::Error::other)? {
-        lunco_twin::TwinMode::Twin(twin) | lunco_twin::TwinMode::Folder(twin) => twin,
-        lunco_twin::TwinMode::Orphan(path) => {
-            return Err(std::io::Error::other(format!(
-                "Twin listing requires a folder: {}",
-                path.display()
-            )));
-        }
-    };
-    let label = twin.display_name();
-    let scope = DatasetScope::Twin {
-        source_identity: lunco_assets_core::logical_twin_source_identity(&twin),
-        authority: None,
-        display_name: label.clone(),
-        root: twin_root.to_path_buf(),
-    };
-    list_catalog(lunco_assets_catalog::load_twin(twin_root)?, &label, scope)
+pub fn list_for_twin(twin_root: &Path) -> Result<(), std::io::Error> {
+    let (catalog, scope) =
+        crate::cli_datasets::twin_catalog(twin_root).map_err(std::io::Error::other)?;
+    let label = scope.label().to_owned();
+    list_catalog(catalog, &label, scope)
 }
 
 /// List one engine catalog group.
-pub(crate) fn list_group(group: &str) -> Result<(), std::io::Error> {
+pub fn list_group(group: &str) -> Result<(), std::io::Error> {
     list_catalog(
         lunco_assets_catalog::load_file(&lunco_assets_catalog::engine_catalog_path(group)?)?,
         group,

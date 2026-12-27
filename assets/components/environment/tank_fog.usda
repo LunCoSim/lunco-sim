@@ -1,0 +1,106 @@
+#usda 1.0
+(
+    defaultPrim = "TankFog"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "TankFog" (
+    doc = "Fog that damp air makes on the wall of a tank of cold propellant. Place it at the lower end of the cold wall, hull axis on Y, nose up, and connect the inputs of Fog: wetted, the air's temperature, humidity and pressure, the speed along the hull and the wind across it. Dry air, thin air or a warm wall gives no fog. Another size needs wall_m of Fog; radius_m, wall_m, below_m and bound_m of the Shader; and of Bound the radius bound_m, the height wall_m + below_m and the offset (wall_m - below_m)/2. Bound is never scaled."
+    kind = "component"
+)
+{
+    def Scope "Fog" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Effects/ColdWallFog.mo@
+        custom double parameters:wall_m = 61.5
+        custom double inputs:wall_k = 110.0
+        custom double inputs:wetted = 0.0
+        custom double inputs:air_k = 295.15
+        custom double inputs:humidity = 0.65
+        custom double inputs:air_pressure_pa = 101325.0
+        custom double inputs:speed = 0.0
+        custom double inputs:wind_x = 0.0
+        custom double inputs:wind_z = 0.0
+        custom double outputs:fog_per_m = 0.0
+        custom double outputs:layer_m = 0.0
+        custom double outputs:stream_mps = 0.0
+        custom double outputs:edge = 0.0
+        custom double outputs:trail_m = 0.0
+        custom double outputs:breeze_x_mps = 0.0
+        custom double outputs:breeze_z_mps = 0.0
+        custom double outputs:fall_phase_sin = 0.0
+        custom double outputs:fall_phase_cos = 0.0
+        custom double outputs:drift_phase_sin = 0.0
+        custom double outputs:drift_phase_cos = 0.0
+        custom double outputs:water_g_m3 = 0.0
+    }
+    def Scope "Looks"
+    {
+        def Material "Gas"
+        {
+            token outputs:surface.connect = </TankFog/Looks/Gas/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/mist.wesl@
+                float inputs:fog_per_m = 0.0
+                float inputs:layer_m = 0.0
+                float inputs:stream_mps = 0.0
+                float inputs:edge = 0.0
+                float inputs:trail_m = 0.0
+                float inputs:breeze_x_mps = 0.0
+                float inputs:breeze_z_mps = 0.0
+                float inputs:fall_phase_sin = 0.0
+                float inputs:fall_phase_cos = 1.0
+                float inputs:drift_phase_sin = 0.0
+                float inputs:drift_phase_cos = 1.0
+                float inputs:radius_m = 4.5
+                float inputs:bound_m = 15.0
+                float inputs:wall_m = 61.5
+                float inputs:below_m = 30.0
+                token outputs:surface
+            }
+        }
+    }
+    def Cylinder "Bound" (
+        prepend apiSchemas = ["MaterialBindingAPI", "LunCoSurfaceAPI"]
+    )
+    {
+        double radius = 15.0
+        double height = 91.5
+        uniform token axis = "Y"
+        double3 xformOp:translate = (0.0, 15.75, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform bool doubleSided = true
+        uniform token purpose = "render"
+        bool lunco:surface:additive = true
+        bool primvars:doNotCastShadows = true
+        rel material:binding = </TankFog/Looks/Gas>
+        custom double inputs:fog_per_m
+        double inputs:fog_per_m.connect = </TankFog/Fog.outputs:fog_per_m>
+        custom double inputs:layer_m
+        double inputs:layer_m.connect = </TankFog/Fog.outputs:layer_m>
+        custom double inputs:stream_mps
+        double inputs:stream_mps.connect = </TankFog/Fog.outputs:stream_mps>
+        custom double inputs:edge
+        double inputs:edge.connect = </TankFog/Fog.outputs:edge>
+        custom double inputs:trail_m
+        double inputs:trail_m.connect = </TankFog/Fog.outputs:trail_m>
+        custom double inputs:breeze_x_mps
+        double inputs:breeze_x_mps.connect = </TankFog/Fog.outputs:breeze_x_mps>
+        custom double inputs:breeze_z_mps
+        double inputs:breeze_z_mps.connect = </TankFog/Fog.outputs:breeze_z_mps>
+        custom double inputs:fall_phase_sin
+        double inputs:fall_phase_sin.connect = </TankFog/Fog.outputs:fall_phase_sin>
+        custom double inputs:fall_phase_cos
+        double inputs:fall_phase_cos.connect = </TankFog/Fog.outputs:fall_phase_cos>
+        custom double inputs:drift_phase_sin
+        double inputs:drift_phase_sin.connect = </TankFog/Fog.outputs:drift_phase_sin>
+        custom double inputs:drift_phase_cos
+        double inputs:drift_phase_cos.connect = </TankFog/Fog.outputs:drift_phase_cos>
+    }
+}
