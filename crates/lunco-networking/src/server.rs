@@ -20,9 +20,10 @@ use lunco_networking_scenario::{
 };
 use lunco_networking_sync::scenario_sync::ScenarioManifestResource;
 use lunco_networking_sync::sync::{
-    HandshakeMsg, MAX_SNAPSHOT_ENTRIES, NetworkConfig, NetworkTimingSettings, OwnershipMsg,
-    PausedSystemsMsg, PeerInterest, ProfilesMsg, ReplicationState, SnapshotMsg, SyncEnvelope,
-    SyncInbox, SyncOutbox, TimeTransportMsg, ViewCenters, paused_system_entries,
+    HandshakeMsg, MAX_SNAPSHOT_ENTRIES, MAX_WHEEL_SPIN_ENTRIES, NetworkConfig,
+    NetworkTimingSettings, OwnershipMsg, PausedSystemsMsg, PeerInterest, ProfilesMsg,
+    ReplicationState, SnapshotMsg, SyncEnvelope, SyncInbox, SyncOutbox, TimeTransportMsg,
+    ViewCenters, WheelSpinMsg, paused_system_entries,
 };
 use lunco_workspace::{Twin, TwinAdded, WorkspaceResource};
 
@@ -1280,6 +1281,13 @@ fn assemble_and_send_snapshots(
     // Phase 2). Persists across AOI exit/re-entry (soft-exit keeps the proxy), so a
     // body is spawned at most once per peer; pruned to the live set + connected peers.
     mut spawned: Local<std::collections::HashMap<SessionId, std::collections::HashSet<u64>>>,
+    // Per-session record of the last wheel rate sent per wheel gid.
+    mut spins_sent: Local<
+        std::collections::HashMap<
+            SessionId,
+            std::collections::HashMap<u64, lunco_networking_sync::sync::SentSpin>,
+        >,
+    >,
 ) {
     let Some(scope) = repl
         .scope
@@ -1289,6 +1297,7 @@ fn assemble_and_send_snapshots(
     };
     if *last_scope != Some(scope) {
         sent_last.clear();
+        spins_sent.clear();
         spawned.clear();
         *last_gen = 0;
         *last_scope = Some(scope);
@@ -1345,6 +1354,27 @@ fn assemble_and_send_snapshots(
         // `spawn_info`/`entries`); gids are never reused, so this can't cause a re-spawn.
         known.retain(|gid| repl.entries.contains_key(gid));
 
+        let spins = lunco_networking_sync::sync::diff_peer_wheel_spins(
+            set,
+            &repl.wheel_spins,
+            spins_sent.entry(session).or_default(),
+            now,
+            timing.snapshot_refresh_secs,
+        );
+        for chunk in spins.chunks(MAX_WHEEL_SPIN_ENTRIES) {
+            server_send(
+                &mut sender,
+                server,
+                &target,
+                config.snapshot_channel,
+                &SyncEnvelope::WheelSpins(WheelSpinMsg {
+                    scope: lunco_networking_sync::scope::wire_scope(scope),
+                    tick: repl.tick,
+                    wheels: chunk.to_vec(),
+                }),
+            );
+        }
+
         let digest = sent_last.entry(session).or_default();
         let batch = lunco_networking_sync::sync::diff_peer_batch(
             set,
@@ -1377,6 +1407,7 @@ fn assemble_and_send_snapshots(
     }
     // Drop per-session memory for peers no longer connected.
     sent_last.retain(|s, _| seen.contains(s));
+    spins_sent.retain(|s, _| seen.contains(s));
     spawned.retain(|s, _| seen.contains(s));
 }
 
@@ -1752,6 +1783,7 @@ impl HostScenarioLifecycle<'_> {
                     | SyncEnvelope::JournalBatch(_)
                     | SyncEnvelope::Ownership(_)
                     | SyncEnvelope::Snapshot(_)
+                    | SyncEnvelope::WheelSpins(_)
                     | SyncEnvelope::Spawn(_)
                     | SyncEnvelope::Despawn(_)
                     | SyncEnvelope::RunStatus(_)

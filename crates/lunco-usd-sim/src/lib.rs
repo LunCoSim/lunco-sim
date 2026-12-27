@@ -70,14 +70,13 @@ use lunco_usd_bevy_stage::{
 use lunco_core::{AppSceneExt, SceneResource};
 use lunco_materials::ShaderLook;
 use lunco_mobility::wheel_axle::WheelPartRig;
-use lunco_mobility::wheel_kinematics::{body_point_velocity, wheel_roll_rate};
 use lunco_mobility::{DifferentialCoupling, JointedWheelTire, Suspension, WheelRaycast};
 use lunco_physics::joint::JointTorqueActuator;
 use lunco_physics::raycast::RaycastObservation;
 use lunco_port_core::ports::PortDirection;
 use lunco_port_core::{Port, PortSurface, PortSurfacePort};
 use lunco_render::{PbrLook, SceneCamera};
-use lunco_spatial::coords::{GridPos, GridRot, VehicleFrame};
+use lunco_spatial::coords::{GridRot, VehicleFrame};
 use lunco_usd_sim_authoring::{
     GearDriveValues, SuspensionParams, WheelParams, is_gear_drive, read_gear_drive_values,
     read_gear_ratio,
@@ -1119,6 +1118,7 @@ impl Plugin for UsdSimPlugin {
                 .chain()
                 .run_if(|t: Res<Time<Virtual>>| !t.is_paused() && t.relative_speed_f64() > 0.0),
         )
+        .add_systems(Update, publish_wheel_axles)
         .add_observer(queue_added_usd_sim_prim)
         .add_observer(queue_projected_usd_sim_prim)
         .add_observer(forget_removed_usd_sim_prim)
@@ -4352,37 +4352,31 @@ fn proxy_wheel_pose(
     (pos, rot)
 }
 
-/// Rolling rate (rad/s, positive for forward travel) of a followed wheel whose
-/// hub is at `hub`, from the motion of the vehicle's chassis that the host
-/// sent.
-fn proxy_wheel_roll_rate(
-    motion: &lunco_core_session::ReplicatedChassisMotion,
-    (chassis_pos, chassis_rot, chassis_com): (&Position, &Rotation, &ComputedCenterOfMass),
-    hub: DVec3,
-    wheel_rot: DQuat,
-    radius: f64,
-) -> Option<f64> {
-    let hub_vel = body_point_velocity(
-        motion.lin,
-        motion.ang,
-        GridPos(hub),
-        GridPos(chassis_pos.0),
-        GridRot(chassis_rot.0.as_dquat()),
-        chassis_com.0.as_dvec3(),
-    );
-    wheel_roll_rate(hub_vel, VehicleFrame::forward(GridRot(wheel_rot)), radius)
-}
-
-/// Angular velocity, relative to the body that carries it, of a wheel that
-/// rolls at `roll_rate` (rad/s, positive for forward travel): about `axle`, in
-/// the sense that moves the top of the wheel forward. Zero for an axle that
-/// lies in the plane of `up` and `forward`, about which nothing can roll.
-fn rolling_spin(axle: DVec3, forward: DVec3, up: DVec3, roll_rate: f64) -> DVec3 {
-    let sense = axle.dot(up.cross(forward));
-    if sense == 0.0 {
-        DVec3::ZERO
-    } else {
-        axle * (roll_rate * sense.signum())
+/// Publish the axle of every wheel body for the netcode, from the wheel's
+/// projected axis and mount.
+fn publish_wheel_axles(
+    wheels: Query<
+        (
+            Entity,
+            &PhysicalWheel,
+            &lunco_mobility::WheelBodyMount,
+            Option<&lunco_core_session::WheelAxle>,
+        ),
+        Or<(
+            Changed<PhysicalWheel>,
+            Changed<lunco_mobility::WheelBodyMount>,
+        )>,
+    >,
+    mut commands: Commands,
+) {
+    for (entity, wheel, mount, published) in &wheels {
+        let axle = lunco_core_session::WheelAxle {
+            carrier: mount.body,
+            axle: wheel.axis_rot.as_dquat() * DVec3::Y,
+        };
+        if published != Some(&axle) {
+            commands.entity(entity).try_insert(axle);
+        }
     }
 }
 
@@ -4399,9 +4393,8 @@ fn rolling_spin(axle: DVec3, forward: DVec3, up: DVec3, roll_rate: f64) -> DVec3
 /// The wheel also gets its own velocity. Its linear velocity is the carrier's
 /// at the hub, so the solver's step moves it along with its carrier instead of
 /// leaving it one step behind. Its angular velocity is the carrier's plus the
-/// roll the host's chassis motion gives, so a client that takes the vehicle
-/// over starts with wheels that already turn at the ground's speed. Before
-/// the host has sent a chassis motion, the wheel only turns with its carrier.
+/// host's rate about the axle ([`lunco_core_session::ReplicatedWheelSpin`]). Before
+/// the host has sent one, the wheel only turns with its carrier.
 ///
 /// Runs only on a **client**, only for wheels of a vehicle whose chassis and
 /// carrier are kinematic; the host and the vehicle this client simulates run
@@ -4415,16 +4408,7 @@ fn reconstruct_proxy_wheels(
     // replicated proxies to reconstruct, so no-op instead of panicking on a missing
     // resource. Only `NetworkRole::Client` does work here anyway.
     role: Option<Res<lunco_core_session::NetworkRole>>,
-    q_chassis: Query<
-        (
-            &RigidBody,
-            &Position,
-            &Rotation,
-            &ComputedCenterOfMass,
-            Option<&lunco_core_session::ReplicatedChassisMotion>,
-        ),
-        (With<lunco_core::MobilityRoot>, Without<PhysicalWheel>),
-    >,
+    q_chassis: Query<&RigidBody, (With<lunco_core::MobilityRoot>, Without<PhysicalWheel>)>,
     q_bodies: Query<
         (
             &RigidBody,
@@ -4446,6 +4430,7 @@ fn reconstruct_proxy_wheels(
             &mut Rotation,
             &mut LinearVelocity,
             &mut AngularVelocity,
+            Option<&lunco_core_session::ReplicatedWheelSpin>,
         ),
         Without<lunco_core_session::OwnedLocally>,
     >,
@@ -4456,7 +4441,7 @@ fn reconstruct_proxy_wheels(
     if !matches!(*role, lunco_core_session::NetworkRole::Client) {
         return;
     }
-    for (e, wheel, mount, rb, mut pos, mut rot, mut lin, mut ang) in q_wheels.iter_mut() {
+    for (e, wheel, mount, rb, mut pos, mut rot, mut lin, mut ang, spin) in q_wheels.iter_mut() {
         let Ok((carrier_rb, carrier_pos, carrier_rot, carrier_lin, carrier_ang, carrier_com)) =
             q_bodies.get(mount.body)
         else {
@@ -4475,7 +4460,7 @@ fn reconstruct_proxy_wheels(
             };
             cursor = parent;
         };
-        let Some((chassis_rb, chassis_pos, chassis_rot, chassis_com, motion)) = root else {
+        let Some(chassis_rb) = root else {
             continue;
         };
         if !matches!(chassis_rb, RigidBody::Kinematic) {
@@ -4490,24 +4475,9 @@ fn reconstruct_proxy_wheels(
         let carrier_centre = carrier_pos.0 + carrier_rot.0.as_dquat() * carrier_com.0.as_dvec3();
         let carrier_turn = carrier_ang.0.as_dvec3();
         lin.0 = (carrier_lin.0.as_dvec3() + carrier_turn.cross(p - carrier_centre)).as_vec3();
-        let roll = motion
-            .and_then(|motion| {
-                proxy_wheel_roll_rate(
-                    motion,
-                    (chassis_pos, chassis_rot, chassis_com),
-                    p,
-                    q,
-                    f64::from(wheel.wheel_radius),
-                )
-            })
-            .map_or(DVec3::ZERO, |rate| {
-                rolling_spin(
-                    q * wheel.axis_rot.as_dquat() * DVec3::Y,
-                    VehicleFrame::forward(GridRot(q)),
-                    chassis_rot.0.as_dquat() * DVec3::Y,
-                    rate,
-                )
-            });
+        let roll = spin.map_or(DVec3::ZERO, |spin| {
+            q * wheel.axis_rot.as_dquat() * DVec3::Y * spin.rate
+        });
         ang.0 = (carrier_turn + roll).as_vec3();
     }
 }
@@ -4522,11 +4492,11 @@ fn reconstruct_proxy_wheels(
 /// `With<NetReplicate>` wheels (`Without<NetReplicate>` below) and only animates any
 /// wheel that lacks per-link replication.
 ///
-/// On a client proxy the chassis is kinematic and the motor is held at zero, so
-/// the visual roll is derived from the authoritative [`ReplicatedChassisMotion`]
-/// and the wheel's place on the body that carries it.
+/// The displayed roll integrates the rate the host reports for the wheel
+/// ([`lunco_core_session::ReplicatedWheelSpin`]). A wheel without a report keeps
+/// its roll.
 ///
-/// Guarded to a **kinematic** chassis so it is a no-op on the host/owned rover and
+/// Guarded to a **kinematic** carrier so it is a no-op on the host/owned rover and
 /// never fights the joint-driven body there.
 fn animate_proxy_physical_wheels(
     // `Without<NetReplicate>`: replicated
@@ -4534,96 +4504,42 @@ fn animate_proxy_physical_wheels(
     mut q_wheels: Query<
         (
             &mut PhysicalWheel,
-            &Rotation,
             &lunco_mobility::WheelBodyMount,
+            &lunco_core_session::ReplicatedWheelSpin,
         ),
         Without<lunco_core_session::NetReplicate>,
     >,
-    q_chassis: Query<
-        (
-            &RigidBody,
-            &Position,
-            &Rotation,
-            &ComputedCenterOfMass,
-            Option<&lunco_core_session::ReplicatedChassisMotion>,
-        ),
-        (With<lunco_core::MobilityRoot>, Without<PhysicalWheel>),
-    >,
-    q_bodies: Query<(&RigidBody, &Position, &Rotation), Without<PhysicalWheel>>,
-    q_parents: Query<&ChildOf>,
+    q_bodies: Query<&RigidBody, Without<PhysicalWheel>>,
     mut q_visual: Query<&mut Transform, Without<PhysicalWheel>>,
     time: Res<Time>,
 ) {
     use std::f64::consts::TAU;
-    // Sign mapping rolling speed → roll about the axle so the contact patch
-    // tracks the ground (matches the host's solved torque-driven body spin). Mirrors
-    // the negative joint-coordinate sign used by `JointTorqueActuator`.
-    const ROLL_SIGN: f64 = -1.0;
 
     let dt = time.delta_secs_f64();
     if dt <= 0.0 {
         return;
     }
 
-    for (mut wheel, wheel_rot, mount) in q_wheels.iter_mut() {
-        let Ok((carrier_rb, carrier_pos, carrier_rot)) = q_bodies.get(mount.body) else {
-            continue;
-        };
-        if !matches!(carrier_rb, RigidBody::Kinematic) {
+    for (mut wheel, mount, spin) in q_wheels.iter_mut() {
+        if !matches!(q_bodies.get(mount.body), Ok(RigidBody::Kinematic)) {
             continue;
         }
-        let mut cursor = mount.body;
-        let root = loop {
-            if let Ok(root) = q_chassis.get(cursor) {
-                break Some(root);
-            }
-            let Some(parent) = q_parents.get(cursor).ok().map(ChildOf::parent) else {
-                break None;
-            };
-            cursor = parent;
-        };
-        let Some((_body, pos, rot, center_of_mass, motion)) = root else {
+        // A standing wheel keeps its pose, so nothing downstream sees a change.
+        if spin.rate == 0.0 {
             continue;
-        };
-        // Chassis velocity arrives via the delivered hint (the proxy's avian
-        // velocity is force-zeroed). Ground speed of the hub along the wheel's
-        // forward axis → rolling rate ω = v_long / r.
-        let Some(motion) = motion else {
-            // A proxy without a delivered chassis-motion sample has no
-            // authoritative rolling input. Leave its visual state untouched
-            // until the replication boundary supplies one; inventing a zero
-            // velocity here masks a broken transport and can make a stopped
-            // wheel look like a valid simulation state.
-            continue;
-        };
-        // The hub in the Avian cell-local frame, where `reconstruct_proxy_wheels`
-        // places the wheel body. The chassis velocity is the host's: ground
-        // speed of the hub along the wheel's forward axis gives the rolling rate.
-        let (hub_pos, _) = proxy_wheel_pose(carrier_pos.0, carrier_rot.0.as_dquat(), &mount.local);
-        let Some(w) = proxy_wheel_roll_rate(
-            motion,
-            (pos, rot, center_of_mass),
-            hub_pos,
-            wheel_rot.0.as_dquat(),
-            f64::from(wheel.wheel_radius),
-        ) else {
-            continue;
-        };
+        }
+        wheel.spin_angle = (f64::from(wheel.spin_angle) + spin.rate * dt).rem_euclid(TAU) as f32;
 
-        let angle = (wheel.spin_angle as f64 + ROLL_SIGN * w * dt).rem_euclid(TAU);
-        wheel.spin_angle = angle as f32;
-
-        if let Some(visual_entity) = wheel.visual_entity {
-            if let Ok(mut visual_tf) = q_visual.get_mut(visual_entity) {
-                // Roll about the mechanical axle, then apply the geometry's
-                // own basis. Authored mesh points require no primitive basis.
-                let axle = (wheel.axis_rot * Vec3::Y).normalize();
-                let rotation = (Quat::from_axis_angle(axle, wheel.spin_angle)
-                    * wheel.geometry_basis)
-                    .normalize();
-                if visual_tf.rotation != rotation {
-                    visual_tf.rotation = rotation;
-                }
+        if let Some(visual_entity) = wheel.visual_entity
+            && let Ok(mut visual_tf) = q_visual.get_mut(visual_entity)
+        {
+            // Roll about the mechanical axle, then apply the geometry's
+            // own basis. Authored mesh points require no primitive basis.
+            let axle = (wheel.axis_rot * Vec3::Y).normalize();
+            let rotation =
+                (Quat::from_axis_angle(axle, wheel.spin_angle) * wheel.geometry_basis).normalize();
+            if visual_tf.rotation != rotation {
+                visual_tf.rotation = rotation;
             }
         }
     }
@@ -6715,9 +6631,9 @@ mod proxy_wheel_tests {
     use bevy::time::Time;
     use std::time::Duration;
 
-    /// Run `animate_proxy_physical_wheels` one tick against a chassis of the given
-    /// body type moving along world −Z, returning the wheel's resulting
-    /// `spin_angle` and the visual child's rotation.
+    /// Run `animate_proxy_physical_wheels` one tick with a wheel the host reports
+    /// at −4 rad/s, on a chassis of the given body type, returning the wheel's
+    /// resulting `spin_angle` and the visual child's rotation.
     fn run_once(chassis_body: RigidBody) -> (f32, Quat) {
         let mut app = App::new();
         let mut time = Time::<()>::default();
@@ -6729,15 +6645,8 @@ mod proxy_wheel_tests {
             .spawn((
                 chassis_body,
                 Position(DVec3::ZERO),
-                // avian auto-adds `Rotation` to every RigidBody in the real app; the
-                // hand-built test entity must carry it too now that the spin system
-                // reconstructs the hub from the chassis pose (CQ-201 fix).
                 Rotation::default(),
                 ComputedCenterOfMass::default(),
-                lunco_core_session::ReplicatedChassisMotion {
-                    lin: DVec3::new(0.0, 0.0, -2.0), // 2 m/s along chassis forward (−Z)
-                    ang: DVec3::ZERO,
-                },
                 lunco_core::MobilityRoot,
                 lunco_port_core::OutputPorts::default(),
             ))
@@ -6759,6 +6668,7 @@ mod proxy_wheel_tests {
             },
             GlobalTransform::IDENTITY,
             Rotation::default(),
+            lunco_core_session::ReplicatedWheelSpin { rate: -4.0 },
             ChildOf(chassis),
         ));
 
@@ -6783,14 +6693,12 @@ mod proxy_wheel_tests {
 
     #[test]
     fn kinematic_proxy_spins_and_rotates_visual() {
-        // v_long = 2 m/s, r = 0.5 → ω = 4 rad/s; one 0.1 s tick ⇒ |Δθ| = 0.4.
+        // −4 rad/s for one 0.1 s tick ⇒ −0.4 rad, wrapped to [0, TAU).
         let (spin, rot) = run_once(RigidBody::Kinematic);
-        // spin_angle is wrapped to [0, TAU); measure the minimal circular distance.
-        let wrapped = spin.rem_euclid(std::f32::consts::TAU);
-        let circ = wrapped.min(std::f32::consts::TAU - wrapped);
+        let expected = std::f32::consts::TAU - 0.4;
         assert!(
-            (circ - 0.4).abs() < 1e-3,
-            "expected |spin|≈0.4, got {spin} (circ {circ})"
+            (spin - expected).abs() < 1e-3,
+            "expected {expected}, got {spin}"
         );
         assert!(
             rot.angle_between(Quat::IDENTITY) > 1e-3,
@@ -6824,10 +6732,6 @@ mod proxy_wheel_tests {
                 Position(DVec3::ZERO),
                 Rotation::default(),
                 ComputedCenterOfMass::default(),
-                lunco_core_session::ReplicatedChassisMotion {
-                    lin: DVec3::new(0.0, 0.0, -2.0),
-                    ang: DVec3::ZERO,
-                },
                 lunco_core::MobilityRoot,
                 lunco_port_core::OutputPorts::default(),
             ))
@@ -6849,6 +6753,7 @@ mod proxy_wheel_tests {
             },
             GlobalTransform::IDENTITY,
             Rotation::default(),
+            lunco_core_session::ReplicatedWheelSpin { rate: -4.0 },
             ChildOf(chassis),
             // The discriminator under test: a per-link-replicated wheel.
             lunco_core_session::NetReplicate,
@@ -6878,107 +6783,6 @@ mod proxy_wheel_tests {
             rot,
             Quat::IDENTITY,
             "replicated wheel visual must be untouched"
-        );
-    }
-
-    /// Run the proxy spin one tick with an explicit chassis angular velocity, a
-    /// non-zero wheel mount offset, and an arbitrary wheel `GlobalTransform`
-    /// translation — returns the resulting `spin_angle`.
-    ///
-    /// The carrier pose is read from avian `Position`/`Rotation` (identity here);
-    /// the wheel's `GlobalTransform.translation` is what big_space rebases away
-    /// from the origin. The hub is the carrier pose composed with the wheel's
-    /// body mount (pure avian), so the spin is independent of
-    /// `wheel_gtf_translation`.
-    fn run_spin_with(ang: DVec3, mount_local: Vec3, wheel_gtf_translation: Vec3) -> f32 {
-        let mut app = App::new();
-        let mut time = Time::<()>::default();
-        time.advance_by(Duration::from_secs_f64(0.1));
-        app.insert_resource(time);
-
-        let chassis = app
-            .world_mut()
-            .spawn((
-                RigidBody::Kinematic,
-                Position(DVec3::ZERO),
-                Rotation::default(),
-                ComputedCenterOfMass::default(),
-                lunco_core_session::ReplicatedChassisMotion {
-                    lin: DVec3::ZERO,
-                    ang,
-                },
-                lunco_core::MobilityRoot,
-                lunco_port_core::OutputPorts::default(),
-            ))
-            .id();
-        let visual = app.world_mut().spawn(Transform::default()).id();
-        app.world_mut().spawn((
-            PhysicalWheel {
-                visual_entity: Some(visual),
-                wheel_radius: 0.5,
-                wheel_width: 0.3,
-                axis_rot: Quat::IDENTITY,
-                geometry_basis: Quat::IDENTITY,
-                generated_visual: true,
-                spin_angle: 0.0,
-            },
-            lunco_mobility::WheelBodyMount {
-                body: chassis,
-                local: lunco_core::DTransform::new(
-                    mount_local.as_dvec3(),
-                    DQuat::IDENTITY,
-                    DVec3::ONE,
-                )
-                .unwrap(),
-            },
-            GlobalTransform::from(Transform::from_translation(wheel_gtf_translation)),
-            Rotation::default(),
-            ChildOf(chassis),
-        ));
-
-        app.add_systems(Update, animate_proxy_physical_wheels);
-        app.update();
-        app.world_mut()
-            .query::<&PhysicalWheel>()
-            .iter(app.world())
-            .next()
-            .unwrap()
-            .spin_angle
-    }
-
-    #[test]
-    fn proxy_spin_is_floating_origin_invariant() {
-        // CQ-201 regression. Chassis yaws about +Y at 1 rad/s; the hub sits 1 m out
-        // along +X, so the lever arm feeds the hub velocity (ω × r) and thus the
-        // rolling rate. The ONLY difference between the two runs is the wheel's
-        // `GlobalTransform` translation — "near origin" (the true world hub pos) vs
-        // "≈1 km away" (rebased by a big_space origin offset). A frame-correct
-        // integrator must give the SAME spin for both; the old `gtf − pos.0` lever
-        // gave wildly different answers (that was the bug, invisible near origin).
-        let ang = DVec3::Y; // yaw 1 rad/s about +Y
-        let mount = Vec3::new(1.0, 0.0, 0.0);
-
-        let near = run_spin_with(ang, mount, /* true hub world pos */ mount);
-        let far = run_spin_with(
-            ang,
-            mount,
-            /* rebased 1 km along the sensitive axis */ mount - Vec3::new(1000.0, 0.0, 0.0),
-        );
-
-        assert!(
-            (near - far).abs() < 1e-6,
-            "spin must be floating-origin invariant: near={near} far={far} (Δ={})",
-            (near - far).abs()
-        );
-
-        // And it must be the physically-correct value, not just self-consistent:
-        // lever=(1,0,0), ω×r=(0,1,0)×(1,0,0)=(0,0,−1) ⇒ v_long=(0,0,−1)·(0,0,−1)=1;
-        // rate ω=v_long/r=1/0.5=2; one 0.1 s tick with ROLL_SIGN=−1 ⇒ Δθ=−0.2.
-        let wrapped = near.rem_euclid(std::f32::consts::TAU);
-        let circ = wrapped.min(std::f32::consts::TAU - wrapped);
-        assert!(
-            (circ - 0.2).abs() < 1e-3,
-            "expected |Δθ|≈0.2, got {near} (circ {circ})"
         );
     }
 
@@ -7026,23 +6830,6 @@ mod proxy_wheel_tests {
         let (p, q) = super::proxy_wheel_pose(DVec3::ZERO, DQuat::IDENTITY, &mount);
         assert!((p - mount.translation).length() < 1e-12, "p={p:?}");
         assert!(q.angle_between(mount.rotation) < 1e-12, "q={q:?}");
-    }
-
-    /// A rolling wheel turns about its axle in the sense that moves its top
-    /// forward, whichever way the axle is authored, so the contact point is at
-    /// rest on the ground.
-    #[test]
-    fn a_rolling_wheel_spins_with_its_contact_at_rest() {
-        let (forward, up, radius, speed) = (DVec3::NEG_Z, DVec3::Y, 0.4, 2.0);
-        for axle in [DVec3::X, DVec3::NEG_X] {
-            let spin = super::rolling_spin(axle, forward, up, speed / radius);
-            let contact_velocity = forward * speed + spin.cross(-up * radius);
-            assert!(
-                contact_velocity.length() < 1e-12,
-                "{axle}: {contact_velocity}"
-            );
-        }
-        assert_eq!(super::rolling_spin(up, forward, up, 5.0), DVec3::ZERO);
     }
 
     #[test]

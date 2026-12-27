@@ -163,7 +163,7 @@ pub struct PhysicalWheel {
     /// Authored render root or generated primitive mesh child whose local
     /// rotation is authored on a client proxy. `None` without either form.
     pub visual_entity: Option<Entity>,
-    /// Rolling radius (m); the proxy roll rate is `ω = v_long / r`.
+    /// Rolling radius (m).
     pub wheel_radius: f32,
     /// Authored wheel width (m), retained so a live width edit can rebuild the
     /// collider instead of changing density while leaving the old shape in place.

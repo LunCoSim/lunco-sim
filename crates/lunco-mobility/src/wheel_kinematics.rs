@@ -76,23 +76,6 @@ pub fn body_point_velocity(
     body_lin + body_ang.cross(point_pos - center)
 }
 
-/// Free-rolling axle rate ω (rad/s) for a wheel rolling on the ground at the
-/// given hub velocity.
-///
-/// **Sign convention:** ω is `v_long / r` where `v_long = hub_vel · forward`
-/// and `forward` is the wheel's forward travel axis (`wheel_rot · −Z`). Positive
-/// ω therefore corresponds to forward travel. The mapping from ω to a *visual
-/// mesh rotation* is the caller's job and depends on each wheel system's mesh
-/// base/axle choice (e.g. the proxy `PhysicalWheel` applies a `ROLL_SIGN = −1`
-/// against this convention about its mechanical axle). Keep the visual
-/// sign at the call site; do not bake it in here.
-#[inline]
-pub fn wheel_roll_rate(hub_vel: DVec3, forward: DVec3, radius: f64) -> Option<f64> {
-    (radius.is_finite() && radius > 0.0)
-        .then(|| hub_vel.dot(forward) / radius)
-        .filter(|rate| rate.is_finite())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,14 +113,6 @@ mod tests {
             DVec3::ZERO,
         );
         approx(v, DVec3::new(2.0, 1.0, 0.0));
-    }
-
-    #[test]
-    fn roll_rate_is_v_long_over_radius() {
-        let forward = VehicleFrame::FORWARD_LOCAL;
-        let hub_vel = DVec3::new(0.0, 0.0, -4.0); // 4 m/s forward
-        assert!((wheel_roll_rate(hub_vel, forward, 2.0).unwrap() - 2.0).abs() < 1e-9);
-        assert!(wheel_roll_rate(hub_vel, forward, 0.0).is_none());
     }
 
     #[test]

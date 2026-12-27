@@ -510,6 +510,7 @@ pub fn prune_interp_buffers_on_despawn(
     q_added: Query<(Entity, &lunco_core::GlobalEntityId), Added<lunco_core::GlobalEntityId>>,
     mut known: Local<HashMap<Entity, u64>>,
     mut buffers: ResMut<InterpBuffers>,
+    mut spins: ResMut<crate::wheel_spin::WheelSpinBuffers>,
 ) {
     for (entity, gid) in q_added.iter() {
         known.insert(entity, gid.get());
@@ -517,6 +518,7 @@ pub fn prune_interp_buffers_on_despawn(
     for entity in removed.read() {
         if let Some(gid) = known.remove(&entity) {
             buffers.0.remove(&gid);
+            spins.forget(gid);
         }
     }
 }
@@ -1420,8 +1422,8 @@ fn travel_acceleration(buffer: &VecDeque<InterpSample>) -> DVec3 {
 /// time, so a vehicle that speeds up or slows down starts at the host's speed.
 /// Before the first measurement a body takes its snapshot as sent. A
 /// link the host does not replicate (a vehicle wheel) keeps its place on the
-/// nearest body above it that was seated, moves with it, and keeps the angular
-/// velocity it had relative to it. The vehicle then starts its local
+/// nearest body above it that was seated and moves with it. A wheel turns about
+/// its axle at the rate the host reports ([`crate::wheel_spin`]). The vehicle then starts its local
 /// simulation in the host's configuration: suspension travel, steer angle,
 /// link velocities and wheel roll included. Its earlier predicted states are
 /// dropped.
@@ -1524,14 +1526,25 @@ fn seat_on_newest_snapshot(
             };
             let turn = (carrier.to.1 * carrier.from.1.inverse()).normalize();
             let to = carrier.to.0 + turn.as_dquat() * (position - carrier.from.0);
-            // It keeps the turning it had relative to its carrier: a wheel
-            // that rolled as a follower starts rolling.
+            let turned = (turn * rotation).normalize();
+            // A wheel turns about its axle as the host's does then. Any other
+            // link keeps the turning it had relative to its carrier.
+            let turning = world
+                .get::<lunco_core_session::WheelAxle>(body)
+                .zip(world.get::<lunco_core::GlobalEntityId>(body))
+                .and_then(|(wheel, gid)| {
+                    let rate = world
+                        .resource::<crate::wheel_spin::WheelSpinBuffers>()
+                        .ahead(gid.get(), starts_from, INTERP_MAX_EXTRAPOLATION)?;
+                    Some(turned.as_dquat() * wheel.axle * rate)
+                })
+                .unwrap_or_else(|| turn.as_dquat() * (from_av - carrier.from_av));
             Seat {
                 from: (position, rotation),
                 from_av,
-                to: (to, (turn * rotation).normalize()),
+                to: (to, turned),
                 lv: carrier.lv + carrier.av.cross(to - carrier.to.0),
-                av: carrier.av + turn.as_dquat() * (from_av - carrier.from_av),
+                av: carrier.av + turning,
             }
         };
         let Ok(mut entity) = world.get_entity_mut(body) else {
@@ -3478,8 +3491,22 @@ pub struct PredictionStateLifecycle<'w> {
     step_clock: Option<ResMut<'w, PredictionStepClock>>,
     free_predicted: Option<ResMut<'w, FreePredictedStateLog>>,
     host_paused: Option<ResMut<'w, crate::session::HostPausedSystems>>,
+    wheel_spins: Option<ResMut<'w, crate::wheel_spin::WheelSpinBuffers>>,
 }
 impl PredictionStateLifecycle<'_> {
+    /// Take the wheel rates the host had at `host_secs`, as `(gid, rad/s)`.
+    pub fn adopt_wheel_spins(
+        &mut self,
+        host_secs: f64,
+        spins: impl IntoIterator<Item = (u64, f64)>,
+    ) {
+        if let Some(value) = self.wheel_spins.as_mut() {
+            for (gid, rate) in spins {
+                value.report(gid, host_secs, rate);
+            }
+        }
+    }
+
     /// Take the host's list of paused systems for [`mirror_host_pauses`].
     pub fn adopt_host_pauses(&mut self, systems: Vec<crate::session::HostPausedSystem>) {
         if let Some(value) = self.host_paused.as_mut() {
@@ -3490,6 +3517,9 @@ impl PredictionStateLifecycle<'_> {
     pub fn reset(&mut self) {
         if let Some(value) = self.buffers.as_mut() {
             value.0.clear();
+        }
+        if let Some(value) = self.wheel_spins.as_mut() {
+            value.clear();
         }
         if let Some(value) = self.predicted.as_mut() {
             value.0.clear();
@@ -3557,6 +3587,7 @@ impl Plugin for NetcodePredictionPlugin {
         app.init_resource::<VisualLeadSettings>();
         app.init_resource::<VisualLeadState>();
         app.init_resource::<InterpBuffers>();
+        app.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         app.init_resource::<PredictedStateLog>();
         app.init_resource::<PredictionStep>();
         app.init_resource::<InputLead>();
@@ -3653,7 +3684,12 @@ impl Plugin for NetcodePredictionPlugin {
         // host/standalone (guards on `NetworkRole::Client`).
         app.add_systems(
             FixedUpdate,
-            drive_kinematic_proxies.run_if(lunco_core_runtime::not_rolling_back),
+            (
+                drive_kinematic_proxies,
+                crate::wheel_spin::show_replicated_wheel_spin,
+            )
+                .chain()
+                .run_if(lunco_core_runtime::not_rolling_back),
         );
         app.add_systems(
             Update,
@@ -4256,6 +4292,7 @@ mod pose_write_tests {
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.init_resource::<Messages<lunco_core_session::BodyPoseCorrected>>();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         world.init_resource::<InputLead>();
         world.init_resource::<PredictionStepClock>();
         world.init_resource::<PredictedStateLog>();
@@ -4433,6 +4470,7 @@ mod pose_write_tests {
     fn a_takeover_seats_the_links_on_the_hosts_state() {
         let mut world = World::new();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         world.init_resource::<InputLead>();
         world.init_resource::<PredictionStepClock>();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
@@ -4465,7 +4503,7 @@ mod pose_write_tests {
         };
         let chassis = body(&mut world, Some(1), DVec3::new(0.0, 1.0, 0.0));
         let slider = body(&mut world, Some(2), DVec3::new(1.0, 0.5, 0.0));
-        let wheel = body(&mut world, None, DVec3::new(1.0, 0.3, 0.0));
+        let wheel = body(&mut world, Some(3), DVec3::new(1.0, 0.3, 0.0));
         let other = body(&mut world, None, DVec3::new(9.0, 0.3, 0.0));
         world
             .entity_mut(chassis)
@@ -4502,9 +4540,16 @@ mod pose_write_tests {
         world
             .entity_mut(slider)
             .insert(AngularVelocity(Vec3::Z * 0.5));
+        world.entity_mut(wheel).insert((
+            AngularVelocity(Vec3::Z * 5.5),
+            lunco_core_session::WheelAxle {
+                carrier: slider,
+                axle: DVec3::Z,
+            },
+        ));
         world
-            .entity_mut(wheel)
-            .insert(AngularVelocity(Vec3::Z * 5.5));
+            .resource_mut::<crate::wheel_spin::WheelSpinBuffers>()
+            .report(3, 1.0, 7.0);
 
         // No input has been acknowledged yet: the bodies take their snapshots
         // as sent, however long ago that was.
@@ -4520,11 +4565,11 @@ mod pose_write_tests {
             world.entity(wheel).get::<LinearVelocity>().unwrap().0,
             Vec3::X
         );
-        // The wheel rolled at 5 rad/s on a slider that turned at 0.5 rad/s as a
-        // follower; the host has the slider not turning.
+        // The wheel was shown at 5 rad/s on a slider that turned at 0.5 rad/s.
+        // The host has the slider not turning and the wheel slipping at 7.
         assert_eq!(
             world.entity(wheel).get::<AngularVelocity>().unwrap().0,
-            Vec3::Z * 5.0
+            Vec3::Z * 7.0
         );
         assert_eq!(position(&world, other), DVec3::new(9.0, 0.3, 0.0));
     }
@@ -4543,6 +4588,7 @@ mod pose_write_tests {
             |earlier: Option<(f64, DVec3)>, sample_age: f64, lead: f64, lv: DVec3, av: DVec3| {
                 let mut world = World::new();
                 world.init_resource::<InterpBuffers>();
+                world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
                 world.init_resource::<lunco_core_runtime::SimulationTimeline>();
                 let mut measured = InputLead::default();
                 measured.observe(lead);
@@ -4765,6 +4811,7 @@ mod pose_write_tests {
             ..Default::default()
         });
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         world.init_resource::<InputLead>();
         world.init_resource::<PredictionStepClock>();
         world.init_resource::<PredictedStateLog>();
@@ -4838,6 +4885,7 @@ mod pose_write_tests {
     fn interpolate_proxy_writes_avian_rotation() {
         let mut world = World::new();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         // Clock is now an external resource (advanced in FixedUpdate by
         // `drive_kinematic_proxies`); seat it at the render instant directly. For
         // the single sample at gen_t 0, render_t = −INTERP_DELAY ⇒ snap-to-oldest.
@@ -4908,6 +4956,7 @@ mod pose_write_tests {
         let mut world = World::new();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         world.init_resource::<IncomingSnapshots>();
         world.init_resource::<Time<Fixed>>();
         // newest_gen 0.50 − INTERP_DELAY 0.18 = 0.32 render instant (the clock is
@@ -4992,6 +5041,7 @@ mod pose_write_tests {
         let mut world = World::new();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         world.init_resource::<IncomingSnapshots>();
         world.init_resource::<Time<Fixed>>();
         world.init_resource::<ProxyPlaybackClock>();
@@ -5054,6 +5104,7 @@ mod pose_write_tests {
     fn pushed_prop_world(gid: u64) -> (World, Entity) {
         let mut world = World::new();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         world.init_resource::<FreePredictedStateLog>();
         world.init_resource::<crate::session::DivergenceStats>();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
@@ -5342,6 +5393,7 @@ mod pose_write_tests {
     fn held_input_world(gid: u64, present_x: f32) -> (World, Entity) {
         let mut world = World::new();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         world.init_resource::<PredictedStateLog>();
         world.init_resource::<lunco_core_session::OwnedInputLog>();
         world.init_resource::<crate::session::DivergenceStats>();
@@ -5479,6 +5531,7 @@ mod pose_write_tests {
     fn stale_ack_from_a_previous_owner_does_not_kill_reconciliation() {
         let mut world = World::new();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         world.init_resource::<InputLead>();
         world.init_resource::<PredictionStepClock>();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();

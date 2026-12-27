@@ -281,7 +281,8 @@ Shape:
     over while it rolls at 0.25 to 0.65 m/s starts within 1 mm of the host's
     state instead of 12 mm behind it. Until an input has been acknowledged a
     link takes its snapshot as sent. A wheel the host does not replicate keeps
-    its place on the link that carries it and the roll it had as a follower.
+    its place on the link that carries it and turns at the rate the host
+    reports, continued by its last change over the same time.
     The states predicted before the seat are dropped, so a snapshot that still
     acknowledges an earlier input is not compared with them.
     `maintain_owned_locally` hands the vehicle back once it has come to rest.
@@ -307,7 +308,15 @@ Shape:
     solver (`hold_followed_joints`), so a followed vehicle's links rest on the
     host's poses, and an unreplicated wheel is placed on the link that carries
     it (`reconstruct_proxy_wheels`) with that link's velocity at the hub and
-    the roll the host's chassis motion gives.
+    the turning the host reports.
+- **The host reports how wheels turn.** A wheel that slips, spins free in the air
+  or is held by its motor does not roll with the ground, so its turning does not
+  follow from the vehicle's pose and velocity. `WheelSpinMsg` carries each wheel
+  body's rate about its axle (`WheelAxle`) relative to its carrier, on the
+  snapshot channel and by the same rule as poses: when it changed, or when its
+  refresh is due (`diff_peer_wheel_spins`). The client shows the rate in force
+  at the displayed time (`ReplicatedWheelSpin`) and seats a wheel it takes over
+  with the newest one (`lunco-networking-core::wheel_spin`).
 - **The host pauses an object, clients show it.** A coupled system the host
   pauses (`PauseSimulationObject`, a crash) stays paused until it is retired.
   `PausedSystemsMsg` carries the whole list of paused systems with condition,
