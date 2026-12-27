@@ -11,11 +11,12 @@ use std::net::{Ipv4Addr, SocketAddr};
 
 use lunco_command_contracts::{SessionId, SyncChannel};
 use lunco_core_session::{
-    ClientConnection, LocalSession, NetDisconnectRequest, NetStatus, NetworkRole,
+    ClientConnection, LocalSession, NetStatus, NetworkRole,
+    commands::{JoinServer, LeaveServer},
 };
 
 use crate::protocol::{BulkChannel, CmdChannel, Frame, SnapChannel};
-use crate::shared::{PROTOCOL_ID, netcode_key};
+use crate::shared::{PROTOCOL_ID, client_netcode_key};
 use lunco_networking_sync::codec::{deserialize_env, serialize_env};
 use lunco_networking_sync::sync::{SyncInbox, SyncOutbox};
 
@@ -56,7 +57,6 @@ pub(crate) fn register_client_systems(app: &mut App) {
             // clearing arm of `client_send_outbox` still runs then.
             .run_if(lunco_networking_sync::wire_is_live),
     );
-    app.add_observer(on_net_disconnect_request);
     app.init_resource::<HeldExit>()
         .add_systems(Last, close_connection_before_exit);
     register_all_commands(app);
@@ -140,7 +140,7 @@ pub(crate) fn prepare_client(
     let auth = Authentication::Manual {
         server_addr: SocketAddr::from(([127, 0, 0, 1], server.port())),
         client_id,
-        private_key: netcode_key()?,
+        private_key: client_netcode_key(&server)?,
         protocol_id: PROTOCOL_ID,
     };
     let netcode = NetcodeClient::new(
@@ -179,25 +179,6 @@ pub(crate) fn spawn_client(commands: &mut Commands, prepared: PreparedClient) ->
     commands.trigger(Connect { entity: client });
     client
 }
-
-/// Join a networked session at `address` (`host:port` — a hostname like
-/// `lunica.lunco.space:5888` or an `ip:port`). The same typed command the
-/// in-sim *Connect* button, the HTTP API, MCP, and the CLI all dispatch — the
-/// networking internals establish the connection. Replaces any current one.
-#[lunco_core::Command(default, simulation)]
-pub struct JoinServer {
-    pub address: String,
-    /// Optional self-signed cert SHA-256 digest to pin (hex; colons/whitespace
-    /// tolerated). Empty ⇒ fall back to the ambient digest source
-    /// ([`client_cert_digest`]: `LUNCO_CERT_DIGEST` on native, the URL `#hash` on
-    /// wasm). A browser joining a self-signed LAN host by IP must supply this.
-    #[reflect(default)]
-    pub digest: String,
-}
-
-/// Leave the current session and return to single-player (local sandbox).
-#[lunco_core::Command(default, simulation)]
-pub struct LeaveServer {}
 
 #[lunco_core::on_command(JoinServer)]
 fn on_join_server(
@@ -273,6 +254,7 @@ fn on_leave_server(
     status.connected = false;
     status.peers = 0;
     status.endpoint = String::new();
+    status.last_error.clear();
     local.0 = SessionId::LOCAL;
     if let Some(journal) = journal {
         journal.set_local_author(lunco_networking_sync::journal_plane::local_author_id());
@@ -332,13 +314,6 @@ fn close_connection_before_exit(
     }
 }
 
-/// Translate the always-on application disconnect request into the adapter's
-/// typed command. The sync runtime uses the same request when a peer fails a
-/// mandatory handshake contract, keeping it transport-neutral.
-fn on_net_disconnect_request(_trigger: On<NetDisconnectRequest>, mut commands: Commands) {
-    commands.trigger(LeaveServer {});
-}
-
 /// Reflect the handshake (non-zero [`LocalSession`]) into [`NetStatus`] so the
 /// status bar flips from "connecting…" to "connected".
 fn update_client_netstatus(local: Res<LocalSession>, mut status: ResMut<NetStatus>) {
@@ -396,6 +371,14 @@ fn on_client_disconnected(
             commands.trigger(lunco_cosim_core::commands::ReleaseControlInputs { target: entity });
         }
     }
+    status.last_error = if local.0 == SessionId::LOCAL {
+        format!(
+            "{} did not admit this computer: it is offline, runs another version, or needs another key",
+            status.endpoint
+        )
+    } else {
+        format!("The connection to {} was lost", status.endpoint)
+    };
     local.0 = SessionId::LOCAL;
     // Deliberately KEEP role == Client (and the Disconnected Client entity + the
     // status endpoint) on an *involuntary* drop. The host-loss quiescence path
@@ -408,7 +391,7 @@ fn on_client_disconnected(
     // no live sender).
     status.connected = false;
     status.peers = 0;
-    warn!("[net] host connection lost — client disconnected");
+    warn!("[net] client disconnected: {}", status.last_error);
 }
 
 /// Returns the cert digest for `WtUrlClientIo`.

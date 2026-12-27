@@ -14,7 +14,7 @@ use lunco_capture::camera_feed::{
 };
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{
-    Command, GlobalEntityId, MarkClientLocalExt, entity_display_name,
+    Command, GlobalEntityId, entity_display_name,
     markers::{Callsign, CatalogEntryId},
     on_command, register_commands,
 };
@@ -737,7 +737,6 @@ fn image_rows(rows: &mut Rows, controls: &Controls) {
 pub(super) fn install(app: &mut App) {
     RuntimeUiCapabilities::provide(app, "camera-views");
     register_all_commands(app);
-    app.mark_client_local::<ShowCameraInView>();
     app.add_systems(
         Update,
         (publish_views, follow_window_size, publish_controls),

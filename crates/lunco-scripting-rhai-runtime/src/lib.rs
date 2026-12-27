@@ -124,7 +124,6 @@ impl Plugin for LunCoScriptingRhaiRuntimePlugin {
                     .in_set(lunco_core::RuntimeCycleSet::Ui)
                     .after(bevy::picking::PickingSystems::Last)
                     .after(lunco_core::RuntimeCycleSet::EntityIndex)
-                    .run_if(scripts_run_here)
                     .run_if(ui_world_scripts_are_queued),
             )
             .add_systems(
@@ -138,7 +137,6 @@ impl Plugin for LunCoScriptingRhaiRuntimePlugin {
                 Update,
                 lunco_scripting_rhai_world::world_bridge::drain_world_scripts
                     .in_set(lunco_core::RuntimeCycleSet::Repl)
-                    .run_if(scripts_run_here)
                     .run_if(world_scripts_are_queued),
             )
             .add_systems(
@@ -296,15 +294,6 @@ fn wind_down_twin_scenarios_now(world: &mut World, twin: lunco_workspace::TwinId
     for entity in hosts {
         let _ = world.despawn(entity);
     }
-}
-
-/// Run scripts only on the authoritative host or in standalone mode.
-#[cfg(feature = "rhai")]
-fn scripts_run_here(role: Option<Res<lunco_core_session::NetworkRole>>) -> bool {
-    !matches!(
-        role.as_deref(),
-        Some(lunco_core_session::NetworkRole::Client)
-    )
 }
 
 /// Avoid scheduling the exclusive live-world drain on frames with no REPL work.

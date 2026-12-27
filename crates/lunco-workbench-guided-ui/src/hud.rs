@@ -404,14 +404,6 @@ pub(crate) fn install(app: &mut App) {
         .add_observer(clear_removed_script_card)
         .add_observer(clear_current_script_card);
     register_all_commands(app);
-    use lunco_core::MarkClientLocalExt;
-    app.mark_client_local::<SetHint>()
-        .mark_client_local::<SetObjectives>()
-        .mark_client_local::<SetGuidedHudActions>()
-        .mark_client_local::<SetGuidedHudPerspectives>()
-        .mark_client_local::<SetGuidedHudSignals>()
-        .mark_client_local::<SetGuidedHudLayout>()
-        .mark_client_local::<InspectGuidedHud>();
 }
 
 /// The card the calling script may publish to, or clear.

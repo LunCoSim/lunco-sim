@@ -59,9 +59,6 @@ pub struct NotificationsPlugin;
 impl Plugin for NotificationsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ScreenNotifications>();
-        // Notifications are a per-client toast — client-local, so a
-        // client-targeted presentation scenario may issue them.
-        lunco_core::MarkClientLocalExt::mark_client_local::<ShowNotification>(app);
         register_all_commands(app);
         app.add_systems(Update, tick_notifications);
     }

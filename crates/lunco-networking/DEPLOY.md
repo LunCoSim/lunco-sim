@@ -120,6 +120,7 @@ rsync -av --delete assets/              $DEST:/opt/lunco/assets/
 rsync -av --delete dist/luncosim/       $DEST:/opt/lunco/web/luncosim/
 rsync -av scripts/deploy/               $DEST:/opt/lunco/deploy/   # unit, env, hook, nginx conf
 rsync -av crates/lunco-networking/DEPLOY.md $DEST:/opt/lunco/deploy/DEPLOY.md  # this runbook, on-box
+rsync -av crates/lunco-networking/keys/public-server.key $DEST:/opt/lunco/netcode.key  # the public server's published key
 
 # Fix ownership on the box:
 sudo chown -R lunco:lunco /opt/lunco/luncosim-server /opt/lunco/assets
@@ -233,16 +234,23 @@ environment. `LUNCO_NETCODE_KEY` is 64 hex characters, or
 only with that real key. With no key, the host uses a
 development key and automatically binds `127.0.0.1`.
 
+`sandbox.lunco.space` is the public server: **File → Network → Connect to the
+global server** dials it from every LunCoSim, with the key published in
+[`keys/public-server.key`](keys/public-server.key) and normal certificate
+validation. Run it with `LUNCO_NETCODE_KEY_FILE` pointing at a copy of that
+file and with the CA certificate of step 5. The key is public: it protects
+nothing, so a private server needs a key of its own.
+
 ---
 
 ## 8. Verify from a native client
 
 ```bash
-LUNCO_NETCODE_KEY_FILE=/path/to/netcode.key \
-  luncosim-server --connect sandbox.lunco.space:5888 --api 4102
+luncosim-server --connect sandbox.lunco.space:5888 --api 4102
 ```
 
-The client needs the host's netcode key. `NetworkStatus` on its API reports
+The client needs the host's netcode key. It has the public server's; for any
+other host set `LUNCO_NETCODE_KEY_FILE`. `NetworkStatus` on its API reports
 `connected` and `scene_admitted`; `/api/ready` reports `ready` without a fault.
 The client downloads the scene files from the address the host advertises:
 with `LUNCO_ASSET_BASE_URL=/scenario-assets/` that is

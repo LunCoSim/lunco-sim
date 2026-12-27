@@ -2,7 +2,7 @@
 //! CLI dispatch or logging; the workbench edits the next launch's preference.
 
 use bevy::prelude::*;
-use lunco_core::{Command, MarkClientLocalExt, on_command, register_commands};
+use lunco_core::{Command, on_command, register_commands};
 use lunco_settings::{AppSettingsExt, SettingsSection};
 use serde::{Deserialize, Serialize};
 
@@ -42,7 +42,6 @@ register_commands!(set_debug_console_startup);
 pub(crate) fn install(app: &mut App) {
     app.register_settings_section::<DebugConsoleSettings>();
     register_all_commands(app);
-    app.mark_client_local::<SetDebugConsoleStartup>();
     if cfg!(windows) {
         app.add_systems(Startup, register_debug_menu);
     }

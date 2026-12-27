@@ -228,6 +228,79 @@ pub struct SetEmptyViewportReason {
     pub reason: String,
 }
 
+/// The scene that is open or loading, for an owner that ends it.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct OpenScene<'w, 's> {
+    coordinator: ResMut<'w, lunco_core::SceneTransitionCoordinator>,
+    mount_state: Option<ResMut<'w, lunco_core::SceneMountState>>,
+    in_flight: Option<Res<'w, SceneLoadInFlight>>,
+    prims: Query<'w, 's, &'static UsdPrimPath>,
+}
+
+impl OpenScene<'_, '_> {
+    /// Whether the scene's source file is below the Twin mount `authority`.
+    fn is_read_from(&self, authority: &str) -> bool {
+        let reads =
+            |uri: &str| lunco_assets_core::parse_twin_uri(uri).is_some_and(|(a, _)| a == authority);
+        if let Some(load) = &self.in_flight {
+            return reads(&load.path);
+        }
+        self.mount_state
+            .as_ref()
+            .and_then(|state| state.active_root())
+            .and_then(|root| self.prims.get(root).ok())
+            .and_then(|prim| prim.stage_handle.path())
+            .is_some_and(|path| reads(&path.to_string()))
+    }
+
+    /// Stop the scene's clocks and loads now, and request its teardown.
+    fn retire(&mut self, commands: &mut Commands, reason: String) {
+        if let Some(state) = self.mount_state.as_deref_mut() {
+            state.begin_replacement();
+        }
+        commands.remove_resource::<SceneLoadInFlight>();
+        commands.remove_resource::<lunco_usd_bevy_scene::FailedSceneLoad>();
+        if let Some(id) = self.coordinator.lifecycle_id() {
+            commands.trigger(lunco_core::SceneOwnerRetired { id });
+        }
+        if let Some((id, transition)) = self.coordinator.retire_current_owner() {
+            commands.trigger(lunco_core::SceneTransitionFailed {
+                id,
+                transition,
+                kind: lunco_core::SceneTransitionFailureKind::OwnerRetired,
+                error: reason,
+            });
+        }
+        commands.trigger(ClearScene {});
+    }
+}
+
+/// Network client: the host's scene ends with the downloaded mount it is read
+/// from, when the user leaves, the connection is lost or the host opens another
+/// Twin. A scene the user has opened from elsewhere stays.
+pub(crate) fn clear_scene_on_replica_retired(
+    trigger: On<lunco_core_session::ReplicationOwnerRetired>,
+    mut open: OpenScene,
+    mut commands: Commands,
+) {
+    let lunco_core_session::ReplicationOwner::Twin { scene } = &trigger.event().owner else {
+        return;
+    };
+    if !scene.owns_mount || !open.is_read_from(&scene.authority) {
+        return;
+    }
+    if open.in_flight.is_some() {
+        open.retire(&mut commands, "the host's scene was withdrawn".into());
+        return;
+    }
+    // The scene's programs keep their scene until its teardown; its files are
+    // gone already, so nothing may resolve them for it again.
+    if let Some(state) = open.mount_state.as_deref_mut() {
+        state.begin_replacement();
+    }
+    commands.trigger(ClearScene {});
+}
+
 /// Closing the active Twin requests mounted-scene teardown through the scene
 /// coordinator. Closing an inactive Twin must not clear the active Twin's scene.
 pub(crate) fn clear_scene_on_twin_closed(
@@ -238,8 +311,7 @@ pub(crate) fn clear_scene_on_twin_closed(
     mut backed: ResMut<lunco_usd_bevy_twin::DocBackedTwinScenes>,
     mut registry: ResMut<DocumentRegistry<UsdDocument>>,
     workspace: Option<Res<WorkspaceResource>>,
-    mut coordinator: ResMut<lunco_core::SceneTransitionCoordinator>,
-    mut mount_state: Option<ResMut<lunco_core::SceneMountState>>,
+    mut open: OpenScene,
     mut commands: Commands,
 ) {
     let twin = trigger.event().twin;
@@ -259,25 +331,10 @@ pub(crate) fn clear_scene_on_twin_closed(
     if !trigger.event().was_active {
         return;
     }
-    if let Some(state) = mount_state.as_deref_mut() {
-        state.begin_replacement();
-    }
-    commands.remove_resource::<SceneLoadInFlight>();
-    commands.remove_resource::<lunco_usd_bevy_scene::FailedSceneLoad>();
-    if let Some(id) = coordinator.lifecycle_id() {
-        commands.trigger(lunco_core::SceneOwnerRetired { id });
-    }
-    if let Some((id, transition)) = coordinator.retire_current_owner() {
-        commands.trigger(lunco_core::SceneTransitionFailed {
-            id,
-            transition,
-            kind: lunco_core::SceneTransitionFailureKind::OwnerRetired,
-            error: format!("scene owner Twin {} closed", trigger.event().twin.raw()),
-        });
-    }
-    if trigger.event().was_active {
-        commands.trigger(ClearScene {});
-    }
+    open.retire(
+        &mut commands,
+        format!("scene owner Twin {} closed", twin.raw()),
+    );
 }
 
 /// Open one scene selected by the active Twin loading policy. The command
@@ -1767,6 +1824,59 @@ mod restart_overlay_tests {
                 && failures[0].contains("is invalid"),
             "{failures:?}"
         );
+    }
+
+    #[test]
+    fn a_withdrawn_host_mount_closes_only_the_scene_read_from_it() {
+        for (authority, owns_mount, closes) in [
+            ("host", true, true),
+            ("other", true, false),
+            ("host", false, false),
+        ] {
+            let mut app = App::new();
+            app.init_resource::<lunco_core::SceneTransitionCoordinator>()
+                .init_resource::<lunco_core::SceneMountState>()
+                .init_resource::<lunco_core::RuntimeFaults>()
+                .add_observer(clear_scene_on_replica_retired)
+                .add_observer(crate::scene::on_scene_transition_failed)
+                .add_observer(
+                    |_: On<ClearScene>,
+                     mut state: ResMut<lunco_core::SceneTransitionCoordinator>| {
+                        state.admit(lunco_core::SceneTransitionRequest::Clear);
+                    },
+                );
+            let id = app
+                .world_mut()
+                .resource_mut::<lunco_core::SceneTransitionCoordinator>()
+                .start(lunco_core::SceneTransition::load(
+                    "twin://host/scene.usda",
+                    "/World",
+                ));
+            app.insert_resource(SceneLoadInFlight {
+                transition_id: id,
+                path: "twin://host/scene.usda".into(),
+                stage_id: Handle::<UsdStageAsset>::default().id(),
+                reloads_stage: false,
+            });
+            app.world_mut()
+                .trigger(lunco_core_session::ReplicationOwnerRetired {
+                    owner: lunco_core_session::ReplicationOwner::Twin {
+                        scene: lunco_core_session::ReplicatedSceneOwner {
+                            connection: Entity::PLACEHOLDER,
+                            host_twin: lunco_workspace::TwinId::new(1),
+                            authority: authority.into(),
+                            root: "cache".into(),
+                            owns_mount,
+                        },
+                    },
+                });
+            app.world_mut().flush();
+            let state = app
+                .world()
+                .resource::<lunco_core::SceneTransitionCoordinator>();
+            assert_eq!(state.active_id().is_none(), closes, "{authority}");
+            assert_eq!(state.has_admitted(), closes, "{authority}");
+        }
     }
 
     #[test]

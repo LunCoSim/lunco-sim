@@ -1,3 +1,4 @@
+// @peer both
 // @timing presentation
 // Twin navigation: one way to move around any Twin and to work with its vehicles, at three levels.
 //
@@ -10,12 +11,15 @@
 //                            that have them. A click on a vehicle selects it, a double click on it drives it, a
 //                            double click on the ground flies there.
 //   3D view (C)              free flight with the avatar's own controls. C again returns to the plan view.
-//   Driving                  a possessed vehicle takes the keyboard (the vehicle's controls); G leaves it and the
-//                            view returns to where it was.
+//   Driving                  a possessed vehicle takes the keyboard (the vehicle's controls); the cancel key
+//                            (Backspace or Escape by default) leaves it and the view returns to where it was.
 //
 // A sent vehicle steers itself: a vehicle whose drive law has the autopilot ports (autopilot_enable,
 // autopilot_target_x/z) gets one waypoint and its Modelica law drives it; one without them is driven toward the point
 // by the generic navigation bridge (nav_to) each tick. A vehicle with neither takes no orders and says so.
+//
+// In a network session every computer runs this program for its own user: the view, the selection and driving are
+// theirs. Sending is the host's: an order needs the vehicle's ports, which a client may write only while it drives.
 //
 // A Twin turns this on with an owner scope that applies LunCoNavigationAPI, carries its settings and has a program
 // child that references this file and sets its surface (a prim owns one program, so navigation has an owner of its own):
@@ -114,7 +118,7 @@ fn leave_plan() {
 fn plan_active() {this.plan}
 fn toggle_view() {
     if is_unattended() {this.say("There is no window to look through."); return;}
-    if this.driving!=() {this.say("Leave the vehicle first (G)."); return;}
+    if this.driving!=() {this.say("Leave the vehicle first ("+input_hint("cancel")+")."); return;}
     if this.plan_active() {
         this.leave_plan();
     } else {
@@ -216,18 +220,17 @@ fn select(vehicle) {
 // ── Driving ────────────────────────────────────────────────────────────────────────────────────────────────────────
 fn drive(vehicle) {
     this.cancel(vehicle);
-    let was_plan=this.plan_active();
-    if was_plan {this.leave_plan();}
+    // The vehicle's camera takes the plan view's place; a refusal leaves the view as it is.
     let r=cmd("AcquireControl",#{target:vehicle,bind_camera:true});
     if r.ok!=true {
-        if was_plan {this.enter_plan(());}
         this.say(this.name_of(vehicle)+" cannot be driven: "+r.to_string());
         return;
     }
-    this.driving=#{vehicle:vehicle,plan:was_plan};
-    this.say("Driving "+this.name_of(vehicle)+". G leaves it.");
+    this.driving=#{vehicle:vehicle,plan:this.plan_active()};
+    this.plan=false;
+    this.say("Driving "+this.name_of(vehicle)+". "+input_hint("cancel")+" leaves it.");
 }
-// Possession ended (G, the vehicle's own panel or another program): the view goes back to where it was.
+// Possession ended (the cancel key, the vehicle's own panel or another program): the view goes back to where it was.
 fn released() {
     if this.driving==() {return;}
     let back=this.driving.plan; this.driving=();
@@ -244,6 +247,7 @@ fn order_kind(vehicle) {
     ()
 }
 fn send(vehicle,at) {
+    if is_network_client() {this.say("Only the host can send vehicles. Double click "+this.name_of(vehicle)+" to drive it."); return;}
     let kind=this.order_kind(vehicle);
     if kind==() {this.say(this.name_of(vehicle)+" takes no orders: it has no autopilot or steering ports."); return;}
     let key=vehicle.to_string();

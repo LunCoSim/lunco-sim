@@ -81,6 +81,12 @@ fn on_ground(x, z) {
     [x, y, z]
 }
 
+/// Whether this computer has joined a session another one hosts. A program on
+/// it serves its own user: the host decides everything that is shared.
+fn is_network_client() {
+    query("NetworkStatus").role == "client"
+}
+
 /// Nearest registered entity id to a world point, or () if none. Pass `me` as
 /// `self_id` to exclude yourself.
 fn nearest(point, self_id) {

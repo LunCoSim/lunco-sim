@@ -12,7 +12,7 @@
 //!   link* button and the web path agree on the format.
 //!
 //! Both forms decode to the same [`ConnectLink`], which the UI turns into the
-//! typed [`JoinServer`](crate::client::JoinServer) command — after a user
+//! typed [`JoinServer`](lunco_core_session::commands::JoinServer) command — after a user
 //! confirm, since an unsolicited link must not silently redirect a session.
 //!
 //! Pure module (no bevy, no I/O) so it unit-tests in isolation and is reused by
@@ -26,7 +26,7 @@ pub const SCHEME: &str = "luncosim";
 pub const PUBLIC_BASE: &str = "https://lunica.lunco.space/";
 
 /// A decoded connect request: where to dial and (optionally) which self-signed
-/// cert digest to pin. Mirrors the fields of [`crate::client::JoinServer`].
+/// cert digest to pin. Mirrors the fields of [`lunco_core_session::commands::JoinServer`].
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ConnectLink {
     /// `host:port` — a hostname or `ip:port`.

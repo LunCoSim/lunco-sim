@@ -20,7 +20,12 @@ execution target with `// @peer host|client|both` and its cadence with
 `// @timing simulation|presentation`; omitted timing is simulation. Presentation
 programs use the same lifecycle and task interpreter on the application-frame
 clock, including while simulation is held. They submit typed domain commands
-instead of reflection/structural writes. Native waits inherit the caller's
+instead of reflection/structural writes. A program that serves the user of its
+own computer (camera, selection, taking a vehicle) is `// @peer both`: on a
+network client it may issue window-owned commands, request or release control,
+and drive what the session owns; the host owns the rest, and a dropped command
+is a warning of the document. `is_network_client()` tells the two apart.
+Native waits inherit the caller's
 clock; simulation helpers `sim_tick()`, `dt()` and `elapsed_seconds()` remain
 simulation-only. `host` includes standalone authoritative mode. These
 directives do not choose its Core/Application/Twin owner or install schedules.
@@ -827,7 +832,7 @@ libraries → `<twin>/tools/*.rhai`.
 - ❌ A per-tick control law (PID, force mixing) in rhai — belongs in Modelica.
 - ❌ `goto(...)` — reserved word; use `nav_to`.
 - ❌ Expecting an `emit` to be seen in the same scenario pass — it arrives on the next pass.
-- ❌ Assuming a scenario runs on clients — it's host-authoritative; clients get replicated state, not the script.
+- ❌ Assuming a scenario runs on clients — without `// @peer client|both` only the host runs it; clients get replicated state, not the script. A program that answers this computer's user (`scene.activate`, `runtime.ui.action`, the camera) needs `// @peer both`, or clicks do nothing for a user who joined.
 - ❌ A generic `spawn(...)` — use `cmd("SpawnEntity", #{entry_id, position})` so clients reconstruct from the catalog. Actorless Rhai/API callers of raw-file scenes also supply a stable nonzero `producer_id`.
 - ❌ Reading raw `Transform` for position — use `world_pos` (float-origin correct).
 - ✅ Passing `Fn("named_action")` to `once`/`step`/`wait_until` when the

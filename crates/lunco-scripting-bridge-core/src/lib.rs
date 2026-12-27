@@ -396,11 +396,11 @@ thread_local! {
     /// whenever a [`WorldScope`] enters or drops, so it never leaks across evals.
     static SCRIPT_AUTHORITY: Cell<Option<SessionId>> = const { Cell::new(None) };
 
-    /// True while a **client-targeted** scenario runs on a predicting client. Its
-    /// [`cmd`] calls are then restricted to the client-local surface
-    /// ([`lunco_core::ClientCommandPolicy`]) so a presentation/HUD script can't
-    /// mutate authoritative sim state. Set per-pass by the scenario driver; reset
-    /// with the [`WorldScope`] so it never leaks across evals.
+    /// True while a scenario program runs on a network client. Its [`cmd`]
+    /// calls are then restricted to the user it serves: that user's window,
+    /// requests for control, and the endpoints the session owns. Set per-pass by
+    /// the scenario driver; reset with the [`WorldScope`] so it never leaks
+    /// across evals.
     static SCRIPT_CLIENT_LOCAL: Cell<bool> = const { Cell::new(false) };
 
     /// Names of authoritative commands a client-targeted scenario tried to issue
@@ -496,8 +496,8 @@ pub fn set_script_client_local(on: bool) {
     SCRIPT_CLIENT_LOCAL.with(|c| c.set(on));
 }
 
-/// Whether the current script is a client-targeted scenario (its `cmd()`s are
-/// restricted to the client-local surface).
+/// Whether the current script is a scenario program on a network client, whose
+/// `cmd()`s are restricted to the user it serves.
 pub fn script_is_client_local() -> bool {
     SCRIPT_CLIENT_LOCAL.with(|c| c.get())
 }
@@ -548,9 +548,15 @@ pub fn enforce_script_mutation(
 ) -> Result<(), String> {
     ensure_script_mutation_allowed()?;
     validate_simulation_entity_access(world, target_gid, capability, ScriptEntityAccess::Write)?;
-    if script_is_client_local() {
+    // The host owns the world of a client, whoever the script serves.
+    if script_is_client_local()
+        || matches!(
+            world.get_resource::<lunco_core_session::NetworkRole>(),
+            Some(lunco_core_session::NetworkRole::Client)
+        )
+    {
         return Err(format!(
-            "'{capability}' denied: direct script mutations are not available from a client-targeted script; use an allowed typed command"
+            "'{capability}' denied: a script on a network client cannot change the world directly; use a typed command"
         ));
     }
     enforce_script_authority(world, capability, target_gid)
@@ -1171,8 +1177,11 @@ pub fn cmd_value(name: &str, params: ApiValue) -> ApiValue {
         let routed = world
             .get_resource::<lunco_api::route::CommandRoute>()
             .is_some_and(|route| route.routes_window_command(name));
+        let mut window_owned = routed;
         let (params, target_gids) = match find_api_command(&type_reg, name, visibility) {
             Ok(registration) => {
+                window_owned |= lunco_api::route::command_owner(registration)
+                    == Some(lunco_core::WorldOwner::Window);
                 let params = match bind_execution_twin_identity(params, registration) {
                     Ok(params) => params,
                     Err(error) => return command_result_error(id, "rejected", error),
@@ -1214,30 +1223,20 @@ pub fn cmd_value(name: &str, params: ApiValue) -> ApiValue {
             }
         };
 
-        // Client-targeted scenario on a predicting client: allow ONLY the
-        // client-local surface (HUD / notifications / camera). Anything else is
-        // an authoritative mutation the host owns — running it here would
-        // double-apply or fight replication, so drop it (the host stays the sole
-        // author of shared sim state). Deny-all by default: a command opts in via
-        // `App::mark_client_local` in its own crate.
+        // A program on a client serves that peer's user. It may:
+        // 1. change the user's own window (a window-owned command);
+        // 2. ask the host for control of an endpoint, or give it back;
+        // 3. drive what its session owns: an ownership-gated command (such as
+        //    `SetPorts`) applies here at once as a prediction and is
+        //    re-authorized by the host under the same gate.
+        // Anything else changes shared state, which the host's own copy of the
+        // scene decides.
         if script_is_client_local() {
-            let allowed = world
-                .get_resource::<lunco_core::ClientCommandPolicy>()
-                .is_some_and(|p| p.allows(name));
-            // Case 2 — a client script may drive what it OWNS. Beyond the static
-            // client-local surface (Case 1), a client-targeted script may issue an
-            // **ownership-gated** command (e.g. `SetPorts`) against a target this
-            // client possesses. That is the legitimate predict-own input path: the
-            // command applies LOCALLY this tick (immediate client-side prediction)
-            // AND is forwarded to the host, which re-authorizes under the SAME
-            // ownership gate — so no authority is smuggled. A non-owned target, or
-            // a command that isn't ownership-gated, stays dropped (Case 1). This
-            // reuses the authority substrate (`CommandPolicyRegistry` +
-            // `SessionRegistry`) rather than a second allowlist.
+            let policies = world.get_resource::<CommandPolicyRegistry>();
+            let allowed =
+                window_owned || policies.is_some_and(|registry| registry.requests_control(name));
             let owns_target = !allowed
-                && world
-                    .get_resource::<CommandPolicyRegistry>()
-                    .is_some_and(|reg| reg.policy_for(name).ownership_gated)
+                && policies.is_some_and(|reg| reg.policy_for(name).ownership_gated)
                 && !target_gids.is_empty()
                 && match (
                     world.get_resource::<lunco_core_session::LocalSession>(),
@@ -2884,6 +2883,59 @@ mod tests {
         assert!(enforce_script_authority(&world, capability::STRUCTURAL_MUTATE, Some(2)).is_err());
     }
 
+    /// A program on a client may change its user's window and ask for control;
+    /// a command that changes shared state is the host's.
+    #[test]
+    fn a_client_program_commands_its_users_window_and_control_requests_only() {
+        #[lunco_core::Command(default, window)]
+        struct ViewCommand {}
+        #[lunco_core::Command(default, simulation)]
+        struct ClaimControl {}
+        #[lunco_core::Command(default, simulation)]
+        struct SharedStateCommand {}
+
+        let mut world = World::new();
+        let type_registry = AppTypeRegistry::default();
+        {
+            let mut types = type_registry.write();
+            types.register::<ViewCommand>();
+            types.register::<ClaimControl>();
+            types.register::<SharedStateCommand>();
+        }
+        world.insert_resource(type_registry);
+        world.init_resource::<ApiEntityRegistry>();
+        world.init_resource::<CommandResults>();
+        world.init_resource::<CommandPolicyRegistry>();
+        let _scope = WorldScope::enter(
+            &mut world,
+            lunco_core::RuntimeExecutionContext::unclassified(),
+        );
+        let status = |name: &str| {
+            let result = cmd_value(name, HookValue::Map(Vec::new()));
+            map_value(&result, "status").cloned()
+        };
+        let rejected = Some(HookValue::Str("rejected".into()));
+
+        assert_ne!(status("SharedStateCommand"), rejected);
+        set_script_client_local(true);
+        assert_ne!(status("ViewCommand"), rejected);
+        assert_ne!(status("ClaimControl"), rejected);
+        assert_eq!(status("SharedStateCommand"), rejected);
+        assert_eq!(take_script_rejects(), ["SharedStateCommand"]);
+    }
+
+    #[test]
+    fn any_script_on_a_network_client_cannot_change_the_world_directly() {
+        let mut world = World::new();
+        world.insert_resource(lunco_core_session::NetworkRole::Client);
+        let _scope = WorldScope::enter(
+            &mut world,
+            lunco_core::RuntimeExecutionContext::unclassified(),
+        );
+        assert!(!script_is_client_local());
+        assert!(enforce_script_mutation(&world, capability::FIELD_MUTATE, Some(1)).is_err());
+    }
+
     #[test]
     fn client_targeted_scripts_cannot_use_direct_mutation_paths() {
         let mut world = World::new();
@@ -2900,7 +2952,7 @@ mod tests {
         ] {
             let error = enforce_script_mutation(&world, capability, Some(1))
                 .expect_err("client-targeted direct mutation must be rejected");
-            assert!(error.contains("client-targeted"), "{error}");
+            assert!(error.contains("network client"), "{error}");
         }
 
         assert!(script_is_client_local());

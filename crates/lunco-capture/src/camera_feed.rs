@@ -4,8 +4,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureFormat, TextureUsages};
 use lunco_command_contracts::{Ack, OpId, Reject};
 use lunco_core::{
-    AppSceneExt, Command, GlobalEntityId, MarkClientLocalExt, SceneOwned, SceneResource,
-    on_command, register_commands,
+    AppSceneExt, Command, GlobalEntityId, SceneOwned, SceneResource, on_command, register_commands,
 };
 use lunco_render::camera_image::CameraImageEffects;
 use std::collections::BTreeMap;
@@ -233,14 +232,6 @@ impl Plugin for CameraFeedPlugin {
     fn build(&self, app: &mut App) {
         register_all_commands(app);
         app.register_type::<CameraImageEffects>();
-        app.mark_client_local::<CreateCameraFeed>()
-            .mark_client_local::<SetCameraFeed>()
-            .mark_client_local::<SetCameraFeedResolution>()
-            .mark_client_local::<RemoveCameraFeed>()
-            .mark_client_local::<InspectCameraFeeds>()
-            .mark_client_local::<ProjectCameraFeedSubject>();
-        app.mark_client_local::<SetCameraImageEffects>()
-            .mark_client_local::<InspectCameraImageEffects>();
         app.init_scene_resource::<CameraFeeds>()
             .add_systems(Update, retire_missing_sources);
     }

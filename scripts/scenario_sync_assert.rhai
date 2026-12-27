@@ -1,10 +1,7 @@
 // Scene-graph assertion for the scenario-sync integration test
 // (scripts/scenario_sync_test.sh). Run against the HOST serving the twin — NOT
-// the client: a networked client deliberately does not run scripts
-// (`scripts_run_here` is false for `NetworkRole::Client`, so authoritative
-// scenario logic isn't double-applied), so `drain_world_scripts` never executes
-// there and a rhai assertion would hang. The client's synced scene is asserted
-// separately with the synchronous `ListEntities` API (scripts/api/entities_present.py).
+// the client: the client's synced scene is asserted separately with
+// the synchronous `ListEntities` API (scripts/api/entities_present.py).
 //
 // The prim paths to check come from `ASSERT_PRIMS`, injected by the harness as a
 // prelude (`luncosim rhai --api <port> --stdout -e '<prelude>\n<file>'`). Each

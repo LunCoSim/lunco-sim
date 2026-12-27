@@ -343,7 +343,6 @@ impl Plugin for WindowInputPlugin {
             app.add_plugins(lunco_input_core::InputBindingsPlugin);
         }
         app.add_message::<PendingWindowInput>();
-        lunco_core::MarkClientLocalExt::mark_client_local::<InjectWindowInput>(app);
         register_all_commands(app);
         // WindowEvent is consumed by Bevy Picking in First, while the typed
         // keyboard/mouse messages are consumed by InputSystems in PreUpdate.

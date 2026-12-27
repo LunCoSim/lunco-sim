@@ -63,6 +63,23 @@ replication runtime; the deployment guide owns service and TLS facts.
   rover, a client that joins a paused host, and that a client with another
   netcode key is not admitted. Build
   `lunco-luncosim-server` first; `--port` chooses the four ports it uses.
+- [`scripts/api/test_network_window_client.py`](../../scripts/api/test_network_window_client.py)
+  is the gate for a user at a client's window: it joins from the running
+  application and uses pointer and key input to select a rover, take it with a
+  double click, drive it on the host and give it back, and checks a refused
+  takeover, that leaving closes the host's scene without an error, and the reason
+  of a failed connection. It needs both
+  `luncosim-server` and a networking build of `luncosim`.
+- The status bar and **File → Network** show `NetStatus`, which the simulation
+  mirrors to the window. **Connect to the global server** dials
+  `PUBLIC_SERVER_ADDRESS` with the key published in
+  `crates/lunco-networking/keys/public-server.key`. That server must run with
+  this key and a CA certificate, because the button pins no digest.
+- A client binds a vehicle as soon as its user takes it and awaits the host's
+  answer: a refusal, or a table that gives the vehicle to another session, ends
+  the binding. The host's scene ends with the mount it was downloaded to, so
+  leaving, a lost connection or another Twin on the host closes it; a scene the
+  user opened from elsewhere stays.
 - Start a headless host with its Twin: `luncosim-server --twin DIR --host PORT
   --api PORT`. Without `--twin` or `--scene` the server has no scene and
   clients receive none.
