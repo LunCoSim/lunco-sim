@@ -305,11 +305,17 @@
      "/VehicleFinishes/MliFoil/Surface.info:wesl:sourceAsset",
      "/VehicleFinishes/SolarPanel/Shader.info:wesl:sourceAsset"
     ],
+    "assets/scenes/fixtures/light_stands_for.usda": [
+     "/Lamps/Looks/Gas/Shader.info:wesl:sourceAsset"
+    ],
     "assets/scenes/fixtures/shader_wire_errors.usda": [
      "/World/Looks/Declared/Surface.info:wesl:sourceAsset",
      "/World/Looks/NoConstant/Surface.info:wesl:sourceAsset",
      "/World/Looks/Unbound/Surface.info:wesl:sourceAsset",
      "/World/Looks/WiredOnShader/Surface.info:wesl:sourceAsset"
+    ],
+    "assets/scenes/fixtures/volume_light.usda": [
+     "/Glows/Looks/Gas/Shader.info:wesl:sourceAsset"
     ],
     "assets/scenes/luncosim/crater_cup_press.usda": [
      "/World/PressFinishes/Finish02/Shader.info:wesl:sourceAsset",
@@ -347,6 +353,21 @@
     "assets/scenes/tests/nozzle_wall_thermal.usda": [
      "/World/Looks/Thermal/Surface.info:wesl:sourceAsset"
     ],
+    "assets/scenes/tests/path_traced_field_medium/path_traced_field_medium.usda": [
+     "/FieldMedium/Looks/FieldAbsorb2/Shader.info:wesl:sourceAsset",
+     "/FieldMedium/Looks/FieldAbsorbHalf/Shader.info:wesl:sourceAsset",
+     "/FieldMedium/Looks/FieldGlow/Shader.info:wesl:sourceAsset",
+     "/FieldMedium/Looks/FieldHazeBack/Shader.info:wesl:sourceAsset",
+     "/FieldMedium/Looks/Gradient/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/scenes/tests/path_traced_flame_light/path_traced_flame_light.usda": [
+     "/FlameLight/Looks/Glow/Shader.info:wesl:sourceAsset",
+     "/FlameLight/Looks/Smoke/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/scenes/tests/path_traced_medium_majorant/path_traced_medium_majorant.usda": [
+     "/MediumMajorant/Looks/Half/Shader.info:wesl:sourceAsset",
+     "/MediumMajorant/Looks/Right/Shader.info:wesl:sourceAsset"
+    ],
     "assets/scenes/tests/path_traced_medium_refused/path_traced_medium_refused.usda": [
      "/MediumRefused/Looks/Broken/Shader.info:wesl:sourceAsset",
      "/MediumRefused/Looks/Fine/Shader.info:wesl:sourceAsset",
@@ -354,6 +375,12 @@
      "/MediumRefused/Looks/OnSurface/Shader.info:wesl:sourceAsset",
      "/MediumRefused/Looks/Thick/Shader.info:wesl:sourceAsset",
      "/MediumRefused/Looks/White/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/scenes/tests/path_traced_mist/path_traced_mist.usda": [
+     "/MistTest/Looks/Gas/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/scenes/tests/path_traced_smoke/path_traced_smoke.usda": [
+     "/SmokeTest/Looks/Gas/Shader.info:wesl:sourceAsset"
     ],
     "assets/scenes/tests/path_traced_uniform_medium/path_traced_uniform_medium.usda": [
      "/UniformMedium/Looks/Absorb1/Shader.info:wesl:sourceAsset",
@@ -502,6 +529,16 @@
     "assets/scenes/tests/sandbox_smoke.usda": [
      "lunco:/textures/stars.png"
     ],
+    "assets/scenes/tests/scene_export/scenes/incomplete.usda": [
+     "lunco:/scenes/tests/scene_export/no_such_part.usda",
+     "twin:/notes/no_such_picture.png",
+     "twin:/parts/short_mast.usda"
+    ],
+    "assets/scenes/tests/scene_export/scenes/station.usda": [
+     "twin:/notes/b.txt",
+     "twin:/parts/short_mast.usda",
+     "twin:/uuid-3b7c1d0e52a84f6c9e1ab4d28f60c735/parts/tall_mast.usda"
+    ],
     "assets/scenes/tests/terrain_start_gate_missing_dem.usda": [
      "fixtures/terrain_start_gate_absent"
     ],
@@ -521,7 +558,7 @@
   },
   "usdValidation:CompositionErrorTest.CompositionError": {
    "status": "by-design",
-   "reason": "The dynamic_reference_composition and initial_usd_composition_default scenes reference a missing layer on purpose.",
+   "reason": "The dynamic_reference_composition and initial_usd_composition_default scenes and scene_export/incomplete.usda reference a missing layer on purpose; scene_export/station.usda uses twin:// addresses, which only an open Twin resolves.",
    "findings": {
     "assets/scenes/tests/dynamic_reference_composition/initial_allow.usda": [
      "/World/Partial"
@@ -534,6 +571,13 @@
     ],
     "assets/scenes/tests/initial_usd_composition_default/partial.usda": [
      "/Partial"
+    ],
+    "assets/scenes/tests/scene_export/scenes/incomplete.usda": [
+     "/Station/Gone",
+     "/Station/Mast"
+    ],
+    "assets/scenes/tests/scene_export/scenes/station.usda": [
+     "/Station/Mast"
     ]
    }
   },

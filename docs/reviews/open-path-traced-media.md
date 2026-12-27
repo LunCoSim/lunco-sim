@@ -222,22 +222,36 @@ grow with each kind.
 
 ## Medium emission as a light
 
-From step 3 every ray that crosses a flame gathers its emission, so a mirror
-shows the flame and a floor is lit by it. This is already unbiased, but a small
-flame is found rarely and the floor is noisy. Step 4 lowers the noise; it does
-not change the mean.
+Every ray that crosses a flame gathers its emission, so a mirror shows the flame and a floor
+is lit by it. A small flame is found rarely, and the floor is noisy. A medium with
+`VolumeLightAPI` is also sampled as a light. This lowers the noise and does not change the
+mean.
 
-- A medium with emission becomes a light source kind.
-- Choose a direction in the cone of the bound's bounding sphere, and integrate
-  emission times transmittance along that ray up to the first surface. This has
-  no `1/d^2` singularity. A plume with a length over four radii uses up to 8
-  spheres along its axis and picks one; the density is the mean of their cones.
-- Rays of both techniques can find the emission. Weight them with the power
-  heuristic in solid angle: a surface or phase ray that crosses the medium has
-  the light density `cone / light count`. Camera rays and perfect mirrors have
-  weight 1.
-- With the shading point inside the bounding sphere the cone does not exist. The
-  light density is 0 and the surface or phase ray has weight 1.
+- **Direction:** choose a point `p` evenly in the bound, and take the direction to it. Per
+  steradian its density is `integral of t^2 dt / V = (t1^3 - t0^3) / (3 V)`, where `t0` to `t1`
+  is the part of the ray in the bound and `V` the volume of the bound. It is a closed form for
+  each of the three shapes. It holds for a position inside the bound (`t0 = 0`) and for a long
+  plume, so no bounding sphere, no row of spheres and no special case are needed.
+- **Light along it:** emission times length at one random point of the interval, up to the first
+  surface, dimmed by all media on the way. The ray goes through the whole bound, so there is
+  no `1/d^2`.
+- **No light is counted twice.** Two techniques find the same emission: light samples, with
+  the density `q = density / light count`, and scattered rays, with the density `p` of the
+  surface or phase function. The weights are `q^2 / (q^2 + p^2)` and `p^2 / (q^2 + p^2)`. Both are
+  functions of the same position, medium and direction, and add up to one for every direction,
+  so the sum of the two means is the whole integral. Each medium is an integral of its own, with
+  its own weight on the same ray.
+- **Weight 1 for a scattered ray** where `q` is 0 or no light sample exists: a camera ray, a
+  perfect mirror, a medium without `VolumeLightAPI`. The interval for `q` ignores surfaces, in
+  both techniques.
+- Near the bound `q` goes to zero with `t^2`. The weight goes to zero with it, so one light sample
+  never exceeds what a scattered ray could give.
+
+The estimate outside the renderer, for a matte floor and equal samples: an even sphere of 0.5 m
+at 2 m gives the closed form `emission * V / d^2` (0.1309 against 0.1309), and the relative
+deviation of one sample falls from 4.1 to 0.03. A flame of 4 m by 1 m radius beside the point
+falls from 2.6 to 0.23, below the flame from 1.07 to 0.39. Inside a glowing sphere there is
+no gain (0.15 and 0.19).
 
 A lamp that gives the light of a plume in the rasterizer names the plume in
 `rel lunco:light:standsFor`. The path tracer leaves it out while the plume is traced. No
@@ -300,18 +314,24 @@ The mechanism is done. What remains is one commit for each kind of medium:
 
 ## Step 4: emission as a light
 
-- **Fork:** `LightSourceId::Medium`, a new odd kind, `sample_medium_light`,
-  `medium_light_pdf`, and the weights on emission gathered along a segment.
-- **LunCoSim:** `VolumeLightAPI` read in `crates/lunco-usd-bevy-light`, passed as
-  a flag of `RaytracingMedium`.
-- **Test** `path_traced_flame_light`: a floor beside a flame, with and without
-  `VolumeLightAPI`, has the same mean luma within 3 % at many samples, and at 32
-  samples a larger lit share with it. A plate throws a shadow; a flame lights a
-  neighbouring smoke volume.
-- **Negative:** `VolumeLightAPI` on a prim without a volume material is an error;
-  a flame with zero emission adds no light source.
-- **Risk:** a wrong weight brightens the picture and looks plausible. The
-  equal-mean check is the guard.
+Done. The lamp of the same light, the glowing sphere without the schema and the sphere with it
+give a floor of 0.5625, 0.5609 and 0.5625 mean luma. After four frames 61 % of the floor is
+lit without light samples and all of it with them.
+
+- **Fork:** `LightSourceId::Medium`, the light kind 9, `sample_medium_light` in `sampling.wesl`,
+  `medium_light_pdf` and `gathered_emission_weight` in `media.wesl`,
+  `RaytracingMedium::sampled_as_light`. An even medium without emission adds no light source.
+- **LunCoSim:** `VolumeLightAPI` on the gprim, read with the volume material
+  (`ShaderLook::volume_light`). The light inputs of the schema are not read; the lint says so.
+- **Test** `path_traced_flame_light`: a glowing sphere lights the floor like the lamp of
+  `emission * V` candela, with and without the schema; a flame, the shadow of a plate and a
+  smoke ball have the same mean with and without it; after a few samples nearly all pixels are
+  lit with it, and many are black without.
+- **Negative:** `volume_light_lint`.
+- **Decided for now:** a medium is a light only where the scene says so. Each light takes
+  an equal share of the samples, and what a shader function emits is not known on the CPU, so
+  every fog and idle thruster would take samples from the Sun. If scenes get many flames, pick a
+  light by its power.
 
 ## Step 5: aerial perspective
 

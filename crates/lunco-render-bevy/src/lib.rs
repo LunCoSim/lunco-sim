@@ -34,6 +34,7 @@ mod planet_shadow;
 mod procedural_sky;
 mod ray_order;
 mod regolith_detail;
+mod sample_ack;
 mod scene_camera;
 mod scene_depth;
 mod scene_view_shadows;

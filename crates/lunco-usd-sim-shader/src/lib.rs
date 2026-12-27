@@ -601,6 +601,7 @@ fn apply_usd_shader_material_read(
     look.volume_resolution = volume_resolution;
     look.double_sided = double_sided || medium;
     look.medium = medium;
+    look.volume_light = medium && reader.has_api_schema(sdf_path, "VolumeLightAPI");
     // REMOVE the `PbrLook`, don't just overlay: an entity carrying both intents
     // gets two materials from the two binders and the mesh draws TWICE.
     // ShaderLook is also the owner of the shader-parameter port backend. Publish

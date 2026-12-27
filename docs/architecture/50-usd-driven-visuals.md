@@ -723,6 +723,15 @@ empty keeps its lamp. The match is by prim path within one copy of the asset
 (`LightStandsFor` in `lunco-render`, read in `bind_backend`). Tests: `raster_flame_lamp`,
 `path_traced_flame_lamp`, `light_stands_for_lint`.
 
+A medium with `VolumeLightAPI` is a light of the path tracer (`ShaderLook::volume_light`).
+Rays that leave a surface or a cloud by chance find a flame rarely when it looks small from
+there, and the picture is grainy. The path tracer sends some rays toward such a flame. The
+picture has the same mean, with far less noise. The schema applies to the gprim that the
+material is bound to. Its emission is the whole light; `inputs:intensity` and the like are not
+read. Every light takes a share of the light samples, so apply it to flames that light
+something, not to a cloud that only scatters. Tests: `path_traced_flame_light`,
+`volume_light_lint`.
+
 ### Sunlight in a volume shader
 
 `sun_direction.wesl` gives a shader the scene's Sun:

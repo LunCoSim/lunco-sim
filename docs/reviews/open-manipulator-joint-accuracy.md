@@ -57,7 +57,7 @@ sleeping on, a chain can fall asleep during a swing. Its angle and torque then
 stay those of that moment.
 
 `motor_lagrange` in the Avian fork sizes a position drive from the two bodies of
-its joint. Slider drives still use it. The implicit spring-damper then resists a motion that the
+its joint. The implicit spring-damper then resists a motion that the
 joint pins prevent, and a drive at rest holds
 
 `stiffness × angle / (1 + h·w·(damping + h·stiffness))`
@@ -67,11 +67,11 @@ hinge axis, each about its own center of mass. The formula gives the measured
 root factors within 0.05 %. It has no term for chain length: the chains soften
 with length because their authored damping grows with the load they carry.
 
-## Hinge drives
+## Hinge and slider drives
 
-The pinned Avian fork (`d938ec2`) solves every mechanism with a hinge position
-drive as one system before positions are integrated, with the hard joint rows,
-drives, armatures, torque limits and hard stops together. Measured in the
+The pinned Avian fork (`2c9271c`) solves every mechanism with a hinge or slider
+position drive as one system before positions are integrated, with the hard joint
+rows, drives, armatures, effort limits and hard stops together. Measured in the
 fork's own tests, on chains with the same parameters:
 
 | Links | Substeps | Two-body sizing | Pinned fork | Exact sag |
@@ -90,8 +90,19 @@ It costs about 45 µs per rover and step. In 55 vehicle and joint scenes run wit
 both sizings, 36 give identical results and the others move by about 1 %; no
 scene changes its verdict.
 
-Open: slider drives keep the two-body sizing. An offset sprung slider is 1.16
-times too soft at 8 substeps, and a hinge drive riding on it 1.10 times.
+Slider drives hold their exact stroke too: the factor is 1.000 at 8 and at 64
+substeps for an offset sprung slider (1.16 with two-body sizing at 8), for a hinge
+drive that rides on it (1.10) and for a sprung strut.
+
+A sprung leg and the ground answer to each other, so such a mechanism and its
+contacts are solved in turn until a pass changes no velocity by more than 0.1 mm/s,
+at most 32 times. In landings at 1.5 to 7.4 m/s on four sprung legs the summed
+energy never rises by more than 0.07 J of 18 to 142 kJ. A symmetric landing at
+7.4 m/s still drifts sideways by up to 8 mm at 64 substeps, because the contacts are
+not solved to rounding.
+
+A rover on sprung struts with its brakes held falls asleep on an 8° slope. Kept awake,
+it creeps by at most 1.1 mm in 10 s at 8 substeps.
 
 ## Reference method
 
@@ -195,8 +206,8 @@ Constant targets need no resampling.
    have not run it.
 2. **Benchmarks.** The exact-answer tests and the five arm tests, as Rhai scene
    tests with negative cases. Python only produces the MuJoCo reference.
-3. **Solver.** Armature is authored from `physxJoint:armature`, and hinge drives
-   hold their exact angle. Slider drives are left.
+3. **Solver.** Armature is authored from `physxJoint:armature`, and hinge
+   and slider drives hold their exact position.
 4. **Gate.** Proposed targets at 8 substeps: sag under 2 mrad, gravity torque
    error under 1 %, placement under 1 mm. The baseline comparison confirms or
    revises them.

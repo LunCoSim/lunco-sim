@@ -250,6 +250,11 @@ pub struct ShaderLook {
     /// **Not part of [`key`](Self::key).** It says what the geometry is to a
     /// renderer; the material is the same.
     pub medium: bool,
+    /// The medium is a light (`UsdLuxVolumeLightAPI`): the path tracer sends rays
+    /// toward it for its emission. Only a [`medium`](Self::medium) can be one.
+    ///
+    /// **Not part of [`key`](Self::key)**, for the same reason.
+    pub volume_light: bool,
 }
 
 /// Main-world proof that [`ShaderLook`] has been resolved to a concrete mesh

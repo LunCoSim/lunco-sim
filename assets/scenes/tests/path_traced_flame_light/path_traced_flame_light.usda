@@ -1,0 +1,227 @@
+#usda 1.0
+(
+    defaultPrim = "FlameLight"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A matte floor lit by a glowing sphere or a flame, each once plain and once with VolumeLightAPI. The scenario shows and hides them."
+)
+
+def Xform "FlameLight" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 9.0
+    }
+    def Scope "Looks"
+    {
+        def Material "Matte"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </FlameLight/Looks/Matte/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.5, 0.5, 0.5)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        def Material "Glow"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </FlameLight/Looks/Glow/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                float inputs:extinction = 0
+                float inputs:asymmetry = 0
+                color3f inputs:albedo = (1, 1, 1)
+                color3f inputs:emission = (7639.4373, 7639.4373, 7639.4373)
+                token outputs:volume
+            }
+        }
+        def Material "Smoke"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </FlameLight/Looks/Smoke/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                float inputs:extinction = 3
+                float inputs:asymmetry = 0
+                color3f inputs:albedo = (1, 1, 1)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:volume
+            }
+        }
+    }
+    def Cube "Floor" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, -0.005, 0)
+        float3 xformOp:scale = (4, 0.01, 4)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </FlameLight/Looks/Matte>
+    }
+    def Cube "Plate" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (-0.7, 0.6, 0)
+        float3 xformOp:scale = (0.02, 1.2, 3)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </FlameLight/Looks/Matte>
+    }
+    def Sphere "Glow" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "7639.4373 cd/m2 per metre in 0.5236 m3: 4000 cd, and 1000 lx on the floor 2 m below."
+    )
+    {
+        double radius = 0.5
+        double3 xformOp:translate = (0, 2, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </FlameLight/Looks/Glow>
+    }
+    def Sphere "GlowLight" (
+        prepend apiSchemas = ["MaterialBindingAPI", "VolumeLightAPI"]
+        doc = "The same sphere as a light."
+    )
+    {
+        double radius = 0.5
+        double3 xformOp:translate = (0, 2, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </FlameLight/Looks/Glow>
+    }
+    def Sphere "Smoke" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Between the camera and the measured floor."
+    )
+    {
+        double radius = 0.4
+        double3 xformOp:translate = (0.5, 0.5, 0.8)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </FlameLight/Looks/Smoke>
+    }
+    def SphereLight "Lamp" (
+        prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+        doc = "The closed form of the glowing sphere: a uniform ball of thin gas lights every point outside it like a point of the same power at its centre. 4000 cd is 50265.48 lm."
+    )
+    {
+        float inputs:intensity = 50265.48
+        float inputs:radius = 0.05
+        bool inputs:normalize = true
+        color3f inputs:color = (1.0, 1.0, 1.0)
+        bool inputs:shadow:enable = false
+        float lunco:light:range = 1000.0
+        double3 xformOp:translate = (0, 2, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Xform "Engine" (
+        prepend references = @lunco://scenes/tests/plume_depth_occlusion.usda@</Engine/Exhaust>
+        doc = "The steady flame: 4 m long, 1 m in radius, from y = 4.5 down to y = 0.5."
+    )
+    {
+        double3 xformOp:translate = (-2, 4.5, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        over "Looks"
+        {
+            over "Flame_Mat"
+            {
+                over "Surface"
+                {
+                    float inputs:emission_w_m3_0 = 100.0
+                    float inputs:emission_w_m3_1 = 100.0
+                    float inputs:emission_w_m3_2 = 100.0
+                    float inputs:emission_w_m3_3 = 100.0
+                    float inputs:emission_w_m3_4 = 100.0
+                }
+            }
+        }
+        over "Flame"
+        {
+            float inputs:emission_w_m3_0 = 100.0
+            float inputs:emission_w_m3_1 = 100.0
+            float inputs:emission_w_m3_2 = 100.0
+            float inputs:emission_w_m3_3 = 100.0
+            float inputs:emission_w_m3_4 = 100.0
+        }
+    }
+    def Xform "EngineLight" (
+        prepend references = @lunco://scenes/tests/plume_depth_occlusion.usda@</Engine/Exhaust>
+        doc = "The steady flame: 4 m long, 1 m in radius, from y = 4.5 down to y = 0.5."
+    )
+    {
+        double3 xformOp:translate = (-2, 4.5, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        over "Looks"
+        {
+            over "Flame_Mat"
+            {
+                over "Surface"
+                {
+                    float inputs:emission_w_m3_0 = 100.0
+                    float inputs:emission_w_m3_1 = 100.0
+                    float inputs:emission_w_m3_2 = 100.0
+                    float inputs:emission_w_m3_3 = 100.0
+                    float inputs:emission_w_m3_4 = 100.0
+                }
+            }
+        }
+        over "Flame" (
+            prepend apiSchemas = ["VolumeLightAPI"]
+        )
+        {
+            float inputs:emission_w_m3_0 = 100.0
+            float inputs:emission_w_m3_1 = 100.0
+            float inputs:emission_w_m3_2 = 100.0
+            float inputs:emission_w_m3_3 = 100.0
+            float inputs:emission_w_m3_4 = 100.0
+        }
+    }
+    def Camera "Near" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (2.5, 2.5, 4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Camera "Back" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (2.5, 2.52, 4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Back",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/path_traced_flame_light.rhai@
+    }
+}
