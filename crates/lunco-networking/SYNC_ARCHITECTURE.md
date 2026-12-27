@@ -285,9 +285,21 @@ Shape:
     The states predicted before the seat are dropped, so a snapshot that still
     acknowledges an earlier input is not compared with them.
     `maintain_owned_locally` hands the vehicle back once it has come to rest.
-  - *Predicted props & all remote rovers* (`PredictedDynamic`): run local avian
-    `Dynamic`, **state**-reconciled per snapshot (no input seq). Remote rovers are
-    predicted so they **yield** to a local push (mutual push), not just push.
+  - *Loose props and single-body remote rovers near a body this client drives*
+    (`PredictedDynamic`): run local avian `Dynamic`, so they **yield** to a push
+    in the step it happens. `promote_contacting_proxies` adds a body when its
+    bounding box meets one of a driven body, before the first contact. The body
+    then lives on the driven vehicle's timeline, ahead of the host, so
+    `reconcile_predicted_dynamic` compares each snapshot with the state this
+    client predicted for the same instant and corrects by the same rule
+    (`reconcile_decision`). It has no input seq of its own: the driven vehicle's
+    acknowledged input pairs a host time with a local step
+    (`PredictionStepClock`). Compared with the host's displayed state instead, a
+    prop the host still has at rest would be held against the push.
+    A prop goes back to following the host once it rests on both peers
+    (`hands_back`), because under way it would fall back by the playback delay
+    into the vehicle behind it. It goes back at once when this client simulates
+    no vehicle of its own, and so does a remote vehicle that is no longer near.
   - *Everything else* (interpolated proxies): kinematic, **velocity-driven** toward
     the snapshot curve each tick (not teleported), so their motion enters contact
     resolution. Cosim-opaque bodies (`NotPredictable`) are never predicted (Gap C).

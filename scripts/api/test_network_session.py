@@ -20,6 +20,10 @@ The gate checks, through each peer's own API:
 - the client simulates the rover it drives itself, so its copy does not trail
   the host's by the playback delay, its copy holds still once the rover
   rests, and a parked rover rests where the host has it;
+- a loose rock the client's rover pushes gives way on the client as it does on
+  the host: the rover comes no closer to the rock's centre than on the host,
+  both peers have the rover at the same place afterwards, and the client then
+  follows the rolling rock again;
 - a capture on the host holds the client's committed writes;
 - a rover held by one peer cannot be taken by the other, and the client is
   told when the host refuses its request;
@@ -55,6 +59,14 @@ WORK = ROOT / "target" / "network-session-test"
 HOST_ROVER = "Scout"
 CLIENT_ROVER = "Comet"
 SCRIPTED_ROVER = "Miner"
+# A loose sphere, which the host puts this far ahead of the client's rover.
+PUSHED_ROCK = "Sample3"
+ROCK_AHEAD_M = 3.6
+ROCK_PUSHED_M = 0.5
+# How much closer the client's rover may come to the centre of the rock it
+# pushes than the host's does. A rock that is held back on the client while the
+# rover pushes it is 25 to 70 mm inside the rover.
+ROCK_INSIDE_M = 0.010
 # Positions agree to this distance at the moment the rover rests on both peers.
 # The client's prediction is corrected to within 3 mm of the host's at rest:
 # 0.8 to 2.2 mm are measured.
@@ -131,12 +143,16 @@ def require_healthy(session: ProductionSession, peer: str) -> None:
         raise RuntimeError(f"{peer} is not ready and fault-free: {ready}")
 
 
-def rover_id(session: ProductionSession, name: str) -> int:
+def entity_id(session: ProductionSession, name: str, kind: str) -> int:
     entities = session.post({"type": "ListEntities"})["data"]["entities"]
-    matches = [e["api_id"] for e in entities if e.get("name") == name and e.get("type") == "assembly"]
+    matches = [e["api_id"] for e in entities if e.get("name") == name and e.get("type") == kind]
     if len(matches) != 1:
-        raise RuntimeError(f"expected one assembly named {name} on port {session.port}, found {matches}")
+        raise RuntimeError(f"expected one {kind} named {name} on port {session.port}, found {matches}")
     return matches[0]
+
+
+def rover_id(session: ProductionSession, name: str) -> int:
+    return entity_id(session, name, "assembly")
 
 
 def position(session: ProductionSession, entity: int) -> list[float]:
@@ -259,6 +275,67 @@ def drive_and_compare(
         print(f"  {label}: parked, peers {parked * 1000:.1f} mm apart")
         if parked > PARKED_POSE_TOLERANCE_M:
             raise RuntimeError(f"{label}: the parked rover stays {parked:.3f} m from where the host has it")
+
+
+def distance_between(session: ProductionSession, rover: int, rock: int) -> float:
+    """Distance of the two bodies' origins at one simulation tick."""
+    names = ["position_x", "position_y", "position_z"]
+    batch = execute(
+        session, "ReadPortsBatch",
+        targets=[{"api_id": body, "port_names": names} for body in (rover, rock)],
+    )
+    places = {
+        entity["api_id"]: [port["value"] for name in names for port in entity["ports"] if port["name"] == name]
+        for entity in batch["entities"]
+    }
+    if any(len(place) != 3 for place in places.values()) or len(places) != 2:
+        raise RuntimeError(f"no position of the rover and the rock at one tick: {batch}")
+    return math.dist(places[rover], places[rock])
+
+
+def push_and_compare(host: ProductionSession, client: ProductionSession, rover: int, rock: int, producer: int) -> None:
+    """The client's rover pushes a loose rock on both peers."""
+    pose = execute(host, "QueryEntity", id=rover)
+    x, y, z, w = pose["rotation"]
+    # The rover's forward axis is its local -Z.
+    forward = (-2 * (x * z + w * y), -(1 - 2 * (x * x + y * y)))
+    level = math.hypot(*forward)
+    ahead = [
+        pose["position"][0] + forward[0] / level * ROCK_AHEAD_M,
+        position(host, rock)[1],
+        pose["position"][2] + forward[1] / level * ROCK_AHEAD_M,
+    ]
+    execute(host, "TransformEntity", entity_id=rock, translation=ahead, rotation=[0.0, 0.0, 0.0, 1.0])
+    start = wait_until(
+        "the rock to rest ahead of the rover on both peers",
+        lambda: position(host, rock) if math.dist(position(host, rock), position(client, rock)) < 0.002
+        and math.dist(position(host, rock), ahead) < 0.05 else None,
+        15,
+    )
+    closest = {"host": math.inf, "client": math.inf}
+    drive(client, rover, producer, 0.5, 0.0)
+
+    def pushed() -> bool:
+        for name, peer in (("host", host), ("client", client)):
+            closest[name] = min(closest[name], distance_between(peer, rover, rock))
+        return math.dist(position(host, rock), start) > ROCK_PUSHED_M
+
+    wait_until("the client's rover to push the rock on the host", pushed, 20, interval_s=0)
+    drive(client, rover, producer, 0.0, 1.0)
+    inside = closest["host"] - closest["client"]
+    print(f"  pushed rock: the client's rover comes {inside * 1000:+.1f} mm closer to it than the host's")
+    if inside > ROCK_INSIDE_M:
+        raise RuntimeError(f"the rock resists the client's rover, which is {inside:.3f} m further into it than on the host")
+    on_host, on_client = settled_positions(host, client, rover)
+    apart = math.dist(on_host, on_client)
+    print(f"  pushed rock: the rover rests {apart * 1000:.1f} mm apart on the peers")
+    if apart > POSE_TOLERANCE_M:
+        raise RuntimeError(f"after the push the rover rests {apart:.3f} m apart on the peers")
+    wait_until(
+        "the client to follow the rock again",
+        lambda: execute(client, "QueryPhysicsState", id=rock)["body_mode"] == "kinematic",
+        PARKED_AFTER_S,
+    )
 
 
 def rover_bodies(session: ProductionSession, rover: int) -> dict[str, int]:
@@ -440,6 +517,8 @@ def main() -> None:
             drive_and_compare(client, host, client, comet, 7002, "client-driven rover")
             check_followed_bodies(host, client, comet_bodies, "client-driven rover, parked")
             check_host_capture(host, comet, me)
+            rock = entity_id(host, PUSHED_ROCK, "component")
+            push_and_compare(host, client, comet, rock, 7004)
 
             try:
                 execute(host, "AcquireControl", target=comet, bind_camera=False)
@@ -472,6 +551,10 @@ def main() -> None:
             print(f"  pause from the host holds both peers, the moving rover {apart * 1000:.1f} mm apart")
             if apart > PAUSED_POSE_TOLERANCE_M:
                 raise RuntimeError(f"the paused client shows the rover {apart:.3f} m from where the host stopped it")
+            apart = math.dist(position(host, rock), position(client, rock))
+            print(f"  the pushed rock is {apart * 1000:.1f} mm apart on the paused peers")
+            if apart > PAUSED_POSE_TOLERANCE_M:
+                raise RuntimeError(f"the paused client shows the pushed rock {apart:.3f} m from where the host stopped it")
             execute(client, "SetTimeTransport", playing=True)
             wait_until("the resume to reach both peers",
                        lambda: not is_frozen(host, scout) and not is_frozen(client, scout), 15, 0)

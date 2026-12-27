@@ -11,8 +11,8 @@ use std::collections::HashMap;
 
 /// **Contact-prediction eligibility:** this non-owned replicated body *may* be
 /// promoted to a locally-`Dynamic` [`lunco_core_session::PredictedDynamic`] body, but
-/// **only while an [`lunco_core_session::OwnedLocally`] body is actually touching it**
-/// (`promote_contacting_proxies`).
+/// **only from the moment an [`lunco_core_session::OwnedLocally`] body comes near it
+/// until it rests again** (`promote_contacting_proxies`).
 /// The rest of the time it stays a kinematic snapshot proxy — perfectly synced to
 /// authority, no drift.
 ///
@@ -25,8 +25,8 @@ use std::collections::HashMap;
 /// reason to make a body Dynamic is so it *yields* when your owned rover shoves
 /// it. So we gate that Dynamic window to the exact interval a shove is happening,
 /// against exactly one pusher — the stable regime. On promotion the body gains
-/// `PredictedDynamic` (every proxy-driving seam already excludes that marker); on
-/// contact-end it loses it and `drive_kinematic_proxies` re-seats it on the
+/// `PredictedDynamic` (every proxy-driving seam already excludes that marker); when
+/// it is handed back it loses it and `drive_kinematic_proxies` re-seats it on the
 /// authoritative curve.
 ///
 /// Stamped by `maintain_predicted_dynamic` (free props) and
