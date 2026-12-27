@@ -54,6 +54,9 @@ ownership, lifecycle, and production acceptance.
 - [`open-manipulator-joint-accuracy.md`](open-manipulator-joint-accuracy.md) —
   soft joint servos on articulated arms, the MuJoCo reference benchmark and the
   plan to close the gap.
+- [`open-path-traced-surfaces.md`](open-path-traced-surfaces.md) —
+  the path tracer draws WESL surfaces that are given as functions; textures and the
+  globe are not possible yet.
 - [`open-path-traced-media.md`](open-path-traced-media.md) —
   flames, smoke and dust are invisible to the path tracer's rays, and they
   light nothing; the design traces them in three more steps.

@@ -1,11 +1,8 @@
 //!@capability lunco.shadow-receiver.surface.v1
-import bevy_pbr::render::{
-    forward_io::VertexOutput,
-    pbr_types,
-    pbr_functions,
-    mesh_bindings::mesh,
-    mesh_view_bindings::view,
-};
+//!@capability lunco.surface.v1
+import bevy_pbr::render::forward_io::VertexOutput;
+import super::pbr_lit::{lit_surface, surface_point};
+import super::surface::{SurfacePoint, SurfaceSample};
 
 //! Solar panel material for the general `ShaderMaterial`.
 //!
@@ -15,7 +12,8 @@ import bevy_pbr::render::{
 //!
 //! Works purely in UV space (no panel dimensions needed). The procedural grid
 //! is the albedo for full scene PBR lighting (real sun, shadow maps), so
-//! panels respond to the actual light environment.
+//! panels respond to the actual light environment. Both renderers read the grid
+//! from `surface_at`.
 //!
 //! Dynamic, self-describing parameters: the engine reflects the `Material`
 //! struct (field names → offsets) and the `//!@` annotations straight out of
@@ -70,64 +68,53 @@ fn stripe_integral(x: f32, duty: f32) -> f32 {
 fn line_coverage(uv: f32, count: f32, width: f32, footprint: f32) -> f32 {
     let duty = clamp(width * count, 0.0, 1.0);
     let center = uv * count + 0.5 * duty;
+    // A ray is a point: it meets the line or it does not.
+    if footprint <= 0.0 { return step(fract(center), duty); }
     let span = max(footprint * count, 0.0001);
     return clamp((stripe_integral(center + 0.5 * span, duty)
                 - stripe_integral(center - 0.5 * span, duty)) / span, 0.0, 1.0);
 }
 
-@fragment
-fn fragment(input: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
-    let uv = input.uv;
-    let rows   = max(mat.cell_rows, 1.0);
-    let cols   = max(mat.cell_cols, 1.0);
-    let gap    = mat.cell_gap;
-    let bus    = mat.bus_width;
-    let border = mat.border;
+fn surface_at(at: SurfacePoint, m: Material) -> SurfaceSample {
+    let uv = at.uv;
+    let rows   = max(m.cell_rows, 1.0);
+    let cols   = max(m.cell_cols, 1.0);
+    let gap    = m.cell_gap;
+    let bus    = m.bus_width;
+    let border = m.border;
 
-    let footprint = fwidth(uv);
+    let footprint = at.uv_footprint;
     let gap_x = line_coverage(uv.x, rows, max(gap,bus), footprint.x);
-    let gap_y = line_coverage(uv.y, cols, max(gap,bus) * mat.v_scale, footprint.y);
+    let gap_y = line_coverage(uv.y, cols, max(gap,bus) * m.v_scale, footprint.y);
     let bus_x = line_coverage(uv.x, rows, bus, footprint.x);
-    let bus_y = line_coverage(uv.y, cols, bus * mat.v_scale, footprint.y);
+    let bus_y = line_coverage(uv.y, cols, bus * m.v_scale, footprint.y);
     let seam = gap_x + gap_y - gap_x * gap_y;
     let metal = bus_x + bus_y - bus_x * bus_y;
     // The narrow collectors meet a pair of ribbons in each cell. Integrate
     // each pitch independently so subpixel wires keep their mean coverage.
-    let fingers = round(mat.fingers_per_cell);
-    let fine = line_coverage(uv.y, cols * fingers, bus * mat.v_scale * 0.12, footprint.y);
+    let fingers = round(m.fingers_per_cell);
+    let fine = line_coverage(uv.y, cols * fingers, bus * m.v_scale * 0.12, footprint.y);
     let ribbon = line_coverage(uv.x + 0.25 / rows, rows * 2.0, bus * 0.55, footprint.x);
     let conductor = select(0.0, ribbon + (1.0 - ribbon) * fine, fingers > 0.0);
     let cell = floor(uv * vec2(rows, cols));
     let tint = fract(dot(cell, vec2(0.75488, 0.56984))) - 0.5;
     let resolved = 1.0 - smoothstep(0.15, 0.75, max(footprint.x * rows, footprint.y * cols));
-    let glass = mat.cell_color * (1.0 + select(0.0, 0.18 * tint * resolved, fingers > 0.0));
-    var color = mix(glass, mat.bus_color, conductor) * (1.0 - seam) + vec3<f32>(0.02) * (seam - metal)
-              + mix(mat.cell_color, mat.bus_color, 0.9) * metal;
+    let glass = m.cell_color * (1.0 + select(0.0, 0.18 * tint * resolved, fingers > 0.0));
+    var color = mix(glass, m.bus_color, conductor) * (1.0 - seam) + vec3<f32>(0.02) * (seam - metal)
+              + mix(m.cell_color, m.bus_color, 0.9) * metal;
 
-    let border_x = (mat.seamless_u < 0.5) && (uv.x < border || uv.x > 1.0 - border);
+    let border_x = (m.seamless_u < 0.5) && (uv.x < border || uv.x > 1.0 - border);
     let border_y = uv.y < border || uv.y > 1.0 - border;
     if (border_x || border_y) {
-        color = mat.frame_color;                                 // frame border
+        color = m.frame_color;                                 // frame border
     }
 
-    // Full scene lighting (real sun direction, shadow maps, ambient) over
-    // the procedural cell grid, including the terrain's native shadow maps.
-    var pbr_input = pbr_types::pbr_input_new();
-    pbr_input.flags = mesh[input.instance_index].flags; // keep SHADOW_RECEIVER
-    pbr_input.frag_coord = input.position;
-    pbr_input.world_position = input.world_position;
-    pbr_input.world_normal = pbr_functions::prepare_world_normal(
-        normalize(input.world_normal), false, is_front);
-    pbr_input.is_orthographic = view.clip_from_view[3].w == 1.0;
-    pbr_input.N = pbr_input.world_normal;
-    pbr_input.V = pbr_functions::calculate_view(input.world_position, pbr_input.is_orthographic);
-    pbr_input.material.base_color = vec4(color, 1.0);
     // The protective cover is continuous over the cells and conductors.
-    pbr_input.material.perceptual_roughness = select(0.3, 0.46, border_x || border_y);
-    pbr_input.material.metallic = 0.0;
-    pbr_input.material.reflectance = vec3(0.5);
+    let roughness = select(0.3, 0.46, border_x || border_y);
+    return SurfaceSample(false, color, roughness, 0.0, 0.5, at.normal, vec3<f32>(0.0));
+}
 
-    var out = pbr_functions::apply_pbr_lighting(pbr_input);
-    out = pbr_functions::main_pass_post_lighting_processing(pbr_input, out);
-    return out;
+@fragment
+fn fragment(input: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
+    return lit_surface(input, is_front, surface_at(surface_point(input), mat));
 }

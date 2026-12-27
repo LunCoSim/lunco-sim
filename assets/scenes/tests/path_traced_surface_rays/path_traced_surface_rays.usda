@@ -1,0 +1,225 @@
+#usda 1.0
+(
+    defaultPrim = "SurfaceTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "What only rays show of a surface that is a shader function: its picture in a mirror, the light through its hole, and its light on another plate."
+)
+
+def Xform "SurfaceTest" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 12.0
+    }
+    def Scope "Looks"
+    {
+        def Material "Grey"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SurfaceTest/Looks/Grey/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.5, 0.5, 0.5)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        def Material "Mirror"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SurfaceTest/Looks/Mirror/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (1, 1, 1)
+                float inputs:metallic = 1.0
+                float inputs:roughness = 0.0
+                float inputs:ior = 1.5
+                token outputs:surface
+            }
+        }
+        def Material "LampBall"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SurfaceTest/Looks/LampBall/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0, 0, 0)
+                color3f inputs:emissiveColor = (50000, 50000, 50000)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        def Material "Glow"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SurfaceTest/Looks/Glow/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/surface_function_probe.wesl@
+                color3f inputs:base_color = (0, 0, 0)
+                float inputs:emission_cd_m2 = 1276
+                token outputs:surface
+            }
+        }
+        def Material "GlowBall"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SurfaceTest/Looks/GlowBall/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/surface_function_probe.wesl@
+                color3f inputs:base_color = (0, 0, 0)
+                float inputs:emission_cd_m2 = 50000
+                token outputs:surface
+            }
+        }
+        def Material "Holed"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SurfaceTest/Looks/Holed/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/surface_function_probe.wesl@
+                color3f inputs:base_color = (0, 0, 0)
+                float inputs:hole_radius_m = 0.95
+                token outputs:surface
+            }
+        }
+    }
+    def Cube "Glow" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, -0.005)
+        float3 xformOp:scale = (2, 2, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SurfaceTest/Looks/Glow>
+    }
+    def Cube "GlowBehind" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Behind the camera, where only the mirror shows it."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, 10)
+        float3 xformOp:scale = (2, 2, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SurfaceTest/Looks/Glow>
+    }
+    def Cube "Mirror" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, -0.005)
+        float3 xformOp:scale = (2, 2, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SurfaceTest/Looks/Mirror>
+    }
+    def Cube "Backdrop" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Behind the hole. The light of the lamp crosses the plane of the holed plate 0.86 m from its middle."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, -1.005)
+        float3 xformOp:scale = (2, 2, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SurfaceTest/Looks/Grey>
+    }
+    def Cube "Holed" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, -0.005)
+        float3 xformOp:scale = (2, 2, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SurfaceTest/Looks/Holed>
+    }
+    def Sphere "Ball" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "An emitting standard material outside the picture."
+    )
+    {
+        double radius = 1.2
+        double3 xformOp:translate = (3.3, 0, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </SurfaceTest/Looks/LampBall>
+    }
+    def Sphere "FunctionBall" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "The same light from a shader function."
+    )
+    {
+        double radius = 1.2
+        double3 xformOp:translate = (3.3, 0, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </SurfaceTest/Looks/GlowBall>
+    }
+    def SphereLight "Lamp" (
+        prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+        doc = "190986 cd: 8017 lx in the middle of the plates at z = 0, so a matte grey of 0.5 there has 1276 cd/m2."
+    )
+    {
+        float inputs:intensity = 2400000.0
+        float inputs:radius = 0.05
+        bool inputs:normalize = true
+        color3f inputs:color = (1.0, 1.0, 1.0)
+        bool inputs:shadow:enable = false
+        float lunco:light:range = 1000.0
+        double3 xformOp:translate = (3, 0, 2.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Camera "Near" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0, 0, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Camera "Back" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0, 0.02, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Back",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/surface_function.rhai@
+    }
+}

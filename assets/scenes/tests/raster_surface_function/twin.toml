@@ -1,0 +1,5 @@
+name = "raster_surface_function"
+version = "0.1.0"
+
+[settings]
+"render.backend" = "raster"

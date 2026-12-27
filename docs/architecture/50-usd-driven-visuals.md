@@ -699,7 +699,7 @@ rasterizer draws the shader's own `fragment`, which should march the same functi
 path tracer calls them alone. The terminal is `outputs:volume`; on `outputs:surface` the
 path tracer refuses the prim.
 
-`medium_fields.rs` in `lunco-render-bevy` compiles the functions of every volume shader
+`traced_functions.rs` in `lunco-render-bevy` compiles the functions of every volume shader
 in the scene on the CPU, and writes the module that selects them by number. It replaces
 the source of `media_fields.wesl` in the Bevy fork, and the pipeline of the path tracer
 recompiles. The shaders are ordered by asset path, so equal scenes give equal source. A new
@@ -731,6 +731,46 @@ material is bound to. Its emission is the whole light; `inputs:intensity` and th
 read. Every light takes a share of the light samples, so apply it to flames that light
 something, not to a cloud that only scatters. Tests: `path_traced_flame_light`,
 `volume_light_lint`.
+
+### Surfaces given as functions
+
+The rasterizer runs a fragment stage for each pixel. A ray that meets a surface has no pixel,
+so a shader that both renderers draw gives its surface as a function of the point. It declares
+`//!@capability lunco.surface.v1` and, beside its `struct Material`, the function of
+`assets/shaders/surface.wesl`:
+
+- `surface_at(at, m) -> SurfaceSample`: whether there is a hole, base colour, roughness,
+  metallic, reflectance, normal and emission (cd/m2). `at` has the position in the world and
+  in the axes of the geometry, those axes and their scale, the normal and `uv`.
+
+Its fragment stage lights the same function:
+`lit_surface(in, is_front, surface_at(surface_point(in), mat))`, from `pbr_lit.wesl`. So there
+is one description of the surface.
+
+- **No derivatives.** `dpdx`, `dpdy` and `fwidth` compare neighbouring pixels, which a ray does
+  not have. A pattern that must be averaged over a pixel reads `at.footprint_m` or
+  `at.uv_footprint`. They are zero for a ray, because many rays average the pattern.
+- **No textures and no buffers**: the function reads only its arguments.
+- **No clock and no tangent.** What changes with time is an input, which a signal may drive. Most
+  meshes have no tangents, so directions along the surface come from `at.rotation`.
+- **No vertex stage**: the path tracer traces the mesh as it is.
+- `at.world_position` is in render axes, whose origin moves with the camera. A pattern that
+  stays on the object reads `at.position`, times `at.scale` for metres.
+- The rasterizer leaves a hole in the colour picture only. Its shadow maps, and a depth prepass
+  when an effect asks for one, still have the whole mesh.
+
+The mechanism is that of [media](#media-given-as-functions): `traced_functions.rs` compiles each
+function on the CPU and replaces the source of `surface_functions.wesl` in the Bevy fork, the limits
+on path names and parameter size are the same, and `luncosim --validate` checks the function too.
+`traced_surfaces.rs` gives the prim its `RaytracingSurface`: the number of the function, and the
+parameter block that the rasterizer reads.
+
+What the function emits is known on the graphics card only, so such a surface is no light source
+of the path tracer. Scattered rays find its light: the mean is right, with more noise than a lamp.
+
+Tests: `raster_surface_function`, `path_traced_surface_function`, `path_traced_surface_rays`,
+`path_traced_surface_refused`. What is not done yet:
+[open review](../reviews/open-path-traced-surfaces.md).
 
 ### Sunlight in a volume shader
 

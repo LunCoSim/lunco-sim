@@ -63,6 +63,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 }
 ```
 
+An opaque surface that the path tracer must draw too declares
+`//!@capability lunco.surface.v1` and gives its surface as `surface_at`
+(`assets/shaders/surface.wesl`); its fragment stage only lights that function. Driven
+parameters reach both renderers. `solar_panel.wesl` is the example, and
+[Surfaces given as functions](../../docs/architecture/50-usd-driven-visuals.md#surfaces-given-as-functions)
+has the limits.
+
 **2. Find the port that already publishes the physical result.** Bodies,
 colliders and joints expose their state as ports because they exist — a
 `PrismaticJoint`'s `force` is the spring's own reaction, in newtons, computed by

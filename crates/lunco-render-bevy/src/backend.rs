@@ -29,7 +29,7 @@ use bevy::solari::{
     pathtracer::{Pathtracer, PathtracerStatus, PathtracingPlugin, PathtracingSystems},
     scene::{
         ExtractedMedia, MAX_RAYTRACING_MEDIA, RaytracingLight, RaytracingMedium, RaytracingMesh3d,
-        RaytracingOrder, RaytracingSceneBindings, RaytracingScenePlugin,
+        RaytracingOrder, RaytracingSceneBindings, RaytracingScenePlugin, RaytracingSurface,
     },
 };
 use lunco_core::{AppSceneExt, SceneResource};
@@ -40,11 +40,12 @@ use lunco_render::{
 use lunco_settings::AppSettingsExt;
 use std::collections::HashMap;
 
-use crate::medium_fields::{MediumFields, update_medium_fields};
 use crate::sample_ack::{ImageProblem, Missing, SampleAck};
+use crate::traced_functions::{Media, Surfaces, TracedFunctions, update_traced_functions};
 use crate::traced_media::{
     MediumAdmission, TracedMedia, admit_medium, extract_traced_media, kept_ranges, overrun_problem,
 };
+use crate::traced_surfaces::{WAY_OUT, admit_surface};
 
 /// Whether the GPU a run selects by default has the ray-query features of the
 /// path tracer. It asks the adapter only: no device and no window is created.
@@ -77,21 +78,25 @@ pub(crate) fn build(app: &mut App) {
         .register_type::<RaytracingMedium>()
         .register_type::<RaytracingOrder>()
         .register_type::<RaytracingMesh3d>()
+        .register_type::<RaytracingSurface>()
         .register_type::<RendererSettings>()
         .register_type::<RendererStatus>()
         .init_resource::<TwinRendererOverride>()
         .init_scene_resource::<OfflineImageSampling>()
         .init_resource::<RendererStatus>()
+        .init_resource::<PipelinesCompile>()
         .init_scene_resource::<RayMeshCache>();
     if app.get_sub_app(RenderApp).is_none() {
         return;
     }
-    app.init_resource::<MediumFields>()
+    app.init_resource::<TracedFunctions<Media>>()
+        .init_resource::<TracedFunctions<Surfaces>>()
         .add_plugins((RaytracingScenePlugin, PathtracingPlugin))
         .add_systems(
             PostUpdate,
             (
-                update_medium_fields,
+                update_traced_functions::<Media>,
+                update_traced_functions::<Surfaces>,
                 bind_backend,
                 crate::ray_order::order_ray_scene.run_if(path_tracer_requested),
             )
@@ -104,7 +109,11 @@ pub(crate) fn build(app: &mut App) {
         .init_resource::<TracedMedia>()
         .add_systems(
             ExtractSchedule,
-            (extract_sample_request, extract_traced_media),
+            (
+                extract_sample_request,
+                extract_traced_media,
+                report_waiting_pipelines,
+            ),
         )
         .add_systems(Render, check_finished_image.in_set(RenderSystems::Cleanup))
         .add_systems(
@@ -114,6 +123,18 @@ pub(crate) fn build(app: &mut App) {
                 .before(Core3dSystems::EarlyPostProcess),
         )
         .add_systems(Core3d, acknowledge_path_sample.after(tonemapping));
+}
+
+/// Whether the render World compiles pipelines. Until it has them, the path
+/// tracer draws nothing.
+#[derive(Resource, Default, PartialEq)]
+struct PipelinesCompile(bool);
+
+fn report_waiting_pipelines(mut main: ResMut<MainWorld>, pipelines: Res<PipelineCache>) {
+    main.resource_mut::<PipelinesCompile>()
+        .set_if_neq(PipelinesCompile(
+            pipelines.waiting_pipelines().next().is_some(),
+        ));
 }
 
 fn path_tracer_requested(status: Res<RendererStatus>) -> bool {
@@ -462,7 +483,14 @@ fn bind_backend(
         Option<&RaytracingMesh3d>,
         Option<&RenderLayers>,
     )>,
-    (subjects, parents, local_lights, looks, fields, (provenance, global_ids, instance_roots)): (
+    (
+        subjects,
+        parents,
+        local_lights,
+        looks,
+        (media_functions, surface_functions, pipelines_compile),
+        (provenance, global_ids, instance_roots),
+    ): (
         Query<(
             Option<&lunco_usd_bevy_scene::UsdPrimPath>,
             Option<&Name>,
@@ -498,10 +526,19 @@ fn bind_backend(
                 Option<&ShaderLook>,
                 Option<&ShaderLookSourceInterface>,
                 Option<&RaytracingMedium>,
+                Option<&RaytracingSurface>,
             ),
-            Or<(With<ShaderLook>, With<RaytracingMedium>)>,
+            Or<(
+                With<ShaderLook>,
+                With<RaytracingMedium>,
+                With<RaytracingSurface>,
+            )>,
         >,
-        Res<MediumFields>,
+        (
+            Res<TracedFunctions<Media>>,
+            Res<TracedFunctions<Surfaces>>,
+            Res<PipelinesCompile>,
+        ),
         (
             Query<&lunco_core::Provenance>,
             Query<&lunco_core::GlobalEntityId>,
@@ -591,6 +628,7 @@ fn bind_backend(
             })
     };
     let mut media: HashMap<Entity, RaytracingMedium> = HashMap::new();
+    let mut function_surfaces: HashMap<Entity, RaytracingSurface> = HashMap::new();
     if effective.backend == RenderingBackend::PathTracer {
         if !next.hardware_ray_tracing {
             next.error = Some("The selected GPU lacks Bevy's required ray-query features".into());
@@ -630,11 +668,16 @@ fn bind_backend(
                             Some("The custom shader material is not ready".into());
                         break;
                     };
-                    // A look with a medium is traced; the others are drawn over
-                    // the traced picture.
-                    if let Ok((_, transform, Some(look), source, _)) = looks.get(entity) {
-                        let field = fields.get(&look.shader);
-                        match admit_medium(look, source, surface, field, transform) {
+                    let look =
+                        looks
+                            .get(entity)
+                            .ok()
+                            .and_then(|(_, transform, look, source, ..)| {
+                                Some((transform, look?, source))
+                            });
+                    if let Some((transform, look, source)) = look {
+                        let function = media_functions.get(&look.shader);
+                        match admit_medium(look, source, surface, function, transform) {
                             Ok(MediumAdmission::Surface) => {}
                             Ok(MediumAdmission::Pending) => {
                                 next.pending_reason =
@@ -652,14 +695,35 @@ fn bind_backend(
                             }
                         }
                     }
-                    if !forward_transparent(surface.alpha_mode) {
-                        next.error = Some(format!(
-                            "{} has an opaque or alpha-tested custom shader surface, which the reference path tracer cannot render: hide the prim for the take, or give it a standard (UsdPreviewSurface) material",
-                            subject()
-                        ));
-                        break;
+                    // A see-through surface is drawn over the traced picture.
+                    if forward_transparent(surface.alpha_mode) {
+                        continue;
                     }
-                    surface.alpha_mode
+                    let admitted = match look {
+                        Some((_, look, source)) => {
+                            let function = surface_functions.get(&look.shader);
+                            admit_surface(look, source, surface, function)
+                        }
+                        None => Err(format!(
+                            "has a custom shader material that the path tracer cannot trace: {WAY_OUT}"
+                        )),
+                    };
+                    match admitted {
+                        Ok(Some(traced)) => {
+                            function_surfaces.insert(entity, traced);
+                        }
+                        Ok(None) => {
+                            next.pending_reason =
+                                Some(format!("{} waits for its surface shader", subject()));
+                            break;
+                        }
+                        Err(problem) => {
+                            next.error = Some(format!("{} {problem}", subject()));
+                            break;
+                        }
+                    }
+                    // The function leaves the holes of an alpha test itself.
+                    AlphaMode::Opaque
                 } else if let Some(material) = material {
                     let Some(surface) = materials.get(&material.0) else {
                         next.pending_reason = Some("The standard material is not ready".into());
@@ -729,9 +793,10 @@ fn bind_backend(
         next.error = Some("Offline path tracing requires exactly one active scene camera".into());
     }
     for (entity, (mesh, transform), material, _, visibility, existing, mesh_layers) in &instances {
-        let opaque = material
-            .and_then(|h| materials.get(&h.0))
-            .is_some_and(|surface| surface.alpha_mode == AlphaMode::Opaque);
+        let opaque = function_surfaces.contains_key(&entity)
+            || material
+                .and_then(|h| materials.get(&h.0))
+                .is_some_and(|surface| surface.alpha_mode == AlphaMode::Opaque);
         if !trace || !opaque || !visible(visibility, mesh_layers) {
             if existing.is_some() {
                 commands.entity(entity).remove::<RaytracingMesh3d>();
@@ -819,16 +884,15 @@ fn bind_backend(
             commands.entity(entity).remove::<RaytracingLight>();
         }
     }
-    for (entity, .., existing) in &looks {
-        match media.get(&entity).filter(|_| trace) {
-            Some(medium) if existing != Some(medium) => {
-                commands.entity(entity).try_insert(*medium);
-            }
-            None if existing.is_some() => {
-                commands.entity(entity).try_remove::<RaytracingMedium>();
-            }
-            _ => {}
-        }
+    for (entity, .., medium, surface) in &looks {
+        set_traced(
+            &mut commands,
+            entity,
+            medium,
+            media.get(&entity).filter(|_| trace),
+        );
+        let wanted = function_surfaces.get(&entity).filter(|_| trace);
+        set_traced(&mut commands, entity, surface, wanted);
     }
     let reset = sampling.requested && *last_request != Some(sampling.revision());
     if sampling.requested {
@@ -902,6 +966,10 @@ fn bind_backend(
             }
         }
     }
+    // The camera keeps its path tracer, which asks for the pipelines.
+    if trace && pipelines_compile.0 {
+        next.pending_reason = Some("The path tracer compiles its shaders".into());
+    }
     if next.error != status.error
         && let Some(error) = &next.error
     {
@@ -910,20 +978,51 @@ fn bind_backend(
     status.set_if_neq(next);
 }
 
-/// Why an image with all its samples is not the scene, if it is not.
+/// Give an entity this component, or take it away. An equal one is left alone,
+/// so that it does not count as changed.
+fn set_traced<T: Component + Copy + PartialEq>(
+    commands: &mut Commands,
+    entity: Entity,
+    existing: Option<&T>,
+    wanted: Option<&T>,
+) {
+    match wanted {
+        Some(wanted) if existing != Some(wanted) => {
+            commands.entity(entity).try_insert(*wanted);
+        }
+        None if existing.is_some() => {
+            commands.entity(entity).try_remove::<T>();
+        }
+        _ => {}
+    }
+}
+
+/// Why an image with all its samples is not the scene, if it is not. `surface`
+/// gives the main World's entity of a place in the path tracer's surfaces.
 fn image_problem(
     status: &PathtracerStatus,
     media: &ExtractedMedia,
     traced: &TracedMedia,
     device: &RenderDevice,
     queue: &RenderQueue,
-) -> Option<String> {
-    match status.read(device, queue) {
-        Ok(overruns) => overrun_problem(&overruns, |index| traced.name(media.entities()[index])),
-        Err(error) => Some(format!(
-            "The path tracer's status could not be read: {error}"
-        )),
+    surface: impl Fn(u32) -> Option<Entity>,
+) -> Option<ImageProblem> {
+    let overruns = match status.read(device, queue) {
+        Ok(overruns) => overruns,
+        Err(error) => {
+            return Some(ImageProblem::Other(format!(
+                "The path tracer's status could not be read: {error}"
+            )));
+        }
+    };
+    if overruns.wrong_surfaces > 0 {
+        return Some(ImageProblem::WrongSurface {
+            entity: surface(overruns.wrong_surface),
+            paths: overruns.wrong_surfaces,
+        });
     }
+    overrun_problem(&overruns, |index| traced.name(media.entities()[index]))
+        .map(ImageProblem::Other)
 }
 
 /// Withhold the acknowledgement of an image that lacks light. It runs after the
@@ -931,17 +1030,23 @@ fn image_problem(
 fn check_finished_image(
     mut ack: ResMut<SampleAck>,
     media: Option<Res<ExtractedMedia>>,
+    bindings: Option<Res<RaytracingSceneBindings>>,
+    main_entities: Query<&MainEntity>,
     traced: Res<TracedMedia>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) {
-    // The path tracer has both, or none.
-    let (Some(status), Some(media)) = (ack.status.take(), media) else {
+    // The path tracer has all of them, or none.
+    let (Some(status), Some(media), Some(bindings)) = (ack.status.take(), media, bindings) else {
         return;
     };
-    if let Some(problem) = image_problem(&status, &media, &traced, &device, &queue) {
+    let surface = |slot| {
+        let entity = bindings.surface_entity(slot)?;
+        main_entities.get(entity).ok().map(MainEntity::id)
+    };
+    if let Some(problem) = image_problem(&status, &media, &traced, &device, &queue, surface) {
         ack.submitted = None;
-        ack.problem = Some(ImageProblem::Other(problem));
+        ack.problem = Some(problem);
     }
 }
 

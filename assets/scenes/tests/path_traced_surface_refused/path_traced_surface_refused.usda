@@ -1,0 +1,155 @@
+#usda 1.0
+(
+    defaultPrim = "SurfaceRefused"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Surface shaders that the path tracer must refuse by name, and one that it draws."
+)
+
+def Xform "SurfaceRefused" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 12.0
+    }
+    def Scope "Looks"
+    {
+        def Material "Undeclared"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SurfaceRefused/Looks/Undeclared/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/strut_glow.wesl@
+                token outputs:surface
+            }
+        }
+        def Material "PixelWidth"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SurfaceRefused/Looks/PixelWidth/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://scenes/tests/path_traced_surface_refused/pixel_width.wesl@
+                token outputs:surface
+            }
+        }
+        def Material "BlockReader"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SurfaceRefused/Looks/BlockReader/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://scenes/tests/path_traced_surface_refused/block_reader.wesl@
+                token outputs:surface
+            }
+        }
+        def Material "Fine"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SurfaceRefused/Looks/Fine/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/surface_function_probe.wesl@
+                token outputs:surface
+            }
+        }
+    }
+    def Cube "Undeclared" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, -0.005)
+        float3 xformOp:scale = (2, 2, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SurfaceRefused/Looks/Undeclared>
+    }
+    def Cube "PixelWidth" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, -0.005)
+        float3 xformOp:scale = (2, 2, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SurfaceRefused/Looks/PixelWidth>
+    }
+    def Cube "BlockReader" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, -0.005)
+        float3 xformOp:scale = (2, 2, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SurfaceRefused/Looks/BlockReader>
+    }
+    def Cube "Fine" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, -0.005)
+        float3 xformOp:scale = (2, 2, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SurfaceRefused/Looks/Fine>
+    }
+    def SphereLight "Lamp" (
+        prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+        doc = "190986 cd: 8017 lx in the middle of the plates at z = 0, so a matte grey of 0.5 there has 1276 cd/m2."
+    )
+    {
+        float inputs:intensity = 2400000.0
+        float inputs:radius = 0.05
+        bool inputs:normalize = true
+        color3f inputs:color = (1.0, 1.0, 1.0)
+        bool inputs:shadow:enable = false
+        float lunco:light:range = 1000.0
+        double3 xformOp:translate = (3, 0, 2.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Camera "Near" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0, 0, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Camera "Back" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0, 0.02, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Back",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/path_traced_surface_refused.rhai@
+    }
+}

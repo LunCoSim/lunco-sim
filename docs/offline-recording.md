@@ -28,13 +28,14 @@ experimental reference path tracer without DLSS. Its positive sample target is
 independent of output fps. A Twin may override preferences with
 `[settings] "render.backend" = "path_tracer"` and
 `"render.samples_per_pixel" = 128` in its manifest. The renderer validates
-hardware and scene compatibility. Opaque standard materials are path traced;
+hardware and scene compatibility. Opaque standard materials are path traced, and so
+are opaque WESL surfaces that declare `lunco.surface.v1`;
 supported sorted transparent materials, including custom jet effects, are
 composited by Bevy's native forward pass before early post-processing. They do
-not enter path accumulation or secondary-ray reflections. Opaque custom shaders,
-alpha-tested surfaces and order-independent transparency block capture with an
+not enter path accumulation or secondary-ray reflections. Other opaque custom shaders,
+alpha-tested standard materials and order-independent transparency block capture with an
 explicit error. An error about a surface names its prim
-(`` `/World/Tower/Deck` has an opaque or alpha-tested custom shader surface ``).
+(`` `/World/Tower/Deck` has the surface shader `lunco://shaders/deck.wesl`, which the path tracer cannot trace ``).
 A material whose textures or shader source are still loading is waited for; one
 that failed to load ends the take with the failure's text. A triangle without
 area is not an error: no ray can hit it, and its corners get a stand-in normal
@@ -58,7 +59,9 @@ What the path tracer draws of a scene:
 | A `Sphere`, `Cylinder` or `Cube` whose material connects `outputs:volume` to `lunco://shaders/uniform_medium.wesl` | traced as an even medium: `inputs:extinction` (1/m), `inputs:albedo` (0 to 1), `inputs:asymmetry` (-0.95 to 0.95), `inputs:emission` (cd/m2 per metre), in metres of the world. It dims, scatters and emits light, casts a shadow, shows in mirrors, may overlap others and may hold the camera. Refused by prim path: a value out of range, a flattened bound, `extinction` times the longest line inside over 128, a volume shader without a medium capability, this shader on `outputs:surface`. More than 32 visible media are refused with their number |
 | The same with a volume shader that declares `lunco.medium.v1` ([Media given as functions](architecture/50-usd-driven-visuals.md#media-given-as-functions)) | traced like an even medium, with extinction, albedo, asymmetry and emission from its functions. Engine flames (`plume.wesl`) are such media: they emit only, so a mirror shows them and they light what is near. With `VolumeLightAPI` rays are sent toward a medium for its light, which gives less noise and the same mean. Fog of a cold tank, and dust and steam (`mist.wesl`, `smoke.wesl`) are such media too: they scatter light many times and throw shadows. The rays of the fog may cross `fog_per_m` times their length up to 256, which is 2.6 per metre in the bound of `tank_fog.usda`. The take waits while they compile; one that does not compile is refused with the prim, file and line. A geometry flattened to nothing holds no medium. A take ends with the prim path when a path met an extinction above the majorant, a value that is not a number or not allowed, a majorant times length over 256, or more than 512 steps in one medium, and when a path called the functions of all media 4096 times: the image would lack light |
 | A see-through WESL surface on `outputs:surface` (`lunco:surface:additive`, opacity): glows | drawn over the traced picture, stopped by the traced opaque surfaces. Rays do not see it: no reflection, no shadow, no light from it |
-| An opaque or alpha-tested WESL surface, also LunCoSim's own globe | refused with the prim's path and the way out: hide the prim for the take (`visibility = "invisible"`), or give it a standard (`UsdPreviewSurface`) material |
+| An opaque WESL surface whose shader declares `lunco.surface.v1` ([Surfaces given as functions](architecture/50-usd-driven-visuals.md#surfaces-given-as-functions)), such as `solar_panel.wesl` | traced: the function gives colour, roughness, metallic, normal, emission and holes at each point that a ray meets, from the inputs of the frame, also driven ones. Mirrors show it and light passes its holes. Its emission is found by scattered rays only: the mean is right, and a small bright surface gives grain, so light a scene with a lamp or an emissive `UsdPreviewSurface`. The take waits while the function compiles; one that does not compile, reads a texture or uses `dpdx`, `dpdy` or `fwidth` is refused with the prim, file and line. A take ends with the prim path when a path got a value that is negative or not a number, and with their number when rays met more than 64 holes |
+| Any other opaque WESL surface, also LunCoSim's own globe | refused with the prim's path and the way out: give the shader the function `surface_at`, hide the prim for the take (`visibility = "invisible"`), or give it a standard (`UsdPreviewSurface`) material. A shader with its own vertex stage is always refused: the rays meet the mesh before the shader moves it |
+| An alpha-tested standard material | refused with the prim's path |
 | `DistantLight`, `DomeLight` with a latlong picture | traced. A WESL surface reads the same directional lights as under the rasterizer |
 | `SphereLight` (with a cone: spot) and `RectLight` | traced, with the power, cone and `lunco:light:range` of the rasterizer: a surface gets the same light from either renderer. Every light casts a shadow, a `DistantLight` too: `inputs:shadow:enable = false` is not honoured. What stands nearer to a point or spot light than the quality profile's `local_shadow_map_near_z` casts none. The lamp itself is not visible to a ray. A lamp with `rel lunco:light:standsFor` gives the light of the volume it names: while that volume is traced its own emission lights the scene and the lamp is left out; while it is hidden the lamp is traced. A `RectLight` texture is not drawn; the light keeps its flat colour and the finding `light-texture-unsupported` names it. A light with a value that is not finite is refused by name |
 | Order-independent transparency | refused |
@@ -71,7 +74,8 @@ issues a fresh sampling revision and holds virtual time. The renderer gathers
 samples for that revision; only a matching acknowledgement can admit the image.
 Unsupported renderer intent or a GPU pipeline failure ends the armed/active
 take through normal teardown and exposes `failure`; it does not wait forever.
-Preparing material assets remain a distinct `renderer_pending_reason`. A new
+Preparing material assets and shaders of the path tracer that still compile
+remain a distinct `renderer_pending_reason`. A new
 request clears the prior per-take failure. CLI zero-image failures exit with an
 error. The next `1/fps` duration is admitted after the image lands. A take locks backend
 and sample settings, and `GetOfflineRecordingStatus` exposes progress and the
