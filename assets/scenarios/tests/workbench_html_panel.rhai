@@ -6,7 +6,10 @@
 // inside the measured tab body once a value is published, a pressed button that
 // emits its semantic action, and one body at a time as the tabs of the shared
 // slot are switched. `field-log` is named by no perspective, so it must stay
-// closed until it is focused by id. Screenshots are saved under
+// closed until it is focused by id. Last, every panel that a tutorial step
+// focuses must be drawn where its spotlight points: `FocusPanel` accepts an
+// unknown id, so a lesson with a retired panel would only log a warning.
+// Screenshots are saved under
 // target/scene-tests/. The steps are the task nodes of `prelude/ui_test.rhai`.
 const TEST_KIND = "editor";
 
@@ -29,6 +32,25 @@ fn with_id(items, id) {
 
 fn on_event(me, evt, ctx) {
     if evt.name == "runtime.ui.action" && evt.value.action == "field.mark" { this.actions.push(evt.value.action); }
+}
+
+// The panels the lessons under `assets/tutorials` focus.
+fn tutorial_panels() {
+    ["command_deck", ENTITIES, "lunco.workbench.twin_browser", "sandbox_inspector", "spawn_palette", "telemetry_browser",
+     "rhai_editor", "rhai_repl", "sysml_requirements", "sysml_requirement_details", "modelica_welcome", "modelica_component_palette",
+     "modelica_diagram_inspector", "modelica_inspector", "modelica_experiments", "modelica_journal", "modelica_console",
+     "modelica_diagnostics"]
+}
+
+// Focus the panel and require a tab body large enough to point at.
+fn is_pointed_at(id) {
+    seq([
+        ui_do("FocusPanel", #{ id: id }),
+        ui_see_docked(id, "the spotlight finds " + id, |view, bench| {
+            let body = with_id(bench.rendered_panels, id);
+            body != () && body.width > 100.0 && body.height > 40.0
+        }),
+    ])
 }
 
 fn task(me, ctx) {
@@ -88,6 +110,12 @@ fn task(me, ctx) {
                 body != () && ui_shown(view, "field-entry") && ui_inside(ui_node(view, "field-entry").rect, body)
             }),
             ui_shot("target/scene-tests/workbench_html_panel_log.png"),
+        ]),
+        ui_step("a lesson finds its panels", tutorial_panels().map(|id| is_pointed_at(id)) + [
+            ui_do("FocusPanel", #{ id: "no_such_panel" }),
+            ui_pause(SETTLE),
+            ui_see_docked("no_such_panel", "an unknown panel has no place to point at", |view, bench|
+                with_id(bench.rendered_panels, "no_such_panel") == ()),
         ]),
         ui_finish("WORKBENCH HTML PANEL", "WORKBENCH_HTML_PANEL"),
     ])
