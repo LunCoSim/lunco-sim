@@ -49,8 +49,10 @@ WORK = ROOT / "target" / "network-session-test"
 HOST_ROVER = "Scout"
 CLIENT_ROVER = "Comet"
 SCRIPTED_ROVER = "Miner"
-# Final positions agree to this distance once both peers have settled.
-POSE_TOLERANCE_M = 0.05
+# Positions agree to this distance at the moment the rover rests on both peers.
+# The client's prediction is corrected to within 3 mm of the host's at rest,
+# and a correction is applied over a few ticks.
+POSE_TOLERANCE_M = 0.010
 DRIVE_DISTANCE_M = 2.0
 # A rover the client only plays back trails the host by the playback delay,
 # about half a metre at this speed. One the client simulates itself does not.

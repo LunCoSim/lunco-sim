@@ -1461,6 +1461,7 @@ pub fn record_predicted_state(
             Option<&LinearVelocity>,
             Option<&AngularVelocity>,
             Option<&PendingCorrection>,
+            Has<avian3d::prelude::Sleeping>,
         ),
         (
             With<lunco_core_session::OwnedLocally>,
@@ -1479,15 +1480,18 @@ pub fn record_predicted_state(
             log.integrated.push_back((frame.seq, step.0));
         }
     }
-    for (gid, tf, lin, ang, pending) in q.iter() {
+    for (gid, tf, lin, ang, pending, sleeping) in q.iter() {
         let pending = pending.copied().unwrap_or_default();
         let vlog = hist.0.entry(gid.get()).or_default();
+        // A sleeping body keeps its last velocity in its components and does
+        // not move by it; the host sends such a body as at rest.
+        let awake = |velocity: DVec3| if sleeping { DVec3::ZERO } else { velocity };
         vlog.ring.push_back(PredictedState {
             step: step.0,
             pos: tf.translation + pending.pos,
             rot: (pending.rot * tf.rotation).normalize(),
-            lv: lin.map_or(DVec3::ZERO, |v| v.0.as_dvec3()),
-            av: ang.map_or(DVec3::ZERO, |v| v.0.as_dvec3()),
+            lv: awake(lin.map_or(DVec3::ZERO, |v| v.0.as_dvec3())),
+            av: awake(ang.map_or(DVec3::ZERO, |v| v.0.as_dvec3())),
         });
         while vlog.ring.len() > MAX_PREDICTED_HISTORY {
             vlog.ring.pop_front();
@@ -2144,6 +2148,7 @@ pub fn reconcile_owned_prediction(
             tf.rotation,
             sample.pos,
             sample.rot,
+            sample.lv.length() as f32,
             crate::ReconcileParams::default(),
         );
         // DESYNC GAUGE (review N3). The error at the same instant IS the
@@ -2151,6 +2156,13 @@ pub fn reconcile_owned_prediction(
         // on every compared snapshot, InSync included, so the gauge shows the
         // healthy baseline too.
         let err_m = (sample.pos - hs.pos).length();
+        trace!(
+            "[reconcile] gid={g:x} ack={ack} step={step} err_mm={:.1} verr_mm_s={:.1} \
+             host_speed={:.4} {decision:?}",
+            err_m * 1000.0,
+            (sample.lv - hs.lv).length() * 1000.0,
+            sample.lv.length(),
+        );
         if divergence.observe(g, crate::session::PredictionKind::Owned, err_m) {
             warn!(
                 "[desync] owned gid={g:x} diverging: {err_m:.2} m at ack seq={ack} for \
@@ -2692,17 +2704,33 @@ const CORRECTION_MAX_ROT_PER_TICK: f64 = 0.016;
 /// in small per-tick steps (exp toward zero residual, hard per-tick caps).
 /// `FixedUpdate` — the nudge flows through this tick's solve + writeback, so
 /// `bevy_transform_interpolation` eases it at render rate like any other motion.
+///
+/// A vehicle moves as one: the links this peer simulates below a corrected body
+/// take the same step about that body. A step given to the chassis alone is
+/// taken back by its joints while the wheels hold the ground.
 pub fn drain_pending_corrections(
     mut commands: Commands,
     mut q: Query<(Entity, &mut Position, &mut Rotation, &mut PendingCorrection)>,
+    mut q_links: Query<
+        (Entity, &mut Position, &mut Rotation),
+        (
+            With<lunco_core_session::ArticulatedLink>,
+            With<lunco_core_session::OwnedLocally>,
+            Without<PendingCorrection>,
+        ),
+    >,
+    q_parents: Query<&ChildOf>,
     timeline: Res<lunco_core_runtime::SimulationTimeline>,
 ) {
     let frac = 1.0 - (-timeline.secs_per_tick() / CORRECTION_TAU).exp(); // per-tick drain fraction
+    // Corrected body → the pivot it turned about, its translation and its turn.
+    let mut moved = HashMap::new();
     for (e, mut pos, mut rot, mut pc) in q.iter_mut() {
         if pc.is_negligible() {
             commands.entity(e).remove::<PendingCorrection>();
             continue;
         }
+        let pivot = pos.0;
         // Position: take `frac` of the residual, capped.
         let mut step = pc.pos.as_dvec3() * frac;
         let len = step.length();
@@ -2714,14 +2742,30 @@ pub fn drain_pending_corrections(
 
         // Rotation: slerp a capped fraction of the residual toward identity.
         let angle = pc.rot.angle_between(Quat::IDENTITY) as f64;
-        if angle > 1e-5 {
+        let turn = if angle > 1e-5 {
             let take = (frac * angle).min(CORRECTION_MAX_ROT_PER_TICK) / angle; // fraction of residual
             let applied = Quat::IDENTITY.slerp(pc.rot, take as f32);
             rot.0 = applied * rot.0;
             pc.rot = (applied.inverse() * pc.rot).normalize();
+            applied
         } else {
             pc.rot = Quat::IDENTITY;
-        }
+            Quat::IDENTITY
+        };
+        moved.insert(e, (pivot, step, turn));
+    }
+    if moved.is_empty() {
+        return;
+    }
+    for (link, mut pos, mut rot) in q_links.iter_mut() {
+        let Some(&(pivot, step, turn)) = q_parents
+            .iter_ancestors(link)
+            .find_map(|ancestor| moved.get(&ancestor))
+        else {
+            continue;
+        };
+        pos.0 = pivot + step + turn.as_dquat() * (pos.0 - pivot);
+        rot.0 = turn * rot.0;
     }
 }
 
@@ -3609,6 +3653,53 @@ mod pose_write_tests {
             "drained Rotation should reach the blended correction target; \
              got {settled:?} vs {target:?}"
         );
+    }
+
+    /// A correction moves the vehicle as one: a link this peer simulates takes
+    /// the body's step and turns about the body. A link of another vehicle stays.
+    #[test]
+    fn a_correction_moves_the_links_with_their_body() {
+        let mut world = World::new();
+        world.init_resource::<lunco_core_runtime::SimulationTimeline>();
+        let link = |world: &mut World, at: DVec3| {
+            world
+                .spawn((
+                    Position(at),
+                    Rotation::default(),
+                    lunco_core_session::ArticulatedLink,
+                    lunco_core_session::OwnedLocally,
+                ))
+                .id()
+        };
+        let body = world
+            .spawn((
+                Position(DVec3::new(10.0, 0.0, 0.0)),
+                Rotation::default(),
+                PendingCorrection {
+                    pos: Vec3::new(0.004, 0.0, 0.0),
+                    rot: Quat::from_rotation_y(0.01),
+                },
+            ))
+            .id();
+        let wheel = link(&mut world, DVec3::new(11.0, 0.0, 0.0));
+        world.entity_mut(wheel).insert(ChildOf(body));
+        let other = link(&mut world, DVec3::new(20.0, 0.0, 0.0));
+
+        world.run_system_once(drain_pending_corrections).unwrap();
+
+        let position =
+            |world: &World, entity: Entity| world.entity(entity).get::<Position>().unwrap().0;
+        let step = position(&world, body) - DVec3::new(10.0, 0.0, 0.0);
+        let turn = world.entity(body).get::<Rotation>().unwrap().0;
+        assert!(step.x > 0.0 && turn.angle_between(Quat::IDENTITY) > 0.0);
+        let expected = position(&world, body) + turn.as_dquat() * DVec3::X;
+        assert!(
+            (position(&world, wheel) - expected).length() < 1e-9,
+            "the wheel keeps its place on the body; got {:?}",
+            position(&world, wheel)
+        );
+        assert_eq!(world.entity(wheel).get::<Rotation>().unwrap().0, turn);
+        assert_eq!(position(&world, other), DVec3::new(20.0, 0.0, 0.0));
     }
 
     /// Proxy interpolation must likewise write avian `Rotation`.

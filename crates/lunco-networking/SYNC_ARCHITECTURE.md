@@ -277,6 +277,16 @@ Shape:
   bleeds it into avian `Position`/`Rotation` at a hard cap (≤2.5 cm / ≤0.9° per tick,
   τ≈0.12 s). It flows through solve → writeback → render interpolation = a smooth,
   contact-safe slide. Only a gross desync (>6 m) seats directly (real teleport).
+  The links this peer simulates below the corrected body take the same step
+  about it, so a vehicle moves as one and its joints do not take the step back.
+- **The owned vehicle's tolerance closes with speed.** The reconcile leaves an
+  error alone below 3 mm plus 10 mm for each m/s of the host's speed
+  (`ReconcileParams::pos_tolerance`). Under way that is two thirds of a fixed
+  tick of travel; at rest it is 3 mm, so what gathered during a drive is
+  corrected while the vehicle slows. The client applies its own input about two
+  ticks before the host does, so at the same wall-clock time its vehicle is
+  that much travel ahead of the host's: the comparison is made at the same
+  step on both timelines and does not count it.
 - **★ LOAD-BEARING CONSTRAINT — never write `Transform` from game code.** The client
   enables avian `PhysicsInterpolationPlugin::interpolate_all()`, so
   `bevy_transform_interpolation` owns every `Transform` at render rate and treats

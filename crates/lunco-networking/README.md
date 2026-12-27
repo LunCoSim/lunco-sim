@@ -254,8 +254,9 @@ canonical summary of the shipped shape:
     last applied and the number of host steps that have integrated it; the client compares
     the snapshot with the state it predicted the same number of steps after it integrated that
     `seq` (the same instant on both timelines, so the latency lead cancels and a held input
-    is checked on every snapshot). Inside a 3 cm / 1.1° dead-zone nothing is corrected; a
-    larger error is applied to the present pose and velocity and to the recorded history. The
+    is checked on every snapshot). Inside a dead-zone nothing is corrected: 3 mm at rest plus
+    10 mm for each m/s of the host's speed, and 1.1°. A larger error is applied to the present
+    pose and velocity and to the recorded history, and the vehicle's links move with it. The
     pure decision is `lunco_networking_core::reconcile_decision`. Bounded assembly replay is
     explicitly enabled by `LUNCO_ROLLBACK=1`; ordinary reconciliation is the default.
   - *Predicted props + all remote rovers* (`PredictedDynamic`): run local avian `Dynamic`,
@@ -460,7 +461,7 @@ Current shipped-versus-planned capability status:
 ## Known gaps (open)
 
 TODO: the open differences between a client's predicted rover and the host's,
-and the session timing settings, are tracked in
+the opt-in replay, and the session timing settings are tracked in
 [network control correctness](../../docs/reviews/open-network-control-correctness.md).
 
 The current model uses authoritative state replication and local prediction.
