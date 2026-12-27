@@ -308,6 +308,17 @@ Shape:
     host's poses, and an unreplicated wheel is placed on the link that carries
     it (`reconstruct_proxy_wheels`) with that link's velocity at the hub and
     the roll the host's chassis motion gives.
+- **The host pauses an object, clients show it.** A coupled system the host
+  pauses (`PauseSimulationObject`, a crash) stays paused until it is retired.
+  `PausedSystemsMsg` carries the whole list of paused systems with condition,
+  explanation and members, on every change and to a joining peer.
+  `mirror_host_pauses` puts the same `SimulationObjectPaused` on the client's
+  members and disables their joints and colliders. Their bodies stay enabled and
+  follow the host's snapshots, and the client does not simulate them from its own
+  input. The host sends a paused body as at rest, whatever velocity its
+  components keep. Crashes are judged by the host only
+  (`lunco_physics::JudgesCrashes`): the client's own simulation is a prediction,
+  and a crash it predicted alone would pause the object for good.
 - **Correction = physics-space, never render-space.** A reconciler that diverges
   does **not** seat the pose or touch `Transform`. It parks the delta in a
   `PendingCorrection` component; `drain_pending_corrections` (FixedUpdate, pre-solve)

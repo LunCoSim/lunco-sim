@@ -1004,6 +1004,7 @@ pub fn maintain_owned_locally(
             Entity,
             &lunco_core::GlobalEntityId,
             Has<lunco_core_session::OwnedLocally>,
+            Has<lunco_core::SimulationObjectPaused>,
             Option<&LinearVelocity>,
             Option<&AngularVelocity>,
         ),
@@ -1019,7 +1020,7 @@ pub fn maintain_owned_locally(
     if !matches!(*role, lunco_core_session::NetworkRole::Client) {
         return;
     }
-    for (e, gid, has_marker, lin, ang) in q.iter() {
+    for (e, gid, has_marker, paused, lin, ang) in q.iter() {
         // Owned AND actively driven within the grace window. Grace gives
         // hysteresis so a brief gap between key taps doesn't flip the body
         // Kinematic↔Dynamic; when it does lapse the body cleanly returns to
@@ -1055,7 +1056,7 @@ pub fn maintain_owned_locally(
         // never promote to a local `Dynamic` step (the wobble source) — the rover
         // stays a kinematic proxy. In `visual_predict` the render-lead adds back
         // responsiveness on the presentation layer only.
-        let mine = simulates_owned(owns, last_active, tick.0, &lead);
+        let mine = simulates_owned(owns, paused, last_active, tick.0, &lead);
         match (mine, has_marker) {
             (true, false) => {
                 // Gaining ownership: mark it AND restore `Dynamic`. The marker
@@ -1089,10 +1090,89 @@ pub fn maintain_owned_locally(
     }
 }
 
+/// Client-only: leave the judgement of crashes to the host.
+pub fn bind_crash_judgement(
+    role: Res<lunco_core_session::NetworkRole>,
+    mut judges: ResMut<lunco_physics::JudgesCrashes>,
+) {
+    judges.set_if_neq(lunco_physics::JudgesCrashes(!matches!(
+        *role,
+        lunco_core_session::NetworkRole::Client
+    )));
+}
+
+/// Client-only: show the systems the host has paused as paused here
+/// ([`crate::session::HostPausedSystems`]).
+///
+/// Each member takes the host's [`lunco_core::SimulationObjectPaused`], which
+/// stops its models and keeps this client from simulating it. Its joints and
+/// colliders are disabled as on the host. Its bodies stay enabled, because they
+/// still follow the host's snapshots to the pose it stopped them in. A pause
+/// lasts until the object is retired, so there is nothing to undo. A member
+/// this client has not spawned yet is taken in the frame it appears.
+pub fn mirror_host_pauses(
+    role: Res<lunco_core_session::NetworkRole>,
+    paused: Res<crate::session::HostPausedSystems>,
+    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    q_running: Query<Has<RigidBody>, Without<lunco_core::SimulationObjectPaused>>,
+    q_joints: Query<(Entity, &lunco_physics::PhysicsJointLink)>,
+    q_colliders: Query<
+        (Entity, Option<&avian3d::prelude::ColliderOf>),
+        With<avian3d::prelude::Collider>,
+    >,
+    mut commands: Commands,
+) {
+    if paused.0.is_empty() || !matches!(*role, lunco_core_session::NetworkRole::Client) {
+        return;
+    }
+    for system in &paused.0 {
+        let mut bodies = Vec::new();
+        for gid in &system.members {
+            let Some(member) = registry.resolve(&lunco_core::GlobalEntityId::from_raw(*gid)) else {
+                continue;
+            };
+            let Ok(is_body) = q_running.get(member) else {
+                continue; // already shown as paused
+            };
+            commands
+                .entity(member)
+                .try_insert(lunco_core::SimulationObjectPaused {
+                    condition: system.condition.clone(),
+                    detail: system.detail.clone(),
+                });
+            if is_body {
+                bodies.push(member);
+            }
+        }
+        if !bodies.is_empty() {
+            info!(
+                "[predict] the host paused {} bodies: {}: {}",
+                bodies.len(),
+                system.condition,
+                system.detail
+            );
+            lunco_physics::pause_physics_connections(
+                &bodies,
+                &q_joints,
+                &q_colliders,
+                &mut commands,
+            );
+        }
+    }
+}
+
 /// Whether this client simulates a body ahead of the host at tick `now`: it owns
-/// the body, drove it within the grace window, and local prediction is on.
-fn simulates_owned(owns: bool, last_active: u64, now: u64, lead: &VisualLeadSettings) -> bool {
-    predicts_locally(owns, last_active, now, PREDICT_GRACE_TICKS)
+/// the body, drove it within the grace window, the host has not paused it, and
+/// local prediction is on.
+fn simulates_owned(
+    owns: bool,
+    paused: bool,
+    last_active: u64,
+    now: u64,
+    lead: &VisualLeadSettings,
+) -> bool {
+    !paused
+        && predicts_locally(owns, last_active, now, PREDICT_GRACE_TICKS)
         && !no_local_predict()
         && !lead.enabled
 }
@@ -1134,6 +1214,7 @@ pub fn simulate_on_committed_control(
         (
             &lunco_core::GlobalEntityId,
             Has<lunco_core_session::OwnedLocally>,
+            Has<lunco_core::SimulationObjectPaused>,
         ),
         (
             With<lunco_core_session::NetReplicate>,
@@ -1152,14 +1233,22 @@ pub fn simulate_on_committed_control(
         return;
     }
     let root = committed.event().target;
-    let Ok((gid, simulated)) = q_roots.get(root) else {
+    let Ok((gid, simulated, paused)) = q_roots.get(root) else {
         return;
     };
     let last_active = input_log
         .0
         .get(&gid.get())
         .map_or(0, |log| log.last_active_tick);
-    if simulated || !simulates_owned(reg.owns(local.0, gid.get()), last_active, tick.0, &lead) {
+    if simulated
+        || !simulates_owned(
+            reg.owns(local.0, gid.get()),
+            paused,
+            last_active,
+            tick.0,
+            &lead,
+        )
+    {
         return;
     }
     info!(
@@ -2982,7 +3071,13 @@ pub fn promote_contacting_proxies(
     contacts: Res<ContactGraph>,
     buffers: Res<InterpBuffers>,
     q_owned: Query<(), With<lunco_core_session::OwnedLocally>>,
-    q_eligible: Query<(), With<crate::session::ContactPredictable>>,
+    q_eligible: Query<
+        (),
+        (
+            With<crate::session::ContactPredictable>,
+            Without<lunco_core::SimulationObjectPaused>,
+        ),
+    >,
     mut q_promoted: Query<
         (
             Entity,
@@ -2991,6 +3086,7 @@ pub fn promote_contacting_proxies(
             &AngularVelocity,
             Has<avian3d::prelude::Sleeping>,
             Has<lunco_core::MobilityRoot>,
+            Has<lunco_core::SimulationObjectPaused>,
             &mut ContactPredictLinger,
         ),
         With<lunco_core_session::PredictedDynamic>,
@@ -3018,8 +3114,15 @@ pub fn promote_contacting_proxies(
     // body that has it.
     let simulating_own = !q_owned.is_empty();
     let dt = time.delta_secs();
-    for (e, gid, linear, angular, sleeping, driven, mut linger) in q_promoted.iter_mut() {
-        if near.remove(&e) {
+    for (e, gid, linear, angular, sleeping, driven, paused, mut linger) in q_promoted.iter_mut() {
+        let still_near = near.remove(&e);
+        if paused {
+            commands
+                .entity(e)
+                .remove::<(lunco_core_session::PredictedDynamic, ContactPredictLinger)>();
+            continue;
+        }
+        if still_near {
             linger.0 = CONTACT_PREDICT_LINGER;
             continue;
         }
@@ -3374,8 +3477,16 @@ pub struct PredictionStateLifecycle<'w> {
     input_lead: Option<ResMut<'w, InputLead>>,
     step_clock: Option<ResMut<'w, PredictionStepClock>>,
     free_predicted: Option<ResMut<'w, FreePredictedStateLog>>,
+    host_paused: Option<ResMut<'w, crate::session::HostPausedSystems>>,
 }
 impl PredictionStateLifecycle<'_> {
+    /// Take the host's list of paused systems for [`mirror_host_pauses`].
+    pub fn adopt_host_pauses(&mut self, systems: Vec<crate::session::HostPausedSystem>) {
+        if let Some(value) = self.host_paused.as_mut() {
+            value.0 = systems;
+        }
+    }
+
     pub fn reset(&mut self) {
         if let Some(value) = self.buffers.as_mut() {
             value.0.clear();
@@ -3402,6 +3513,9 @@ impl PredictionStateLifecycle<'_> {
             **value = PredictionStepClock::default();
         }
         if let Some(value) = self.free_predicted.as_mut() {
+            value.0.clear();
+        }
+        if let Some(value) = self.host_paused.as_mut() {
             value.0.clear();
         }
     }
@@ -3448,6 +3562,13 @@ impl Plugin for NetcodePredictionPlugin {
         app.init_resource::<InputLead>();
         app.init_resource::<PredictionStepClock>();
         app.init_resource::<FreePredictedStateLog>();
+        app.init_resource::<crate::session::HostPausedSystems>();
+        app.init_resource::<lunco_physics::JudgesCrashes>();
+        app.add_systems(
+            PreUpdate,
+            bind_crash_judgement
+                .run_if(resource_exists_and_changed::<lunco_core_session::NetworkRole>),
+        );
         app.init_resource::<ProxyPlaybackClock>();
         // Wire-fed session state this plugin consumes. Only this crate touches
         // these resources, so they remain in the networking adapter.
@@ -3481,6 +3602,9 @@ impl Plugin for NetcodePredictionPlugin {
         app.add_systems(
             Update,
             (
+                // Before the prediction membership below, which leaves a
+                // paused body to the host.
+                mirror_host_pauses,
                 maintain_owned_locally,
                 // Mirror the root's `OwnedLocally` onto the owned vehicle's links
                 // so the rover you drive runs local physics on every body. After
@@ -5078,6 +5202,47 @@ mod pose_write_tests {
         );
         let stats = world.resource::<crate::session::DivergenceStats>();
         assert_eq!(stats.bodies[&gid].rebaselines, 1);
+    }
+
+    /// A client shows a system the host paused as paused, keeps its body
+    /// enabled to follow the host, and stops simulating it.
+    #[test]
+    fn a_system_the_host_paused_is_paused_here_and_follows_the_host() {
+        let gid = 0x00BB_0004u64;
+        let mut world = World::new();
+        world.insert_resource(lunco_core_session::NetworkRole::Client);
+        let e = world
+            .spawn((
+                RigidBody::Dynamic,
+                avian3d::prelude::Collider::sphere(0.5),
+                lunco_core::GlobalEntityId::from_raw(gid),
+            ))
+            .id();
+        registry_with(&mut world, e, gid);
+        // A member this client has not spawned is no error.
+        world.insert_resource(crate::session::HostPausedSystems(vec![
+            crate::session::HostPausedSystem {
+                condition: "structural-crash".into(),
+                detail: "it hit the wall".into(),
+                members: vec![gid, gid + 1],
+            },
+        ]));
+        world.run_system_once(mirror_host_pauses).unwrap();
+        let body = world.entity(e);
+        let reason = body.get::<lunco_core::SimulationObjectPaused>().unwrap();
+        assert_eq!(reason.detail, "it hit the wall");
+        assert!(body.contains::<avian3d::prelude::ColliderDisabled>());
+        assert!(!body.contains::<avian3d::prelude::RigidBodyDisabled>());
+
+        let lead = VisualLeadSettings::default();
+        assert!(!simulates_owned(true, true, 10, 11, &lead));
+
+        world.init_resource::<lunco_physics::JudgesCrashes>();
+        world.run_system_once(bind_crash_judgement).unwrap();
+        assert!(!world.resource::<lunco_physics::JudgesCrashes>().0);
+        world.insert_resource(lunco_core_session::NetworkRole::Host);
+        world.run_system_once(bind_crash_judgement).unwrap();
+        assert!(world.resource::<lunco_physics::JudgesCrashes>().0);
     }
 
     /// The step clock counts steps from its pair, and the pair is dropped

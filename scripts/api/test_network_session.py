@@ -32,6 +32,9 @@ The gate checks, through each peer's own API:
 - a rate change and a pause from the client reach both peers;
 - a client that falls silent loses its rover after the silence time of the
   host's settings file, before its connection times out;
+- a rover the host pauses while the client drives it is shown as paused on the
+  client with the host's reason, holds there where the host has it however the
+  client drives, and is shown as paused to a client that joins later;
 - a client that exits gives its rover back at once;
 - a client that joins while the host is paused shows every rover where the
   host has it;
@@ -113,6 +116,11 @@ CLIENT_CONTROL_RESEND_S = 0.1
 SILENCE_RELEASE_LIMIT_S = 4.0
 EXIT_RELEASE_LIMIT_S = 2.0
 OTHER_NETCODE_KEY = "5a" * 32
+# The host pauses the client's rover for this reason. Its copy on the client
+# stays this close to the host's while the client goes on driving it.
+PAUSE_REASON = {"condition": "gate-pause", "detail": "paused by the network session gate"}
+PAUSED_ROVER_TOLERANCE_M = 0.005
+PAUSED_ROVER_WATCH_S = 2.0
 
 
 def execute(session: ProductionSession, command: str, **params):
@@ -336,6 +344,40 @@ def push_and_compare(host: ProductionSession, client: ProductionSession, rover: 
         lambda: execute(client, "QueryPhysicsState", id=rock)["body_mode"] == "kinematic",
         PARKED_AFTER_S,
     )
+
+
+def pause_reason(session: ProductionSession, rover: int) -> dict | None:
+    return execute(session, "QueryPhysicsState", id=rover)["simulation_object_pause_reason"]
+
+
+def pause_driven_rover(host: ProductionSession, client: ProductionSession, rover: int, producer: int) -> None:
+    """The host pauses the rover the client drives."""
+    drive(client, rover, producer, 0.2, 0.0)
+    wait_until("the client-driven rover to move on the host", lambda: not is_frozen(host, rover), 15, 0)
+
+    def paused() -> bool:
+        # The host refuses while one of the rover's models finishes a step.
+        try:
+            execute(host, "PauseSimulationObject", target=rover, **PAUSE_REASON)
+        except RuntimeError:
+            return False
+        return pause_reason(host, rover) == PAUSE_REASON
+
+    wait_until("the host to pause the rover", paused, 15, 0.05)
+    wait_until("the client to show the rover as paused", lambda: pause_reason(client, rover) == PAUSE_REASON, 5)
+    drive(client, rover, producer, 0.5, 0.0)
+    wait_until(
+        "the paused rover to stand on the client where the host has it",
+        lambda: math.dist(position(host, rover), position(client, rover)) <= PAUSED_ROVER_TOLERANCE_M,
+        5,
+    )
+    furthest = 0.0
+    until = time.monotonic() + PAUSED_ROVER_WATCH_S
+    while time.monotonic() < until:
+        furthest = max(furthest, math.dist(position(host, rover), position(client, rover)))
+    print(f"  the client shows the paused rover {furthest * 1000:.1f} mm from the host's while it goes on driving")
+    if furthest > PAUSED_ROVER_TOLERANCE_M:
+        raise RuntimeError(f"the client moves a rover the host has paused by {furthest:.3f} m")
 
 
 def rover_bodies(session: ProductionSession, rover: int) -> dict[str, int]:
@@ -617,6 +659,8 @@ def main() -> None:
                 lambda: {"gid": comet, "session": me} in network(host)["control"],
                 10,
             )
+            print("object pause:")
+            pause_driven_rover(host, client, comet, 7005)
             require_healthy(host, "host")
             require_healthy(client, "client")
             leaving = time.monotonic()
@@ -646,6 +690,9 @@ def main() -> None:
             wait_until("the late client to show every rover where the paused host has it",
                        lambda: furthest() <= PAUSED_POSE_TOLERANCE_M, 20)
             print(f"  every rover at most {furthest() * 1000:.1f} mm from the paused host's")
+            wait_until("the late client to show the rover the host paused as paused",
+                       lambda: pause_reason(late, comet) == PAUSE_REASON, 5)
+            print("  the late client shows the paused rover with the host's reason")
             execute(host, "SetTimeTransport", playing=True)
             wait_until("the resume to reach the late client",
                        lambda: not is_frozen(host, miner) and not is_frozen(late, miner), 60, 0)

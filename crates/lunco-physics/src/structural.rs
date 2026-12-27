@@ -63,6 +63,18 @@ impl SceneResource for CrashSettings {
     }
 }
 
+/// Whether this peer decides that a body crashed. A client of a session does
+/// not: a crash pauses an object for good, and the client's own simulation of a
+/// body is a prediction the host may not confirm. The host's pause reaches it.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JudgesCrashes(pub bool);
+
+impl Default for JudgesCrashes {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
 /// The impact a structure survives, authored with `LunCoStructuralLimitAPI`.
 /// The nearest authored ancestor of a body applies.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Reflect)]
@@ -625,6 +637,7 @@ impl Plugin for StructuralLimitsPlugin {
     fn build(&self, app: &mut App) {
         app.init_scene_resource::<CrashSettings>()
             .init_resource::<ArrestedThisStep>()
+            .init_resource::<JudgesCrashes>()
             .register_type::<CrashSettings>()
             .register_type::<StructuralLimits>()
             .register_type::<MaxContactImpulse>()
@@ -636,6 +649,7 @@ impl Plugin for StructuralLimitsPlugin {
                 PhysicsSchedule,
                 arrest_crashes
                     .run_if(resource_exists::<ContactGraph>)
+                    .run_if(|judges: Res<JudgesCrashes>| judges.0)
                     .in_set(avian3d::collision::narrow_phase::NarrowPhaseSystems::Last),
             )
             .add_systems(

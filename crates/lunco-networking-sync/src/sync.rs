@@ -212,7 +212,7 @@ pub struct DespawnReplicationMsg {
 /// Current positional codec and ordered-control contract.
 /// Bump for wire shape or semantics changes, including command input ordering.
 /// Only this exact version may enter a session.
-pub const WIRE_VERSION: u32 = 11;
+pub const WIRE_VERSION: u32 = 12;
 
 fn validate_wire_version(version: u32) -> Result<(), String> {
     if version != WIRE_VERSION {
@@ -618,6 +618,8 @@ pub enum SyncEnvelope {
     TimeTransport(TimeTransportMsg),
     /// Host → one client: the host did not apply a command that client sent.
     CommandRefused(CommandRefusedMsg),
+    /// Host → clients: the coupled systems the host has paused.
+    PausedSystems(PausedSystemsMsg),
 }
 
 /// Host → the client that sent a command: the host did not apply it, and why.
@@ -629,6 +631,48 @@ pub struct CommandRefusedMsg {
     /// Short type name of the refused command.
     pub command: String,
     pub reason: String,
+}
+
+/// Host → clients: every coupled system the host has paused
+/// ([`lunco_core::SimulationObjectPaused`]), with the condition and the
+/// explanation. The whole list, sent to a joining peer and on every change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PausedSystemsMsg {
+    pub scope: crate::scope::WireSceneScope,
+    pub systems: Vec<PausedSystemEntry>,
+}
+
+/// One paused coupled system and its members' stable identities, in order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PausedSystemEntry {
+    pub condition: String,
+    pub detail: String,
+    pub members: Vec<u64>,
+}
+
+/// The paused systems of this world. Members paused for the same reason form
+/// one system: the explanation names the object and its measurements.
+pub fn paused_system_entries(
+    paused: &Query<(&GlobalEntityId, &lunco_core::SimulationObjectPaused)>,
+) -> Vec<PausedSystemEntry> {
+    let mut systems = std::collections::BTreeMap::<(&str, &str), Vec<u64>>::new();
+    for (gid, reason) in paused {
+        systems
+            .entry((&reason.condition, &reason.detail))
+            .or_default()
+            .push(gid.get());
+    }
+    systems
+        .into_iter()
+        .map(|((condition, detail), mut members)| {
+            members.sort_unstable();
+            PausedSystemEntry {
+                condition: condition.to_owned(),
+                detail: detail.to_owned(),
+                members,
+            }
+        })
+        .collect()
 }
 
 /// Host → clients: whether the session's simulation is playing and at what
@@ -1700,6 +1744,7 @@ pub fn drain_sync_inbox(
             SyncEnvelope::JournalEntry(message) => Some(message.scope),
             SyncEnvelope::JournalBatch(messages) => messages.first().map(|message| message.scope),
             SyncEnvelope::RunStatus(message) => Some(message.scope),
+            SyncEnvelope::PausedSystems(message) => Some(message.scope),
             _ => None,
         };
         if *role == NetworkRole::Client {
@@ -1944,6 +1989,22 @@ pub fn drain_sync_inbox(
                     command: refused.command,
                     reason: refused.reason,
                 });
+            }
+            SyncEnvelope::PausedSystems(message) => {
+                // Authority: only the host pauses an object of the session.
+                if role.is_host() {
+                    continue;
+                }
+                let systems = message
+                    .systems
+                    .into_iter()
+                    .map(|system| lunco_networking_core::session::HostPausedSystem {
+                        condition: system.condition,
+                        detail: system.detail,
+                        members: system.members,
+                    })
+                    .collect();
+                ctx.scenario.prediction.adopt_host_pauses(systems);
             }
             SyncEnvelope::TimeTransport(report) => {
                 // Authority: only the host reports the session transport.
@@ -2500,6 +2561,7 @@ pub fn gather_snapshot(
             Option<&Position>,
             Option<&Rotation>,
             Has<avian3d::prelude::Sleeping>,
+            Has<avian3d::prelude::RigidBodyDisabled>,
         ),
         With<NetReplicate>,
     >,
@@ -2587,7 +2649,7 @@ pub fn gather_snapshot(
     repl.tick = tick.0;
 
     let mut live: HashSet<u64> = HashSet::with_capacity(last_sent.len());
-    for (gid, lin, ang, position, rotation, sleeping) in q.iter() {
+    for (gid, lin, ang, position, rotation, sleeping, disabled) in q.iter() {
         let key = gid.get();
         live.insert(key);
         let (Some(position), Some(rotation)) = (position, rotation) else {
@@ -2605,11 +2667,17 @@ pub fn gather_snapshot(
         // client dead-reckoning (`pos += lv*dt` → ±inf), so drop the whole sample.
         // Check all four and drop the entry so the proxy latches its last good pose.
         // Warn once per gid (cleared on recovery) to avoid per-tick spam.
-        // A sleeping body is at rest: the solver does not integrate the velocity
+        // A sleeping or disabled body is at rest: the solver does not integrate the velocity
         // its components retain, so a peer must not extrapolate with it.
-        let awake = |velocity: DVec3| if sleeping { DVec3::ZERO } else { velocity };
-        let linear = awake(lin.map_or(DVec3::ZERO, |v| v.0.as_dvec3()));
-        let angular = awake(ang.map_or(DVec3::ZERO, |v| v.0.as_dvec3()));
+        let moving = |velocity: DVec3| {
+            if sleeping || disabled {
+                DVec3::ZERO
+            } else {
+                velocity
+            }
+        };
+        let linear = moving(lin.map_or(DVec3::ZERO, |v| v.0.as_dvec3()));
+        let angular = moving(ang.map_or(DVec3::ZERO, |v| v.0.as_dvec3()));
         let lv = frame_transform.transform_vector(linear);
         let av = frame_transform.transform_vector(angular);
         if !pos.is_finite() || !rot.is_finite() || !lv.is_finite() || !av.is_finite() {
@@ -4754,6 +4822,47 @@ mod codec_roundtrip {
             rate: 1.0,
         });
         assert_eq!(discriminant_of(&env), discriminant_of(&transport) + 1);
+    }
+
+    /// The host reports each paused system once with all of its members, in an
+    /// order that does not depend on the query's.
+    #[test]
+    fn paused_systems_group_their_members_and_roundtrip() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        for (gid, detail) in [(9, "rover A"), (4, "rover B"), (2, "rover A")] {
+            world.spawn((
+                GlobalEntityId::from_raw(gid),
+                lunco_core::SimulationObjectPaused {
+                    condition: "structural-crash".into(),
+                    detail: detail.into(),
+                },
+            ));
+        }
+        world.spawn(GlobalEntityId::from_raw(7));
+        let systems = world
+            .run_system_once(
+                |paused: Query<(&GlobalEntityId, &lunco_core::SimulationObjectPaused)>| {
+                    paused_system_entries(&paused)
+                },
+            )
+            .unwrap();
+        let listed: Vec<_> = systems
+            .iter()
+            .map(|system| (system.detail.as_str(), system.members.as_slice()))
+            .collect();
+        assert_eq!(listed, [("rover A", &[2, 9][..]), ("rover B", &[4][..])]);
+
+        let message = PausedSystemsMsg {
+            scope: crate::scope::WireSceneScope::Twin { mount_id: 3 },
+            systems,
+        };
+        let env = SyncEnvelope::PausedSystems(message.clone());
+        let bytes = serialize_env(&env).expect("serialize");
+        match deserialize_env(&bytes).expect("deserialize") {
+            SyncEnvelope::PausedSystems(decoded) => assert_eq!(decoded, message),
+            other => panic!("decoded {other:?}"),
+        }
     }
 
     #[test]

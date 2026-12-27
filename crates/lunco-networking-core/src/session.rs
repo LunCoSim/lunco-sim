@@ -74,6 +74,19 @@ pub struct SnapshotSample {
 #[derive(Resource, Default)]
 pub struct IncomingSnapshots(pub Vec<SnapshotSample>);
 
+/// One coupled system the host has paused, with every member that has a stable
+/// identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostPausedSystem {
+    pub condition: String,
+    pub detail: String,
+    pub members: Vec<u64>,
+}
+
+/// Client-only: the systems the host has paused, as it last reported them.
+#[derive(Resource, Default, Debug)]
+pub struct HostPausedSystems(pub Vec<HostPausedSystem>);
+
 /// Which prediction path a divergence sample came from (see [`DivergenceStats`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PredictionKind {
