@@ -279,6 +279,9 @@ Shape:
   contact-safe slide. Only a gross desync (>6 m) seats directly (real teleport).
   The links this peer simulates below the corrected body take the same step
   about it, so a vehicle moves as one and its joints do not take the step back.
+  The drain announces each body it moved (`BodyPoseCorrected`); the wheel code
+  drops the brake's hold anchors of that body's wheels in the same step
+  (`ParkingHold`), so a braked vehicle stays where the correction put it.
 - **The owned vehicle's tolerance closes with speed.** The reconcile leaves an
   error alone below 3 mm plus 10 mm for each m/s of the host's speed
   (`ReconcileParams::pos_tolerance`). Under way that is two thirds of a fixed

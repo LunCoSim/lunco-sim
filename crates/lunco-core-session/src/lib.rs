@@ -44,6 +44,7 @@ impl Plugin for LunCoCoreSessionPlugin {
             .init_resource::<BufferedClientInputs>()
             .init_resource::<LocalDriveInput>()
             .init_resource::<AppliedInputSeq>()
+            .add_message::<BodyPoseCorrected>()
             .add_systems(lunco_core::SceneTeardown, reset_session_scene_state)
             .add_systems(
                 PreUpdate,

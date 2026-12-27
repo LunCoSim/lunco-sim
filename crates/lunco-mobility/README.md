@@ -60,7 +60,9 @@ if welded. A dynamic support adds its own compliance. The wheels of one body
 share its mass by measured load; preload is not mass. The force replaces the
 slip-curve force and is capped by one friction cone and the brake torque. The
 anchor lives in the support's frame while the patch holds; a slip, a lost
-contact, a change of support or a brake release drops it. With the brake off the
+contact, a change of support or a brake release drops it, and so does a
+correction that moves the wheel's body (`lunco_core_session::BodyPoseCorrected`,
+written by a network client for the vehicle it predicts). With the brake off the
 tire law alone acts. `parking_tall_vehicle` holds tall vehicles on a five-degree
 slope for one minute.
 

@@ -57,6 +57,7 @@ replication runtime; the deployment guide owns service and TLS facts.
   share the bundled Twin, and the gate checks scene download and admission,
   fault-free readiness, undriven rovers resting where the host has them,
   host-driven and client-driven rovers ending at one position on both peers,
+  the client's copy of its own rover holding still at rest,
   the host capture of the client's writes, refused takeover and the client's
   notice of a refusal, pause, resume and rate changes from either peer with the
   paused pose, release of a silent client's rover and of an exited client's

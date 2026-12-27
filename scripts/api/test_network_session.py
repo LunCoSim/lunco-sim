@@ -14,8 +14,8 @@ The gate checks, through each peer's own API:
 - a rover driven by the host and a rover driven by the client end at the same
   position on both peers;
 - the client simulates the rover it drives itself, so its copy does not trail
-  the host's by the playback delay, and a parked rover rests where the host
-  has it;
+  the host's by the playback delay, its copy holds still once the rover
+  rests, and a parked rover rests where the host has it;
 - a capture on the host holds the client's committed writes;
 - a rover held by one peer cannot be taken by the other, and the client is
   told when the host refuses its request;
@@ -52,9 +52,9 @@ HOST_ROVER = "Scout"
 CLIENT_ROVER = "Comet"
 SCRIPTED_ROVER = "Miner"
 # Positions agree to this distance at the moment the rover rests on both peers.
-# The client's prediction is corrected to within 3 mm of the host's at rest,
-# and a correction is applied over a few ticks: 2 to 10 mm are measured.
-POSE_TOLERANCE_M = 0.015
+# The client's prediction is corrected to within 3 mm of the host's at rest:
+# 0.8 to 2.2 mm are measured.
+POSE_TOLERANCE_M = 0.005
 DRIVE_DISTANCE_M = 2.0
 # A rover the client only plays back trails the host by the playback delay,
 # about half a metre at this speed. One the client simulates itself does not.
@@ -63,6 +63,10 @@ OWN_ROVER_LAG_M = 0.15
 # after it stopped (the client predicts it for four seconds after it comes to rest).
 PARKED_POSE_TOLERANCE_M = 0.005
 PARKED_AFTER_S = 6.0
+# Fastest the rover a client drove may move on that client once the host has
+# it at rest, over this time: a correction towards the host's position stays.
+OWN_ROVER_REST_SPEED_MPS = 0.001
+OWN_ROVER_REST_WATCH_S = 2.0
 # A paused client shows a rover within this distance of where the host stopped it.
 PAUSED_POSE_TOLERANCE_M = 0.002
 # Furthest a rover at rest may be from the host's position at any moment.
@@ -201,7 +205,20 @@ def drive_and_compare(
     if apart > POSE_TOLERANCE_M:
         raise RuntimeError(f"{label}: host {on_host} and client {on_client} are {apart:.3f} m apart")
     if driver is client:
-        # The brake is still held. The parked rover goes back to following the host.
+        # The brake is still held and the client still simulates the rover.
+        speeds = []
+        until = time.monotonic() + OWN_ROVER_REST_WATCH_S
+        while time.monotonic() < until:
+            speeds.append(math.hypot(*execute(client, "QueryPhysicsState", id=rover)["linear_velocity_mps"]))
+            time.sleep(0.05)
+        creep = sorted(speeds)[len(speeds) // 2]
+        print(f"  {label}: at rest the client's copy moves at {creep * 1000:.2f} mm/s")
+        if creep > OWN_ROVER_REST_SPEED_MPS:
+            raise RuntimeError(
+                f"{label}: at rest the client's copy moves at {creep * 1000:.1f} mm/s, "
+                "so it does not keep the host's correction"
+            )
+        # The parked rover goes back to following the host.
         time.sleep(PARKED_AFTER_S)
         parked = math.dist(position(host, rover), position(client, rover))
         print(f"  {label}: parked, peers {parked * 1000:.1f} mm apart")

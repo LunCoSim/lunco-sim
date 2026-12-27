@@ -156,6 +156,7 @@ impl Plugin for LunCoMobilityPlugin {
             .register_type::<WheelHeatPorts>()
             .register_type::<WheelForceSample>()
             .register_type::<ParkingHold>()
+            .add_message::<lunco_core_session::BodyPoseCorrected>()
             .register_type::<JointedWheelTire>()
             .register_type::<TireLateralStiffnessGraph>()
             .register_type::<DifferentialCoupling>()
@@ -212,6 +213,7 @@ impl Plugin for LunCoMobilityPlugin {
             .add_systems(
                 FixedUpdate,
                 (
+                    reseat_parking_holds_of_corrected_bodies,
                     refresh_dynamically_fixed_bodies,
                     apply_wheel_suspension,
                     update_raycast_support_state,
@@ -1646,11 +1648,39 @@ pub struct ParkingAnchor {
 ///
 /// The anchor exists while the brake holds the patch inside its friction cone
 /// and brake capacity. It is dropped when the patch slips, loses contact,
-/// changes support or the brake releases.
+/// changes support or the brake releases, and when a correction moves the
+/// wheel's body ([`lunco_core_session::BodyPoseCorrected`]).
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Reflect)]
 #[reflect(Component, Default)]
 pub struct ParkingHold {
     pub anchor: Option<ParkingAnchor>,
+}
+
+/// Drop the hold anchor of every wheel on a body that a correction moved.
+///
+/// The anchor is where the patch stood before the correction; the spring of
+/// the parking law would pull the body back there. The parking law of this
+/// step seats a new anchor where the wheel now stands.
+fn reseat_parking_holds_of_corrected_bodies(
+    mut corrected: MessageReader<lunco_core_session::BodyPoseCorrected>,
+    mut q_holds: Query<(Entity, &mut ParkingHold)>,
+    q_parents: Query<&ChildOf>,
+) {
+    let bodies: bevy::platform::collections::HashSet<Entity> =
+        corrected.read().map(|message| message.body).collect();
+    if bodies.is_empty() {
+        return;
+    }
+    for (wheel, mut hold) in &mut q_holds {
+        if hold.anchor.is_some()
+            && (bodies.contains(&wheel)
+                || q_parents
+                    .iter_ancestors(wheel)
+                    .any(|ancestor| bodies.contains(&ancestor)))
+        {
+            hold.anchor = None;
+        }
+    }
 }
 
 /// One locked contact as the parking law reads it.
@@ -2289,6 +2319,49 @@ mod tire_patch_tests {
         parking_brake_force, solve_axle_step, tire_patch_force,
     };
     use bevy::math::{DMat3, DVec3};
+
+    /// A correction of a body drops the hold anchors of its wheels, and of no
+    /// other body's.
+    #[test]
+    fn a_corrected_body_reseats_the_holds_of_its_wheels() {
+        use super::{ParkingAnchor, ParkingHold, reseat_parking_holds_of_corrected_bodies};
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::prelude::*;
+        use lunco_core_session::BodyPoseCorrected;
+
+        let held = ParkingHold {
+            anchor: Some(ParkingAnchor {
+                support: None,
+                support_point: DVec3::X,
+                wheel_point: Some(DVec3::ZERO),
+            }),
+        };
+        let mut world = World::new();
+        world.init_resource::<Messages<BodyPoseCorrected>>();
+        let body = world.spawn_empty().id();
+        let arm = world.spawn(ChildOf(body)).id();
+        let wheel = world.spawn((held, ChildOf(arm))).id();
+        let other_body = world.spawn_empty().id();
+        let other_wheel = world.spawn((held, ChildOf(other_body))).id();
+
+        world
+            .run_system_once(reseat_parking_holds_of_corrected_bodies)
+            .unwrap();
+        assert_eq!(*world.entity(wheel).get::<ParkingHold>().unwrap(), held);
+
+        world.write_message(BodyPoseCorrected { body });
+        world
+            .run_system_once(reseat_parking_holds_of_corrected_bodies)
+            .unwrap();
+        assert_eq!(
+            world.entity(wheel).get::<ParkingHold>().unwrap().anchor,
+            None
+        );
+        assert_eq!(
+            *world.entity(other_wheel).get::<ParkingHold>().unwrap(),
+            held
+        );
+    }
 
     #[test]
     fn unloaded_axle_accepts_correctly_rounded_subnormal_speed() {

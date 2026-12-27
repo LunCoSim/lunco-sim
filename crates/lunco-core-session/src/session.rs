@@ -504,6 +504,17 @@ pub struct ReplicatedChassisMotion {
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct OwnedLocally;
 
+/// A correction moved `body`, and the articulated links below it, in this fixed
+/// step without the dynamics. The client's correction drain writes it before
+/// [`lunco_core_runtime::ControlDacSet`].
+///
+/// An owner that remembers where such a body stands on its support re-seats
+/// that memory in the same step, so it does not pull the body back.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BodyPoseCorrected {
+    pub body: Entity,
+}
+
 /// Client-side marker: predict this replicated body's **physics locally** even
 /// though this peer supplies it **no input** — a free dynamic prop (a ball /
 /// crate) you bump with your rover (design in git history). Like
