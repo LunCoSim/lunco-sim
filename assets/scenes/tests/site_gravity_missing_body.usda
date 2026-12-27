@@ -1,0 +1,36 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A site on the Moon in a scene that declares no Moon: its dynamic cube has no gravity, so physics is held and the scene is reported."
+)
+
+def Xform "World" (
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoEpochAPI"]
+)
+{
+    double lunco:anchor:lat = 26.13
+    double lunco:anchor:lon = 3.63
+    double lunco:anchor:height = 0.0
+    int lunco:anchor:body = 301
+    double lunco:time:epochJd = 2461395.5
+    def Cube "Cube" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.0
+        float physics:mass = 10.0
+        bool physics:collisionEnabled = true
+        double3 xformOp:translate = (0.0, 500.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/site_gravity_missing_body.rhai@
+    }
+}

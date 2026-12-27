@@ -601,9 +601,11 @@ verbs for an Assembly document. Forking returns the new `DocumentId`; closing
 removes it from the registry; discarding an untitled document closes it and
 discarding a writable file document reads the file through storage off-thread,
 then resets the resident document and its undo history. Discard and dependency
-preparation share one exact document lease: generation, all layer revisions,
-origin, runtime owner, stage identity and resolver revision. A changed lease
-rejects the read before publication. Document close, scene teardown and
+preparation share one document lease: generation, all layer revisions, origin
+and runtime owner, plus the stage identity and resolver revision that compose
+the document. A change of the document rejects both before publication. A change
+of only the stage prepares an edit again and does not affect a discard, which
+takes only the bytes of the file. Document close, scene teardown and
 `DocumentSaved` cancel the pending discard and reject its command receipt.
 
 `ApplyUsdOp` and `ApplyUsdOps` accept an optional `parent_gen`. When supplied,

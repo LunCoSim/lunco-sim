@@ -981,7 +981,7 @@ class "LunCoAnchorAPI" (
 )
 {
     int lunco:anchor:body = 301 (
-        doc = "NAIF id of the anchoring body — the same join key as `lunco:body`\n        and `lunco:orbit:body`. The default is the Moon."
+        doc = "NAIF id of the anchoring body — the same join key as `lunco:body`\n        and `lunco:orbit:body`. A terrain that does not author it stands on\n        the body of its site, the anchored scene root. The default is the Moon."
     )
     double lunco:anchor:lat = 0.0 (
         doc = "Planetodetic latitude, degrees."

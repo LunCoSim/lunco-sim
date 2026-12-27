@@ -1,0 +1,40 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The Earth field of terrain_imagery_runtime.usda with the solar system and a crate one metre above the ground. The terrain names no body and stands on the one of its site."
+)
+
+def Xform "World" (
+    prepend references = @terrain_imagery_runtime.usda@</World>
+)
+{
+    over "ImageryGate"
+    {
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/terrain_body_from_site.rhai@
+    }
+    def "SolarSystem" (
+        prepend references = @lunco://celestial/solar_system.usda@</SolarSystem>
+    )
+    {
+    }
+    over "Terrain" (
+        prepend apiSchemas = ["LunCoAnchorAPI"]
+    )
+    {
+    }
+    def Cube "Crate" (
+        prepend apiSchemas = ["LunCoAnchorAPI", "PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.0
+        float physics:mass = 50.0
+        bool physics:collisionEnabled = true
+        int lunco:anchor:body = 399
+        double lunco:anchor:lat = 45.2465
+        double lunco:anchor:lon = 20.396
+        double lunco:anchor:height = 1.0
+        token lunco:anchor:heightReference = "terrain"
+    }
+}

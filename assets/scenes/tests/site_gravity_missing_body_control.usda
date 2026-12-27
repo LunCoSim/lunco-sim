@@ -1,0 +1,22 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "site_gravity_missing_body.usda with the solar system, whose Moon gives the cube its gravity."
+)
+
+def Xform "World" (
+    prepend references = @lunco://scenes/tests/site_gravity_missing_body.usda@</World>
+)
+{
+    def Xform "SolarSystem" (
+        prepend references = @lunco://celestial/solar_system.usda@</SolarSystem>
+    )
+    {
+    }
+    over "Scenario"
+    {
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/site_gravity_missing_body_control.rhai@
+    }
+}

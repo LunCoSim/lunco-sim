@@ -34,7 +34,9 @@ use lunco_celestial::geo::{
 };
 use lunco_celestial::kepler::KeplerOrbit;
 use lunco_celestial::{CelestialBody, CelestialBodyRegistry, ReferenceFrame};
-use lunco_celestial_spatial_core::{OrbitalViewPin, ReferenceFrameIndex};
+use lunco_celestial_spatial_core::{
+    CelestialBodyDecl, OrbitalViewPin, ReferenceFrameIndex, SolarSystemRoot,
+};
 
 /// Map a site-authored pose into the body's rotating surface frame.
 ///
@@ -182,15 +184,9 @@ pub fn bind_site_physics(
     if active_physics_frame.is_none_or(|frame| frame.0 != scene_root) {
         commands.insert_resource(lunco_spatial::ActivePhysicsFrame(scene_root));
     }
-    let Some((body_entity, _, lod)) = q_bodies
-        .iter()
-        .find(|(_, body, _)| body.ephemeris_id == anchor.body)
-    else {
+    let Some(body_entity) = surface_body(anchor.body, &q_bodies, &q_grids) else {
         return;
     };
-    if q_grids.get(lod.surface_grid).is_err() {
-        return;
-    }
     // Surface gravity is a property of every physical body mounted under the
     // site scene, not only of the camera. The USD physics projection owns the
     // rigid bodies; this celestial projection only supplies their explicit
@@ -199,19 +195,165 @@ pub fn bind_site_physics(
         if existing_gravity_body.is_some_and(|link| link.body_entity == body_entity) {
             continue;
         }
-        let mut current = physical;
-        for _ in 0..32 {
-            if current == scene_root {
-                commands
-                    .entity(physical)
-                    .try_insert(lunco_environment::GravityBody { body_entity });
-                break;
-            }
-            let Ok(parent) = q_parents.get(current) else {
-                break;
-            };
-            current = parent.parent();
+        if is_mounted_under(physical, scene_root, &q_parents) {
+            commands
+                .entity(physical)
+                .try_insert(lunco_environment::GravityBody { body_entity });
         }
+    }
+}
+
+/// The entity of celestial body `body`, once its surface grid is live.
+fn surface_body(
+    body: i32,
+    q_bodies: &Query<(Entity, &CelestialBody, &crate::globe_lod::GlobeLod)>,
+    q_grids: &Query<&Grid>,
+) -> Option<Entity> {
+    q_bodies
+        .iter()
+        .find(|(_, descriptor, _)| descriptor.ephemeris_id == body)
+        .filter(|(_, _, lod)| q_grids.contains(lod.surface_grid))
+        .map(|(entity, _, _)| entity)
+}
+
+/// Whether `entity` is `root` or stands below it in the hierarchy.
+fn is_mounted_under(entity: Entity, root: Entity, q_parents: &Query<&ChildOf>) -> bool {
+    entity == root || q_parents.iter_ancestors(entity).any(|above| above == root)
+}
+
+/// [`lunco_physics::PhysicsHolds`] reason: a dynamic body of the site scene has
+/// no gravitational parent.
+const SITE_GRAVITY_HOLD: &str = "site-gravity-source";
+const SITE_GRAVITY_PRODUCER: &str = "site-gravity";
+
+/// The celestial bodies that the scene declares and the ones it has.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct SiteGravitySources<'w, 's> {
+    declared: Query<'w, 's, &'static CelestialBodyDecl>,
+    hierarchy: Query<'w, 's, (), With<SolarSystemRoot>>,
+    bodies: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static CelestialBody,
+            &'static crate::globe_lod::GlobeLod,
+        ),
+    >,
+    grids: Query<'w, 's, &'static Grid>,
+    transitions: Option<Res<'w, lunco_core::SceneTransitionCoordinator>>,
+}
+
+impl SiteGravitySources<'_, '_> {
+    /// Why the loaded scene cannot supply the surface of `body`. `None` while a
+    /// scene is loading and while a declared body is being prepared.
+    fn refusal(&self, body: i32) -> Option<String> {
+        use lunco_celestial::ephemeris_id::{EARTH, MOON};
+        let settled = self.transitions.as_deref().is_none_or(|coordinator| {
+            coordinator.active().is_none() && !coordinator.has_admitted()
+        });
+        if !settled || surface_body(body, &self.bodies, &self.grids).is_some() {
+            return None;
+        }
+        let declares = |naif: i32| self.declared.iter().any(|decl| decl.naif == naif);
+        if !declares(body) {
+            Some(format!("no prim of the scene declares body {body}"))
+        } else if !self.hierarchy.is_empty() {
+            Some(format!(
+                "body {body} has no surface to stand on; a site stands on Earth ({EARTH}) or the Moon ({MOON})"
+            ))
+        } else if !(declares(EARTH) && declares(MOON)) {
+            Some(format!(
+                "the solar system needs both Earth ({EARTH}) and the Moon ({MOON}) declared"
+            ))
+        } else {
+            None
+        }
+    }
+}
+
+/// Whether physics waits for the gravity of the site's body.
+pub(crate) fn site_gravity_is_held(holds: Option<Res<lunco_physics::PhysicsHolds>>) -> bool {
+    holds.is_some_and(|holds| holds.holds(SITE_GRAVITY_HOLD))
+}
+
+/// Hold physics while a dynamic body of the site scene has no gravitational
+/// parent, and report a site whose celestial body the scene does not supply.
+///
+/// A site scene takes its gravity from the body its anchor names, so a body
+/// integrated without that parent would be weightless. A scene without a site
+/// anchor keeps the gravity of its `PhysicsScene` and is never held here.
+#[allow(clippy::type_complexity)]
+pub(crate) fn hold_site_without_gravity(
+    q_site: Query<
+        (
+            Entity,
+            &GeodeticAnchor,
+            Option<&lunco_usd_bevy_scene::UsdPrimPath>,
+        ),
+        With<SiteAnchor>,
+    >,
+    q_physical: Query<
+        (
+            Entity,
+            &avian3d::prelude::RigidBody,
+            Option<&lunco_core::Mobility>,
+            Has<lunco_environment::GravityBody>,
+        ),
+        Without<avian3d::prelude::RigidBodyDisabled>,
+    >,
+    q_parents: Query<&ChildOf>,
+    sources: SiteGravitySources,
+    mut holds: ResMut<lunco_physics::PhysicsHolds>,
+    mut diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
+) {
+    let site = q_site.single().ok();
+    let held = site.is_some_and(|(scene_root, anchor, _)| {
+        let supplied = surface_body(anchor.body, &sources.bodies, &sources.grids).is_some();
+        q_physical.iter().any(|(entity, mode, mobility, bound)| {
+            // A body declared dynamic is kinematic until its admission.
+            let dynamic = *mode == avian3d::prelude::RigidBody::Dynamic
+                || mobility == Some(&lunco_core::Mobility::Dynamic);
+            dynamic && !(supplied && bound) && is_mounted_under(entity, scene_root, &q_parents)
+        })
+    });
+    if holds.holds(SITE_GRAVITY_HOLD) != held {
+        holds.set(SITE_GRAVITY_HOLD, held);
+    }
+
+    let finding = site
+        .filter(|_| held)
+        .and_then(|(scene_root, anchor, prim)| {
+            // A mounted root carries an empty path until its projection resolves
+            // the stage's default prim. The report waits for the path it names.
+            if prim.is_some_and(|prim| prim.path.is_empty()) {
+                return None;
+            }
+            let reason = sources.refusal(anchor.body)?;
+            Some(lunco_core::RuntimeDiagnostic {
+                code: "site-anchor-celestial-body-missing".to_owned(),
+                severity: lunco_core::DiagnosticSeverity::Error,
+                producer: SITE_GRAVITY_PRODUCER.to_owned(),
+                subject: prim
+                    .map_or_else(|| format!("{scene_root:?}"), |prim| prim.path.clone()),
+                message: format!(
+                    "the site anchor names celestial body {}, but {reason}. Physics is held, because the scene's dynamic bodies would be weightless. Reference lunco://celestial/solar_system.usda, or remove the site anchor to use the PhysicsScene gravity.",
+                    anchor.body
+                ),
+            })
+        });
+    let Some(diagnostics) = diagnostics.as_mut() else {
+        return;
+    };
+    let reported = diagnostics
+        .findings
+        .iter()
+        .find(|reported| reported.producer == SITE_GRAVITY_PRODUCER);
+    if reported != finding.as_ref() {
+        if let Some(finding) = &finding {
+            error!("[celestial] {}: {}", finding.subject, finding.message);
+        }
+        diagnostics.replace_producer(SITE_GRAVITY_PRODUCER, finding);
     }
 }
 
@@ -583,8 +725,9 @@ fn stamp_low_precision_roots(
 }
 
 /// Body selection shared by the physical curvature input and the visual globe
-/// handoff. Terrain georeferencing is authoritative whenever a DEM exists;
-/// only a scene with no DEM uses its single site anchor as the body declaration.
+/// handoff. A georeferenced DEM names its own body. A DEM without a georeference
+/// stands on the body of the scene's single site anchor, as does a scene with no
+/// DEM.
 #[derive(Clone, Copy)]
 struct TerrainBodySelection {
     body: i32,
@@ -600,29 +743,30 @@ fn select_terrain_body<'g, 'a>(
     terrain_georefs: impl IntoIterator<Item = Option<&'g lunco_terrain_surface::TerrainGeoref>>,
     site_anchors: &[&'a GeodeticAnchor],
 ) -> Result<TerrainBodySelection, TerrainBodySelectionError> {
-    let bodies: std::collections::BTreeSet<i32> = terrain_georefs
-        .into_iter()
-        .map(|georef| {
-            georef.map_or(lunco_terrain_surface::DEFAULT_ANCHOR_BODY, |value| {
-                value.body
-            })
-        })
-        .collect();
-    match bodies.len() {
-        1 => Ok(TerrainBodySelection {
-            body: *bodies.first().expect("one body was counted"),
+    let site_body = || match site_anchors {
+        [anchor] => Ok(anchor.body),
+        anchors => Err(TerrainBodySelectionError::SiteAnchorCardinality(
+            anchors.len(),
+        )),
+    };
+    let mut bodies = std::collections::BTreeSet::new();
+    for georef in terrain_georefs {
+        bodies.insert(match georef {
+            Some(georef) => georef.body,
+            None => site_body()?,
+        });
+    }
+    let mut bodies = bodies.into_iter();
+    match (bodies.next(), bodies.next()) {
+        (Some(body), None) => Ok(TerrainBodySelection {
+            body,
             has_dem: true,
         }),
-        n if n > 1 => Err(TerrainBodySelectionError::MixedBodies),
-        _ => match site_anchors {
-            [anchor] => Ok(TerrainBodySelection {
-                body: anchor.body,
-                has_dem: false,
-            }),
-            anchors => Err(TerrainBodySelectionError::SiteAnchorCardinality(
-                anchors.len(),
-            )),
-        },
+        (Some(_), Some(_)) => Err(TerrainBodySelectionError::MixedBodies),
+        (None, _) => Ok(TerrainBodySelection {
+            body: site_body()?,
+            has_dem: false,
+        }),
     }
 }
 
@@ -1029,11 +1173,7 @@ pub(crate) fn sync_globe_handoffs(
 
     let candidates: Vec<_> = q_built_dem
         .iter()
-        .filter(|(_, _, georef)| {
-            georef.map_or(lunco_terrain_surface::DEFAULT_ANCHOR_BODY, |value| {
-                value.body
-            }) == body
-        })
+        .filter(|(_, _, georef)| georef.is_none_or(|georef| georef.body == body))
         .collect();
     if candidates.len() > 1 {
         clear_globe_handoffs(&mut commands, &mut q_globes, |globe| {

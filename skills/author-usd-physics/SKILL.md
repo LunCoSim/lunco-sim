@@ -650,22 +650,19 @@ finished projecting. `SiteAnchor` selects `Gravity::Surface`; it does not load
 the selected `CelestialBody`, create a `GravityProvider`, or bind physical
 consumers to that body. `GeodeticAnchor.body` must match the composed body's
 `CelestialBody.ephemeris_id`; that body needs a `GravityProvider`, and each
-physical consumer needs its matching `GravityBody` association. In surface
-mode, a consumer without that link to a provider has its derived `LocalGravity`
-cleared, so a dynamic rover can remain simulated without receiving body
-acceleration. The stage-frame `PhysicsScene` vector is not a valid fallback
-after site alignment. A minimal local flat-gravity scene should omit
-`SiteAnchor` entirely.
+physical consumer needs its matching `GravityBody` association. While a dynamic
+body of the site scene lacks that link, the runtime holds physics under the
+reason `site-gravity-source` (`clock_snapshot().physics_hold_reasons`) and
+`GetReadiness` is not ready. The stage-frame `PhysicsScene` vector is not a
+valid fallback after site alignment. A minimal local flat-gravity scene should
+omit `SiteAnchor` entirely.
 
 Treat unresolved site-body binding as a scene-authoring/readiness failure, not
-as a zero-gravity configuration or a drivetrain defect. The root can become
-the active physics frame before body declarations finish projecting, so gate
-physics admission on the resolved chain: matching anchor/body ID, provider,
-and gravity associations on physical consumers. Keep readiness pending while
-expected celestial declarations are still loading; if the composed scene
-cannot resolve the body, hold the world with one diagnostic naming the anchor
-ID. Do not report the scene ready with gravity silently absent, or switch back
-to stage-frame gravity while retaining the anchored coordinate frame. Verify
+as a zero-gravity configuration or a drivetrain defect. A loading scene is held
+without a report. A loaded scene that cannot supply the body is held and
+reported in `RuntimeDiagnostics` as `site-anchor-celestial-body-missing`
+(producer `site-gravity`), which names the anchored prim and the body ID. The
+hold and the report end when the body exists or no dynamic body is left. Verify
 the composed body identity and provider before tuning vehicle forces.
 `ValidateAsset` and loaded-stage `RunLint` report
 `site-anchor-celestial-body-missing` when a scene has a simulated dynamic body

@@ -35,15 +35,15 @@
 # purpose (a handrail collides but does not block; a radome may block but not
 # collide). See doc 49 and `LinkOccluder`.
 #
-# No globe, no sky, no DEM: the site anchor below grounds the scene on the Moon so
-# scene-local nodes get a solar pose, but no prim declares a celestial body, so the
-# celestial hierarchy stays dormant (docs 43/49). That keeps this scene fast and
-# keeps the test about occlusion.
+# The site anchor below grounds the scene on the Moon, so scene-local nodes get a
+# solar pose (docs 43/49). The Moon of the referenced solar system gives the rover
+# its gravity. There is no DEM: the ground is a flat plane, which keeps the test
+# about occlusion.
 def Xform "CommsWallTest" (
     prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
     kind = "assembly"
     doc = "Rover, base comms mast, and a wall between them — the minimal proof that authored geometry severs a link."
-    prepend apiSchemas = ["LunCoCatalogAPI"]
+    prepend apiSchemas = ["LunCoCatalogAPI", "LunCoEpochAPI"]
 )
 {
 
@@ -56,6 +56,13 @@ def Xform "CommsWallTest" (
     double lunco:anchor:lon = 0.0
     double lunco:anchor:height = 0.0
     int lunco:anchor:body = 301
+    double lunco:time:epochJd = 2461395.5
+
+    def Xform "SolarSystem" (
+        prepend references = @lunco://celestial/solar_system.usda@</SolarSystem>
+    )
+    {
+    }
 
 
     # Flat plot, ±100 m — enough to drive around the wall.

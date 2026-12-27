@@ -776,7 +776,7 @@ pub(crate) fn publish_probe_visibility(
                     };
                     let here = || keys.iter().filter(|key| key.point == point);
                     // Optical proxies and the far skyline are cheap lookups.
-                    let mut clear_beyond_terrain = |ray: DVec3| -> Result<bool, String> {
+                    let clear_beyond_terrain = |ray: DVec3| -> Result<bool, String> {
                         if geometry_index.occludes(*origin, ray, &occluders)? {
                             return Ok(false);
                         }

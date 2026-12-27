@@ -84,6 +84,8 @@ lunco-terrain-globe = { path = "../lunco-terrain-globe" }
 # `SurfaceOracle` (a plain component read — no `&mut World`, so the system stays
 # non-exclusive). No cycle: terrain-surface does not depend on celestial.
 lunco-terrain-surface = { path = "../lunco-terrain-surface" }
+# The authored prim that a site diagnostic names.
+lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
 lunco-terrain-core = { path = "../lunco-terrain-core" }
 lunco-viewport-core = { path = "../lunco-viewport-core" }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }

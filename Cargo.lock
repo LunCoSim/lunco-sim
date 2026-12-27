@@ -8593,6 +8593,7 @@ dependencies = [
  "lunco-terrain-globe",
  "lunco-terrain-surface",
  "lunco-time",
+ "lunco-usd-bevy-scene",
  "lunco-viewport-core",
  "serde",
  "toml 1.1.2+spec-1.1.0",

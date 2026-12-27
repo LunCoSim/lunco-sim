@@ -81,6 +81,8 @@ body-fixed surface Grid when that hierarchy is ready without changing the
 active frame. The anchor establishes frame intent only: `GeodeticAnchor.body`
 must match a composed `CelestialBody.ephemeris_id` before placement and
 body-derived gravity can bind. It does not load a body or its gravity provider.
+Until the body exists, physics is held if the scene has a dynamic body. A DEM
+terrain without its own `lunco:anchor:body` stands on the body of the site.
 Terrain and rover/lander roots are sibling top-level children of that scene
 Grid; a rover is never parented to terrain. Each such top-level prim carries
 its own `CellCoord`, while visual and collision descendants remain

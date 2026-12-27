@@ -1199,8 +1199,10 @@ fn on_discard_usd_document(
 }
 
 /// Poll explicit discard reads and commit only against the same resident file
-/// document and runtime lease that requested them. Source edits, stage changes,
-/// closure and Save-As rebinding reject and retire the pending read.
+/// document and runtime lease that requested them. Source edits, closure and
+/// Save-As rebinding reject and retire the pending read. The reset takes only
+/// the bytes of the file, so the stage that composes the document may change
+/// during the read, as when a preview mounts it or projects its last edit.
 fn drain_pending_usd_discards(world: &mut World) {
     if world.resource::<PendingUsdDiscards>().tasks.is_empty() {
         return;
@@ -1208,7 +1210,7 @@ fn drain_pending_usd_discards(world: &mut World) {
     let pending = std::mem::take(&mut world.resource_mut::<PendingUsdDiscards>().tasks);
     let mut still_pending = Vec::new();
     for mut discard in pending {
-        if !discard.lease.is_current(world) {
+        if !discard.lease.holds_document(world) {
             let error = format!(
                 "USD document {} changed its source or runtime lease while discard was reading",
                 discard.lease.document()
