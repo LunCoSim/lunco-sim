@@ -45,7 +45,7 @@ pub mod avian;
 pub mod avian_queries;
 pub mod binding;
 mod control_frames;
-pub use control_frames::{apply_network_control_frame, replay_control_frame};
+pub use control_frames::apply_network_control_frame;
 mod failure;
 pub mod joint;
 mod object_pause;
@@ -201,7 +201,6 @@ fn retire_endpoint_hold_lease(
     if let Some(mut holds) = world.get_resource_mut::<PortHolds>() {
         holds.clear_entity(context.entity);
     }
-    control_frames::retire_frame_inputs(&mut world, context.entity);
 }
 
 fn ensure_endpoint_hold_lease(world: &mut World, target: Entity) {
@@ -267,19 +266,16 @@ impl Plugin for CoSimPlugin {
         // Machine-readable dangling-wire report, refreshed each propagation tick
         // and surfaced via the API's `GET /api/diagnostics` (`GetBrokenConnections`).
         app.init_resource::<CosimDiagnostics>();
-        // One compiled wiring/read path is shared by the normal fixed step and
-        // rollback replay. The schedules invoke the same transaction, while
-        // this resource keeps their change detector and dense endpoint table
-        // singular.
+        // The compiled wiring: its change detector and dense endpoint table.
         app.init_resource::<systems::propagate::PropagationCache>();
         // Manual control intents that outrank the wiring fabric until an
         // explicit release — without it, a `SetPorts` write on a WIRED input
         // lives less than one tick.
         app.init_resource::<PortHolds>();
         use lunco_core::AppSceneExt;
-        app.init_scene_resource::<control_frames::FrameInputCache>();
-        app.add_observer(control_frames::invalidate_frame_identities::<Insert<GlobalEntityId>>);
-        app.add_observer(control_frames::retire_frame_identity);
+        app.init_scene_resource::<control_frames::ControlTargetIdentities>();
+        app.add_observer(control_frames::invalidate_control_targets::<Insert<GlobalEntityId>>);
+        app.add_observer(control_frames::invalidate_control_targets::<Remove<GlobalEntityId>>);
         app.add_systems(lunco_core::SceneTeardown, reset_scene_state);
         app.add_observer(binding::on_add_connection)
             .add_observer(binding::on_port_surface_change)
@@ -389,37 +385,6 @@ impl Plugin for CoSimPlugin {
             FixedUpdate,
             lunco_cosim_core::schedule::CosimSet::Propagate
                 .in_set(lunco_core_runtime::ControlDacSet),
-        );
-
-        // Rollback replay re-simulates the owned rover's unacked inputs by running
-        // `RollbackReplay` + `PhysicsSchedule` per replayed input. Propagation is
-        // part of the actuation chain that schedule mirrors: without it the
-        // replayed actuators read port values nobody re-derived for the replayed
-        // tick, so the replay's forces differ from the host's and prediction
-        // diverges on exactly the body rollback exists to keep in sync. Same
-        // nesting as `FixedUpdate` so the `.after(ControlDacSet)` mirrors in
-        // lunco-hardware / lunco-mobility keep their relative order.
-        app.configure_sets(
-            lunco_core_runtime::RollbackReplay,
-            lunco_cosim_core::schedule::CosimSet::Propagate
-                .in_set(lunco_core_runtime::ControlDacSet),
-        );
-        app.add_systems(
-            lunco_core_runtime::RollbackReplay,
-            systems::propagate::propagate_connections
-                .in_set(lunco_cosim_core::schedule::CosimSet::Propagate),
-        );
-        app.add_systems(
-            lunco_core_runtime::RollbackReplay,
-            lunco_physics::refresh_dynamic_joint_island_masses
-                .in_set(lunco_cosim_core::schedule::CosimSet::Propagate)
-                .before(systems::propagate::propagate_connections),
-        );
-        app.add_systems(
-            lunco_core_runtime::RollbackReplay,
-            avian::apply_joint_torque_actuators
-                .after(lunco_core_runtime::ControlDacSet)
-                .run_if(resource_exists::<Time<avian3d::prelude::Physics>>),
         );
 
         app.add_systems(
@@ -1977,7 +1942,7 @@ fn apply_validated_port_input_writes(
     prepared: Vec<lunco_port_core::ports::PreparedPortWrite>,
     program_setpoint: bool,
 ) -> Result<(), (String, lunco_api_core::ApiErrorCode)> {
-    commit_prepared_port_input_writes(world, registry, prepared, program_setpoint, None)
+    commit_prepared_port_input_writes(world, registry, prepared, program_setpoint)
 }
 
 fn write_layered_inputs(
@@ -2008,7 +1973,6 @@ fn commit_prepared_port_input_writes(
     registry: &lunco_port_core::ports::PortRegistry,
     prepared: Vec<lunco_port_core::ports::PreparedPortWrite>,
     program_setpoint: bool,
-    replace_controls: Option<(Entity, &[(String, f64)])>,
 ) -> Result<(), (String, lunco_api_core::ApiErrorCode)> {
     let committed_values = prepared
         .iter()
@@ -2017,16 +1981,12 @@ fn commit_prepared_port_input_writes(
     let effective = prepared
         .into_iter()
         .map(|write| {
-            let value = if replace_controls.is_some_and(|(target, _)| target == write.entity()) {
-                write.value()
-            } else {
-                world.resource::<PortHolds>().effective_write(
-                    write.entity(),
-                    write.name(),
-                    write.value(),
-                    program_setpoint,
-                )
-            };
+            let value = world.resource::<PortHolds>().effective_write(
+                write.entity(),
+                write.name(),
+                write.value(),
+                program_setpoint,
+            );
             if value.to_bits() == write.value().to_bits() {
                 Ok(write)
             } else {
@@ -2048,25 +2008,13 @@ fn commit_prepared_port_input_writes(
                 lunco_api_core::ApiErrorCode::CommandRejected,
             )
         })?;
-    if let Some((target, levels)) = replace_controls {
-        if !levels.is_empty() {
-            ensure_endpoint_hold_lease(world, target);
-        }
-        let mut holds = world.resource_mut::<PortHolds>();
-        holds.clear_control_entity(target);
-        for (name, value) in levels {
-            holds.hold(target, name.clone(), *value);
-        }
-    }
     for (target, port, value) in committed_values {
-        if replace_controls.is_none() {
-            ensure_endpoint_hold_lease(world, target);
-            let mut holds = world.resource_mut::<PortHolds>();
-            if program_setpoint {
-                holds.hold_program(target, port.clone(), value);
-            } else {
-                holds.hold(target, port.clone(), value);
-            }
+        ensure_endpoint_hold_lease(world, target);
+        let mut holds = world.resource_mut::<PortHolds>();
+        if program_setpoint {
+            holds.hold_program(target, port.clone(), value);
+        } else {
+            holds.hold(target, port.clone(), value);
         }
         let mut diagnostics = world.resource_mut::<CosimDiagnostics>();
         diagnostics.remove_fault(target, &port);
@@ -2952,7 +2900,6 @@ mod control_intent_tests {
             producer,
             action,
             control_levels: Vec::new(),
-            input_values: Vec::new(),
         };
         let write = |name: &str, value: f64| PortControlAction::Writes(vec![(name.into(), value)]);
         // (host tick, frame, whether the host commits it)

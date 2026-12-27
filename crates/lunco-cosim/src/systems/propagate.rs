@@ -51,7 +51,7 @@ use lunco_physics::force_ports::is_physics_force_port;
 /// only asked on a client. There, a target is simulated locally when:
 ///
 /// * it carries [`lunco_core_session::OwnedLocally`] — the body this session possesses
-///   and predicts (input-replay reconciled), or a link of it
+///   and predicts (input-matched reconciled), or a link of it
 ///   (`propagate_owned_to_links` mirrors the marker onto `ArticulatedLink`s), or
 /// * it carries [`lunco_core_session::PredictedDynamic`] — a free body promoted to local
 ///   dynamic prediction (state reconciled), or
@@ -167,10 +167,8 @@ pub struct CompiledWiring {
     contract_rejected: bool,
 }
 
-/// Shared propagation state for every schedule that replays the co-simulation
-/// transaction. The normal fixed step and rollback replay call the same
-/// propagation function; keeping the change detector and compiled fabric in a
-/// resource prevents each schedule from maintaining a second wiring cache.
+/// Propagation state of the co-simulation transaction: the change detector and
+/// the compiled fabric.
 #[derive(Resource, Default)]
 pub struct PropagationCache {
     wiring: RebuildOnChange<BoundConnection, CompiledWiring>,

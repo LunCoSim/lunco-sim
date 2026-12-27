@@ -2,7 +2,7 @@
 //!
 //! This package owns the state and systems that make a client follow and
 //! predict an authoritative simulation: interpolation buffers, ownership
-//! prediction, rollback, reconciliation, and their diagnostics. It does not
+//! prediction, reconciliation, and their diagnostics. It does not
 //! know how snapshots arrive. The WebTransport/lightyear adapter in
 //! `lunco-networking` produces [`session::IncomingSnapshots`] and composes
 //! [`prediction::NetcodePredictionPlugin`] when networking is enabled.

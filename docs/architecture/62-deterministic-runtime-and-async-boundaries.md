@@ -1768,8 +1768,8 @@ The whole-simulation guarantee remains open because:
    next solver step. The wake is edge-triggered by an enabled-state or target
    change, so steady repeated setpoints add no wake work.
 6. The command journal does not yet provide a whole-simulation authoritative
-   input log and replay verdict. Networking rollback's bounded per-vessel input
-   frames retain ordered, latched `SetPorts` setpoints for owned-body replay;
+   input log and replay verdict. Networking's bounded per-vessel input
+   frames retain ordered, latched `SetPorts` setpoints until they are acknowledged;
    the fixed-step host consumes vessel frames in stable `GlobalEntityId` order.
    The session stream captures API and classified non-Simulation Rhai
    `SetPorts`, `ReleasePort`, and `ReleaseControl` commands, local

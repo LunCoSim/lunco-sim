@@ -1,4 +1,4 @@
-//! Client-side netcode: snapshot interpolation, prediction, rollback,
+//! Client-side netcode: snapshot interpolation, prediction,
 //! reconciliation and correction smoothing over avian bodies.
 //!
 //! The scene/document command layer supplies replicated-spawn instantiation;
@@ -13,10 +13,9 @@
 use avian3d::physics_transform::{Position, Rotation};
 use avian3d::prelude::{
     AngularVelocity, ComputedCenterOfMass, ContactGraph, JointDisabled, LinearVelocity,
-    PhysicsSystems, RigidBody, SubstepCount,
+    PhysicsSystems, RigidBody,
 };
-use avian3d::schedule::{Physics, PhysicsSchedule, Substeps};
-use bevy::math::{DQuat, DVec3};
+use bevy::math::DVec3;
 use bevy::prelude::*;
 use lunco_core::{Command, on_command, register_commands};
 use lunco_spatial::coords::GridPos;
@@ -994,7 +993,7 @@ pub fn maintain_owned_locally(
     mut input_log: ResMut<lunco_core_session::OwnedInputLog>,
     holds: Res<lunco_cosim_core::PortHolds>,
     // Freshest authoritative snapshot per gid — the seed for a newly-promoted
-    // predicted body (see the promote arm). The deterministic replay contract means
+    // predicted body (see the promote arm). Physics is deterministic, so
     // aligning the prediction's START to authority makes
     // its trajectory track the host instead of running a constant INTERP_DELAY
     // behind (the offset the reconcile keeps chasing → the drive-fighting wobble).
@@ -1224,7 +1223,16 @@ fn start_simulating(
     commands
         .entity(body)
         .try_insert((lunco_core_session::OwnedLocally, RigidBody::Dynamic));
-    commands.queue(move |world: &mut World| seat_on_newest_snapshot(world, body, first_step));
+    commands.queue(move |world: &mut World| {
+        // The host time of the state `first_step` starts from.
+        let starts_from = world.resource::<InputLead>().secs().map(|lead| {
+            world
+                .resource::<lunco_core_runtime::SimulationTimeline>()
+                .seconds_at(first_step)
+                + lead
+        });
+        seat_on_newest_snapshot(world, body, starts_from);
+    });
 }
 
 /// Client-only: start simulating a vehicle in the fixed step that commits an
@@ -1469,30 +1477,27 @@ fn crosswise_acceleration(buffer: &VecDeque<InterpSample>) -> DVec3 {
     direction * before.dot(direction).clamp(0.0, size)
 }
 
-/// Seat a vehicle this client starts to simulate, its root and every link, on
-/// the state the host will have when it takes the input that `first_step`
-/// integrates here.
+/// Seat a vehicle this client simulates, its root and every link, on the state
+/// the host has at host time `starts_from`. For a vehicle it takes over that is
+/// when the host takes the input of the first step here; for one that lost steps
+/// it is the state this client would show without the loss
+/// ([`regain_lost_steps`]).
 ///
 /// A body with a snapshot of its own takes that pose and velocity, advanced
-/// along its own motion from the snapshot's time to that state's time: the
-/// snapshot's age plus the measured [`InputLead`], at most
+/// along its own motion from the snapshot's time to `starts_from`, at most
 /// [`INTERP_MAX_EXTRAPOLATION`]. A vehicle at rest is seated where it is. One
 /// that rolls would otherwise start behind the host by its speed times that
 /// time. Every body also takes the root's [`travel_acceleration`] over that
 /// time, so a vehicle that speeds up or slows down starts at the host's speed,
 /// and its own [`crosswise_acceleration`], so one on a curve or a crest starts
-/// in the host's direction. Before the first measurement a body takes its snapshot as sent. A
+/// in the host's direction. Without a `starts_from` a body takes its snapshot as sent. A
 /// link the host does not replicate (a vehicle wheel) keeps its place on the
 /// nearest body above it that was seated and moves with it. A wheel turns about
 /// its axle at the rate the host reports ([`crate::wheel_spin`]). The vehicle then starts its local
 /// simulation in the host's configuration: suspension travel, steer angle,
 /// link velocities and wheel roll included. Its earlier predicted states are
 /// dropped.
-fn seat_on_newest_snapshot(
-    world: &mut World,
-    root: Entity,
-    first_step: lunco_core_runtime::SimTick,
-) {
+fn seat_on_newest_snapshot(world: &mut World, root: Entity, starts_from: Option<f64>) {
     struct Seat {
         from: (DVec3, Quat),
         /// Angular velocity the body had as a follower.
@@ -1530,13 +1535,6 @@ fn seat_on_newest_snapshot(
     bodies.push((0, root));
     bodies.sort_unstable_by_key(|(depth, body)| (*depth, body.to_bits()));
 
-    // The host time of the state the first step here starts from.
-    let starts_from = world.resource::<InputLead>().secs().map(|lead| {
-        world
-            .resource::<lunco_core_runtime::SimulationTimeline>()
-            .seconds_at(first_step)
-            + lead
-    });
     // The vehicle speeds up or slows down as one body.
     let acceleration = world
         .get::<lunco_core::GlobalEntityId>(root)
@@ -1882,32 +1880,6 @@ fn end_rejected_stream(world: &mut World, gid: u64, detail: String) {
     });
 }
 
-/// A replay that stopped part-way leaves the client's physics state between two
-/// ticks, so the client holds its own physics.
-fn stop_rejected_replay(world: &mut World, gid: u64, detail: String) {
-    let message = format!("prediction replay for {gid} stopped: {detail}");
-    world.trigger(lunco_core::RuntimeError {
-        name: "network-control-frame".into(),
-        message: message.clone(),
-    });
-    if let Some(mut faults) = world.get_resource_mut::<lunco_core::RuntimeFaults>() {
-        faults.raise(
-            "network-control-frame-invalid",
-            None,
-            "network input",
-            message,
-        );
-    }
-    if let Some(mut holds) = world.get_resource_mut::<lunco_physics::PhysicsHolds>() {
-        holds.set(lunco_physics::PhysicsHolds::SAFETY_FAILURE, true);
-    }
-    if let Some(mut time) = world.get_resource_mut::<Time<Physics>>() {
-        use lunco_physics::PhysicsTime;
-        time.pause();
-        time.advance_by(std::time::Duration::ZERO);
-    }
-}
-
 /// Cap on the predicted-state history ring (~2 s at 60 Hz). Only the recent tail
 /// (the unacked window) is ever compared.
 const MAX_PREDICTED_HISTORY: usize = 128;
@@ -1994,6 +1966,10 @@ pub struct PredictionStep(pub u64);
 pub struct PredictionStepClock {
     /// A host time (s) and the local step that shows the host's state of it.
     anchor: Option<(f64, u64)>,
+    /// How many steps this client was ahead of a snapshot when it compared the
+    /// first one that acknowledged its newest input: the time an input takes to
+    /// the host and its effect takes back. With the `(gid, seq)` of that input.
+    ahead: Option<((u64, u32), u64)>,
 }
 
 impl PredictionStepClock {
@@ -2003,6 +1979,51 @@ impl PredictionStepClock {
         let (anchor_secs, anchor_step) = self.anchor?;
         let ticks = ((host_secs - anchor_secs) / secs_per_tick).round();
         anchor_step.checked_add_signed(ticks as i64)
+    }
+}
+
+/// Client-only: put this client ahead of the host again after it lost steps.
+///
+/// A frame that takes longer than the virtual clock's `max_delta` drops the rest
+/// of its time, and the host keeps stepping. The host's snapshots then show steps
+/// this client has not run, so [`reconcile_owned_prediction`] has nothing to
+/// compare them with, and a held input brings no new acknowledgement to count
+/// from. The lost steps are skipped on [`PredictionStep`] and every vehicle this
+/// client simulates from its input is seated where the host has it after them, so
+/// the client is as far ahead as before the loss. Runs before the step's
+/// actuation.
+pub fn regain_lost_steps(
+    mut step: ResMut<PredictionStep>,
+    step_clock: Res<PredictionStepClock>,
+    timeline: Res<lunco_core_runtime::SimulationTimeline>,
+    q_owned: Query<
+        Entity,
+        (
+            With<lunco_core_session::OwnedLocally>,
+            Without<lunco_core_session::ArticulatedLink>,
+        ),
+    >,
+    mut commands: Commands,
+) {
+    let Some((host_secs, host_step)) = step_clock.anchor else {
+        return;
+    };
+    // The snapshot was handled in the last step, before that step's own state was
+    // recorded: a host that was already there was not compared either.
+    if host_step < step.0 || q_owned.is_empty() {
+        return;
+    }
+    let ahead = step_clock.ahead.map_or(0, |(_, steps)| steps);
+    let lost = host_step + ahead - step.0;
+    info!("[predict] this client lost {lost} steps; seating its vehicles on the host's state");
+    step.0 += lost;
+    let starts_from = host_secs + ahead as f64 * timeline.secs_per_tick();
+    for body in &q_owned {
+        commands.entity(body).remove::<PendingCorrection>();
+        commands.queue(move |world: &mut World| {
+            seat_on_newest_snapshot(world, body, Some(starts_from));
+            world.write_message(lunco_core_session::BodyPoseCorrected { body });
+        });
     }
 }
 
@@ -2168,532 +2189,6 @@ pub fn record_predicted_state(
     }
 }
 
-// ─────────────────────────── Deterministic rollback ───────────────────────────
-//
-// The proper fix for predict-own divergence. The old `reconcile_owned_prediction`
-// BLENDS toward authority — a proportional controller that fights the live drive
-// and, under a changing (steering) input, never settles: the post-turn wobble.
-//
-// Rollback instead RE-DERIVES the present from the authoritative past: snap the
-// rover to the state the host actually had at the acked tick, then deterministically
-// re-simulate every input we've sent since. The replay schedule is deterministic,
-// so the replay reproduces the host's trajectory exactly — the rover responds
-// immediately to local input AND carries no accumulating error, at any ping.
-//
-// Covered by the headless rollback-replay integration tests. A public-state-only
-// restore deliberately needs no solver warm-start/contact-cache restoration,
-// which is what makes it implementable from a network snapshot.
-
-/// Enable deterministic rollback (`LUNCO_ROLLBACK=1`). Default OFF: the shipped
-/// path stays the current reconcile, so this cannot regress anything until chosen.
-pub fn rollback_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LUNCO_ROLLBACK").is_ok_and(|v| v == "1" || v == "true"))
-}
-
-/// Don't rollback for noise. Below this the prediction already matches authority,
-/// and re-simulating would burn N physics steps to move the rover a few mm.
-const ROLLBACK_POS_EPS: f64 = 0.02; // m
-/// Rotation error (radians) that also justifies a re-simulation — heading error is
-/// what actually compounds under drive, so it gets its own (tight) trigger.
-const ROLLBACK_ROT_EPS: f64 = 0.01; // ~0.6°
-/// Safety cap on replayed steps per correction. At 60 Hz this is ~0.5 s of unacked
-/// input (≈500 ms RTT). Beyond it we snap without replay rather than stall the frame.
-const MAX_REPLAY_STEPS: usize = 32;
-
-/// Full physics state of ONE rigid body — everything a rollback restore needs, and
-/// exactly what avian reconverges from (no warm-start/contact caches; see the probe).
-#[derive(Clone, Copy)]
-struct RbState {
-    pos: DVec3,
-    rot: DQuat,
-    lv: DVec3,
-    av: DVec3,
-}
-
-/// The owned rover's ENTIRE articulated assembly at one input `seq`.
-///
-/// Why the whole assembly and not just the chassis: `apply_net_replication` excludes
-/// `ArticulatedLink`, so the wire carries the CHASSIS ONLY (the client rebuilds wheels
-/// from it). Snapping just the chassis to authority would leave its four wheel bodies
-/// behind and tear the revolute joints apart. So we keep a client-LOCAL history of every
-/// link (zero wire cost) and restore the assembly as a RIGID BODY — chassis lands exactly
-/// on authority while suspension compression, steer angle and wheel spin stay internally
-/// consistent.
-#[derive(Clone)]
-struct AssemblyState {
-    seq: u32,
-    chassis: RbState,
-    links: Vec<(Entity, RbState)>,
-}
-
-/// Per-gid ring of recent assembly states, keyed by the input seq that produced them.
-#[derive(Resource, Default)]
-pub struct AssemblyHistory(HashMap<u64, VecDeque<AssemblyState>>);
-
-fn rb_state(p: &Position, r: &Rotation, lv: &LinearVelocity, av: &AngularVelocity) -> RbState {
-    RbState {
-        pos: p.0,
-        rot: r.0.as_dquat(),
-        lv: lv.0.as_dvec3(),
-        av: av.0.as_dvec3(),
-    }
-}
-
-/// Record the owned rover's full assembly each fixed tick, keyed by the input seq
-/// applied that tick — the history rollback rewinds into. `FixedPostUpdate` after
-/// avian writeback (so it captures the post-step truth), and NOT during a replay.
-pub fn record_assembly_state(
-    input_log: Res<lunco_core_session::OwnedInputLog>,
-    mut hist: ResMut<AssemblyHistory>,
-    // The chassis: owned + articulated root. `propagate_owned_to_links` mirrors
-    // `OwnedLocally` onto the wheels too, so links MUST be excluded here or each
-    // wheel would be mistaken for a chassis.
-    q_chassis: Query<
-        (
-            Entity,
-            &lunco_core::GlobalEntityId,
-            &Position,
-            &Rotation,
-            &LinearVelocity,
-            &AngularVelocity,
-        ),
-        (
-            With<lunco_core_session::OwnedLocally>,
-            Without<lunco_core_session::ArticulatedLink>,
-        ),
-    >,
-    // Every rigid body in the rover, found by walking the subtree — NOT by assuming
-    // the wheels are direct children of the body that carries the gid. That
-    // assumption produced `links=0` in the live client: the rollback snapped the
-    // chassis to authority, left the four wheel bodies behind (they were even
-    // *restored* afterwards as part of the frozen set), tore the revolute joints,
-    // and launched the rover tens of metres. Walk the real hierarchy instead.
-    q_children: Query<&Children>,
-    q_body: Query<(&Position, &Rotation, &LinearVelocity, &AngularVelocity), With<RigidBody>>,
-) {
-    if !rollback_enabled() {
-        return;
-    }
-    for (chassis_e, gid, p, r, lv, av) in q_chassis.iter() {
-        let g = gid.get();
-        let Some(seq) = input_log
-            .0
-            .get(&g)
-            .and_then(|l| l.frames.back())
-            .map(|f| f.seq)
-        else {
-            continue;
-        };
-        let ring = hist.0.entry(g).or_default();
-        if ring.back().is_some_and(|s| s.seq == seq) {
-            continue; // one record per input seq
-        }
-        let links = collect_assembly_links(chassis_e, &q_children, &q_body);
-        ring.push_back(AssemblyState {
-            seq,
-            chassis: rb_state(p, r, lv, av),
-            links,
-        });
-        while ring.len() > MAX_PREDICTED_HISTORY {
-            ring.pop_front();
-        }
-    }
-}
-
-/// Every rigid body in the rover's subtree (wheels, bogies, any jointed part),
-/// excluding the root itself. Breadth-first over `Children`, so it doesn't care how
-/// deeply the USD prim hierarchy nests the links under the articulation root.
-fn collect_assembly_links(
-    root: Entity,
-    q_children: &Query<&Children>,
-    q_body: &Query<(&Position, &Rotation, &LinearVelocity, &AngularVelocity), With<RigidBody>>,
-) -> Vec<(Entity, RbState)> {
-    let mut out = Vec::new();
-    let mut stack: Vec<Entity> = q_children
-        .get(root)
-        .map(|c| c.iter().collect())
-        .unwrap_or_default();
-    while let Some(e) = stack.pop() {
-        if let Ok((p, r, lv, av)) = q_body.get(e) {
-            out.push((e, rb_state(p, r, lv, av)));
-        }
-        if let Ok(children) = q_children.get(e) {
-            stack.extend(children.iter());
-        }
-    }
-    out
-}
-
-/// Split recorded inputs into the physical ticks that produced them.
-fn physical_ticks(
-    mut frames: &[lunco_core_session::InputFrame],
-) -> Vec<&[lunco_core_session::InputFrame]> {
-    let mut ticks = Vec::new();
-    while !frames.is_empty() {
-        let (tick, rest) = frames.split_at(lunco_core_session::physical_tick_len(frames));
-        ticks.push(tick);
-        frames = rest;
-    }
-    ticks
-}
-
-/// Advance physics exactly one deterministic tick, replaying its `inputs` — the same
-/// (actuation → solve) pair a live fixed tick performs, and nothing else.
-///
-/// Mirrors avian's `run_physics_schedule`: we cannot call that (it is a system inside
-/// `FixedPostUpdate`) nor re-enter `FixedMain` (Bevy takes a schedule OUT of the world
-/// to run it, so re-entrancy is impossible — and it would re-run every unrelated fixed
-/// system N times per correction). Instead: run the mirrored actuation chain
-/// (`RollbackReplay`), then step `PhysicsSchedule` by the fixed delta.
-fn replay_one_tick(
-    world: &mut World,
-    chassis: Entity,
-    inputs: &[lunco_core_session::InputFrame],
-) -> Result<(), String> {
-    for input in inputs {
-        lunco_cosim::replay_control_frame(world, chassis, input)?;
-    }
-
-    let dt = world.resource::<Time<Fixed>>().delta();
-
-    // Actuation runs on the FIXED clock, as it does live.
-    *world.resource_mut::<Time>() = world.resource::<Time<Fixed>>().as_generic();
-    world.run_schedule(lunco_core_runtime::RollbackReplay);
-    // A terminal fault raised by the exchange has invalidated the state the
-    // solver would integrate.
-    if let Some(fault) = world
-        .get_resource::<lunco_core::RuntimeFaults>()
-        .and_then(|faults| faults.first.as_ref())
-    {
-        return Err(format!(
-            "the replayed exchange raised {}: {}",
-            fault.kind, fault.detail
-        ));
-    }
-
-    // Solve. Advance the physics + substep clocks exactly as avian's driver does,
-    // then run the schedule (which includes the big_space bridge's Prepare/Writeback).
-    world.resource_mut::<Time<Physics>>().advance_by(dt);
-    let SubstepCount(substeps) = *world.resource::<SubstepCount>();
-    world
-        .resource_mut::<Time<Substeps>>()
-        .advance_by(dt.div_f64(substeps as f64));
-    *world.resource_mut::<Time>() = world.resource::<Time<Physics>>().as_generic();
-    world.run_schedule(PhysicsSchedule);
-    Ok(())
-}
-
-/// How many recorded physical ticks a replay covered.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ReplayedTicks {
-    /// Ticks re-simulated, at most [`MAX_REPLAY_STEPS`].
-    pub replayed: usize,
-    /// Ticks the frames span.
-    pub recorded: usize,
-}
-
-/// Re-simulate `frames` over the present physics state, one physics step per
-/// physical tick that produced them.
-///
-/// The replay borrows the live clocks: the generic, physics and substep clocks
-/// read the same after it as before, whether it completes or stops. It stops at
-/// the first frame its endpoint refuses and at the first terminal fault of the
-/// exchange, before the solver integrates that tick.
-pub fn replay_input_frames(
-    world: &mut World,
-    chassis: Entity,
-    frames: &[lunco_core_session::InputFrame],
-) -> Result<ReplayedTicks, String> {
-    let ticks = physical_ticks(frames);
-    let replayed = ticks.len().min(MAX_REPLAY_STEPS);
-    let clocks = (
-        *world.resource::<Time>(),
-        *world.resource::<Time<Physics>>(),
-        *world.resource::<Time<Substeps>>(),
-    );
-    world
-        .resource_mut::<lunco_core_runtime::RollbackInProgress>()
-        .0 = true;
-    let result = ticks
-        .iter()
-        .take(replayed)
-        .try_for_each(|inputs| replay_one_tick(world, chassis, inputs));
-    world
-        .resource_mut::<lunco_core_runtime::RollbackInProgress>()
-        .0 = false;
-    (
-        *world.resource_mut::<Time>(),
-        *world.resource_mut::<Time<Physics>>(),
-        *world.resource_mut::<Time<Substeps>>(),
-    ) = clocks;
-    result.map(|()| ReplayedTicks {
-        replayed,
-        recorded: ticks.len(),
-    })
-}
-
-/// **Deterministic rollback reconciliation** for the owned, locally-predicted rover.
-///
-/// On each snapshot that acks a NEW input seq: if our prediction at that seq diverged
-/// from authority, rewind the whole assembly onto the authoritative state and re-simulate
-/// every unacked input forward to the present. The rover therefore always shows a state
-/// that is (a) derived from the host's truth and (b) already includes every input the
-/// player has pressed since — immediate response, no accumulating error.
-///
-/// Exclusive, in `Update` (after `ingest_snapshots`, so the freshest ack is visible) —
-/// it MUST live outside the fixed loop to run schedules at all.
-pub fn rollback_owned_prediction(world: &mut World) {
-    if !rollback_enabled() {
-        return;
-    }
-    // A faulted simulation is held; a replay would step it.
-    if world
-        .get_resource::<lunco_core::RuntimeFaults>()
-        .is_some_and(lunco_core::RuntimeFaults::active)
-    {
-        return;
-    }
-
-    // ── Gather the owned chassis + its ack, without holding any borrows ──
-    let mut owned: Vec<(Entity, u64)> = Vec::new();
-    {
-        let mut q = world.query_filtered::<(Entity, &lunco_core::GlobalEntityId), (
-            With<lunco_core_session::OwnedLocally>,
-            Without<lunco_core_session::ArticulatedLink>,
-        )>();
-        for (e, gid) in q.iter(world) {
-            owned.push((e, gid.get()));
-        }
-    }
-    if owned.is_empty() {
-        return;
-    }
-    // Which owned bodies are articulated (have joints that a partial restore would tear).
-    let articulated_set: HashSet<Entity> = {
-        let mut q = world.query_filtered::<Entity, With<lunco_core_session::ArticulatedVehicle>>();
-        q.iter(world).collect()
-    };
-
-    for (chassis, gid) in owned {
-        // Authority + the highest input seq the host has applied for us.
-        let Some(sample) = world
-            .resource::<InterpBuffers>()
-            .0
-            .get(&gid)
-            .and_then(|b| b.back())
-            .copied()
-        else {
-            continue;
-        };
-        let ack = sample.last_input_seq;
-        if ack == 0 {
-            continue; // host hasn't applied any of our input yet
-        }
-        // STALE-ACK GUARD (review N1) — same reasoning as `reconcile_owned_prediction`:
-        // an ack above the highest seq we ever minted belongs to the vessel's PREVIOUS
-        // owner, and latching it as `last_reconciled` disables this path permanently.
-        let next_seq = world
-            .resource::<lunco_core_session::OwnedInputLog>()
-            .0
-            .get(&gid)
-            .map_or(0, |l| l.next_seq);
-        if ack > next_seq {
-            continue;
-        }
-        // One rollback per new ack.
-        {
-            let mut hist = world.resource_mut::<PredictedStateLog>();
-            let vlog = hist.0.entry(gid).or_default();
-            if ack <= vlog.last_reconciled {
-                continue;
-            }
-            vlog.last_reconciled = ack;
-        }
-
-        // The assembly as WE predicted it at the acked seq — the rewind target.
-        let Some(pred) = world
-            .resource::<AssemblyHistory>()
-            .0
-            .get(&gid)
-            .and_then(|ring| ring.iter().find(|s| s.seq == ack))
-            .cloned()
-        else {
-            continue; // no recorded assembly for that seq (just promoted) — nothing to rewind
-        };
-
-        // Authoritative chassis state (f64 absolute position — gap A).
-        let auth = RbState {
-            pos: sample.pos_world.0,
-            rot: sample.rot.as_dquat(),
-            lv: sample.lv,
-            av: sample.av,
-        };
-
-        // ── Divergence test: did the prediction actually miss? ──
-        let dpos = (auth.pos - pred.chassis.pos).length();
-        let drot = auth.rot.angle_between(pred.chassis.rot);
-        let diverged = dpos > ROLLBACK_POS_EPS || drot > ROLLBACK_ROT_EPS;
-
-        // Inputs we've sent that the host hasn't acked — the ones to re-simulate.
-        let unacked: Vec<lunco_core_session::InputFrame> = world
-            .resource::<lunco_core_session::OwnedInputLog>()
-            .0
-            .get(&gid)
-            .map(|l| l.frames.iter().filter(|f| f.seq > ack).cloned().collect())
-            .unwrap_or_default();
-
-        // SAFETY GATE: an articulated rover whose links we failed to gather must NEVER
-        // be rolled back. Seating the chassis alone while its wheels stay put tears the
-        // revolute joints apart and launches the vehicle — the exact catastrophic
-        // failure observed live (`links=0`). Better to leave the body uncorrected
-        // (a wobble) than to destroy it.
-        let articulated = articulated_set.contains(&chassis);
-        if diverged && articulated && pred.links.is_empty() {
-            warn!(
-                "[rollback] gid={gid}: articulated rover has NO recorded links — refusing to \
-                 roll back (would tear the joints). Skipping correction."
-            );
-            continue;
-        }
-
-        if diverged {
-            // ── RIGID RE-FRAME: move the WHOLE assembly onto authority ──
-            // The wire carries only the chassis, so derive the correction as a rigid
-            // transform of the assembly: chassis snaps exactly to authority, and every
-            // link is carried with it, preserving joint/suspension/steer/spin state.
-            let d_rot = auth.rot * pred.chassis.rot.inverse();
-            let mut restore: Vec<(Entity, RbState)> = Vec::with_capacity(pred.links.len() + 1);
-            restore.push((chassis, auth));
-            for (link_e, link) in &pred.links {
-                restore.push((
-                    *link_e,
-                    RbState {
-                        pos: auth.pos + d_rot * (link.pos - pred.chassis.pos),
-                        rot: d_rot * link.rot,
-                        lv: auth.lv + d_rot * (link.lv - pred.chassis.lv),
-                        av: auth.av + d_rot * (link.av - pred.chassis.av),
-                    },
-                ));
-            }
-
-            // Freeze the rest of the world: save every other non-static body and restore
-            // it after the replay. Re-simulation must not advance bodies that already
-            // live on their own authoritative timeline (proxies) or double-step props.
-            // They still act as colliders at their current pose, so contacts stay real.
-            let mut frozen: Vec<(Entity, RbState)> = Vec::new();
-            {
-                let assembly: HashSet<Entity> = restore.iter().map(|(e, _)| *e).collect();
-                let mut q = world.query::<(
-                    Entity,
-                    &RigidBody,
-                    &Position,
-                    &Rotation,
-                    &LinearVelocity,
-                    &AngularVelocity,
-                )>();
-                for (e, rb, p, r, lv, av) in q.iter(world) {
-                    if matches!(*rb, RigidBody::Static) || assembly.contains(&e) {
-                        continue;
-                    }
-                    frozen.push((e, rb_state(p, r, lv, av)));
-                }
-            }
-
-            if !apply_states(world, &restore) {
-                return;
-            }
-            let ticks = match replay_input_frames(world, chassis, &unacked) {
-                Ok(ticks) => ticks,
-                Err(detail) => {
-                    stop_rejected_replay(world, gid, detail);
-                    return;
-                }
-            };
-            // Put the frozen world back exactly as it was (they moved under gravity /
-            // their own velocity during the replay steps).
-            if !apply_states(world, &frozen) {
-                return;
-            }
-
-            debug!(
-                "[rollback] gid={gid} ack={ack} dpos={dpos:.3}m drot={drot:.3}rad replayed={} \
-                 (unacked={}) links={} frozen={}",
-                ticks.replayed,
-                ticks.recorded,
-                pred.links.len(),
-                frozen.len()
-            );
-            if ticks.recorded > MAX_REPLAY_STEPS {
-                warn!(
-                    "[rollback] gid={gid}: {} unacked ticks exceed cap {MAX_REPLAY_STEPS} — \
-                     snapped without full replay (latency too high?)",
-                    ticks.recorded
-                );
-            }
-        }
-
-        // Prune what the ack has retired, whether or not we rolled back.
-        if let Some(il) = world
-            .resource_mut::<lunco_core_session::OwnedInputLog>()
-            .0
-            .get_mut(&gid)
-        {
-            while il.frames.front().is_some_and(|f| f.seq <= ack) {
-                il.frames.pop_front();
-            }
-        }
-        if let Some(ring) = world.resource_mut::<AssemblyHistory>().0.get_mut(&gid) {
-            while ring.front().is_some_and(|s| s.seq < ack) {
-                ring.pop_front();
-            }
-        }
-    }
-}
-
-/// Seat a batch of bodies' public physics state (the only state a rollback may touch).
-fn apply_states(world: &mut World, states: &[(Entity, RbState)]) -> bool {
-    if states.iter().any(|(_, state)| {
-        !lunco_physics::avian_backend_pose_is_valid(state.pos, state.rot)
-            || !lunco_physics::avian_backend_vector_is_valid(state.lv)
-            || !lunco_physics::avian_backend_vector_is_valid(state.av)
-    }) {
-        let detail = "rollback state cannot be represented by the native physics backend";
-        if let Some(mut faults) = world.get_resource_mut::<lunco_core::RuntimeFaults>() {
-            faults.raise(
-                "network-physics-state-invalid",
-                None,
-                "network rollback",
-                detail,
-            );
-        }
-        if let Some(mut holds) = world.get_resource_mut::<lunco_physics::PhysicsHolds>() {
-            holds.set(lunco_physics::PhysicsHolds::SAFETY_FAILURE, true);
-        }
-        error!("[network] network-physics-state-invalid: {detail}");
-        return false;
-    }
-    // Canonical replay/history remains f64. These checked writes are the native f32 boundary.
-    for (e, s) in states {
-        let Ok(mut em) = world.get_entity_mut(*e) else {
-            continue;
-        };
-        if let Some(mut p) = em.get_mut::<Position>() {
-            p.0 = s.pos;
-        }
-        if let Some(mut r) = em.get_mut::<Rotation>() {
-            r.0 = s.rot.as_quat();
-        }
-        if let Some(mut lv) = em.get_mut::<LinearVelocity>() {
-            lv.0 = s.lv.as_vec3();
-        }
-        if let Some(mut av) = em.get_mut::<AngularVelocity>() {
-            av.0 = s.av.as_vec3();
-        }
-    }
-    true
-}
-
 /// Client predict-own reconciliation. GENERAL over any owned,
 /// locally-predicted moving body: it keys off
 /// [`lunco_core_session::OwnedLocally`] and its gid, and corrects an arbitrary
@@ -2816,6 +2311,12 @@ pub fn reconcile_owned_prediction(
         let Some(hs) = vlog.ring.front().copied().filter(|s| s.step == step) else {
             continue; // not predicted yet, or older than the history
         };
+        if step_clock.ahead.is_none_or(|(input, _)| input != (g, ack))
+            && let Some(newest) = vlog.ring.back()
+        {
+            // Counting the step this system runs in.
+            step_clock.ahead = Some(((g, ack), newest.step + 1 - step));
+        }
 
         // Resolve the body so we can read its present pose (the correction is
         // expressed relative to "now") and mutate it.
@@ -2989,7 +2490,7 @@ pub fn maintain_predicted_dynamic(
             Without<lunco_core_session::NotPredictable>,
         ),
     >,
-    // If this peer later POSSESSES the prop, the owned (input-replay) path takes
+    // If this peer later POSSESSES the prop, the owned (input-matched) path takes
     // over — drop BOTH the eligibility marker and any live promotion so neither the
     // contact-gate nor the free-body reconciler acts on it.
     q_demote: Query<
@@ -3039,7 +2540,7 @@ pub fn maintain_predicted_dynamic(
 /// The contact-gate reuses `PredictedDynamic` for the live-promotion state (not a
 /// separate marker): every predict-own seam already excludes it (kinematic pin /
 /// drive / interpolate), and [`maintain_predicted_dynamic`]'s possession-demote
-/// clears both markers when you possess the rover (its input-replay path takes
+/// clears both markers when you possess the rover (its input-matched path takes
 /// over). Cosim-flown vessels are safe — `tag_cosim_opaque` marks cosim-driven
 /// bodies `NotPredictable`, excluded here. Articulated rovers are excluded too
 /// (they flip if made single-body Dynamic) and stay pure kinematic proxies.
@@ -3082,7 +2583,7 @@ pub fn maintain_predicted_vehicles(
         }
         // NEVER contact-predict a rover THIS session owns: its prediction
         // membership belongs exclusively to Phase A (`maintain_owned_locally`,
-        // OwnedLocally + input-replay). Phase A's drive-grace lapses between key
+        // OwnedLocally + input-matched). Phase A's drive-grace lapses between key
         // taps; without this guard the rover flapped OwnedLocally→PredictedDynamic
         // on every lapse, and the state-reconciler yanked the still-moving rover
         // back to a ~0.2 s-stale snapshot each time — a tap-driven sawtooth jitter
@@ -3551,7 +3052,6 @@ pub fn apply_net_replication(
 pub struct PredictionStateLifecycle<'w> {
     buffers: Option<ResMut<'w, InterpBuffers>>,
     predicted: Option<ResMut<'w, PredictedStateLog>>,
-    assembly: Option<ResMut<'w, AssemblyHistory>>,
     clock: Option<ResMut<'w, ProxyPlaybackClock>>,
     visual: Option<ResMut<'w, VisualLeadState>>,
     divergence: Option<ResMut<'w, crate::session::DivergenceStats>>,
@@ -3608,9 +3108,6 @@ impl PredictionStateLifecycle<'_> {
         if let Some(value) = self.predicted.as_mut() {
             value.0.clear();
         }
-        if let Some(value) = self.assembly.as_mut() {
-            value.0.clear();
-        }
         if let Some(value) = self.clock.as_mut() {
             **value = ProxyPlaybackClock::default();
         }
@@ -3646,7 +3143,7 @@ fn reset_prediction_scene(
 
 /// Plugin that owns the client-netcode half of what `SpawnCommandPlugin` used to
 /// register: snapshot ingest + interpolation, kinematic proxy driving, owned-rover
-/// prediction / reconciliation / rollback, and correction smoothing.
+/// prediction / reconciliation, and correction smoothing.
 ///
 /// `SpawnCommandPlugin` in `lunco-scene-commands` owns `apply_replicated_spawns`,
 /// the first system of the netcode pipeline, because it instantiates from the
@@ -3758,8 +3255,7 @@ impl Plugin for NetcodePredictionPlugin {
             FixedPostUpdate,
             hold_followed_joints
                 .before(PhysicsSystems::First)
-                .run_if(resource_equals(lunco_core_session::NetworkRole::Client))
-                .run_if(lunco_core_runtime::not_rolling_back),
+                .run_if(resource_equals(lunco_core_session::NetworkRole::Client)),
         );
         // Step 1: velocity-drive kinematic RigidBody proxies toward the snapshot
         // curve in `FixedUpdate`, so it runs BEFORE avian's solver step
@@ -3774,8 +3270,7 @@ impl Plugin for NetcodePredictionPlugin {
                 drive_kinematic_proxies,
                 crate::wheel_spin::show_replicated_wheel_spin,
             )
-                .chain()
-                .run_if(lunco_core_runtime::not_rolling_back),
+                .chain(),
         );
         app.add_systems(
             Update,
@@ -3793,48 +3288,33 @@ impl Plugin for NetcodePredictionPlugin {
             apply_buffered_client_inputs
                 .after(lunco_core_runtime::SimTickSet)
                 .after(lunco_core_session::SessionInputCommitSet)
-                .before(lunco_core_runtime::ControlDacSet)
-                .run_if(lunco_core_runtime::not_rolling_back),
+                .before(lunco_core_runtime::ControlDacSet),
         );
         // Visual prediction (`LUNCO_VISUAL_PREDICT=1`): lead the owned rover's
         // RENDERED pose in `Last` — after ALL transform propagation (incl.
         // big_space), before render extraction — so physics stays authoritative
         // while the visual anticipates. No-op unless the mode is on.
         app.add_systems(Last, lead_owned_rover_render);
-        // Input-replay reconciliation (D2), in LOCKSTEP with physics —
+        // Input-matched reconciliation (D2), in LOCKSTEP with physics —
         // `FixedPostUpdate` AFTER avian's writeback. `reconcile_owned_prediction` folds
         // in the authoritative ack (no-op in the common case → no rubber-band),
         // then `record_predicted_state` records this tick's pose keyed by the input
         // seq, so the NEXT ack can be compared apples-to-apples. Order matters:
         // reconcile first (may correct), then record the resulting pose.
-        // `reconcile_owned_prediction` is the BLEND corrector. Under `LUNCO_ROLLBACK=1`
-        // it is replaced wholesale by `rollback_owned_prediction` — running both would
-        // have them fight over the same body (the blend nudging a trajectory that
-        // rollback has already re-derived exactly).
         app.add_systems(
             FixedPostUpdate,
             (
-                reconcile_owned_prediction.run_if(|| !rollback_enabled()),
+                reconcile_owned_prediction,
                 // The bodies simulated beside the driven one, on the step
                 // clock the reconcile above has just set.
                 reconcile_predicted_dynamic,
                 record_predicted_state,
                 record_free_predicted_state,
                 forget_step_clock_when_following,
-                // Rollback's rewind target: the full assembly (chassis + every wheel),
-                // because the wire replicates the chassis only.
-                record_assembly_state,
             )
                 .chain()
-                .after(PhysicsSystems::Writeback)
-                .run_if(lunco_core_runtime::not_rolling_back),
+                .after(PhysicsSystems::Writeback),
         );
-        // Deterministic rollback. `Update`, after `ingest_snapshots` has landed the
-        // freshest ack — and necessarily OUTSIDE the fixed loop, since it runs
-        // schedules (`RollbackReplay` + `PhysicsSchedule`) itself, which is impossible
-        // re-entrantly from within `FixedMain`. No-op unless `LUNCO_ROLLBACK=1`.
-        app.init_resource::<AssemblyHistory>();
-        app.add_systems(Update, rollback_owned_prediction.after(ingest_snapshots));
         // Step 2 (revised) correction smoothing: reconcilers PARK their correction
         // in `PendingCorrection`; this drain applies it to the physics pose a few
         // cm/deg per fixed tick, BEFORE the solve, so writeback + avian's
@@ -3844,9 +3324,9 @@ impl Plugin for NetcodePredictionPlugin {
         // systems, which read `BodyPoseCorrected` in the same step.
         app.add_systems(
             FixedUpdate,
-            drain_pending_corrections
-                .before(lunco_core_runtime::ControlDacSet)
-                .run_if(lunco_core_runtime::not_rolling_back),
+            (regain_lost_steps, drain_pending_corrections)
+                .chain()
+                .before(lunco_core_runtime::ControlDacSet),
         );
     }
 }
@@ -3857,47 +3337,6 @@ register_commands!(on_set_visual_lead);
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn replay_rejects_unrepresentable_state_before_writing_any_body() {
-        use super::*;
-        let mut world = World::new();
-        world.init_resource::<lunco_core::RuntimeFaults>();
-        world.init_resource::<lunco_physics::PhysicsHolds>();
-        let bodies = [0.0, 1.0].map(|x| {
-            world
-                .spawn((
-                    Position(DVec3::X * x),
-                    Rotation(Quat::IDENTITY),
-                    LinearVelocity(Vec3::ZERO),
-                    AngularVelocity(Vec3::ZERO),
-                ))
-                .id()
-        });
-        let state = RbState {
-            pos: DVec3::X * 5.0,
-            rot: DQuat::IDENTITY,
-            lv: DVec3::ZERO,
-            av: DVec3::ZERO,
-        };
-        assert!(!apply_states(
-            &mut world,
-            &[
-                (bodies[0], state),
-                (
-                    bodies[1],
-                    RbState {
-                        lv: DVec3::splat(f64::MAX),
-                        ..state
-                    }
-                )
-            ]
-        ));
-        for (body, x) in bodies.into_iter().zip([0.0, 1.0]) {
-            assert_eq!(world.get::<Position>(body).unwrap().0, DVec3::X * x);
-        }
-        assert!(world.resource::<lunco_core::RuntimeFaults>().active());
-        assert!(world.resource::<lunco_physics::PhysicsHolds>().is_held());
-    }
 
     use super::{PREDICT_GRACE_TICKS, predicts_locally};
     use bevy::prelude::*;
@@ -4049,7 +3488,6 @@ mod tests {
                     gid as f64,
                 )]),
                 control_levels: Vec::new(),
-                input_values: Vec::new(),
             },
         )
     }
@@ -4639,7 +4077,7 @@ mod pose_write_tests {
 
         // No input has been acknowledged yet: the bodies take their snapshots
         // as sent, however long ago that was.
-        seat_on_newest_snapshot(&mut world, chassis, lunco_core_runtime::SimTick(600));
+        seat_on_newest_snapshot(&mut world, chassis, None);
         assert!(world.resource::<PredictedStateLog>().0[&1].ring.is_empty());
 
         let position =
@@ -4675,10 +4113,6 @@ mod pose_write_tests {
                 let mut world = World::new();
                 world.init_resource::<InterpBuffers>();
                 world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
-                world.init_resource::<lunco_core_runtime::SimulationTimeline>();
-                let mut measured = InputLead::default();
-                measured.observe(lead);
-                world.insert_resource(measured);
                 world.init_resource::<PredictedStateLog>();
                 let chassis = world
                     .spawn((
@@ -4707,7 +4141,7 @@ mod pose_write_tests {
                     buffer.push_back(sample(now - sample_age - before, earlier_lv));
                 }
                 buffer.push_back(sample(now - sample_age, lv));
-                seat_on_newest_snapshot(&mut world, chassis, tick);
+                seat_on_newest_snapshot(&mut world, chassis, Some(now + lead));
                 let chassis = world.entity(chassis);
                 (
                     chassis.get::<Position>().unwrap().0,
@@ -4797,7 +4231,6 @@ mod pose_write_tests {
                 producer: lunco_command_contracts::SessionId(7),
                 action: lunco_core_session::PortControlAction::Writes(Vec::new()),
                 control_levels: Vec::new(),
-                input_values: Vec::new(),
             });
         assert_eq!(world.resource::<InputLead>().secs(), None);
         held_input_snapshot(
@@ -4948,7 +4381,6 @@ mod pose_write_tests {
                     producer: DRIVER,
                     action: lunco_core_session::PortControlAction::Writes(Vec::new()),
                     control_levels: Vec::new(),
-                    input_values: Vec::new(),
                 },
             });
             world.flush();
@@ -5196,6 +4628,7 @@ mod pose_write_tests {
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.insert_resource(PredictionStepClock {
             anchor: Some((0.10, 14)),
+            ..default()
         });
         world.insert_resource(lunco_core_session::NetworkRole::Client);
         world.insert_resource(lunco_core_session::NetStatus {
@@ -5323,6 +4756,7 @@ mod pose_write_tests {
 
         world.insert_resource(PredictionStepClock {
             anchor: Some((0.10, 14)),
+            ..default()
         });
         prop_snapshot(&mut world, gid, 4, 50.06, DVec3::new(2.6, 0.0, 0.0));
         world.run_system_once(reconcile_predicted_dynamic).unwrap();
@@ -5452,6 +4886,7 @@ mod pose_write_tests {
         assert_eq!(PredictionStepClock::default().step_at(0.1, tick), None);
         let clock = PredictionStepClock {
             anchor: Some((10.0, 600)),
+            ..default()
         };
         assert_eq!(clock.step_at(10.0, tick), Some(600));
         assert_eq!(clock.step_at(10.0 + 3.0 * tick, tick), Some(603));
@@ -5642,6 +5077,58 @@ mod pose_write_tests {
         );
     }
 
+    /// A client that lost steps while an input is held is behind every snapshot.
+    /// It skips the lost steps and seats its vehicle as far ahead of the host as
+    /// it was before the loss.
+    #[test]
+    fn a_client_that_lost_steps_is_ahead_of_the_host_again() {
+        let gid = 0x00DD_0003u64;
+        let (mut world, body) = held_input_world(gid, 2.0);
+        world.init_resource::<Messages<lunco_core_session::BodyPoseCorrected>>();
+        world
+            .entity_mut(body)
+            .insert(ComputedCenterOfMass(Vec3::ZERO));
+        world.insert_resource(PredictionStep(20));
+        let step_secs = world
+            .resource::<lunco_core_runtime::SimulationTimeline>()
+            .secs_per_tick();
+        let position = |world: &World| world.entity(body).get::<Position>().unwrap().0.x;
+
+        // Local step 14 while this client runs step 21: seven steps ahead.
+        held_input_snapshot(&mut world, gid, 0.10, 10, 1.4);
+        world.run_system_once(reconcile_owned_prediction).unwrap();
+        world.insert_resource(PredictionStep(21));
+        world.run_system_once(regain_lost_steps).unwrap();
+        assert_eq!(world.resource::<PredictionStep>().0, 21, "no step was lost");
+        assert_eq!(position(&world), 0.0);
+
+        // The host is at the step this client has just run: not compared either.
+        held_input_snapshot(&mut world, gid, 0.22, 17, 2.1);
+        world.run_system_once(reconcile_owned_prediction).unwrap();
+        world.run_system_once(regain_lost_steps).unwrap();
+        assert_eq!(world.resource::<PredictionStep>().0, 28);
+
+        // The host is at local step 44 and this client still at 28.
+        held_input_snapshot(&mut world, gid, 0.60, 40, 4.4);
+        world.run_system_once(reconcile_owned_prediction).unwrap();
+        world.run_system_once(regain_lost_steps).unwrap();
+        assert_eq!(world.resource::<PredictionStep>().0, 51);
+        let ahead = 4.4 + 6.0 * 7.0 * step_secs;
+        assert!(
+            (position(&world) - ahead).abs() < 1e-6,
+            "seated at {}, expected {ahead}",
+            position(&world)
+        );
+        assert!(
+            world.resource::<PredictedStateLog>().0[&gid]
+                .ring
+                .is_empty()
+        );
+
+        world.run_system_once(regain_lost_steps).unwrap();
+        assert_eq!(world.resource::<PredictionStep>().0, 51, "regained once");
+    }
+
     /// A snapshot that still acknowledges the older input is not compared with a
     /// local state that already integrated a newer one.
     #[test]
@@ -5790,205 +5277,6 @@ mod pose_write_tests {
             world.resource::<crate::session::DivergenceStats>().bodies[&gid].rebaselines,
             1
         );
-    }
-}
-
-/// [`replay_input_frames`] against the real solver, its clocks and the real
-/// control owner: what a replay may change and what it must hand back.
-#[cfg(test)]
-mod replay_clock_tests {
-    use super::*;
-    use avian3d::prelude::{PhysicsPlugins, SubstepCount};
-    use bevy::asset::AssetApp;
-    use bevy::time::TimeUpdateStrategy;
-    use lunco_core_session::{InputFrame, PortControlAction};
-    use std::time::Duration;
-
-    const DRIVER: lunco_command_contracts::SessionId = lunco_command_contracts::SessionId(7);
-    const GID: u64 = 20;
-
-    /// Solver steps taken, live and replayed.
-    #[derive(Resource, Default)]
-    struct Solved(u32);
-
-    /// Makes the replayed exchange raise a terminal fault.
-    #[derive(Resource, Default)]
-    struct FaultingExchange(bool);
-
-    fn count_solver_step(mut solved: ResMut<Solved>) {
-        solved.0 += 1;
-    }
-
-    fn fault_the_exchange(
-        faulting: Res<FaultingExchange>,
-        mut faults: ResMut<lunco_core::RuntimeFaults>,
-    ) {
-        if faulting.0 {
-            faults.raise(
-                "replay-test-exchange",
-                None,
-                "exchange",
-                "the exchange failed",
-            );
-        }
-    }
-
-    /// A client that has run a few live ticks and holds one driven endpoint.
-    fn replay_app() -> (App, Entity) {
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .add_plugins(bevy::transform::TransformPlugin)
-            .add_plugins(bevy::asset::AssetPlugin::default())
-            .init_asset::<bevy::mesh::Mesh>()
-            .add_plugins(bevy::diagnostic::DiagnosticsPlugin)
-            .add_plugins(PhysicsPlugins::default())
-            .add_plugins(lunco_cosim::CoSimPlugin)
-            .insert_resource(SubstepCount(lunco_physics::DEFAULT_SUBSTEP_COUNT))
-            .insert_resource(Time::<Fixed>::from_hz(64.0))
-            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-                1.0 / 64.0,
-            )))
-            .init_resource::<lunco_core_runtime::RollbackInProgress>()
-            .init_resource::<lunco_core_session::SessionRegistry>()
-            .init_resource::<lunco_core::RuntimeFaults>()
-            .init_resource::<Solved>()
-            .init_resource::<FaultingExchange>()
-            .add_systems(PhysicsSchedule, count_solver_step.ambiguous_with_all())
-            .add_systems(
-                lunco_core_runtime::RollbackReplay,
-                fault_the_exchange.ambiguous_with_all(),
-            );
-        app.finish();
-        app.cleanup();
-        let target = app
-            .world_mut()
-            .spawn((
-                lunco_core::GlobalEntityId::from_raw(GID),
-                lunco_port_core::InputPorts::new(&["steer", "throttle"]),
-                RigidBody::Dynamic,
-            ))
-            .id();
-        app.world_mut()
-            .resource_mut::<lunco_core_session::SessionRegistry>()
-            .claim(DRIVER, GID)
-            .unwrap();
-        for _ in 0..4 {
-            app.update();
-        }
-        (app, target)
-    }
-
-    /// One recorded write of the driver at producer tick `tick`, with the
-    /// controller levels it left.
-    fn frame(seq: u32, tick: u64, port: &str, steer: f64, throttle: f64) -> InputFrame {
-        let levels = vec![
-            ("steer".to_owned(), steer),
-            ("throttle".to_owned(), throttle),
-        ];
-        InputFrame {
-            seq,
-            tick,
-            producer: DRIVER,
-            action: PortControlAction::Writes(vec![(
-                port.to_owned(),
-                if port == "steer" { steer } else { throttle },
-            )]),
-            control_levels: levels.clone(),
-            input_values: levels,
-        }
-    }
-
-    /// The live clocks a replay borrows, and the solver steps so far.
-    fn clocks(app: &App) -> (Duration, Duration, Duration, Duration, Duration, bool) {
-        let world = app.world();
-        (
-            world.resource::<Time>().elapsed(),
-            world.resource::<Time>().delta(),
-            world.resource::<Time<Physics>>().elapsed(),
-            world.resource::<Time<Substeps>>().elapsed(),
-            world.resource::<Time<Substeps>>().delta(),
-            world.resource::<lunco_core_runtime::RollbackInProgress>().0,
-        )
-    }
-
-    fn solved(app: &App) -> u32 {
-        app.world().resource::<Solved>().0
-    }
-
-    #[test]
-    fn a_completed_replay_steps_once_per_physical_tick_and_returns_the_clocks() {
-        let (mut app, target) = replay_app();
-        let (before, steps) = (clocks(&app), solved(&app));
-        assert!(before.2 > Duration::ZERO, "the live physics clock has run");
-        // Two partial writes of one producer tick, then two more ticks.
-        let frames = [
-            frame(1, 11, "throttle", 0.0, 0.5),
-            frame(2, 11, "steer", 0.25, 0.5),
-            frame(3, 12, "throttle", 0.25, 0.75),
-            frame(4, 13, "steer", -0.5, 0.75),
-        ];
-        let ticks = replay_input_frames(app.world_mut(), target, &frames).unwrap();
-        assert_eq!(
-            ticks,
-            ReplayedTicks {
-                replayed: 3,
-                recorded: 3
-            }
-        );
-        assert_eq!(solved(&app), steps + 3);
-        assert_eq!(clocks(&app), before);
-        let inputs = app
-            .world()
-            .get::<lunco_port_core::InputPorts>(target)
-            .unwrap();
-        assert_eq!((inputs.cmd("steer"), inputs.cmd("throttle")), (-0.5, 0.75));
-    }
-
-    #[test]
-    fn a_refused_frame_stops_the_replay_and_returns_the_clocks() {
-        let (mut app, target) = replay_app();
-        let (before, steps) = (clocks(&app), solved(&app));
-        let mut foreign = frame(2, 12, "throttle", 0.0, 1.0);
-        foreign.input_values.push(("winch".to_owned(), 1.0));
-        let frames = [
-            frame(1, 11, "throttle", 0.0, 0.5),
-            foreign,
-            frame(3, 13, "throttle", 0.0, 0.25),
-        ];
-        let error = replay_input_frames(app.world_mut(), target, &frames).unwrap_err();
-        assert!(error.contains("different input surface"), "{error}");
-        assert_eq!(
-            solved(&app),
-            steps + 1,
-            "only the tick before the refusal ran"
-        );
-        assert_eq!(clocks(&app), before);
-        assert_eq!(
-            app.world()
-                .get::<lunco_port_core::InputPorts>(target)
-                .unwrap()
-                .cmd("throttle"),
-            0.5
-        );
-    }
-
-    #[test]
-    fn a_faulted_exchange_stops_the_replay_before_the_solver() {
-        let (mut app, target) = replay_app();
-        let (before, steps) = (clocks(&app), solved(&app));
-        app.world_mut().resource_mut::<FaultingExchange>().0 = true;
-        let frames = [
-            frame(1, 11, "throttle", 0.0, 0.5),
-            frame(2, 12, "throttle", 0.0, 0.75),
-        ];
-        let error = replay_input_frames(app.world_mut(), target, &frames).unwrap_err();
-        assert!(error.contains("replay-test-exchange"), "{error}");
-        assert_eq!(
-            solved(&app),
-            steps,
-            "no solver step follows a faulted exchange"
-        );
-        assert_eq!(clocks(&app), before);
     }
 }
 
@@ -6322,7 +5610,6 @@ mod lifetime_tests {
         // Empty per-gid history still establishes a retained owner slot.
         predicted.0.insert(7, BodyPredictionLog::default());
         world.insert_resource(predicted);
-        world.init_resource::<AssemblyHistory>();
         world.init_resource::<ProxyPlaybackClock>();
         world.init_resource::<crate::session::IncomingSnapshots>();
         let mut divergence = crate::session::DivergenceStats::default();

@@ -56,8 +56,7 @@ impl Plugin for LunCoCoreSessionPlugin {
                     .in_set(SessionInputCommitSet)
                     .after(lunco_core_runtime::SimTickSet)
                     .before(lunco_core_runtime::ControlDacSet)
-                    .run_if(lunco_time::simulation_is_running)
-                    .run_if(lunco_core_runtime::not_rolling_back),
+                    .run_if(lunco_time::simulation_is_running),
             )
             .add_systems(FixedFirst, sync_applied_seq_owners)
             .add_observer(end_deleted_endpoint_stream)
@@ -220,7 +219,6 @@ mod tests {
                     producer: lunco_command_contracts::SessionId(7),
                     action: PortControlAction::ReleaseControl,
                     control_levels: Vec::new(),
-                    input_values: Vec::new(),
                 },
             )
         };
@@ -257,7 +255,6 @@ mod tests {
                     producer: lunco_command_contracts::SessionId::LOCAL,
                     action: PortControlAction::Writes(vec![("throttle".into(), 1.0)]),
                     control_levels: Vec::new(),
-                    input_values: Vec::new(),
                 },
             )
             .unwrap();

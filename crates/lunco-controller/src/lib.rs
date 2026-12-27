@@ -1354,7 +1354,6 @@ impl Plugin for LunCoControllerPlugin {
         app.add_systems(
             FixedUpdate,
             drive_from_bindings
-                .run_if(lunco_core_runtime::not_rolling_back)
                 .run_if(lunco_time::simulation_is_running)
                 .after(lunco_core_runtime::SimTickSet)
                 .after(lunco_core_session::SessionInputCommitSet)

@@ -179,7 +179,7 @@ Consequences to work through before implementing:
   for anything already integrating its own ephemeris. This must be opt-in per
   scene, exactly as celestial is, and must not silently override a scene that owns
   its own dynamics.
-- **Rollback/prediction.** Gravity direction becomes position-dependent, so it must
+- **Prediction.** Gravity direction becomes position-dependent, so it must
   be derived identically on client and server or predicted bodies will diverge.
 
 ## 3. Static visual path

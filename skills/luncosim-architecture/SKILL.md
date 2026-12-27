@@ -839,14 +839,9 @@ use `EngineExposures`; lifecycle occurrences use typed events or revisioned
 resources. Status bars, authored HUDs, telemetry adapters, API readers, and
 recorders consume those publications. They must not independently scan engine
 diagnostics, query a physics owner, or introduce a widget-specific registry.
-The fixed-step and rollback co-simulation paths share one propagation function
-and compiled cache; transform propagation remains a separate spatial owner.
-Rollback is an instantaneous replay cycle over recorded inputs, so systems in
-`RollbackReplay` must not be gated by the live virtual clock's paused/running
-condition. Keep its actuation ordering aligned with the fixed path and test the
-real replay schedule while `Time<Virtual>` is paused. This body prediction
-replay does not reconstruct whole-session commands, Rhai state, or Modelica
-state; do not claim whole-simulation replay determinism from it.
+The co-simulation step has one propagation function and compiled cache; transform propagation remains a separate spatial owner.
+A client's prediction reconciles bodies against snapshots without re-simulating
+past steps; do not claim whole-simulation replay determinism from it.
 
 For a `ShaderLook` with `vertex_shader`, treat the fragment and vertex sources as
 one linked material contract: both stages read the same `@binding(0)` uniform

@@ -20,6 +20,8 @@ The gate checks, through each peer's own API:
 - the client simulates the rover it drives itself, so its copy does not trail
   the host's by the playback delay, its copy holds still once the rover
   rests, and a parked rover rests where the host has it;
+- a client that freezes for a moment while it holds the throttle is not left
+  behind the host;
 - a loose rock the client's rover pushes gives way on the client as it does on
   the host: the rover comes no closer to the rock's centre than on the host,
   both peers have the rover at the same place afterwards, and the client then
@@ -89,6 +91,13 @@ DRIVE_DISTANCE_M = 2.0
 # A rover the client only plays back trails the host by the playback delay,
 # about half a metre at this speed. One the client simulates itself does not.
 OWN_ROVER_LAG_M = 0.15
+# How long the driving client is frozen: longer than its virtual clock makes up
+# for (0.25 s), shorter than any silence time after which the host takes the rover.
+CLIENT_FREEZE_S = 0.7
+# How far behind the host the client may be this long after the freeze: two
+# steps, against the 0.4 s it lost.
+FREEZE_RECOVERY_S = 0.5
+FREEZE_LAG_S = 0.035
 # A rover its driver has parked rests this close to the host's copy, this long
 # after it stopped (the client predicts it for four seconds after it comes to rest).
 PARKED_POSE_TOLERANCE_M = 0.005
@@ -296,6 +305,34 @@ def drive_and_compare(
             raise RuntimeError(f"{label}: the parked rover stays {parked:.3f} m from where the host has it")
 
 
+def freeze_while_driving(host: ProductionSession, client: ProductionSession, rover: int, producer: int) -> None:
+    """The client freezes with the throttle held and catches up with the host."""
+    # Back the way the rover came.
+    drive(client, rover, producer, -0.35, 0.0)
+    time.sleep(1.0)
+    client.process.send_signal(signal.SIGSTOP)
+    time.sleep(CLIENT_FREEZE_S)
+    client.process.send_signal(signal.SIGCONT)
+    time.sleep(FREEZE_RECOVERY_S)
+    behind = []
+    for _ in range(5):
+        on_client = position(client, rover)
+        velocity = execute(host, "QueryPhysicsState", id=rover)["linear_velocity_mps"]
+        on_host = position(host, rover)
+        speed = math.hypot(*velocity)
+        if speed < 0.3:
+            raise RuntimeError(f"the rover only moves at {speed:.2f} m/s after the freeze")
+        behind.append(sum((h - c) * v for h, c, v in zip(on_host, on_client, velocity)) / speed**2)
+    lag = sorted(behind)[len(behind) // 2]
+    drive(client, rover, producer, 0.0, 1.0)
+    print(f"  client frozen for {CLIENT_FREEZE_S:g} s at speed: its copy is then {lag * 1000:.0f} ms behind the host's")
+    if lag > FREEZE_LAG_S:
+        raise RuntimeError(f"a client that froze stays {lag:.2f} s behind the host while it drives")
+    on_host, on_client = settled_positions(host, client, rover)
+    if math.dist(on_host, on_client) > POSE_TOLERANCE_M:
+        raise RuntimeError(f"after the freeze the rover rests at {on_host} on the host and {on_client} on the client")
+
+
 def distance_between(session: ProductionSession, rover: int, rock: int) -> float:
     """Distance of the two bodies' origins at one simulation tick."""
     names = ["position_x", "position_y", "position_z"]
@@ -377,11 +414,17 @@ def pause_driven_rover(host: ProductionSession, client: ProductionSession, rover
     wait_until("the host to pause the rover", paused, 15, 0.05)
     wait_until("the client to show the rover as paused", lambda: pause_reason(client, rover) == PAUSE_REASON, 5)
     drive(client, rover, producer, 0.5, 0.0)
-    wait_until(
-        "the paused rover to stand on the client where the host has it",
-        lambda: math.dist(position(host, rover), position(client, rover)) <= PAUSED_ROVER_TOLERANCE_M,
-        5,
-    )
+
+    def stands() -> bool:
+        # The copy passes the host's position once on its way from the predicted
+        # to the played-back motion, so one match is not enough.
+        for _ in range(2):
+            if math.dist(position(host, rover), position(client, rover)) > PAUSED_ROVER_TOLERANCE_M:
+                return False
+            time.sleep(0.3)
+        return True
+
+    wait_until("the paused rover to stand on the client where the host has it", stands, 5)
     furthest = 0.0
     until = time.monotonic() + PAUSED_ROVER_WATCH_S
     while time.monotonic() < until:
@@ -616,6 +659,8 @@ def main() -> None:
             drive_and_compare(client, host, client, comet, 7002, "client-driven rover")
             check_followed_bodies(host, client, comet_bodies, "client-driven rover, parked")
             check_host_capture(host, comet, me)
+            if os.name == "posix":
+                freeze_while_driving(host, client, comet, 7006)
             rock = entity_id(host, PUSHED_ROCK, "component")
             push_and_compare(host, client, comet, rock, 7004)
 

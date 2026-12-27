@@ -161,8 +161,7 @@ Modelica run intent is cleared, and every member receives the core
 enforce that component independently of their ordinary run controls. Modelica
 child clocks and continuous state remain at their last accepted observation;
 object-owned controllers stop receiving executable callbacks. Raycast axle angle,
-speed, shaft samples and heat remain at the accepted boundary in both fixed
-stepping and replay, independently of unrelated live physics. Supervisors
+speed, shaft samples and heat remain at the accepted boundary, independently of unrelated live physics. Supervisors
 outside the graph remain available to report failure or request `RestartScene`.
 Restart retires the scene-owned members and their suspension state together.
 
@@ -631,10 +630,7 @@ connection and held-input transaction. It reads source endpoints and writes targ
 through the shared `PortRegistry`; it does not query Modelica, Avian, or a
 particular vehicle directly. `SimConnection` topology is compiled into one
 generation-aware `PropagationCache` and resolved endpoint handles are reused
-until the bound connection set, port contracts, or hold membership changes. The fixed simulation schedule and
-rollback replay schedule invoke this same function and share that cache, so
-replay does not introduce a second wiring table or a second source-reader
-implementation.
+until the bound connection set, port contracts, or hold membership changes.
 
 Layered `PortHolds` are indexed by entity, then port name. Layer value changes
 advance a sample revision; adding or removing a held endpoint also advances a
@@ -655,8 +651,7 @@ or body force accumulators change. USD's joint projection publishes those keys;
 programmatic producers must supply their own stable source identity.
 
 Propagation keeps its accumulator, hold projection, and diagnostic staging
-buffers in the shared `PropagationCache`, so fixed simulation and rollback use
-the same retained storage. A target's first successful write in a compiled
+buffers in the shared `PropagationCache`. A target's first successful write in a compiled
 fabric records its index and publishes to the scene-owned landed ledger. A dense
 publication acknowledgement suppresses further success notifications until
 the fabric rebuilds. Every write and failed-write ledger check remains live.
@@ -672,13 +667,6 @@ rebuild), `cosim_exchange_accumulate` (source reads and affine summation),
 validation and application), and `cosim_exchange_diagnostics` (ledger and
 snapshot publication). They are nested within the single propagation owner;
 their time must not be added to that owner's duration.
-
-`RollbackReplay` is an instantaneous simulation invocation driven by recorded
-input frames. Its systems must not use the live `Time<Virtual>` running guard:
-rollback can be requested while transport is paused, and propagation still has
-to rebuild the inputs for each replayed tick. The current networking path
-re-simulates an owned body assembly and freezes unrelated dynamic bodies; this
-schedule is not a whole-session command, Rhai, or Modelica replay log.
 
 Network control frames contain ordered writes or named/all release actions.
 `SetPortsBatch` remains an atomic authoritative simulation command. On clients

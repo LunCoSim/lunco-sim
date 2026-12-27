@@ -22,8 +22,7 @@
 //!      under the default `Exclusive` policy),
 //!   3. drives **both** G1 and G2, then releases G2's named throttle input,
 //!   4. submits stale, malformed and unauthorized control probes,
-//!   5. writes two ports of G2 in one fixed tick, and replays those recorded
-//!      frames through the prediction replay,
+//!   5. writes two ports of G2 in one fixed tick, then stops it,
 //!   6. loses G2 to a host takeover, reclaims it once it is free, and delivers a
 //!      packet of its first possession,
 //!   7. drives G2 again with one write a tick while the host ticks at a third of
@@ -49,12 +48,10 @@
 //!   - G2 proxy moved   (owned + driven + snapshot round-trip works);
 //!   - G1 proxy did NOT move (unauthorized drive correctly rejected);
 //!   - synced ownership shows G2 = me, G1 = host (`SessionId::LOCAL`);
-//!   - named release is acknowledged, stops G2 and survives stale packets/replay;
+//!   - named release is acknowledged, stops G2 and survives stale packets;
 //!   - shared client batches and undeclared wire batches reject without mutation;
 //!   - the host's journal edit reached the client (journal-plane sync);
 //!   - the scripted merge policy is active and drives the convergent order;
-//!   - a completed, a refused and a faulted replay return the live clocks, and no
-//!     solver step follows the fault;
 //!   - the takeover retires the client's levels on G2 and keeps an unrelated hold;
 //!   - the packet of the first possession is refused and the second possession drives;
 //!   - the dropped stop is sent again and acknowledged.
@@ -111,8 +108,6 @@ const PARTIAL_WRITES_AT: f32 = 12.0;
 const PARTIAL_THROTTLE: f64 = 0.5;
 const PARTIAL_STEER: f64 = 0.25;
 const PARTIAL_STOP_AT: f32 = 13.0;
-/// Client time (seconds) of the replay probe, after the stop was recorded.
-const REPLAY_PROBE_AT: f32 = 13.5;
 /// The host takes G2 this long after it saw the partial writes, holds it this
 /// long, and then frees it.
 const TAKEOVER_AFTER: f32 = 2.5;
@@ -129,8 +124,6 @@ const REDRIVE_TICKS: u32 = 96;
 const SLOW_HOST_HZ: f64 = 64.0 / 3.0;
 /// G2 actions the host must commit in the second after it deleted G3.
 const DRIVEN_THROUGH_DELETE: usize = 48;
-/// Kind of the fault the last replay probe raises in the exchange.
-const REPLAY_EXCHANGE_FAULT: &str = "smoke-replay-exchange";
 
 /// Cadence sub-test (proves the server-side input buffer): the client drives G2
 /// with a **changing** throttle SWEEP, one seq-stamped `SetPorts` per fixed tick.
@@ -159,8 +152,6 @@ struct ReleaseProof {
     acknowledged: bool,
     stopped_x: Option<f64>,
     stable: bool,
-    replay_ok: bool,
-    replay_attempted: bool,
     batch_attempted: bool,
     batch_rejected: bool,
 }
@@ -175,11 +166,6 @@ struct ControlCases {
     stable_closed: bool,
     partial_sent: bool,
     partial_stopped: bool,
-    replay_due: bool,
-    /// A completed and a refused replay returned the clocks.
-    replay: Option<bool>,
-    /// A faulted replay returned the clocks without a solver step.
-    fault_replay: Option<bool>,
     /// This peer held levels on G2 before the takeover.
     had_levels: bool,
     lost_at: Option<f32>,
@@ -203,23 +189,9 @@ struct ControlCases {
 
 impl ControlCases {
     fn passed(&self) -> bool {
-        [
-            self.replay,
-            self.fault_replay,
-            self.holds_retired,
-            self.late_refused,
-            self.regained,
-        ] == [Some(true); 5]
+        [self.holds_retired, self.late_refused, self.regained] == [Some(true); 3]
     }
 }
-
-/// Solver steps the client's replay probes ran.
-#[derive(Resource, Default)]
-struct ReplaySolverSteps(u32);
-
-/// Makes the replayed exchange raise [`REPLAY_EXCHANGE_FAULT`].
-#[derive(Resource, Default)]
-struct FaultTheExchange(bool);
 
 /// Host-side progress of the deleted-endpoint and takeover cases.
 #[derive(Resource, Default)]
@@ -353,67 +325,6 @@ fn enqueue_control_probe(
         lunco_command_contracts::SyncChannel::ControlStream,
         lunco_networking_sync::sync::SyncEnvelope::Command(mutation),
     ));
-}
-
-fn client_replay_probe(world: &mut World) {
-    if !world.resource::<ReleaseProof>().sent || world.resource::<ReleaseProof>().replay_attempted {
-        return;
-    }
-    let Some(rovers) = world.get_resource::<Rovers>().copied() else {
-        return;
-    };
-    let frames = world
-        .resource::<lunco_core_session::OwnedInputLog>()
-        .0
-        .get(&G2_GID)
-        .map(|log| log.frames.iter().rev().take(2).cloned().collect::<Vec<_>>())
-        .unwrap_or_default();
-    if frames.len() != 2
-        || !matches!(
-            &frames[0].action,
-            lunco_core_session::PortControlAction::ReleasePort(_)
-        )
-    {
-        return;
-    }
-    world.resource_mut::<ReleaseProof>().replay_attempted = true;
-    let result = (|| {
-        lunco_cosim::replay_control_frame(world, rovers.g2, &frames[1])?;
-        lunco_cosim::systems::propagate::propagate_connections(world);
-        let historical = frames[1]
-            .control_levels
-            .iter()
-            .find(|(name, _)| name == "throttle")
-            .map(|(_, value)| *value)
-            .ok_or("historical frame is missing throttle")?;
-        if world
-            .get::<lunco_port_core::InputPorts>(rovers.g2)
-            .ok_or("missing control surface")?
-            .cmd("throttle")
-            != historical
-        {
-            return Err("historical controller level was overwritten".to_owned());
-        }
-        lunco_cosim::replay_control_frame(world, rovers.g2, &frames[0])?;
-        lunco_cosim::systems::propagate::propagate_connections(world);
-        if world
-            .resource::<lunco_cosim_core::PortHolds>()
-            .get(rovers.g2, "throttle")
-            .is_some()
-            || world
-                .get::<lunco_port_core::InputPorts>(rovers.g2)
-                .ok_or("missing control surface")?
-                .cmd("throttle")
-                != 0.0
-        {
-            return Err("replayed release did not restore authored zero wiring".into());
-        }
-        Ok::<(), String>(())
-    })();
-    world.resource_mut::<ReleaseProof>().replay_ok = result.is_ok();
-    if let Err(error) = result {
-        error!("[test] replay contract failed: {error}");
-    }
 }
 
 fn client_batch_rejection_probe(world: &mut World) {
@@ -658,19 +569,6 @@ fn main() {
         app.init_resource::<MaxProxyX>();
         app.init_resource::<ClientIdealX>();
         app.init_resource::<ControlCases>();
-        app.init_resource::<ReplaySolverSteps>();
-        app.init_resource::<FaultTheExchange>();
-        // The solver schedule the prediction replay steps. This harness has no
-        // solver: a counter stands in for it.
-        app.init_resource::<lunco_core_runtime::RollbackInProgress>();
-        app.add_systems(
-            avian3d::prelude::PhysicsSchedule,
-            count_replayed_solver_step.ambiguous_with_all(),
-        );
-        app.add_systems(
-            lunco_core_runtime::RollbackReplay,
-            fault_the_exchange.ambiguous_with_all(),
-        );
         app.add_systems(Startup, client_spawn_proxies.after(setup_smoke_frame));
         // After the fixed tick that wrote the stop, before the transport sends.
         app.add_systems(FixedPostUpdate, client_drop_final_write);
@@ -682,14 +580,7 @@ fn main() {
                 .after(lunco_core_runtime::SimTickSet)
                 .before(lunco_core_runtime::ControlDacSet),
         );
-        app.add_systems(
-            Update,
-            (
-                client_replay_probe,
-                client_batch_rejection_probe,
-                client_prediction_replay_probe,
-            ),
-        );
+        app.add_systems(Update, (client_batch_rejection_probe,));
         app.add_systems(
             Update,
             (
@@ -1353,13 +1244,10 @@ fn client_control_cases(
         write(&mut commands, rovers.g2, "throttle", 0.0);
         return;
     }
-    if cases.partial_stopped && now >= REPLAY_PROBE_AT {
-        cases.replay_due = true;
-    }
 
     // Takeover. Before it this peer holds levels on G2 and an unrelated one on
     // G1; after it only the unrelated one is left.
-    if mine && cases.replay.is_some() && !cases.had_levels {
+    if mine && cases.partial_stopped && !cases.had_levels {
         holds.hold(rovers.g1, "steer", UNRELATED_HOLD);
         cases.had_levels = !holds.control_levels(rovers.g2).is_empty();
         cases.earlier_seq = minted;
@@ -1461,162 +1349,6 @@ fn client_drop_final_write(
         cases.stop_dropped += dropped as u32;
         cases.drop_stop = false;
         info!("[test] dropped the stop of the second drive before its first send");
-    }
-}
-
-/// Give the world the solver clocks for the length of one replay probe. Their
-/// presence is how co-simulation recognises a solver, and this harness has none,
-/// so they exist only while the probe runs. They have run before the replay
-/// borrows them.
-fn with_solver_clocks(world: &mut World, probe: impl FnOnce(&mut World)) {
-    let mut physics = Time::<avian3d::prelude::Physics>::default();
-    physics.advance_by(std::time::Duration::from_secs(3));
-    let mut substeps = Time::<avian3d::prelude::Substeps>::default();
-    substeps.advance_by(std::time::Duration::from_millis(750));
-    world.insert_resource(physics);
-    world.insert_resource(substeps);
-    world.insert_resource(avian3d::prelude::SubstepCount(4));
-    probe(world);
-    world.remove_resource::<Time<avian3d::prelude::Physics>>();
-    world.remove_resource::<Time<avian3d::prelude::Substeps>>();
-    world.remove_resource::<avian3d::prelude::SubstepCount>();
-}
-
-fn count_replayed_solver_step(mut steps: ResMut<ReplaySolverSteps>) {
-    steps.0 += 1;
-}
-
-fn fault_the_exchange(
-    faulting: Res<FaultTheExchange>,
-    mut faults: ResMut<lunco_core::RuntimeFaults>,
-) {
-    if faulting.0 {
-        faults.raise(
-            REPLAY_EXCHANGE_FAULT,
-            None,
-            "smoke exchange",
-            "the replayed exchange failed on request",
-        );
-    }
-}
-
-/// Replay this client's recorded frames through the prediction replay: once to
-/// the end, once into a frame the endpoint refuses, and last into an exchange
-/// that faults. Each exit must return the live clocks, and no solver step may
-/// follow the fault.
-fn client_prediction_replay_probe(world: &mut World) {
-    use lunco_networking_core::prediction::{ReplayedTicks, replay_input_frames, rollback_enabled};
-    let (replay_due, replay, regained, fault_replay) = {
-        let cases = world.resource::<ControlCases>();
-        (
-            cases.replay_due,
-            cases.replay,
-            cases.regained,
-            cases.fault_replay,
-        )
-    };
-    let Some(rovers) = world.get_resource::<Rovers>().copied() else {
-        return;
-    };
-    let observe = |world: &World| {
-        (
-            world
-                .resource::<Time<avian3d::prelude::Physics>>()
-                .elapsed(),
-            world
-                .resource::<Time<avian3d::prelude::Substeps>>()
-                .elapsed(),
-            world.resource::<Time>().elapsed(),
-            world.resource::<lunco_core_runtime::RollbackInProgress>().0,
-        )
-    };
-    let steps = |world: &World| world.resource::<ReplaySolverSteps>().0;
-    let newest = |world: &World, count: usize| {
-        let frames = world
-            .resource::<lunco_core_session::OwnedInputLog>()
-            .0
-            .get(&G2_GID)
-            .map(|log| {
-                log.frames
-                    .iter()
-                    .rev()
-                    .take(count)
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        frames.into_iter().rev().collect::<Vec<_>>()
-    };
-
-    if replay_due && replay.is_none() {
-        with_solver_clocks(world, |world| {
-            // The two partial writes of one tick, then the stop.
-            let frames = newest(world, 3);
-            let grouped = frames.len() == 3
-                && frames[0].tick != 0
-                && frames[0].tick == frames[1].tick
-                && frames[1].tick != frames[2].tick;
-            let (clocks, solved) = (observe(world), steps(world));
-            let completed = if grouped {
-                replay_input_frames(world, rovers.g2, &frames)
-            } else {
-                Err("the newest frames are not two writes of one tick and a stop".to_owned())
-            };
-            let levels = world
-                .get::<lunco_port_core::InputPorts>(rovers.g2)
-                .map(|ports| (ports.cmd("steer"), ports.cmd("throttle")));
-            let completed_ok = completed
-                == Ok(ReplayedTicks {
-                    replayed: 2,
-                    recorded: 2,
-                })
-                && steps(world) == solved + 2
-                && observe(world) == clocks
-                && levels == Some((PARTIAL_STEER, 0.0));
-            let (refused, refused_ok, restored) = if grouped {
-                let mut foreign = frames[2].clone();
-                foreign.input_values.push(("winch".to_owned(), 1.0));
-                let refused = replay_input_frames(
-                    world,
-                    rovers.g2,
-                    &[frames[0].clone(), frames[1].clone(), foreign],
-                );
-                let refused_ok =
-                    refused.is_err() && steps(world) == solved + 3 && observe(world) == clocks;
-                // Leave the endpoint as the live stream has it.
-                let restored =
-                    lunco_cosim::replay_control_frame(world, rovers.g2, &frames[2]).is_ok();
-                (refused, refused_ok, restored)
-            } else {
-                (Err("not run".to_owned()), false, false)
-            };
-            info!(
-                "[test] REPLAY rollback_enabled={} completed={completed:?} ok={completed_ok} \
-             refused={refused:?} ok={refused_ok} restored={restored}",
-                rollback_enabled()
-            );
-            world.resource_mut::<ControlCases>().replay =
-                Some(rollback_enabled() && completed_ok && refused_ok && restored);
-        });
-    }
-
-    // Last of all cases: the fault it raises stays for the rest of the run.
-    if regained.is_some() && fault_replay.is_none() {
-        with_solver_clocks(world, |world| {
-            let frames = newest(world, 1);
-            let (clocks, solved) = (observe(world), steps(world));
-            world.resource_mut::<FaultTheExchange>().0 = true;
-            let faulted = replay_input_frames(world, rovers.g2, &frames);
-            world.resource_mut::<FaultTheExchange>().0 = false;
-            let ok = !frames.is_empty()
-                && faulted
-                    .as_ref()
-                    .is_err_and(|detail| detail.contains(REPLAY_EXCHANGE_FAULT))
-                && steps(world) == solved
-                && observe(world) == clocks;
-            info!("[test] REPLAY faulted={faulted:?} ok={ok}");
-            world.resource_mut::<ControlCases>().fault_replay = Some(rollback_enabled() && ok);
-        });
     }
 }
 
@@ -1860,13 +1592,7 @@ fn exit_after_timeout(
     if time.elapsed_secs() <= RUN_SECS {
         return;
     }
-    // The client's last replay probe raises one fault on purpose.
-    let probe_fault = cases
-        .as_ref()
-        .is_some_and(|cases| cases.fault_replay.is_some());
-    if let Some(fault) = &faults.first
-        && !(probe_fault && fault.kind == REPLAY_EXCHANGE_FAULT)
-    {
+    if let Some(fault) = &faults.first {
         error!("[test] RESULT: FAIL — runtime fault: {fault:?}");
         exit.write(AppExit::error());
         return;
@@ -1950,25 +1676,19 @@ fn exit_after_timeout(
         );
 
         info!(
-            "[test] CONTROL release_ack={} stable={} replay={} batch_rejected={}",
-            proof.acknowledged, proof.stable, proof.replay_ok, proof.batch_rejected
+            "[test] CONTROL release_ack={} stable={} batch_rejected={}",
+            proof.acknowledged, proof.stable, proof.batch_rejected
         );
         let cases_passed = cases.as_ref().is_some_and(|cases| cases.passed());
         if let Some(cases) = &cases {
             info!(
-                "[test] CASES prediction_replay={:?} faulted_replay={:?} holds_retired={:?} \
-                 late_packet_refused={:?} regained={:?}",
-                cases.replay,
-                cases.fault_replay,
-                cases.holds_retired,
-                cases.late_refused,
-                cases.regained
+                "[test] CASES holds_retired={:?} late_packet_refused={:?} regained={:?}",
+                cases.holds_retired, cases.late_refused, cases.regained
             );
         }
         if cases_passed
             && proof.acknowledged
             && proof.stable
-            && proof.replay_ok
             && proof.batch_rejected
             && g2_moved
             && g1_still

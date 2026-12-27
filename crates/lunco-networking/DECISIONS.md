@@ -20,15 +20,15 @@ prediction and reconciliation. These owners share the same contracts on native
 and browser targets. Validate the current composition through the bounded
 host/client smoke and the browser build/runtime gates described in `DEPLOY.md`.
 
-## D2 — Reconciliation: LunCoSim owns Avian state and control replay
+## D2 — Reconciliation: LunCoSim owns Avian state and control acknowledgement
 
 Locally predicted bodies run the application's Avian dynamics. Snapshot
 acknowledgements identify the committed control sequence used for reconciliation;
 correction changes physics state through the networking prediction owner.
-Ordinary owned-body reconciliation is the default. `LUNCO_ROLLBACK=1` explicitly
-enables bounded assembly replay over unacknowledged committed control frames.
-Replay restores only the enrolled control inputs and controller holds, preserving
-unrelated authoritative state; an incompatible input surface rejects visibly.
+The client does not re-simulate past steps: a snapshot is compared with the state
+predicted for the same number of steps after the acknowledged input, and the
+difference moves the present. Re-simulation would have to step the whole scene's
+solver again and rewind the Modelica plants that drive a vehicle.
 
 LunCoSim's typed snapshot and control-frame owners remain authoritative regardless
 of the transport dependency's optional physics integrations. Do not install a

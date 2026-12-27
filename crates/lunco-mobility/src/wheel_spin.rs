@@ -82,8 +82,7 @@ pub(crate) fn update_wheel_spin(
     // `Time<Fixed>` rather than the ambient generic clock. Registering it into
     // `Update` — where the generic clock is the variable-dt render clock — now
     // fails to compile instead of silently integrating with a frame-rate-dependent
-    // step. Rollback replay is unaffected: `replay_one_tick` runs
-    // `RollbackReplay` with `Time<Fixed>`'s own delta.
+    // step.
     time: Res<Time<Fixed>>,
     mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
     mut holds: Option<ResMut<lunco_physics::PhysicsHolds>>,
