@@ -26,9 +26,7 @@ use lunco_settings::{AppSettingsExt, SettingsSection, user_config_dir};
 use lunco_storage::{FileStorage, Storage, StorageHandle};
 use serde::{Deserialize, Serialize};
 
-use lunco_telemetry_core::{
-    EventOrdering, Severity, StampedTelemetryEvent, TelemetryEvent, TelemetryValue,
-};
+use lunco_telemetry_core::{EventOrdering, Severity, StampedTelemetryEvent, TelemetryEvent};
 
 /// Buffered bytes that trigger a background flush.
 const FLUSH_AT_BYTES: usize = 1 << 20;
@@ -335,6 +333,7 @@ fn severity_name(severity: Severity) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lunco_telemetry_core::TelemetryValue;
     use std::collections::BTreeMap;
 
     #[test]

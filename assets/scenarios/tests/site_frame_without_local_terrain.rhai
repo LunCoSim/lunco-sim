@@ -19,22 +19,22 @@ fn add_flat(root,name) {
   #{SetAttribute:#{edit_target:"@root@",path:p,name:"axis",type_name:"token",value:"\"Y\""}}]
 }
 fn on_start(me,ctx) {
- this.phase=0;this.pending=();this.deadline=0.0;this.checks=[];
+ this.phase=0;this.pending=();this.edited=();this.checks=[];
  if ctx.root==() {throw "The site-frame test requires its exact root path";}
  this.root=ctx.root;this.doc=query("QueryUsdPrim",#{path:this.root}).doc_id;
  if this.doc==() {throw "The site-frame fixture has no live document";}
- this.started=clock_snapshot().wall_elapsed_s;
+ this.started=timestamp();
 }
 fn on_tick(me,ctx) {
  if this.phase==99 {return;}
- let now=clock_snapshot().wall_elapsed_s;
- if now-this.started>30.0 {throw "Site-frame terrain ownership test timed out";}
+ if this.started.elapsed>30.0 {throw "Site-frame terrain ownership test timed out";}
  if this.pending!=() {
   let r=command_result(this.pending);if r.status=="pending" {return;}
   if r.status!="applied" || r.ok!=true {throw "Terrain fixture edit was rejected: "+r;}
-  this.pending=();this.deadline=now+0.5;
+  this.pending=();this.edited=timestamp();
  }
- if now<this.deadline {return;}
+ // The terrain owner reports on an edit after it is applied; allow it 0.5 s of real time.
+ if this.edited!=() && this.edited.elapsed<0.5 {return;}
  if this.phase==0 {
   if !query("GetReadiness").ready {return;}
   this.checks.push(t_true(!issue("flat-surface-missing") && !issue("flat-surface-cardinality"),"a site coordinate frame does not invent a local surface requirement"));

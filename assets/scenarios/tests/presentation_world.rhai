@@ -8,9 +8,10 @@
 // edge of a restart must retire the previous mount.
 const TEST_KIND = "headless";
 const VERDICT_CHANNEL = "PRESENTATION_WORLD";
-// The presentation World runs at its own wall-clock cadence while the
-// manually stepped simulation races ahead, so presentation waits are bounded
-// in wall-clock seconds.
+// The presentation World runs at its own cadence in real time while the
+// manually stepped simulation races ahead, so presentation waits are bounded in
+// real seconds with `timestamp()`; every time in `clock_snapshot()` is simulated
+// here.
 const MAX_WAIT_SECONDS = 30.0;
 const STALL_SECONDS = 2.0;
 // Ticks the simulation must complete while the presentation World is held.
@@ -91,20 +92,19 @@ fn fail(message) {
 
 fn on_start(me, ctx) {
     this.generation = execution_context().generation.to_string();
-    this.since = clock_snapshot().wall_elapsed_s;
+    this.since = timestamp();
     this.phase = "follow";
     this.read = ();
 }
 
 fn on_tick(me, ctx) {
     if this.phase == "done" { return; }
-    let now = clock_snapshot().wall_elapsed_s;
     let status = query("PresentationWorldStatus");
     let tick = clock_snapshot().sim_tick;
 
     if this.phase == "follow" {
         if !following(status, this.generation) {
-            if now - this.since > MAX_WAIT_SECONDS {
+            if this.since.elapsed > MAX_WAIT_SECONDS {
                 this.phase = "done";
                 fail("the presentation World did not follow generation " + this.generation
                     + " within " + MAX_WAIT_SECONDS + " s: " + describe(status));
@@ -146,14 +146,14 @@ fn on_tick(me, ctx) {
         }
         this.command = rejected.id;
         this.phase = "await_reject";
-        this.since = now;
+        this.since = timestamp();
         return;
     }
 
     if this.phase == "await_reject" || this.phase == "await_accept" {
         let result = command_result(this.command);
         if result.status == "pending" {
-            if now - this.since > MAX_WAIT_SECONDS {
+            if this.since.elapsed > MAX_WAIT_SECONDS {
                 this.phase = "done";
                 fail("the presentation World never answered the routed stall command");
             }
@@ -168,7 +168,7 @@ fn on_tick(me, ctx) {
             let stall = cmd("StallPresentationWorld", #{ seconds: STALL_SECONDS });
             this.command = stall.id;
             this.phase = "await_accept";
-            this.since = now;
+            this.since = timestamp();
             return;
         }
         if result.status != "applied" {
@@ -178,13 +178,13 @@ fn on_tick(me, ctx) {
         }
         this.stalls_before = status.stalls_completed;
         this.phase = "await_stall";
-        this.since = now;
+        this.since = timestamp();
         return;
     }
 
     if this.phase == "await_stall" {
         if status.stalled != true {
-            if now - this.since > MAX_WAIT_SECONDS {
+            if this.since.elapsed > MAX_WAIT_SECONDS {
                 this.phase = "done";
                 fail("the presentation World never entered the stall: " + describe(status));
             }
@@ -210,7 +210,7 @@ fn on_tick(me, ctx) {
         }
         this.phase = "recover";
         this.recover_from = tick;
-        this.since = clock_snapshot().wall_elapsed_s;
+        this.since = timestamp();
         return;
     }
 
@@ -220,7 +220,7 @@ fn on_tick(me, ctx) {
             && following(status, this.generation)
             && status.snapshot_tick > this.recover_from;
         if !caught_up {
-            if now - this.since > MAX_WAIT_SECONDS {
+            if this.since.elapsed > MAX_WAIT_SECONDS {
                 this.phase = "done";
                 fail("the presentation World did not recover from the stall: " + describe(status));
             }
@@ -238,7 +238,7 @@ fn on_tick(me, ctx) {
             return;
         }
         this.phase = "await_edit";
-        this.since = now;
+        this.since = timestamp();
         return;
     }
 
@@ -276,7 +276,7 @@ fn on_tick(me, ctx) {
                 && status.stage_replacements > this.replacements_before
         };
         if !mirrored || status.stage_error != () {
-            if now - this.since > MAX_WAIT_SECONDS || status.stage_error != () {
+            if this.since.elapsed > MAX_WAIT_SECONDS || status.stage_error != () {
                 this.phase = "done";
                 fail("the presentation stage did not mirror the " + this.phase
                     + " edit: " + result + " " + describe(status));
@@ -299,7 +299,7 @@ fn on_tick(me, ctx) {
             return;
         }
         this.phase = "await_removal";
-        this.since = now;
+        this.since = timestamp();
         return;
     }
 

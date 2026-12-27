@@ -1,9 +1,11 @@
 // @timing presentation
 // Application-owned retained observer: transport edges remain observable paused
 // and after scene teardown. Temporary admission holds are not user pauses.
+const TIMEOUT_REAL_S = 90.0;
+
 fn on_start(me, ctx) {
     this.done = false; this.phase = "initial"; this.waited = 0;
-    this.deadline = clock_snapshot().wall_elapsed_s + 90.0;
+    this.began = timestamp();
     this.started = 0; this.paused = 0; this.unpaused = 0; this.stopped = 0;
     this.checks = [];
     for name in ["SIMULATION_STARTED", "SIMULATION_PAUSED", "SIMULATION_UNPAUSED", "SIMULATION_STOPPED"] {
@@ -19,7 +21,7 @@ fn on_event(me, evt, ctx) {
 fn on_tick(me, ctx) {
     if this.done { return; }
     this.waited += 1;
-    if clock_snapshot().wall_elapsed_s > this.deadline { throw "simulation lifecycle timed out at " + this.phase; }
+    if this.began.elapsed > TIMEOUT_REAL_S { throw "simulation lifecycle timed out at " + this.phase; }
     // This observer may start while the fresh host's startup scene is pending.
     // A presentation frame count cannot establish an admitted simulation tick.
     if this.phase == "initial" && clock_snapshot().sim_tick > 0 {

@@ -251,7 +251,7 @@ fn on_event(me, evt, ctx) {
             t_true(a.modelica_current_time == this.paused_a && b.modelica_current_time == this.paused_b,
                 "pause freezes both default and slower Modelica participants"),
             t_true(a.modelica_target_time == this.a_start && b.modelica_target_time == this.b_start,
-                "paused participants accumulate no wall-time demand")
+                "paused participants accumulate no demand while the host clock advances")
         ];
         this.phase = 5;
         set_rate(1.0);
