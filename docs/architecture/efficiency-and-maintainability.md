@@ -476,7 +476,7 @@ feature, so the lowest-level crates pull only the fast tier and stay wasm-clean)
   fields directly (`h.write_u64(x.to_bits())`) with no serialization. Two write
   granularities share the same math:
   - `write_bytes` — canonical byte-wise FNV-1a (**wire-locked**: network identity).
-  - `write_u64` — word-wise xor-multiply fold (numeric cache keys).
+  - `write_u64` — word-wise xor-multiply-shift fold (numeric cache keys).
 - **CID tier** (`content`, feature `cid`) — `content::cid()` /
   `content::cid_from_bytes()`, re-exporting the `Cid` type. CIDv1 raw+sha2-256,
   IPFS-interop, for **on-disk precompute entries and on-wire asset transfer**.
