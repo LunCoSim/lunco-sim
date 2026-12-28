@@ -106,6 +106,9 @@ camera cycling and that the mast camera view presents every tick once
 (`CRATER CUP SCOUT VIEW`). It judges smoothness only while the simulation
 keeps real time; a simulation that falls behind fails its own check, so run it
 on an otherwise idle machine.
+`scripts/run_editor_scene_tests.sh crater_cup` runs these scenarios, each in its
+own window: a scenario that declares `const TEST_SCENE = "<scene>"` is attached
+to that unchanged scene and runs alone in real time.
 For a transient pink flash, record continuous desktop frames through quick
 camera turns, translation and camera switches. The Crater Cup haul lanes
 make the color change visible when their tire marks enter the frame.

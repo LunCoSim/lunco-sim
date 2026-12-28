@@ -87,7 +87,7 @@ use lunco_twin_journal::{
 /// Kept deliberately coarse — enough to distinguish local/remote/replay
 /// for rendering and journaling. Finer attribution (which specific
 /// remote client / which keystroke within a session) lives on
-/// [`UserId`] / journal entries, not here.
+/// journal entries, not here.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub enum EventOrigin {
     /// The event was produced by a user action in this client's
@@ -436,82 +436,6 @@ pub struct EditorIntentPlugin;
 impl Plugin for EditorIntentPlugin {
     fn build(&self, app: &mut App) {
         register_all_commands(app);
-    }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Presence — placeholder for multi-user collaboration
-// ─────────────────────────────────────────────────────────────────────────────
-//
-// Architectural seed: when the Twin grows into a server that hosts
-// live collaboration (USD-Nucleus style), each connected client shows
-// up here. Cursors, selections, and per-user color identity render
-// from this resource. For the single-user app today it stays empty
-// and panels that read it skip their collaboration UI.
-//
-// Zero code touches this today. Planting the type now so that when
-// networking lands, the rest of the codebase doesn't need a
-// cross-cutting refactor to start rendering presence.
-
-/// Opaque user identifier. Small (`u64`) so it's cheap to copy
-/// around in events. Mapped to a display name + visual identity in
-/// [`Presence`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct UserId(pub u64);
-
-impl UserId {
-    /// Reserved id for "this client's local user" in a single-user
-    /// session. Once authentication lands, real ids start at 1.
-    pub const LOCAL: UserId = UserId(0);
-}
-
-/// Everything the UI needs to render a collaborator's presence —
-/// display name, identifying color (for avatar chip, cursor tint),
-/// and optional pointers into the workspace (which doc / where in
-/// it they're looking at).
-#[derive(Debug, Clone)]
-pub struct PresenceInfo {
-    /// Human-readable name shown in avatar chips / tooltips.
-    pub display_name: String,
-    /// RGB tint for this user's cursor, selection halo, edit
-    /// indicators. Chosen by the server so clients agree.
-    pub color: [u8; 3],
-    /// Document the user is currently viewing, if any. `None` means
-    /// the user is in the workspace root / no doc focused.
-    pub active_doc: Option<DocumentId>,
-    /// Normalized cursor position relative to screen [x, y], both in [0.0, 1.0].
-    /// None means cursor is off-screen.
-    pub cursor: Option<[f32; 2]>,
-}
-
-impl PresenceInfo {
-    /// The user's tint as opaque RGBA bytes.
-    pub fn color_rgba(&self) -> [u8; 4] {
-        [self.color[0], self.color[1], self.color[2], 255]
-    }
-}
-
-/// Global presence registry — who else is in this Twin session, and
-/// where they are.
-///
-/// Single-user today: stays empty, panels that consult it render
-/// nothing. Multi-user future: populated by the sync transport on
-/// connect/disconnect events; panels iterate it to draw cursors,
-/// avatar chips, "someone else is editing this doc" indicators.
-#[derive(Resource, Default)]
-pub struct Presence {
-    /// Connected users keyed by id. Insertion order is not stable;
-    /// consumers that need stable display order should sort by
-    /// [`PresenceInfo::display_name`] or by [`UserId`].
-    pub users: HashMap<UserId, PresenceInfo>,
-}
-
-impl Presence {
-    /// Users that are currently viewing the given document.
-    pub fn viewers_of(&self, doc: DocumentId) -> impl Iterator<Item = (&UserId, &PresenceInfo)> {
-        self.users
-            .iter()
-            .filter(move |(_, info)| info.active_doc == Some(doc))
     }
 }
 
@@ -1645,11 +1569,9 @@ fn file_mtime(path: &std::path::Path) -> Option<std::time::SystemTime> {
 // Plugin
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Registers the canonical [`JournalResource`] (op log), the [`Presence`]
-/// resource (collaboration seed), the lifecycle-event subscribers that
-/// record `Lifecycle` entries into the canonical journal, and the
-/// close-time [`DocumentDiagnostics`] cleanup shared by every document
-/// domain.
+/// Registers the canonical [`JournalResource`] (op log), the lifecycle-event
+/// subscribers that record `Lifecycle` entries into it, and the close-time
+/// [`DocumentDiagnostics`] cleanup shared by every document domain.
 ///
 /// Domain crates (lunco-modelica-core, lunco-usd-commands, …) add this plugin once
 /// per app. Events from any domain's registry flow into one canonical
@@ -1665,7 +1587,6 @@ pub struct TwinJournalPlugin;
 impl Plugin for TwinJournalPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<JournalResource>()
-            .init_resource::<Presence>()
             .add_observer(on_document_opened)
             .add_observer(on_document_saved)
             .add_observer(on_document_closed)

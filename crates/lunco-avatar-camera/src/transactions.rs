@@ -13,7 +13,7 @@ use lunco_avatar_camera_core::{
 };
 use lunco_camera_core::{
     AdaptiveNearPlane, AnimateOrbitCameraDirection, CameraPoseLock, CameraZoomInput, FocusTarget,
-    FreeFlightCamera, OrbitCamera, ReturnFromOrbit, SpringArmCamera, SurfaceCamera,
+    FreeFlightCamera, OrbitCamera, PivotCamera, ReturnFromOrbit, SpringArmCamera, SurfaceCamera,
     SurfaceRelativeMode,
 };
 use lunco_camera_runtime::CameraInputSettings;
@@ -333,6 +333,9 @@ fn apply_orbit_return(commands: &mut Commands, avatar: Entity, state: &OrbitView
         }
         OrbitReturnBehavior::FreeFlight(freeflight) => {
             entity.try_insert(freeflight.clone());
+        }
+        OrbitReturnBehavior::Pivot(pivot) => {
+            entity.try_insert(pivot.clone());
         }
     }
     if let Some(gravity_body) = state.gravity_body() {
@@ -681,7 +684,7 @@ pub(crate) fn on_focus_command(
             Option<&OrbitViewHistory>,
             Has<OrbitUserInput>,
             Option<&OrbitViewReturn>,
-            Option<&SpringArmCamera>,
+            (Option<&SpringArmCamera>, Option<&PivotCamera>),
             Option<&SurfaceCamera>,
             Option<&FreeFlightCamera>,
             Option<&GravityBody>,
@@ -726,7 +729,7 @@ pub(crate) fn on_focus_command(
         orbit_history,
         orbit_user_input,
         return_state,
-        spring_arm,
+        (spring_arm, pivot),
         surface_camera,
         freeflight_camera,
         gravity_body,
@@ -831,6 +834,8 @@ pub(crate) fn on_focus_command(
             OrbitReturnBehavior::Surface(surface.clone())
         } else if let Some(freeflight) = freeflight_camera {
             OrbitReturnBehavior::FreeFlight(freeflight.clone())
+        } else if let Some(pivot) = pivot {
+            OrbitReturnBehavior::Pivot(pivot.clone())
         } else {
             OrbitReturnBehavior::FreeFlight(FreeFlightCamera {
                 yaw,

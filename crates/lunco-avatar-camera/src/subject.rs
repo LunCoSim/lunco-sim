@@ -5,6 +5,7 @@
 //! [`lunco_camera_core::BindCameraTarget`] or
 //! [`lunco_camera_core::ClearCameraBinding`] event for this package to realize.
 
+use crate::follow_user::FollowingUserView;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use big_space::prelude::{CellCoord, Grid};
@@ -14,8 +15,8 @@ use lunco_avatar_camera_core::{
 };
 use lunco_camera_core::{
     BindCameraTarget, CameraFollow, CameraFollowHeight, CameraPoseLock, ClearCameraBinding,
-    FollowAttitude, FollowTarget, FreeFlightCamera, OrbitCamera, SpringArmCamera, SurfaceCamera,
-    SurfaceRelativeMode,
+    FollowAttitude, FollowTarget, FreeFlightCamera, OrbitCamera, PivotCamera, SpringArmCamera,
+    SurfaceCamera, SurfaceRelativeMode,
 };
 use lunco_celestial::{CelestialBody, kepler::KeplerOrbit};
 use lunco_celestial_spatial_core::{
@@ -329,7 +330,7 @@ fn apply_subject_camera(
     Ok(())
 }
 
-/// Free or surface pose displaced by the first possession in a chain. This
+/// Free, surface or pivot view displaced by the first possession in a chain. This
 /// remains independent of an orbital excursion made while driving a subject.
 #[derive(Component)]
 pub(crate) struct PossessionViewReturn(OrbitViewReturn);
@@ -350,6 +351,8 @@ pub(crate) fn on_bind_camera_target(
             Option<&GravityBody>,
             Has<SurfaceRelativeMode>,
             Has<PossessionViewReturn>,
+            Has<FollowingUserView>,
+            Option<&PivotCamera>,
         ),
         (With<Embodiment>, With<LocalEmbodiment>),
     >,
@@ -380,6 +383,8 @@ pub(crate) fn on_bind_camera_target(
         gravity,
         surface_relative,
         has_return,
+        following_user,
+        pivot,
     )) = q_avatar.get(request.camera)
     else {
         replace_diagnostic(
@@ -389,7 +394,12 @@ pub(crate) fn on_bind_camera_target(
         return;
     };
     replace_diagnostic(&mut diagnostics, None);
-    if cinematic_lock {
+    // Taking a vehicle ends the view of another user.
+    if following_user {
+        commands
+            .entity(request.camera)
+            .remove::<(FollowingUserView, CameraPoseLock)>();
+    } else if cinematic_lock {
         return;
     }
     if existing_spring.is_some_and(|arm| arm.target == request.target) {
@@ -435,7 +445,8 @@ pub(crate) fn on_bind_camera_target(
         let behavior = surface
             .cloned()
             .map(OrbitReturnBehavior::Surface)
-            .or_else(|| flight.cloned().map(OrbitReturnBehavior::FreeFlight));
+            .or_else(|| flight.cloned().map(OrbitReturnBehavior::FreeFlight))
+            .or_else(|| pivot.cloned().map(OrbitReturnBehavior::Pivot));
         if let Some(behavior) = behavior {
             commands
                 .entity(request.camera)
@@ -661,6 +672,9 @@ pub(crate) fn on_clear_camera_binding(
             }
             OrbitReturnBehavior::FreeFlight(freeflight) => {
                 camera_commands.try_insert(freeflight);
+            }
+            OrbitReturnBehavior::Pivot(pivot) => {
+                camera_commands.try_insert(pivot);
             }
         }
         if let Some(gravity_body) = state.gravity_body() {

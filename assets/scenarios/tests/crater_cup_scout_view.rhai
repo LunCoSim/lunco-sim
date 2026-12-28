@@ -12,6 +12,7 @@
 // counters report.
 // Keys come from the controller-owned bindings.
 // Run on the open Crater Cup demo with `RunScenarioAsset`.
+const TEST_SCENE = "scenes/luncosim/crater_cup.usda";
 const AVATAR = "/World/Avatar";
 const SCOUT = "/World/Scout";
 const MAST_CAMERA = "/World/Scout/Turret/Head/MastCam";

@@ -467,15 +467,6 @@ fn main() {
     // `StateTransition` schedule — absent from `MinimalPlugins`. `DefaultPlugins`
     // would pull it in, but this harness is windowless; add just `StatesPlugin`.
     app.add_plugins(bevy::state::app::StatesPlugin);
-    // The SyncPlugin's tutor-mode input-blocking systems (`block_bevy_inputs`,
-    // `block_perspective_inputs`) take `ResMut<ButtonInput<…>>`; `MinimalPlugins`
-    // omits those resources (no window), so seed empty ones here to keep the systems
-    // from panicking on a missing resource. Cheaper than a full `InputPlugin`.
-    app.init_resource::<ButtonInput<KeyCode>>();
-    app.init_resource::<ButtonInput<MouseButton>>();
-    // `apply_tutorial_mirroring` takes `ResMut<WorkspaceResource>` (non-optional);
-    // the full app provides it via the workspace plugin, absent here — seed an empty.
-    app.init_resource::<lunco_workspace::WorkspaceResource>();
     // Every producer of one tick shares this input order. The full app gets it
     // from the semantic-control plugin, which also needs the input devices.
     app.init_resource::<lunco_control_core::SimulationInputOrderAllocator>();

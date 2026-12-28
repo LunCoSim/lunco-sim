@@ -38,6 +38,9 @@ The gate checks, through each peer's own API:
 - a pause from the host and a resume from the client reach both peers, and the
   paused client shows a moving rover where the host stopped it;
 - a rate change and a pause from the client reach both peers;
+- while the host simulates slower than real time, the client keeps its pace: it
+  says that the host is slow, the rover it drives stays near the host's and is
+  not pulled back, and both return to real time together;
 - a client that falls silent loses its rover after the silence time of the
   host's settings file, before its connection times out;
 - a rover the host pauses while the client drives it is shown as paused on the
@@ -58,6 +61,7 @@ Build first: `cargo build -p lunco-luncosim-server`.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -65,6 +69,7 @@ import shutil
 import signal
 import subprocess
 import socket
+import sys
 import time
 
 os.environ.setdefault("LUNCOSIM_BIN", "target/debug/luncosim-server")
@@ -151,6 +156,13 @@ HOST_CONTROL_SILENCE_S = 2.5
 CLIENT_CONTROL_RESEND_S = 0.1
 SILENCE_RELEASE_LIMIT_S = 4.0
 EXIT_RELEASE_LIMIT_S = 2.0
+# The gate slows the host below this share of real time. The client may then be
+# this much simulated time ahead of the host with the rover it drives, and may
+# not be pulled back further than this between two looks at it.
+SLOW_HOST_SHARE = 0.6
+SLOW_HOST_WATCH_S = 8.0
+SLOW_HOST_LEAD_S = 0.5
+SLOW_HOST_SETBACK_M = 0.10
 OTHER_NETCODE_KEY = "5a" * 32
 # The host pauses the client's rover for this reason. Its copy on the client
 # stays this close to the host's while the client goes on driving it.
@@ -159,7 +171,7 @@ PAUSED_ROVER_TOLERANCE_M = 0.005
 PAUSED_ROVER_WATCH_S = 2.0
 
 
-def execute(session: ProductionSession, command: str, **params):
+def execute(session: ProductionSession, command: str, /, **params):
     result = session.post({"type": "ExecuteCommand", "command": command, "params": params})
     if result.get("error"):
         raise RuntimeError(f"{command} on port {session.port}: {result}")
@@ -347,6 +359,77 @@ def freeze_while_driving(host: ProductionSession, client: ProductionSession, rov
     on_host, on_client = settled_positions(host, client, rover)
     if math.dist(on_host, on_client) > POSE_TOLERANCE_M:
         raise RuntimeError(f"after the freeze the rover rests at {on_host} on the host and {on_client} on the client")
+
+
+@contextlib.contextmanager
+def slowed(session: ProductionSession, enough):
+    """Give a peer too little of one processor, until `enough` says it is slow."""
+    pid = session.process.pid
+    everywhere = os.sched_getaffinity(pid)
+    core = max(everywhere)
+
+    def pin(cores) -> None:
+        for thread in os.listdir(f"/proc/{pid}/task"):
+            with contextlib.suppress(ProcessLookupError):
+                os.sched_setaffinity(int(thread), cores)
+
+    rivals = []
+    try:
+        pin({core})
+        deadline = time.monotonic() + 40
+        while not enough():
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"the host keeps up beside {len(rivals)} busy processes on its processor")
+            rivals.append(subprocess.Popen(
+                [sys.executable, "-c", f"import os\nos.sched_setaffinity(0, {{{core}}})\nwhile True: pass"]))
+            time.sleep(2.5)
+        yield len(rivals)
+    finally:
+        for rival in rivals:
+            rival.kill()
+            rival.wait()
+        pin(everywhere)
+
+
+def drive_on_slow_host(host: ProductionSession, client: ProductionSession, rover: int, producer: int) -> None:
+    """The client keeps the pace of a host that cannot keep real time."""
+    share = lambda: network(client)["host_rate_share"]  # noqa: E731
+    if share() is not None:
+        raise RuntimeError(f"the client calls a host that keeps up slow: {share()}")
+    with slowed(host, lambda: (share() or 1.0) < SLOW_HOST_SHARE) as rivals:
+        print(f"  the host shares its processor with {rivals} busy processes; the client reports {share():.2f}x")
+        # The pace settles within a few seconds of the change.
+        time.sleep(4.0)
+        drive(client, rover, producer, 0.3, 0.0)
+        leads, setback, last, shares = [], 0.0, position(client, rover), []
+        until = time.monotonic() + SLOW_HOST_WATCH_S
+        while time.monotonic() < until:
+            time.sleep(0.1)
+            before = position(host, rover)
+            here = position(client, rover)
+            after = position(host, rover)
+            velocity = execute(client, "QueryPhysicsState", id=rover)["linear_velocity_mps"]
+            speed = math.hypot(*velocity)
+            if speed > 0.2:
+                along = [value / speed for value in velocity]
+                there = [(a + b) / 2 for a, b in zip(before, after)]
+                leads.append(sum((c - h) * v for c, h, v in zip(here, there, along)) / speed)
+                setback = max(setback, sum((b - a) * v for a, b, v in zip(here, last, along)))
+            last = here
+            shares.append(share() or 1.0)
+        drive(client, rover, producer, 0.0, 1.0)
+        if len(leads) < 5:
+            raise RuntimeError("the client's rover did not move on the slow host")
+        lead = sorted(leads)[len(leads) // 2]
+        print(f"  the client's rover is {lead * 1000:.0f} ms (at most {max(leads) * 1000:.0f} ms) ahead of a host at "
+              f"{sum(shares) / len(shares):.2f}x and pulled back by {setback * 1000:.0f} mm at most")
+        if lead > SLOW_HOST_LEAD_S or setback > SLOW_HOST_SETBACK_M:
+            raise RuntimeError("the client does not keep the pace of its slow host")
+    wait_until("the client to see the host keep up again", lambda: share() is None, 20)
+    on_host, on_client = settled_positions(host, client, rover)
+    print(f"  the host keeps up again; the parked rover is {math.dist(on_host, on_client) * 1000:.1f} mm apart")
+    if math.dist(on_host, on_client) > POSE_TOLERANCE_M:
+        raise RuntimeError("the peers have the rover at different places after the host was slow")
 
 
 def command_inputs(session: ProductionSession, rover: int) -> dict[str, float]:
@@ -879,6 +962,10 @@ def main() -> None:
                        and requested_rate(host) == 1.0 and requested_rate(client) == 1.0, 15, 0)
             print("  a rate change and a pause from the client reach both peers")
             drive(host, scout, 7001, 0.0, 1.0)
+
+            if hasattr(os, "sched_setaffinity"):
+                print("slow host:")
+                drive_on_slow_host(host, client, comet, 7010)
 
             print("silence:")
             if not hasattr(signal, "SIGSTOP"):

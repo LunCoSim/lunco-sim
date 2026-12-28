@@ -59,7 +59,8 @@ replication runtime; the deployment guide owns service and TLS facts.
   the client's copy of its own rover holding still at rest,
   the host capture of the client's writes, refused takeover and the client's
   notice of a refusal, pause, resume and rate changes from either peer with the
-  paused pose, release of a silent client's rover and of an exited client's
+  paused pose, a client that keeps the pace of a host starved of processor time,
+  release of a silent client's rover and of an exited client's
   rover, a client that joins a paused host, and that a client with another
   netcode key is not admitted. Build
   `lunco-luncosim-server` first; `--port` chooses the four ports it uses.
@@ -67,7 +68,8 @@ replication runtime; the deployment guide owns service and TLS facts.
   is the gate for a user at a client's window: it joins from the running
   application and uses pointer and key input to select a rover, take it with a
   double click, drive it on the host and give it back, and checks a refused
-  takeover, a rover sent to a destination and stopped, that leaving closes the
+  takeover, a rover sent to a destination and stopped, a second window whose
+  view the first one follows, that leaving closes the
   host's scene without an error, and the reason of a failed connection. It needs both
   `luncosim-server` and a networking build of `luncosim`.
 - [`scripts/api/test_network_browser_client.py`](../../scripts/api/test_network_browser_client.py)
@@ -81,6 +83,16 @@ replication runtime; the deployment guide owns service and TLS facts.
   `PUBLIC_SERVER_ADDRESS` with the key published in
   `crates/lunco-networking/keys/public-server.key`. That server must run with
   this key and a CA certificate, because the button pins no digest.
+- A host reports ten times a second how far it has simulated and the rate it
+  achieves. While that is below the requested rate, its clients step at the pace
+  that keeps their distance to it (`lunco_networking_core::host_pace`), and
+  `NetworkStatus.host_rate_share`, the status bar and the menu name the slow
+  server. The requested rate of the session does not change.
+- **File → Network** lists the other users, each with **Follow**
+  (`FollowUserView`): the window then shows what that user's camera sees, until
+  the user moves, picks another camera, takes a vehicle or stops. Every client
+  reports its scene camera for interest management; the host passes it on only
+  to the followers of that user (`lunco_networking_sync::user_view`).
 - A client binds a vehicle as soon as its user takes it and awaits the host's
   answer: a refusal, or a table that gives the vehicle to another session, ends
   the binding. The host's scene ends with the mount it was downloaded to, so
@@ -189,6 +201,11 @@ firewall, TLS, and nginx layout. Use a real non-development netcode key before
 binding a public interface. Verify service logs, certificate renewal, client
 connection, and the authenticated API path. A successful local compile is not
 deployment evidence.
+
+Update a server that is already set up with `scripts/update_server.sh
+<user@host>`, after building both release bundles. It needs no root password when
+the setup named the login with `--deploy-user`, and restores the previous
+version if the new one does not become ready.
 
 Networking policy belongs in the networking/deployment owners and authored
 scenario policy remains in Rhai. Do not add a second transport, silently open a

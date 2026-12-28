@@ -110,7 +110,8 @@ def wait_for_scene_time_selection(
     )
 
 
-def run(port: int, timeout: float, scene: str, log_path: Path, scenario: str | None = None) -> int:
+def run(port: int, timeout: float, scene: str, log_path: Path, scenario: str | None = None,
+        rate: float = 64.0) -> int:
     # A scene test neither reads nor writes the user's settings.
     os.environ["LUNCOSIM_EPHEMERAL_SETTINGS"] = "1"
     verdict = ""
@@ -140,7 +141,7 @@ def run(port: int, timeout: float, scene: str, log_path: Path, scenario: str | N
                 "command": "SetTimeTransport",
                 # Simulated-time waits finish as fast as the machine steps; a
                 # test that measures real time sets its own rate.
-                "params": {"playing": True, "rate": 64.0},
+                "params": {"playing": True, "rate": rate},
             })
             if transport.get("error") or transport.get("data", {}).get("accepted") is not True:
                 raise RuntimeError(f"could not start the editor test simulation: {transport!r}")
@@ -208,12 +209,13 @@ def main() -> int:
     parser.add_argument("--scene", required=True)
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--scenario", help="root-qualified Rhai asset attached after the fixture settles")
+    parser.add_argument("--rate", type=float, default=64.0, help="requested multiple of real time")
     args = parser.parse_args()
     if args.port < 1 or args.port > 65535:
         parser.error("--port must be a valid TCP port")
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
-    return run(args.port, args.timeout, args.scene, args.log, args.scenario)
+    return run(args.port, args.timeout, args.scene, args.log, args.scenario, args.rate)
 
 
 if __name__ == "__main__":

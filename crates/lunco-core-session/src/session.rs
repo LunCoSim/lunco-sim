@@ -120,6 +120,9 @@ pub struct NetStatus {
     /// the invite link's `#fragment` so a browser guest can pin a self-signed
     /// host. Empty when serving a CA cert (guests need no digest then).
     pub invite_digest: String,
+    /// **Client only**: the share of the requested simulation rate the host
+    /// achieves, while it cannot keep up with it. `None` when it does.
+    pub host_rate_share: Option<f64>,
     /// Why the last session could not start, or why it ended. Empty = no error.
     /// Cleared when a new connect attempt starts.
     pub last_error: String,
@@ -370,6 +373,35 @@ impl SessionRegistry {
 pub struct SessionProfiles {
     pub profiles: HashMap<u64, String>,
     pub colors: HashMap<u64, [u8; 3]>,
+}
+
+/// The user whose view this process shows instead of its own.
+///
+/// The session layer keeps it; the World that owns the window moves the camera.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct FollowedUser {
+    /// The followed session, `None` while the user looks for themselves.
+    pub session: Option<u64>,
+    /// The latest view of that user; `None` until one arrives.
+    pub view: Option<UserViewPose>,
+    /// Counts the requests, so following the same user again is a new one.
+    pub request: u64,
+}
+
+impl FollowedUser {
+    /// Follow another user, or nobody.
+    pub fn follow(&mut self, session: Option<u64>) {
+        self.session = session;
+        self.view = None;
+        self.request += 1;
+    }
+}
+
+/// Where a user's scene camera is, in the active physics frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UserViewPose {
+    pub eye: bevy::math::DVec3,
+    pub rotation: bevy::math::DQuat,
 }
 
 /// The role defining the user's capabilities in the session.
@@ -2543,24 +2575,13 @@ impl CommandPolicy {
 }
 
 /// Well-known capability keys for authorization gates that aren't a single
-/// reflected command but still want one policy substrate — currently the
-/// avatar-relay paths (`TutorStatus`/`StudentStatus`/`SharePerspective`), which
-/// seize or redirect peers' avatar camera + input.
+/// reflected command but still want one policy substrate.
 ///
 /// They are resolved through the same [`CommandPolicyRegistry`] as real commands
-/// (keyed by these strings), so an operator tightens "who may teach / share a
-/// perspective" exactly as they would tighten any command. Absent from the
-/// registry by default → [`CommandPolicy::OPEN`], so every authenticated peer may
-/// relay (matching the open-sandbox default). The string values intentionally
-/// match the wire envelope / command type names so the command and relay paths of
-/// the same concept share one policy entry.
+/// (keyed by these strings), so an operator tightens one exactly as they would
+/// tighten any command. Absent from the registry by default →
+/// [`CommandPolicy::OPEN`], so every authenticated peer passes.
 pub mod capability {
-    /// Relay a `TutorStatus` (locks/seizes targeted peers' avatar input + camera).
-    pub const TUTOR_STATUS: &str = "TutorStatus";
-    /// Relay a `StudentStatus` (mirrors a student's view to an observing tutor).
-    pub const STUDENT_STATUS: &str = "StudentStatus";
-    /// Relay a `SharePerspective` (one-shot snaps peers' camera to the sender's view).
-    pub const SHARE_PERSPECTIVE: &str = "SharePerspective";
     /// Apply an inbound **journal edit** (an authored document change on the
     /// journal plane) to the host's authoritative history. Gates *who may edit
     /// the shared scene/model*, resolved through [`CommandPolicyRegistry`] like
@@ -2729,21 +2750,6 @@ impl Default for CommandPolicyRegistry {
         // MVP policy, preserved: direct-control commands require ownership of
         // their target (G4). Everything else stays OPEN.
         base.insert("SetPorts", CommandPolicy::OWNED_CONTROL);
-        // H2 Fix: gate tutor/relay capabilities to Operator role by default
-        base.insert(
-            capability::TUTOR_STATUS,
-            CommandPolicy {
-                min_role: AuthorityRole::Operator,
-                ownership_gated: false,
-            },
-        );
-        base.insert(
-            capability::SHARE_PERSPECTIVE,
-            CommandPolicy {
-                min_role: AuthorityRole::Operator,
-                ownership_gated: false,
-            },
-        );
         Self {
             base,
             client_requests: HashSet::from([

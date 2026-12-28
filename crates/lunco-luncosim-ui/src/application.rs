@@ -1219,6 +1219,9 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             lunco_luncosim_runtime::mirror_resource_to_presentation::<
                 lunco_core_session::SessionProfiles,
             >(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_core_session::FollowedUser,
+            >(app);
             // The status bar and the Network menu show the session this
             // process hosts or has joined; the simulation runs it.
             lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core_session::NetStatus>(
@@ -1771,6 +1774,8 @@ fn build_split_window_app(
     // Simulation scripts ask for viewport rays and the pivot view of the
     // scene camera this World shows.
     lunco_avatar_camera::present_scene_camera_to_simulation(&mut app);
+    // A user can look through another connected user's camera.
+    lunco_avatar_camera::present_followed_user_view(&mut app);
     // Scripts read the active camera from the simulation's camera status.
     lunco_usd_bevy_camera::camera_switch::present_camera_selection_to_simulation(&mut app);
     // This World presents the scene: it applies the scene view writes

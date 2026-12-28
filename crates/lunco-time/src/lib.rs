@@ -1247,11 +1247,20 @@ fn retire_owed_steps(fixed: &mut Time<Fixed>) {
     }
 }
 
+/// The rate a session client steps at to keep pace with its host, instead of
+/// the transport's requested rate; `None` steps at the requested one.
+///
+/// The transport stays what the session asked for. The session layer sets this
+/// when the host achieves less than that and clears it on leaving.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct HostPacedRate(pub Option<f64>);
+
 /// Project transport and scene preparation onto the pacing clock. Coupling
 /// gates fixed execution while its elapsed demand remains queued. A new rate
 /// starts without the steps owed at the old one.
 pub fn project_time_transport(world: &mut World) {
     let transport = *world.resource::<TimeTransport>();
+    let paced_rate = world.resource::<HostPacedRate>().0;
     let admission_held = world
         .get_resource::<lunco_core_runtime::SimulationProgress>()
         .is_some_and(lunco_core_runtime::SimulationProgress::is_held);
@@ -1269,6 +1278,7 @@ pub fn project_time_transport(world: &mut World) {
         );
         let result = project_transport_state(
             &transport,
+            paced_rate,
             virtual_time.bypass_change_detection(),
             admission_held || scene_time_pending || held || faulted,
         );
@@ -1300,21 +1310,30 @@ pub fn project_time_transport(world: &mut World) {
     }
 }
 
-/// Apply transport and an owner-supplied preparation hold to the pacing clock.
+/// Apply transport, the pace of a session host and an owner-supplied
+/// preparation hold to the pacing clock.
 /// Invalid state leaves the clock untouched and returns its owner diagnostic.
 pub fn project_transport_state(
     transport: &TimeTransport,
+    paced_rate: Option<f64>,
     virtual_time: &mut Time<Virtual>,
     admission_hold: bool,
 ) -> Result<(), String> {
     transport.validate()?;
+    if let Some(rate) = paced_rate
+        && !(rate.is_finite() && rate > 0.0)
+    {
+        return Err(format!(
+            "the pace of the session host is not a rate: {rate}"
+        ));
+    }
     let paused = matches!(transport.mode, TransportMode::Paused) || admission_hold;
 
     // Frozen transport is projected onto Bevy's `paused` flag, never onto
     // `relative_speed = 0`. Consumers treat relative speed as a divisor, so a
     // positive configured rate is retained while Bevy's pause state supplies
     // the zero effective speed.
-    let configured = transport.rate;
+    let configured = paced_rate.unwrap_or(transport.rate);
 
     // Control projection is **change-driven**: only touch `Time<Virtual>` when the
     // rate actually changed. Comparing the value (rather than gating the whole
@@ -1403,6 +1422,7 @@ impl Plugin for TimePlugin {
             .init_resource::<lunco_core::RuntimeFaults>()
             .init_resource::<PendingScenePause>()
             .init_resource::<TransportAuthority>()
+            .init_resource::<HostPacedRate>()
             .init_resource::<WorldTime>()
             .init_resource::<CelestialTime>()
             .init_resource::<SimulationPresentationTime>()
@@ -2346,6 +2366,7 @@ mod tests {
         world.insert_resource(Time::<Fixed>::from_duration(quantum));
         world.init_resource::<Time<Virtual>>();
         world.init_resource::<SimulationStepControl>();
+        world.init_resource::<HostPacedRate>();
         let half = quantum / 2;
 
         world
@@ -2589,6 +2610,7 @@ mod tests {
         for (mode, rate) in [(TransportMode::Paused, 1.0), (TransportMode::Paused, 0.25)] {
             let mut world = bevy::prelude::World::new();
             world.init_resource::<SimulationStepControl>();
+            world.init_resource::<HostPacedRate>();
             world.init_resource::<Time<Fixed>>();
             world.init_resource::<lunco_core::RuntimeFaults>();
             world.insert_resource(lunco_core_runtime::SimTick(0));
@@ -2620,6 +2642,7 @@ mod tests {
         for rate in [0.0, -1.0, f64::NAN, f64::INFINITY, MAX_REALTIME_RATE + 1.0] {
             let mut world = World::new();
             world.init_resource::<SimulationStepControl>();
+            world.init_resource::<HostPacedRate>();
             world.init_resource::<Time<Fixed>>();
             world.init_resource::<lunco_core::RuntimeFaults>();
             world.insert_resource(TimeTransport {
@@ -2651,6 +2674,7 @@ mod tests {
     fn unchanged_transport_projection_preserves_change_detection() {
         let mut world = World::new();
         world.init_resource::<SimulationStepControl>();
+        world.init_resource::<HostPacedRate>();
         world.init_resource::<Time<Fixed>>();
         world.init_resource::<lunco_core::RuntimeFaults>();
         world.init_resource::<TimeTransport>();
@@ -2673,6 +2697,7 @@ mod tests {
 
         let mut world = bevy::prelude::World::new();
         world.init_resource::<SimulationStepControl>();
+        world.init_resource::<HostPacedRate>();
         world.init_resource::<Time<Fixed>>();
         world.init_resource::<lunco_core::RuntimeFaults>();
         world.insert_resource(lunco_core_runtime::SimTick(0));
@@ -2692,6 +2717,15 @@ mod tests {
         let vt = world.resource::<Time<Virtual>>();
         assert!(!vt.is_paused());
         assert_eq!(vt.relative_speed_f64(), 2.0);
+
+        // A client keeps its host's pace; the requested rate stays.
+        world.insert_resource(HostPacedRate(Some(0.7)));
+        world.run_system_once(project_time_transport).unwrap();
+        assert_eq!(world.resource::<Time<Virtual>>().relative_speed_f64(), 0.7);
+        assert_eq!(world.resource::<TimeTransport>().rate, 2.0);
+        world.insert_resource(HostPacedRate(None));
+        world.run_system_once(project_time_transport).unwrap();
+        assert_eq!(world.resource::<Time<Virtual>>().relative_speed_f64(), 2.0);
     }
 
     #[test]
@@ -2783,6 +2817,7 @@ mod tests {
 
         let mut world = bevy::prelude::World::new();
         world.init_resource::<SimulationStepControl>();
+        world.init_resource::<HostPacedRate>();
         world.init_resource::<Time<Fixed>>();
         world.init_resource::<lunco_core::RuntimeFaults>();
         world.insert_resource(TimeTransport {

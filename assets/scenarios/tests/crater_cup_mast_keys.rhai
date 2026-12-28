@@ -8,6 +8,7 @@
 // starts nearest, so an earlier session's pose does not hide the motion.
 // Negative case: the same key leaves the mast still once Scout is released.
 // Run on the open Crater Cup demo with `RunScenarioAsset`.
+const TEST_SCENE = "scenes/luncosim/crater_cup.usda";
 const AVATAR = "/World/Avatar";
 const SCOUT = "/World/Scout";
 const MAST_CAMERA = "/World/Scout/Turret/Head/MastCam";
@@ -65,20 +66,21 @@ fn press_panel_button(me) {
     require(cmd("PressRuntimeUiNode", #{surface: NAVIGATION, label: "Stop"}));
 }
 
-fn request_instructions(me) {
-    let result = cmd("InspectGuidedHud", #{});
-    require(result);
-    this.instructions = result.id;
-}
-
+// The dashboard follows the possession on a later event, so the check waits up
+// to two seconds for it.
 fn check_instructions(me) {
-    let result = command_result(this.instructions);
-    if result.status == "pending" { return false; }
+    let result = this.window_command("guided_hud", "InspectGuidedHud", #{});
+    if result == () { return false; }
     require(result);
+    if !("since" in this) { this.since = now(); }
     let scout_hint = result.data.cards.some(|card| card.visible && card.hint.contains("Scout")
         && card.hint.contains("/3") && card.hint.contains("Tilt") && card.hint.contains("Pan"));
-    this.checks.push(t_true(scout_hint == is_controlled(this.scout),
-        "sample progress and mast controls appear together only while driving Scout"));
+    let agrees = scout_hint == is_controlled(this.scout);
+    if !agrees && now() - this.since < 2.0 { return false; }
+    this.remove("since");
+    this.checks.push(t_true(agrees,
+        "sample progress and mast controls appear together only while driving Scout: "
+            + result.data.cards.map(|card| card.hint)));
     true
 }
 
@@ -138,13 +140,13 @@ fn task(me, ctx) {
          wait_until(|m| query_answer(this.bindings).status != "pending"),
          once(Fn("possess")),
          wait_until(|m| is_controlled(this.scout)), wait(0.3),
-         once(Fn("request_instructions")), wait_until(Fn("check_instructions")),
+         wait_until(Fn("check_instructions")),
          once(Fn("press_panel_button")), wait(0.5),
          once(Fn("press_keys")),
          wait_until(|m| now() - this.mark > HOLD_S), once(Fn("check_turn")),
          wait_until(|m| now() - this.mark > 0.2), once(Fn("release_scout")),
          wait_until(|m| !is_controlled(this.scout)), wait(0.3),
-         once(Fn("request_instructions")), wait_until(Fn("check_instructions")),
+         wait_until(Fn("check_instructions")),
          once(Fn("press_free")),
          wait_until(|m| now() - this.mark > HOLD_S), once(Fn("finish"))])
 }

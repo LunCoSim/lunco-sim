@@ -292,6 +292,9 @@ recipes and their acceptance scenes stay in the owning Twin.
    diagnostics that intentionally do not produce a pixel take, and `TEST_KIND =
    "editor"` selects the production windowed host for document/preview/selection
    workflows.
+   A scenario that acts as a user of a shipped scene declares `TEST_SCENE`
+   instead: `scripts/run_editor_scene_tests.sh` opens that unchanged scene in a
+   window, attaches the scenario and runs it alone in real time.
    `TEST_REQUIRES` names an optional runtime the test needs: `"python"`, or
    `"ray_query"` for a GPU that can run the path tracer. When this program or
    computer cannot provide it, the list carries it as a third column and the

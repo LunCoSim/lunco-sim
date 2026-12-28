@@ -10,6 +10,7 @@ use lightyear::prelude::*;
 use lightyear::webtransport::prelude::endpoint::WebTransportEndpoint;
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
 
 use lunco_command_contracts::{SessionId, SyncChannel};
 use lunco_core_runtime::SimTick;
@@ -23,10 +24,11 @@ use lunco_networking_scenario::{
 };
 use lunco_networking_sync::scenario_sync::ScenarioManifestResource;
 use lunco_networking_sync::sync::{
-    BrokenJointsMsg, HandshakeMsg, MAX_SNAPSHOT_ENTRIES, MAX_WHEEL_SPIN_ENTRIES, NetworkConfig,
-    NetworkTimingSettings, OwnershipMsg, PausedSystemsMsg, PeerInterest, ProfilesMsg,
-    ReplicationState, SessionValuesMsg, SnapshotMsg, SyncEnvelope, SyncInbox, SyncOutbox,
-    TimeTransportMsg, VesselInputsMsg, ViewCenters, WheelSpinMsg, paused_system_entries,
+    BrokenJointsMsg, HandshakeMsg, HostPaceMsg, MAX_SNAPSHOT_ENTRIES, MAX_WHEEL_SPIN_ENTRIES,
+    NetworkConfig, NetworkTimingSettings, OwnershipMsg, PausedSystemsMsg, PeerInterest,
+    ProfilesMsg, ReplicationState, SessionValuesMsg, SnapshotMsg, SyncEnvelope, SyncInbox,
+    SyncOutbox, TimeTransportMsg, VesselInputsMsg, ViewCenters, WheelSpinMsg,
+    paused_system_entries,
 };
 use lunco_workspace::twin_findings::{TwinFinding, TwinFindings};
 use lunco_workspace::{Twin, TwinAdded, WorkspaceResource};
@@ -545,6 +547,7 @@ pub(crate) fn setup_host(app: &mut App, prepared: PreparedHost) {
                 broadcast_profiles,
                 broadcast_time_transport
                     .run_if(resource_exists_and_changed::<lunco_time::TimeTransport>),
+                broadcast_host_pace.run_if(resource_exists::<lunco_time::TimeTransport>),
                 broadcast_scenario_manifest,
                 host_send_outbox,
                 host_send_direct,
@@ -732,6 +735,34 @@ fn broadcast_time_transport(
     outbox
         .0
         .push((SyncChannel::CommandBus, SyncEnvelope::TimeTransport(report)));
+}
+
+/// Report how far this host has simulated and the rate it achieves, while its
+/// simulation runs. Clients keep that pace (`lunco_networking_core::host_pace`).
+fn broadcast_host_pace(
+    real: Res<Time<Real>>,
+    tick: Res<SimTick>,
+    timeline: Res<lunco_core_runtime::SimulationTimeline>,
+    transport: Res<lunco_time::TimeTransport>,
+    throughput: Res<lunco_time::TransportThroughput>,
+    mut outbox: ResMut<SyncOutbox>,
+    mut last: Local<(Duration, u64)>,
+) {
+    let now = real.elapsed();
+    if tick.0 == last.1
+        || now.saturating_sub(last.0).as_secs_f64()
+            < lunco_networking_core::host_pace::REPORT_PERIOD_SECS
+    {
+        return;
+    }
+    *last = (now, tick.0);
+    outbox.0.push((
+        SyncChannel::ControlStream,
+        SyncEnvelope::HostPace(HostPaceMsg {
+            simulated_secs: timeline.seconds_at(*tick),
+            achieved_rate: throughput.achieved_rate(&transport),
+        }),
+    ));
 }
 
 /// Broadcast the authoritative session profile names map to all clients whenever
@@ -1203,7 +1234,10 @@ fn on_server_disconnected(
         ResMut<lunco_core_session::BufferedClientInputs>,
     ),
     mut assigned: ResMut<AssignedSessions>,
-    mut view_centers: ResMut<ViewCenters>,
+    (mut view_centers, mut followers): (
+        ResMut<ViewCenters>,
+        ResMut<lunco_networking_sync::user_view::ViewFollowers>,
+    ),
     mut interest: ResMut<PeerInterest>,
     mut pending_offers: ResMut<lunco_networking_sync::scenario_sync::PendingAssetOffers>,
     mut pending_requests: ResMut<lunco_networking_sync::scenario_sync::PendingAssetRequests>,
@@ -1254,6 +1288,7 @@ fn on_server_disconnected(
     // Drop AOI bookkeeping so neither map leaks across reconnects (a fresh
     // session id is minted on rejoin anyway).
     view_centers.0.remove(&session);
+    followers.forget(session);
     interest.0.remove(&session);
     // Sweep queued asset-transfer work from/for the vanished session so a stale
     // offer isn't ingested and a stale request isn't served (or, once its serve
@@ -1268,13 +1303,13 @@ fn on_server_disconnected(
     );
 }
 
-/// Drain the broadcast outbox (ownership, profiles, spawns, despawns, cursors,
+/// Drain the broadcast outbox (ownership, profiles, spawns, despawns,
 /// commands relayed to all) to every client.
 ///
 /// B4 NOTE: snapshots are NO LONGER here — `gather_snapshot` stopped pushing them to
 /// `SyncOutbox`; per-peer pose replication is done by `assemble_and_send_snapshots`
 /// keyed on `PeerInterest`. The envelopes that remain are genuinely global (every
-/// client must learn who owns what, what exists, and others' cursors), so blanket
+/// client must learn who owns what and what exists), so blanket
 /// `All` is correct for them. Spawn/despawn stay broadcast under soft-exit AOI:
 /// clients know every entity *exists*; AOI only gates the *pose update* stream, and a
 /// body outside a peer's interest simply freezes at its last pose (Phase 2 will make

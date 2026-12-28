@@ -22,6 +22,13 @@ fn required(result) {
     if cmd_refused(result) { throw "Crater Cup: " + result.to_string(); }
 }
 
+// A camera the user picked, with a dashboard button or by taking a vehicle. It is
+// the user's choice, so it applies while the user holds the viewport. An
+// unattended run has no user, and its launch camera keeps the viewport.
+fn show_camera(path) {
+    required(if is_unattended() { set_camera(path) } else { cmd("SetUserCamera", #{name: path}) });
+}
+
 fn button(id, label) { #{id: "cup." + id, label: label, enabled: true} }
 
 // Each readout and plot reads the same plant, vehicle or press signal.
@@ -193,7 +200,7 @@ fn select_camera(mode, alternate) {
         "works" => if alternate { "/World/PressCam" } else { "/World/WorksCam" },
         _ => "/World/Avatar"
     };
-    required(set_camera(path));
+    show_camera(path);
 }
 
 fn show_instruments(s) {
@@ -291,7 +298,9 @@ fn on_start(me, ctx) {
     this.start = find_path("/World/Court/TimingBeam");
     this.finish = find_path("/World/Court/Finish/Trigger");
     if !is_unattended() {
-        select_camera("overview",false);
+        // The plain view and the live plots: the dashboard's buttons serve both.
+        required(hud_perspectives(["sandbox_view", "twin/instruments"]));
+        required(set_camera("/World/Avatar"));
         show_instruments(this);
     }
     this.dashboard();
@@ -371,7 +380,7 @@ fn on_event(me, evt, ctx) {
         "cup.pad" => {
             if this.mode != "overview" { return; }
             this.pad_view = !this.pad_view;
-            required(set_camera(if this.pad_view { "/World/PadCam" } else { "/World/Avatar" }));
+            show_camera(if this.pad_view { "/World/PadCam" } else { "/World/Avatar" });
         },
         "cup.photo" => {
             if this.mode == "scout" && !this.alternate { required(photo()); }

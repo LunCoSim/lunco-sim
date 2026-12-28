@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**482 commands** across **65** crates. All documented.
+**476 commands** across **65** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -94,7 +94,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-celestial-spatial`](#lunco-celestial-spatial) (4 commands)
 - [`lunco-control-core`](#lunco-control-core) (2 commands)
 - [`lunco-core-runtime`](#lunco-core-runtime) (1 command)
-- [`lunco-core-session`](#lunco-core-session) (13 commands)
+- [`lunco-core-session`](#lunco-core-session) (14 commands)
 - [`lunco-cosim-core`](#lunco-cosim-core) (4 commands)
 - [`lunco-fmi`](#lunco-fmi) (2 commands)
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
@@ -107,7 +107,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-modelica-source-roots`](#lunco-modelica-source-roots) (1 command)
 - [`lunco-modelica-ui-core`](#lunco-modelica-ui-core) (3 commands)
 - [`lunco-networking-core`](#lunco-networking-core) (1 command)
-- [`lunco-networking-sync`](#lunco-networking-sync) (9 commands)
+- [`lunco-networking-sync`](#lunco-networking-sync) (2 commands)
 - [`lunco-notifications-core`](#lunco-notifications-core) (1 command)
 - [`lunco-scene-authoring`](#lunco-scene-authoring) (6 commands)
 - [`lunco-scene-camera`](#lunco-scene-camera) (2 commands)
@@ -3417,6 +3417,17 @@ actually call, with the fields the deserializer actually accepts. See the
 - *defined in:* `crates/lunco-core-session/src/commands.rs`
 - *fields:* none — call with `DismissConnectLink` (no params)
 
+#### `FollowUserView`
+
+ Show what another connected user sees, until the user moves, picks another
+ camera, takes a vehicle or stops. The Network menu dispatches it.
+
+- *defined in:* `crates/lunco-core-session/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `session` | `Option < u64 >` |  Session of the user to follow, as `NetworkStatus` lists it; `None` stops. |
+
 #### `JoinServer`
 
  Join a networked session at `address` (`host:port` — a hostname like
@@ -4420,73 +4431,6 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `folder` | `String` |  Target folder that becomes the new Twin's root. |
-
-#### `SetAllowFreeMovement`
-
- Set Allow Free Movement command.
-
-- *defined in:* `crates/lunco-networking-sync/src/sync.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `enabled` | `bool` |   |
-
-#### `SetFollowMode`
-
- Set Follow Mode command.
-
-- *defined in:* `crates/lunco-networking-sync/src/sync.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `enabled` | `bool` |   |
-
-#### `SetFollowOptIn`
-
- Set Follow Opt-In command: local consent to be locked by a broadcasting tutor.
-
-- *defined in:* `crates/lunco-networking-sync/src/sync.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `enabled` | `bool` |   |
-
-#### `SetObserveMode`
-
- Set Observe Mode command.
-
-- *defined in:* `crates/lunco-networking-sync/src/sync.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `enabled` | `bool` |   |
-
-#### `SetTargetClient`
-
- Set Target Client command.
-
-- *defined in:* `crates/lunco-networking-sync/src/sync.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `target` | `Option < u64 >` |   |
-
-#### `SetTeachMode`
-
- Set Teach Mode command.
-
-- *defined in:* `crates/lunco-networking-sync/src/sync.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `enabled` | `bool` |   |
-
-#### `SharePerspective`
-
- Share Perspective command (Look-At).
-
-- *defined in:* `crates/lunco-networking-sync/src/sync.rs`
-- *fields:* none — call with `SharePerspective` (no params)
 
 ### `lunco-notifications-core` <a id="lunco-notifications-core"></a>
 
@@ -6749,7 +6693,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ---
 
-<!-- 482 commands from the runtime schema; scanned 1364 .rs files for docs (0 parse failure(s) skipped).
+<!-- 476 commands from the runtime schema; scanned 1375 .rs files for docs (0 parse failure(s) skipped).
      `#[Command]` in source but NOT in the runtime schema — test fixtures, hidden
      (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, DeferredProbe, HiddenCommand, InternalEvent, LocalProbe, PluginCommand, ReflectedEvent, RoutedProbe, RunPython, ScriptOpenCommand, ScriptOwnedCommand, SettlingProbe, SharedStateCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestLater, TestNestedCommand, TestNumericCommand, TickProbe, ViewCommand, WindowOnlyProbe
 -->

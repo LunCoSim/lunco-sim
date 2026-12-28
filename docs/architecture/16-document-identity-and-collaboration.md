@@ -296,8 +296,9 @@ source identity and preparation owner intact.
    granularity is a property rather than a file.
 3. **One explicit merge, owned by one person.** The session owner ends the session
    and merges the live layer down. All the hard cases concentrate there.
-4. **Presence** (cursors, selection, camera) is its own layer — per-user, never
-   merged.
+4. **Presence** (camera, and later cursors and selection) is its own layer —
+   per-user, never merged. A user follows another one's camera with
+   `FollowUserView`.
 
 **Two planes, and they must not be conflated:**
 

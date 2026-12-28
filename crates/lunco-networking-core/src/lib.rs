@@ -12,6 +12,7 @@
 //! that only uses the address/configuration surface does not compile Avian
 //! prediction systems.
 
+pub mod host_pace;
 pub mod prediction;
 pub mod reconcile;
 pub mod session;

@@ -34,6 +34,7 @@ impl Plugin for LunCoCoreSessionPlugin {
             .init_resource::<RefusedCommands>()
             .init_resource::<SessionRegistry>()
             .init_resource::<SessionProfiles>()
+            .init_resource::<FollowedUser>()
             .init_resource::<SessionRbac>()
             .init_resource::<CommandPolicyRegistry>()
             .init_resource::<ControlPathRegistry>()

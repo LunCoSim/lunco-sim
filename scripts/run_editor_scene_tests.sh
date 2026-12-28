@@ -91,11 +91,20 @@ while IFS=$'\t' read -r kind scene missing; do
     SCENES+=("$scene")
 done <<< "$LIST_OUTPUT"
 
+# A scenario that names a scene is attached to that scene after it has opened.
+# It acts as a user of an unchanged scene, so it runs alone in real time.
+while IFS=: read -r script line; do
+    scene="${line#*\"}"
+    SCENES+=("${scene%%\"*}|${script#assets/}")
+done < <(grep -HE '^const TEST_SCENE = "' assets/scenarios/tests/*.rhai)
+
 if [[ -n "$FILTER" ]]; then
     filtered=()
     for scene in "${SCENES[@]}"; do
         if ((EXACT)); then
-            [[ "$(basename "$scene" .usda)" == "$FILTER" || "$scene" == "$FILTER" ]] && filtered+=("$scene")
+            name="${scene##*|}"
+            name="${name%.usda}"
+            [[ "$(basename "$name" .rhai)" == "$FILTER" || "$scene" == "$FILTER" ]] && filtered+=("$scene")
         else
             [[ "$scene" == *"$FILTER"* ]] && filtered+=("$scene")
         fi
@@ -116,6 +125,7 @@ fi
 # real time, which a busy machine would skew.
 runs_alone() {
     local script
+    [[ "$1" == *"|"* ]] && return 0
     for script in $(grep -oE '[A-Za-z0-9_./-]+\.rhai' "assets/$1" | sort -u); do
         script="${script#lunco://}"
         [[ -f "assets/$script" ]] || script="$(dirname "$1")/$script"
@@ -126,17 +136,22 @@ runs_alone() {
 }
 
 run_scene() {
-    local scene="$1" index="$2" name log output
+    local scene="${1%%|*}" index="$2" name log output
+    local attach=()
     # Many scenes share a file name, so the log is named by the scene path.
     name="${scene#scenes/tests/}"
     name="${name%.usda}"
+    if [[ "$1" == *"|"* ]]; then
+        name="$(basename "${1##*|}" .rhai)"
+        attach=(--scenario "lunco://${1##*|}" --rate 1)
+    fi
     name="${name//\//_}"
     log="$LOG_DIR/$name.editor.log"
     if output="$(LUNCOSIM_CONFIG="$LOG_DIR/config-${name}-$$-$index" \
         "$PYTHON" scripts/api/run_editor_scene_test.py \
         --port "$((EDITOR_API_PORT + index))" \
         --timeout "$EDITOR_TIMEOUT" \
-        --scene "$scene" \
+        --scene "$scene" "${attach[@]}" \
         --log "$log" 2>&1)"; then
         : > "$RESULTS/$index.pass"
     fi

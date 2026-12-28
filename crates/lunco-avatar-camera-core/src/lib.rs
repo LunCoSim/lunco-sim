@@ -7,10 +7,12 @@
 
 use bevy::prelude::*;
 use big_space::prelude::CellCoord;
-use lunco_camera_core::{FreeFlightCamera, OrbitCamera, SpringArmCamera, SurfaceCamera};
+use lunco_camera_core::{
+    FreeFlightCamera, OrbitCamera, PivotCamera, SpringArmCamera, SurfaceCamera,
+};
 use lunco_environment::GravityBody;
 
-/// Camera behavior captured before entering an orbital view.
+/// Camera behavior captured before entering an orbital view or a vehicle.
 #[derive(Clone, Debug)]
 pub enum OrbitReturnBehavior {
     /// Restore a chase camera.
@@ -19,6 +21,8 @@ pub enum OrbitReturnBehavior {
     Surface(SurfaceCamera),
     /// Restore free flight.
     FreeFlight(FreeFlightCamera),
+    /// Restore the pivot camera at the view it had.
+    Pivot(PivotCamera),
 }
 
 /// Exact pre-orbit camera state used by the avatar transition system.

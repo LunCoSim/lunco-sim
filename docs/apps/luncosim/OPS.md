@@ -36,6 +36,14 @@ Just rsync the bundles to paths you give. No default path, no restart.
 ```
 Server-only: drop `--web`. `--dry-run` to preview, `--ssh-port N` for a non-default port.
 
+### Update the public server
+```bash
+./scripts/update_server.sh deploy@sandbox.lunco.space
+```
+Uploads both builds, installs them, waits until the server is ready, and puts the
+previous version back if it is not. One-time setup:
+[`DEPLOY.md`](../../../crates/lunco-networking/DEPLOY.md#quick-path-scripts).
+
 ### Separately (lunica-style wrappers)
 ```bash
 ./scripts/deploy_luncosim_server.sh deploy@host:~/luncosim-server                  # binary + assets

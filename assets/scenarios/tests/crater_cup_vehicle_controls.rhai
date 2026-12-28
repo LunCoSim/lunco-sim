@@ -1,4 +1,5 @@
 // @timing presentation
+const TEST_SCENE = "scenes/luncosim/crater_cup.usda";
 const AVATAR = "/World/Avatar";
 const COMET = "/World/Comet";
 const LANDER = "/World/HopperLander";
@@ -30,6 +31,9 @@ fn inputs(target, names) {
     found
 }
 
+// What the window shows: the eye and the direction at one point of the view.
+fn shown() { viewport_ray([640.0, 360.0]) }
+
 fn prepare_upward_view(me) {
     this.avatar = find_path(AVATAR);
     this.comet = find_path(COMET);
@@ -41,16 +45,29 @@ fn prepare_upward_view(me) {
 
 fn start_on_pad_camera(me) {
     input_pointer_release("secondary", this.look_point[0], this.look_point[1]);
-    this.position = world_pos(this.avatar);
-    this.heading = world_forward(this.avatar);
+    let view = shown();
+    this.position = view.origin;
+    this.heading = view.direction;
     this.checks = [];
-    this.checks.push(t_true(this.heading[1] > 0.5, "The free avatar looks up before opening PadCam"));
-    require(set_camera(PAD));
+    this.checks.push(t_true(this.heading[1] > 0.5, "The free avatar looks up before opening PadCam: " + this.heading));
+    press("cup.pad");
+}
+
+// The dashboard buttons send this event.
+fn press(action) { emit("tutorial.action", action); }
+
+// The guided HUD belongs to the window, which answers on a later update: ()
+// while the answer is pending.
+fn guided_cards() {
+    let answer = this.window_command("guided_hud", "InspectGuidedHud", #{});
+    if answer == () { return (); }
+    if !answer.ok { throw answer.error; }
+    answer.data.cards
 }
 
 fn vehicle_view_ready(name) {
-    let cards = cmd_data("InspectGuidedHud", #{}).cards;
-    cards.len() > 0 && cards[0].hint.starts_with(name)
+    let cards = this.guided_cards();
+    cards != () && cards.len() > 0 && cards[0].hint.starts_with(name)
         && current_camera_name() != "NO ACTIVE CAMERA"
 }
 
@@ -99,9 +116,9 @@ fn check_comet_brake(me) {
 }
 
 fn start_lander_from_pad(me) {
-    this.checks.push(t_true(world_forward(this.avatar)[1] > 0.5,
+    this.checks.push(t_true(shown().direction[1] > 0.5,
         "Releasing Comet restores the upward overview before the lander handoff"));
-    require(set_camera(PAD));
+    press("cup.pad");
 }
 
 fn take_lander(me) {
@@ -131,8 +148,9 @@ fn check_lander_inputs(me) {
 }
 
 fn start_scout_pivot(me) {
-    let p = world_pos(this.avatar);
-    let h = world_forward(this.avatar);
+    let view = shown();
+    let p = view.origin;
+    let h = view.direction;
     this.checks.push(t_true(!is_controlled(this.lander) && current_camera_name() == AVATAR
         && vlen(vsub(p, this.position)) < 0.01 && vlen(vsub(h, this.heading)) < 0.001,
         "Releasing the lander restores the original avatar position and view"));
@@ -163,14 +181,17 @@ fn finish(me) {
 
 fn task(me, ctx) {
     seq([wait_until(|m| query("GetReadiness").ready && current_camera_name() == AVATAR
-            && cmd_data("InspectGuidedHud", #{}).cards.len() > 0
             && viewport_position(find_path(LANDER)) != ()),
+        wait_until(|m| { let cards = this.guided_cards(); cards != () && cards.len() > 0 }),
+        // The plan view cannot look up; the 3D view can.
+        once(|m| emit("runtime.ui.action", #{action: "navigation.view", parameters: #{}})),
+        wait_until(|m| pivot_camera() == ()), wait(0.3),
         once(Fn("prepare_upward_view")), wait(0.1),
         once(|m| input_pointer_press("secondary", this.look_point[0], this.look_point[1])), wait(0.1),
-        once(|m| input_mouse_motion(0.0, -130.0)), wait(0.15),
+        once(|m| input_mouse_motion(0.0, -480.0)), wait(0.15),
         once(Fn("start_on_pad_camera")), wait_until(|m| current_camera_name() == PAD),
         once(Fn("drive_comet")),
-        wait_until(|m| vehicle_view_ready("Comet") && current_camera_name() != PAD),
+        wait_until(|m| this.vehicle_view_ready("Comet") && current_camera_name() != PAD),
         once(Fn("check_comet_view")),
         wait_until(|m| control_interval_elapsed(this.input_time, 0.45)), once(Fn("check_comet_inputs")),
         wait_until(|m| control_interval_elapsed(this.input_time, 0.15)), once(Fn("check_comet_brake")),
@@ -178,11 +199,11 @@ fn task(me, ctx) {
             && !is_controlled(this.comet) && current_camera_name() == AVATAR
             && get(this.avatar, "SpringArmCamera") == ()),
         once(Fn("start_lander_from_pad")), wait_until(|m| current_camera_name() == PAD), once(Fn("take_lander")),
-        wait_until(|m| vehicle_view_ready("Kestrel") && current_camera_name() == AVATAR),
+        wait_until(|m| this.vehicle_view_ready("Kestrel") && current_camera_name() == AVATAR),
         once(Fn("check_lander_view")),
         wait_until(|m| control_interval_elapsed(this.input_time, 0.2)), once(Fn("check_lander_inputs")),
         wait_until(|m| control_interval_elapsed(this.input_time, 0.2)
             && current_camera_name() == AVATAR), once(Fn("start_scout_pivot")),
-        wait_until(|m| vehicle_view_ready("Scout")), once(Fn("steer_scout")),
+        wait_until(|m| this.vehicle_view_ready("Scout")), once(Fn("steer_scout")),
         wait_until(|m| control_interval_elapsed(this.input_time, 1.4)), once(Fn("finish"))])
 }

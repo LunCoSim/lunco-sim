@@ -11,6 +11,7 @@ pub mod journal_plane;
 pub mod scenario_sync;
 pub mod scope;
 pub mod sync;
+pub mod user_view;
 
 /// Whether the network synchronization schedule should be active for this
 /// world. Standalone worlds keep all sync resources available for composition,

@@ -35,6 +35,15 @@ pub struct LeaveServer {}
 #[Command(default, simulation)]
 pub struct DismissConnectLink {}
 
+/// Show what another connected user sees, until the user moves, picks another
+/// camera, takes a vehicle or stops. The Network menu dispatches it.
+#[Command(default, simulation)]
+pub struct FollowUserView {
+    /// Session of the user to follow, as `NetworkStatus` lists it; `None` stops.
+    #[reflect(default)]
+    pub session: Option<u64>,
+}
+
 /// Claim a stable control endpoint for the originating session.
 ///
 /// The command only changes session authority. Embodiment camera binding and
