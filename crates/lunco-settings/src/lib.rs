@@ -289,13 +289,24 @@ pub fn load_section_from_disk<S: SettingsSection>() -> S {
     }
 }
 
+/// How the document compares with `settings.json`.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+enum FileState {
+    #[default]
+    Saved,
+    /// Changed since the last write.
+    Changed,
+    /// The last write failed. The next change, or the write at exit, tries again.
+    WriteFailed,
+}
+
 /// The process's in-memory `settings.json`, shared by its Worlds.
 #[derive(Default, Debug)]
 struct SettingsDocument {
     raw: BTreeMap<String, serde_json::Value>,
     /// Section values that apply to this session only and are never stored.
     session: BTreeMap<&'static str, serde_json::Value>,
-    dirty: bool,
+    file: FileState,
 }
 
 /// One World's handle to the process's settings document. Sections
@@ -389,7 +400,7 @@ impl Settings {
         let stored = document.raw.get(key);
         if stored != Some(&value) && (changed_here || stored.is_none()) {
             document.raw.insert(key.to_owned(), value.clone());
-            document.dirty = true;
+            document.file = FileState::Changed;
         }
         drop(document);
         self.known.insert(key, value);
@@ -443,7 +454,7 @@ impl Settings {
         }
     }
 
-    /// Write the file if a World changed the document since the last write.
+    /// Write the file if it does not hold the document's current state.
     /// Does nothing on a [`Self::shared`] handle. The host calls it once more
     /// after its other Worlds have stopped.
     pub fn flush(&self) {
@@ -452,11 +463,11 @@ impl Settings {
         }
         let raw = {
             let mut document = self.lock();
-            if !std::mem::take(&mut document.dirty) {
+            if std::mem::take(&mut document.file) == FileState::Saved {
                 return;
             }
             // THE GUARD. A test binary must never write the developer's real settings file.
-            // The dirty bit is cleared so we don't re-attempt (and the in-memory value still
+            // The document counts as saved so we don't re-attempt (and the in-memory value still
             // reflects the change — only persistence is suppressed).
             if !user_config_persists() {
                 return;
@@ -467,7 +478,7 @@ impl Settings {
             Ok(s) => s,
             Err(e) => {
                 // Serialising the same `raw` would fail identically next frame,
-                // so the dirty bit stays clear.
+                // so the document counts as saved.
                 warn!("[Settings] serialise failed: {e}");
                 return;
             }
@@ -479,7 +490,11 @@ impl Settings {
         let path = settings_path();
         if let Err(e) = lunco_storage::write_file_sync(&path, json.as_bytes()) {
             warn!("[Settings] write {} failed: {e}", path.display());
-            self.lock().dirty = true;
+            let mut document = self.lock();
+            // A change made during the write is newer than this failure.
+            if document.file == FileState::Saved {
+                document.file = FileState::WriteFailed;
+            }
         }
     }
 }
@@ -500,10 +515,13 @@ impl Plugin for SettingsPlugin {
     }
 }
 
-/// Writes the document to disk at the end of the frame, after this World's
-/// changed sections are stored in it.
+/// Writes a changed document to disk at the end of the frame, after this
+/// World's changed sections are stored in it.
 fn flush_settings(settings: Res<Settings>) {
-    settings.flush();
+    let changed = settings.lock().file == FileState::Changed;
+    if changed {
+        settings.flush();
+    }
 }
 
 /// Extension trait for registering typed sections with the
@@ -539,13 +557,13 @@ impl AppSettingsExt for App {
                             S::KEY
                         );
                         document.raw.remove(S::KEY);
-                        document.dirty = true;
+                        document.file = FileState::Changed;
                         S::default()
                     }
                     Ok((section, true)) => match serde_json::to_value(&section) {
                         Ok(value) => {
                             document.raw.insert(S::KEY.to_string(), value);
-                            document.dirty = true;
+                            document.file = FileState::Changed;
                             section
                         }
                         Err(error) => {
@@ -554,7 +572,7 @@ impl AppSettingsExt for App {
                                 S::KEY
                             );
                             document.raw.remove(S::KEY);
-                            document.dirty = true;
+                            document.file = FileState::Changed;
                             S::default()
                         }
                     },
@@ -1135,7 +1153,7 @@ mod disk_guard_tests {
         let settings = app.world().resource::<Settings>();
         assert!(settings.raw(TestSection::KEY).is_none());
         assert!(settings.raw("test_section.bad").is_none());
-        assert!(settings.lock().dirty);
+        assert_eq!(settings.lock().file, FileState::Changed);
     }
 
     #[test]
@@ -1154,7 +1172,7 @@ mod disk_guard_tests {
         );
         let settings = app.world().resource::<Settings>();
         assert!(settings.raw(ValidatedTestSection::KEY).is_none());
-        assert!(settings.lock().dirty);
+        assert_eq!(settings.lock().file, FileState::Changed);
     }
 
     #[test]
@@ -1179,7 +1197,7 @@ mod disk_guard_tests {
             settings.raw(MigratedTestSection::KEY),
             Some(serde_json::json!({ "schema_version": 1, "enabled": false }))
         );
-        assert!(settings.lock().dirty);
+        assert_eq!(settings.lock().file, FileState::Changed);
     }
 
     #[test]
@@ -1276,19 +1294,19 @@ mod disk_guard_tests {
         );
     }
 
-    /// A dirty in-memory Settings must NOT write when the guard is closed — and must clear
-    /// its dirty bit so it doesn't retry every frame.
+    /// A changed in-memory Settings must NOT write when the guard is closed — and must count
+    /// as saved so it doesn't retry every frame.
     #[test]
     fn flush_is_a_noop_under_the_guard() {
         if std::env::var_os("LUNCOSIM_CONFIG").is_some() || TEST_CONFIG_DIR.get().is_some() {
             return; // persistence is explicitly enabled; nothing to assert here
         }
         let s = stored("telemetry", serde_json::json!({ "enabled": false }));
-        s.lock().dirty = true;
+        s.lock().file = FileState::Changed;
         s.flush();
         assert!(
-            !s.lock().dirty,
-            "the dirty bit must clear so we don't retry the suppressed write"
+            s.lock().file == FileState::Saved,
+            "a suppressed write must not be retried"
         );
     }
 

@@ -54,6 +54,23 @@
         }
         window.lunco_mount_rhai_tool = mountRhaiTool;
 
+        // A browser gives a server four seconds to answer its first packet, so a
+        // poor connection can lose an attempt. The status bar shows each failure.
+        // Stops when the user leaves or joins another server.
+        async function join(send, address) {
+            for (let attempt = 1; attempt <= 6; attempt++) {
+                await send('JoinServer', { address });
+                let status;
+                do {
+                    await new Promise((resolve) => setTimeout(resolve, 2000));
+                    const res = await window.lunco_api(JSON.stringify({ type: 'ExecuteCommand', command: 'NetworkStatus', params: {} }));
+                    status = (typeof res === 'string' ? JSON.parse(res) : res).data;
+                    if (status.connected || status.role !== 'client' || status.endpoint !== address) return;
+                } while (!status.last_error);
+            }
+            console.error('[start] could not join', address);
+        }
+
         // Join the deploy's server, or load its default scene, once the app is
         // live.
         //
@@ -96,7 +113,7 @@
             if (cfg.connect) {
                 // ":5888" is a port on the host that serves this page.
                 const address = cfg.connect.startsWith(':') ? location.hostname + cfg.connect : cfg.connect;
-                return send('JoinServer', { address });
+                return join(send, address);
             }
             if (cfg.default) return send('LoadScene', { path: cfg.default });
         }
