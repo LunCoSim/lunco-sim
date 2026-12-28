@@ -374,6 +374,18 @@ impl OcclusionRay {
         interval.map(|t| self.origin + self.direction * t)
     }
 
+    /// The point at `t`, over the rectangle its span was cut from. A span ends
+    /// on the rectangle's edge, and rounding may put its endpoint just outside:
+    /// at the edge of the terrain there is no ground to sample there.
+    fn point_over(self, t: f64, rect: [f64; 4]) -> DVec3 {
+        let point = self.origin + self.direction * t;
+        DVec3::new(
+            point.x.clamp(rect[0], rect[2]),
+            point.y,
+            point.z.clamp(rect[1], rect[3]),
+        )
+    }
+
     /// The ground rectangle under a span, inside the rectangle it was cut from.
     fn footprint(self, interval: [f64; 2], rect: [f64; 4]) -> [f64; 4] {
         let [a, b] = self.endpoints(interval);
@@ -496,16 +508,7 @@ impl SurfaceOracle {
                 let bounds = {
                     let _span =
                         bevy::log::debug_span!("terrain_occlusion_exact_footprint").entered();
-                    self.height_bounds_in_cell(
-                        cell,
-                        [
-                            pa.x.min(pb.x),
-                            pa.z.min(pb.z),
-                            pa.x.max(pb.x),
-                            pa.z.max(pb.z),
-                        ],
-                        remaining,
-                    )?
+                    self.height_bounds_in_cell(cell, ray.footprint([a, b], rect), remaining)?
                 };
                 if let Some(result) = classify_enclosure(bounds, [pa, pb]) {
                     return Ok(Some(result));
@@ -513,7 +516,7 @@ impl SurfaceOracle {
                 // Actual samples only certify blockers. A clear ray still requires
                 // conservative enclosures over every interval it traverses.
                 for t in [a, a + (b - a) * 0.5, b] {
-                    let point = origin + direction * t;
+                    let point = ray.point_over(t, rect);
                     let height = *point_samples
                         .entry([point.x.to_bits(), point.z.to_bits()])
                         .or_insert_with(|| {
@@ -855,7 +858,7 @@ impl SurfaceOracle {
                 spend(remaining)?;
                 let bounds =
                     self.height_bounds_in_cell(top.cell, ray.footprint(span, top.rect), remaining)?;
-                let point = origin + heading * span[1];
+                let point = ray.point_over(span[1], top.rect);
                 let height = self.height_at(point.x, point.z);
                 if !height.is_finite() || bounds.iter().any(|bound| bound.is_nan()) {
                     return Err("non-finite terrain sample".into());
@@ -983,6 +986,80 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    /// A ray's exit from the terrain rounds to either side of the edge, where a
+    /// regional surface has no height. A ridge along the edge makes both
+    /// searches sample the ground right there.
+    #[test]
+    fn regional_rays_are_judged_up_to_the_edge_of_the_terrain() {
+        use lunco_geotiff::{GeoFrame, GeoTransform};
+        use lunco_terrain_bake::regional::RegisteredRegionalSurface;
+
+        let half = 8192.0;
+        let geo = |half: f64, res| {
+            GeoTransform::centred_square(half * 2.0, res, 1_737_400.0, 26.0, 3.0)
+                .with_frame(GeoFrame::MoonMe)
+        };
+        let mut regional = HeightGrid::new_flat(513, half as f32);
+        for row in regional.heights.chunks_exact_mut(513) {
+            row[512] = 100.0;
+        }
+        let pair = RegisteredRegionalSurface::new(
+            Arc::new(HeightGrid::new_flat(512, 500.0)),
+            geo(500.0, 512),
+            Arc::new(regional),
+            geo(half, 513),
+            500.0,
+            0.0,
+        )
+        .unwrap();
+        let surface = SurfaceOracle::registered(Arc::new(pair), Vec::new());
+        let budget = SurfaceOcclusionBudget::default();
+        let mut outside = 0;
+        for step in 0..64 {
+            let origin = DVec3::new(2.5 + step as f64 * 0.13, 0.5, -1.0);
+            let reach = half - origin.x;
+            let across = 0.01 * step as f64 - 0.3;
+            for (height, blocked) in [(100.3, false), (99.9, true)] {
+                let direction = DVec3::new(reach, height - origin.y, reach * across).normalize();
+                let [_, far] = surface
+                    .domain_interval(OcclusionRay { origin, direction })
+                    .unwrap()
+                    .unwrap();
+                outside += usize::from((origin + direction * far).x > half);
+                let mut remaining = budget.max_tick_intervals;
+                assert_eq!(
+                    surface.occludes_ray(
+                        origin,
+                        direction,
+                        budget,
+                        &mut remaining,
+                        &mut SurfaceOcclusionCache::default(),
+                    ),
+                    Ok(blocked),
+                    "step {step}, height {height}"
+                );
+            }
+            let heading = DVec3::new(1.0, 0.0, across).normalize();
+            let distance = reach / heading.x;
+            let slope = surface
+                .skyline_slope(
+                    origin,
+                    heading,
+                    [-0.1, 0.1],
+                    1.0e-5,
+                    budget,
+                    &mut budget.max_tick_intervals.clone(),
+                    &mut SurfaceOcclusionCache::default(),
+                )
+                .unwrap();
+            assert!(
+                (slope - 99.5 / distance).abs() < 1.0e-4,
+                "step {step}: {slope}"
+            );
+        }
+        assert!(outside > 0, "no ray left the terrain on the outer side");
     }
 
     #[test]
