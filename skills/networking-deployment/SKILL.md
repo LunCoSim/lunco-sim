@@ -202,6 +202,11 @@ binding a public interface. Verify service logs, certificate renewal, client
 connection, and the authenticated API path. A successful local compile is not
 deployment evidence.
 
+Update a server that is already set up with `scripts/update_server.sh
+<user@host>`, after building both release bundles. It needs no root password when
+the setup named the login with `--deploy-user`, and restores the previous
+version if the new one does not become ready.
+
 Networking policy belongs in the networking/deployment owners and authored
 scenario policy remains in Rhai. Do not add a second transport, silently open a
 port, or claim multiplayer support from a single-process smoke test.

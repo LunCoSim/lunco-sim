@@ -22,6 +22,9 @@
 #                      <src>/web on 443 (needs <src>/web present).
 #     --public         the public server: use the published netcode key every
 #                      LunCoSim has, so anyone can join.
+#     --deploy-user <u>  let this login install updates without a password
+#                      (scripts/update_server.sh): it may act as the `lunco`
+#                      account and start, stop and read the log of lunco-server.
 #     --no-cert        skip cert provisioning entirely (you manage certs).
 # ============================================================================
 set -euo pipefail
@@ -33,7 +36,7 @@ warn()    { echo -e "${YELLOW}[WARN]${NC} $*"; }
 error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
 SRC=""; DOMAIN="sandbox.lunco.space"; PREFIX="/opt/lunco"; EMAIL=""
-SELF_SIGNED=0; WEB=0; NO_CERT=0; PUBLIC=0
+SELF_SIGNED=0; WEB=0; NO_CERT=0; PUBLIC=0; DEPLOY_USER=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --src)         SRC="$2"; shift 2 ;;
@@ -44,6 +47,7 @@ while [ $# -gt 0 ]; do
         --web)         WEB=1; shift ;;
         --no-cert)     NO_CERT=1; shift ;;
         --public)      PUBLIC=1; shift ;;
+        --deploy-user) DEPLOY_USER="$2"; shift 2 ;;
         *) error "unknown arg: $1"; exit 2 ;;
     esac
 done
@@ -53,6 +57,11 @@ done
 [ -x "$SRC/luncosim" ] || { error "no executable 'luncosim' binary in $SRC"; exit 1; }
 [ -d "$SRC/assets" ]  || { error "no 'assets/' dir in $SRC"; exit 1; }
 [ -d "$SRC/deploy" ]  || { error "no 'deploy/' kit in $SRC"; exit 1; }
+
+if [ -n "$DEPLOY_USER" ]; then
+    [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] && id "$DEPLOY_USER" &>/dev/null \
+        || { error "--deploy-user: no such user '$DEPLOY_USER'"; exit 1; }
+fi
 
 # ── 1. Runtime packages ──────────────────────────────────────────────────
 # The headless binary links no GPU/X11/audio — only the wayland-client + udev
@@ -72,6 +81,19 @@ if ! id lunco &>/dev/null; then
 fi
 install -d -o lunco -g lunco -m 0755 "$PREFIX" "$PREFIX/.cache/lunco" "$PREFIX/deploy"
 install -d -o lunco -g lunco -m 0750 "$PREFIX/certs"
+
+if [ -n "$DEPLOY_USER" ]; then
+    info "letting '$DEPLOY_USER' install updates"
+    RULES="$(mktemp)"
+    CTL="$(command -v systemctl)"
+    {
+        echo "$DEPLOY_USER ALL=(lunco) NOPASSWD: ALL"
+        echo "$DEPLOY_USER ALL=(root) NOPASSWD: $CTL start lunco-server, $CTL stop lunco-server, $(command -v journalctl) -u lunco-server -n 200 --no-pager"
+    } > "$RULES"
+    visudo -cqf "$RULES" || { rm -f "$RULES"; error "sudo refused the update rules"; exit 1; }
+    install -o root -g root -m 0440 "$RULES" /etc/sudoers.d/lunco-server
+    rm -f "$RULES"
+fi
 
 # ── 3. Binary + assets + deploy kit ──────────────────────────────────────
 info "installing binary + assets → $PREFIX"

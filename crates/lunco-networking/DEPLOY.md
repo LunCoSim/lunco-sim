@@ -32,10 +32,25 @@ do under the hood.
 ./scripts/deploy_luncosim_server.sh deploy@sandbox.lunco.space:~/lunco-release
 ./scripts/deploy_luncosim_web.sh    deploy@sandbox.lunco.space:~/lunco-release/web
 
-# On the server, install them and start the service. The first run also sets up
-# the service account, the certificate copy and nginx; each update repeats it.
-sudo bash ~/lunco-release/deploy/server-bootstrap.sh --src ~/lunco-release --web --public
+# On the server, once: set up the service account, the certificate copy, nginx
+# and the service, and let your login install updates.
+sudo bash ~/lunco-release/deploy/server-bootstrap.sh --src ~/lunco-release --web --public --deploy-user "$USER"
 ```
+
+Each update after that is one command on your computer, with no password:
+
+```bash
+./scripts/update_server.sh deploy@sandbox.lunco.space
+```
+
+It uploads both builds, replaces the server, its assets and the page, and waits
+until the server is ready. If it does not become ready, the previous version is
+put back. It stops when somebody is connected, unless you add `--force`. A
+change to the systemd unit, nginx site or certificate hook needs the setup
+command again.
+
+`--deploy-user` lets that login act as the unprivileged `lunco` account and
+start, stop and read the log of `lunco-server`. It gives no other root access.
 
 `--public` installs the published session key, so anyone can join. Without it the
 server gets a private key of its own. The other options are listed at the top of
