@@ -1712,8 +1712,12 @@ spot lists, unchanged per-frame visibility publication, layer/frustum changes,
 disabled or removed casters and light reactivation. Test multiple moving
 lights even when their visible membership stays the same.
 
-Before adding shadow-content reuse, measure per-map native caster poses and
-light projections across consecutive frames; stable counts are insufficient.
+The native shadow pass keeps a map whose light and casters did not change (see
+[render-decoupling](../../docs/architecture/render-decoupling.md#shadow-maps-that-stay)).
+Read `RenderInventory.shadow_maps` first: `drawn` in a scene at rest means that a
+caster still moves by some bits, or that it cannot be proven steady. To find it,
+compare per-map caster poses and light projections across consecutive frames;
+stable counts are insufficient.
 Use `SceneCameraAudit { shadow_inputs: true }` for the existing main-world
 cascade matrices and compact candidate membership/pose/mesh fingerprints. It
 uses the shared FNV substrate; matching fingerprints do not prove equality.
@@ -1729,7 +1733,7 @@ to verify the authored snapshot, changed-projection and typed rejection gates.
 Do not join raw pages across different host frames as one instantaneous state.
 Check each map's native camera identity/activity and `camera_3d`; 2D-camera
 entries in the main-world cascade inventory do not establish GPU shadow work.
-Reuse admission must also cover mesh/material/pipeline contents, skin/morph
+A change of the reuse rule must also cover mesh/material/pipeline contents, skin/morph
 inputs, backing texture identity and atlas-layer assignment. Spot maps share
 the native directional atlas, so light or cascade changes can shift a layer
 without changing the light entity. Native shadow arrays retain their
@@ -1737,9 +1741,8 @@ descriptor-qualified texture and sampling view under GPU resource ownership;
 local views rebind on any allocation or layer mismatch. Validate texture
 replacement, light ordering, cascade reservation changes and recovery lifecycle.
 A pose digest is diagnostic candidacy only. Crater Cup's vehicle headlights
-must be measured during running simulation: exact changing light poses
-invalidate whole-map reuse even if a caster count is unchanged. For moving
-lights optimize candidate and draw preparation instead of reusing stale maps.
+must be measured during running simulation: the headlight of a driving vehicle
+has another pose in every frame, so its map is drawn in every frame.
 
 In raster mode, Solari must not build BLAS for unreferenced assets or submit an
 empty acceleration-structure encoder. Qualify late raytracing-instance
@@ -2081,8 +2084,8 @@ measure ordering cost separately from numerical correctness.
 ## Evidence
 
 Read what the frame is asked to do before attributing its time. `RenderInventory`
-reports mesh entities, visible and shadow-casting meshes, shadowed lights and
-cameras; `ScheduleInventory` reports each schedule's exclusive, main-thread-only
+reports mesh entities, visible and shadow-casting meshes, shadowed lights, the
+shadow maps drawn and kept, and cameras; `ScheduleInventory` reports each schedule's exclusive, main-thread-only
 and sync-point systems and its most-written resources; `CosimStatus` reports each
 Modelica participant's observed variables, inputs, outputs and parameters.
 A `tracy` build enables Bevy's per-system spans (thousands per frame), which
@@ -2502,8 +2505,9 @@ A shader reload conservatively retires its crop admission for that asset's
 lifetime. Restart an owned process before clean FPS acceptance after shader
 editing, and inspect its camera's `DirectionalShadowRaster` projection facts.
 Require native GPU timing and image equality as well as projected texel counts.
-Native shadow passes clear the full attachment before cropped directional draws.
-Qualify the combined clear and shadow span and include empty phases. Capture
+A shadow pass that draws clears the full attachment before cropped directional
+draws. On AMD, only a clear of all layers at once is fast; one layer of 4096² takes
+about 3 ms even without casters. Qualify the combined clear and shadow span. Capture
 moving cameras and transitions between admitted and unbounded views so stale
 depth cannot be hidden by a single stationary screenshot.
 

@@ -147,6 +147,15 @@ fi
 
 overall=0
 passed=0
+# The colours of the probes. The display transform of a picture softens pure
+# colours, so a probe is told by its hue: the channels that are on are well above
+# the others.
+IS_GREEN='g > 0.3 && g > 1.5 * r && g > 1.5 * b'
+IS_CYAN='g > 0.3 && g > 1.4 * r && b > 1.4 * r'
+IS_BLUE='b > 0.3 && b > 1.5 * r && b > 1.5 * g'
+IS_YELLOW='r > 0.3 && r > 1.2 * b && g > 1.2 * b && g > 0.7 * r'
+IS_RED='r > 0.3 && r > 1.5 * g'
+
 for scene in "${SCENES[@]}"; do
     name="$(basename "$scene" .usda)"
     output="$RENDER_ROOT/${name}-${RUN_ID}"
@@ -221,25 +230,22 @@ for scene in "${SCENES[@]}"; do
     if [[ -z "$reason" && "$name" =~ ^(noise_continuity|regolith_detail_edges|terrain_normal_transform|shadow_cache_sampling)$ ]]; then
         # Numerical GPU panels turn red on a contract violation. Ignore the
         # frame margin; the authored panel covers the central half.
-        read -r green_min red_max < <(
-            "${IMAGEMAGICK[@]}" "$last" -crop "$((RENDER_WIDTH / 2))x$((RENDER_HEIGHT / 2))+$((RENDER_WIDTH / 4))+$((RENDER_HEIGHT / 4))" \
-                -format '%[fx:minima.g] %[fx:maxima.r]' info: 2>/dev/null
-        )
-        if ! awk -v green="${green_min:-0}" -v red="${red_max:-1}" \
-            'BEGIN { exit !(green > 0.5 && red < 0.3) }'; then
-            reason="GPU numerical panel contains a failure or is missing (green-min=${green_min:-unavailable} red-max=${red_max:-unavailable})"
+        green=$("${IMAGEMAGICK[@]}" "$last" -crop "$((RENDER_WIDTH / 2))x$((RENDER_HEIGHT / 2))+$((RENDER_WIDTH / 4))+$((RENDER_HEIGHT / 4))" \
+            +repage -fx "$IS_GREEN" -format '%[fx:minima]' info: 2>/dev/null)
+        if ! awk -v green="${green:-0}" 'BEGIN { exit !(green > 0.5) }'; then
+            reason="GPU numerical panel contains a failure or is missing (all-green=${green:-unavailable})"
         fi
     fi
 
     if [[ -z "$reason" && "$name" == "sun_disc_occlusion" ]]; then
         # Authored angle/direction failures are red. Opaque depth must cover
         # exactly the left half of the sky disc while the right remains visible.
-        blue=$("${IMAGEMAGICK[@]}" "$last" -fx 'b > 0.8 && r < 0.2 && g < 0.2' -format '%[fx:mean]' info: 2>/dev/null)
-        green=$("${IMAGEMAGICK[@]}" "$last" -fx 'g > 0.8 && r < 0.2 && b < 0.2' -format '%[fx:mean]' info: 2>/dev/null)
-        yellow=$("${IMAGEMAGICK[@]}" "$last" -fx 'r > 0.8 && g > 0.8 && b < 0.2' -format '%[fx:mean]' info: 2>/dev/null)
-        red=$("${IMAGEMAGICK[@]}" "$last" -fx 'r > 0.8 && g < 0.2' -format '%[fx:mean]' info: 2>/dev/null)
+        blue=$("${IMAGEMAGICK[@]}" "$last" -fx "$IS_BLUE" -format '%[fx:mean]' info: 2>/dev/null)
+        green=$("${IMAGEMAGICK[@]}" "$last" -fx "$IS_GREEN" -format '%[fx:mean]' info: 2>/dev/null)
+        yellow=$("${IMAGEMAGICK[@]}" "$last" -fx "$IS_YELLOW" -format '%[fx:mean]' info: 2>/dev/null)
+        red=$("${IMAGEMAGICK[@]}" "$last" -fx "$IS_RED" -format '%[fx:mean]' info: 2>/dev/null)
         left_yellow=$("${IMAGEMAGICK[@]}" "$last" -crop "$((RENDER_WIDTH / 2))x${RENDER_HEIGHT}+0+0" \
-            -fx 'r > 0.8 && g > 0.8 && b < 0.2' -format '%[fx:mean]' info: 2>/dev/null)
+            -fx "$IS_YELLOW" -format '%[fx:mean]' info: 2>/dev/null)
         if ! awk -v blue="${blue:-0}" -v green="${green:-0}" -v yellow="${yellow:-0}" \
             -v red="${red:-1}" -v left="${left_yellow:-1}" \
             'BEGIN { exit !(blue > 0.49 && blue < 0.51 && green > 0.49 && yellow > 0.00001 && yellow < 0.002 && red < 0.00001 && left < 0.00001) }'; then
@@ -262,11 +268,11 @@ for scene in "${SCENES[@]}"; do
     if [[ -z "$reason" && "$name" =~ ^(vertex_shadow_alignment|shared_shadow_allocation|sun_material_precision|sun_material_precision_dem)$ ]]; then
         # Both numerical probes must be visible; disagreement with native
         # rendering state turns a probe red.
-        green_coverage=$("${IMAGEMAGICK[@]}" "$last" -fx 'g > 0.8 && r < 0.2 && b < 0.2' \
+        green_coverage=$("${IMAGEMAGICK[@]}" "$last" -fx "$IS_GREEN" \
             -format '%[fx:mean]' info: 2>/dev/null)
-        cyan_coverage=$("${IMAGEMAGICK[@]}" "$last" -fx 'g > 0.8 && b > 0.8 && r < 0.2' \
+        cyan_coverage=$("${IMAGEMAGICK[@]}" "$last" -fx "$IS_CYAN" \
             -format '%[fx:mean]' info: 2>/dev/null)
-        red_coverage=$("${IMAGEMAGICK[@]}" "$last" -fx 'r > 0.8 && g < 0.2' \
+        red_coverage=$("${IMAGEMAGICK[@]}" "$last" -fx "$IS_RED" \
             -format '%[fx:mean]' info: 2>/dev/null)
         if ! awk -v green="${green_coverage:-0}" -v cyan="${cyan_coverage:-0}" \
             -v red="${red_coverage:-1}" \

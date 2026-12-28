@@ -23,6 +23,7 @@ pub mod camera_image;
 pub mod data_texture;
 pub mod quality;
 mod quality_policy;
+pub mod shadow_maps;
 pub mod sun;
 
 pub use annotation::{FrameAxesLook, OrbitPathLook};
@@ -47,6 +48,7 @@ pub use quality::{
     estimate_directional_shadow_bytes, estimate_shadow_allocation_bytes,
 };
 pub use quality_policy::{RenderQualityPolicyPlugin, RenderQualityPolicySet};
+pub use shadow_maps::ShadowMapWork;
 pub use sun::LunarSunShadow;
 
 /// Producer of the findings about the renderer's own health.

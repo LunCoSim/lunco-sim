@@ -1,0 +1,104 @@
+#usda 1.0
+(
+    defaultPrim = "ShadowRetention"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A bar held 5 cm in front of a 40 cm wall that faces the camera. The Sun comes from the right and a spot light from the left, so the bar throws one shadow to each side."
+)
+
+def Xform "ShadowRetention" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/shadow_map_retention.rhai@
+    }
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 16.0
+    }
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+        double3 xformOp:rotateXYZ = (0.0, 60.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def SphereLight "Spot" (
+        prepend apiSchemas = ["ShapingAPI", "ShadowAPI", "LunCoLightAPI"]
+    )
+    {
+        float inputs:intensity = 2200000.0
+        float inputs:radius = 0.01
+        bool inputs:normalize = true
+        bool inputs:shadow:enable = true
+        float inputs:shaping:cone:angle = 25.0
+        float inputs:shaping:cone:softness = 0.0
+        float lunco:light:range = 10.0
+        double3 xformOp:translate = (-1.0, 0.0, 0.6)
+        double3 xformOp:rotateXYZ = (0.0, -59.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+    def Scope "Looks"
+    {
+        def Material "White"
+        {
+            token outputs:surface.connect = </ShadowRetention/Looks/White/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.8, 0.8, 0.8)
+                float inputs:roughness = 1.0
+                token outputs:surface
+            }
+        }
+    }
+    def Cube "Wall" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 0.0, -0.005)
+        double3 xformOp:scale = (0.4, 0.4, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </ShadowRetention/Looks/White>
+    }
+    def Xform "Bar"
+    {
+        double3 xformOp:translate = (0.0, 0.0, 0.05)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Cube "Shape" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double size = 1.0
+            double3 xformOp:scale = (0.03, 0.3, 0.002)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+            rel material:binding = </ShadowRetention/Looks/White>
+        }
+    }
+    def Camera "Camera" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.0, 1.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Camera",
+        }
+    }
+}

@@ -17,11 +17,11 @@ use bevy::{
     },
     pbr::{
         EARLY_SHADOW_PASS, GpuMeshPreprocessPlugin, LATE_SHADOW_PASS, LightEntity,
-        PreprocessBindGroups, Shadow, ShadowView, SkipGpuPreprocess, ViewLightEntities,
-        allocate_uniforms, early_gpu_preprocess, early_prepass_build_indirect_parameters,
-        late_gpu_preprocess, late_prepass_build_indirect_parameters,
-        main_build_indirect_parameters, per_view_shadow_pass, prepare_lights, shared_shadow_pass,
-        unpack_bins,
+        PreprocessBindGroups, RetainedShadowMaps, Shadow, ShadowView, SkipGpuPreprocess,
+        ViewLightEntities, allocate_uniforms, early_gpu_preprocess,
+        early_prepass_build_indirect_parameters, late_gpu_preprocess,
+        late_prepass_build_indirect_parameters, main_build_indirect_parameters,
+        per_view_shadow_pass, prepare_lights, shared_shadow_pass, unpack_bins,
     },
     prelude::{App, Entity, Has, IntoScheduleConfigs, IntoSystem, Or, Query, Res, With, Without},
     render::{
@@ -34,6 +34,7 @@ use bevy::{
         view::{ExtractedView, NoIndirectDrawing},
     },
 };
+use lunco_render::ShadowMapWork;
 
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 struct SharedShadowView;
@@ -264,12 +265,24 @@ pub(super) fn build(app: &mut App) {
         return;
     };
 
-    render_app.add_systems(
+    let work = ShadowMapWork::default();
+    render_app.insert_resource(work.clone()).add_systems(
         Render,
-        route_shared_shadow_views
-            .in_set(RenderSystems::PrepareViews)
-            .after(prepare_lights),
+        (
+            route_shared_shadow_views
+                .in_set(RenderSystems::PrepareViews)
+                .after(prepare_lights),
+            publish_shadow_map_work.in_set(RenderSystems::Cleanup),
+        ),
     );
+    app.insert_resource(work);
+}
+
+fn publish_shadow_map_work(maps: Option<Res<RetainedShadowMaps>>, work: Res<ShadowMapWork>) {
+    if let Some(maps) = maps {
+        let (drawn, kept) = maps.counts();
+        work.publish(drawn, kept);
+    }
 }
 
 fn route_shared_shadow_views(mut roots: Query<(&mut RootNonCameraView, &LightEntity)>) {

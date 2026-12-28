@@ -152,9 +152,9 @@ def main():
         run_authored_scenario(session, "lunco://scenarios/tests/shadow_receiver_crop.rhai",
                               title="SHADOW RECEIVER RASTER", check_count=4, params=params)
         pixels = {name: coverage(output / "bounded.png", expression) for name, expression in {
-            "green": "g > 0.8 && r < 0.2 && b < 0.2",
-            "cyan": "g > 0.8 && b > 0.8 && r < 0.2",
-            "red": "r > 0.8 && g < 0.2",
+            "green": "g > 0.2 && g > 1.5*r && g > 1.5*b",
+            "cyan": "g > 0.2 && b > 0.2 && g > 1.5*r && b > 1.5*r",
+            "red": "r > 0.2 && r > 1.5*g && r > 1.5*b",
         }.items()}
         equality = subprocess.run(["compare", "-metric", "AE", str(output / "bounded.png"),
                                    str(output / "unbounded.png"), "null:"], capture_output=True, text=True)

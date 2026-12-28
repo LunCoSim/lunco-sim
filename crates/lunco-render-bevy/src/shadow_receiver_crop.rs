@@ -16,8 +16,8 @@ use bevy::{
     },
     math::DVec2,
     pbr::{
-        ExtractedDirectionalLight, LightEntity, MeshMaterial3d, Shadow, StandardMaterial,
-        ViewLightEntities, prepare_lights,
+        ExtractedDirectionalLight, LightEntity, MeshMaterial3d, ShadowMapScissors,
+        StandardMaterial, ViewLightEntities, prepare_lights,
     },
     platform::collections::HashMap,
     prelude::*,
@@ -25,7 +25,6 @@ use bevy::{
         Render, RenderApp, RenderSystems,
         camera::TemporalJitter,
         extract_resource::{ExtractResource, ExtractResourcePlugin},
-        render_phase::{Draw, DrawError, DrawFunctions, TrackedRenderPass},
         sync_world::RenderEntity,
         view::ExtractedView,
     },
@@ -41,9 +40,6 @@ const SURFACE_RECEIVER: &str = "lunco.shadow-receiver.surface.v1";
 #[extract_app(RenderApp)]
 struct ReceiverCropInputs(HashMap<(Entity, Entity, usize), (UVec4, u32)>);
 impl SceneResource for ReceiverCropInputs {}
-
-#[derive(Resource, Default)]
-struct ReceiverCropViews(HashMap<Entity, (UVec4, u32)>);
 
 /// Main-world render admission and projected work; GPU acceptance is measured
 /// independently. This component belongs to the camera and retires with it.
@@ -119,9 +115,6 @@ struct ReceiverDomainChanges<'w, 's> {
     enabled: RemovedComponents<'w, 's, bevy::ecs::entity_disabling::Disabled>,
 }
 
-#[derive(Resource, Default)]
-struct WrappedShadowDraws(usize);
-
 pub(super) fn build(app: &mut App) {
     app.register_type::<DirectionalShadowRaster>()
         .register_type::<TemporalJitter>()
@@ -143,18 +136,12 @@ pub(super) fn build(app: &mut App) {
             ),
         );
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
-        render
-            .init_resource::<ReceiverCropViews>()
-            .init_resource::<WrappedShadowDraws>()
-            .add_systems(
-                Render,
-                (
-                    wrap_shadow_draws.in_set(RenderSystems::Prepare),
-                    prepare_receiver_views
-                        .in_set(RenderSystems::PrepareViews)
-                        .after(prepare_lights),
-                ),
-            );
+        render.add_systems(
+            Render,
+            prepare_receiver_views
+                .in_set(RenderSystems::PrepareViews)
+                .after(prepare_lights),
+        );
     }
 }
 
@@ -469,86 +456,36 @@ fn receiver_rect(
     Some(UVec4::new(lo.x, lo.y, extent.x, extent.y))
 }
 
+/// Hand each cropped view to the native shadow pass, which draws only this part
+/// and counts it among the inputs that decide whether a map is still current.
 fn prepare_receiver_views(
     inputs: Res<ReceiverCropInputs>,
-    mut output: ResMut<ReceiverCropViews>,
+    mut output: ResMut<ShadowMapScissors>,
     cameras: Query<(Entity, &ViewLightEntities)>,
-    lights: Query<&LightEntity>,
+    lights: Query<(&LightEntity, &ExtractedView)>,
     directional: Query<&ExtractedDirectionalLight>,
 ) {
     output.0.clear();
     for (camera, views) in &cameras {
         for view in &views.lights {
-            if let Ok(LightEntity::Directional {
-                light_entity,
-                cascade_index,
-            }) = lights.get(*view)
+            if let Ok((
+                LightEntity::Directional {
+                    light_entity,
+                    cascade_index,
+                },
+                extracted,
+            )) = lights.get(*view)
                 && directional
                     .get(*light_entity)
                     .is_ok_and(|light| light.soft_shadow_size.is_none_or(|size| size == 0.0))
-                && let Some(rect) = inputs.0.get(&(*light_entity, camera, *cascade_index))
+                && let Some((rect, size)) = inputs.0.get(&(*light_entity, camera, *cascade_index))
+                && *size == extracted.viewport.z
+                && *size == extracted.viewport.w
             {
                 output.0.insert(*view, *rect);
             }
         }
     }
-}
-
-struct ReceiverCroppedDraw {
-    inner: Box<dyn Draw<Shadow>>,
-    applied_view: Option<Entity>,
-}
-impl Draw<Shadow> for ReceiverCroppedDraw {
-    fn prepare(&mut self, world: &World) {
-        // Native BinnedRenderPhase::render prepares every delegate before
-        // encoding this pass. Its draws share one immutable view and raster.
-        self.applied_view = None;
-        self.inner.prepare(world);
-    }
-    fn draw<'w>(
-        &mut self,
-        world: &'w World,
-        pass: &mut TrackedRenderPass<'w>,
-        view: Entity,
-        item: &Shadow,
-    ) -> Result<(), DrawError> {
-        if self.applied_view != Some(view) {
-            let extracted = world
-                .get::<ExtractedView>(view)
-                .ok_or(DrawError::InvalidViewQuery)?;
-            let full = UVec4::new(0, 0, extracted.viewport.z, extracted.viewport.w);
-            let rect = world
-                .resource::<ReceiverCropViews>()
-                .0
-                .get(&view)
-                .filter(|(_, size)| *size == full.z && *size == full.w)
-                .map(|(rect, _)| *rect)
-                .unwrap_or(full);
-            pass.set_scissor_rect(rect.x, rect.y, rect.z, rect.w);
-            self.applied_view = Some(view);
-        }
-        self.inner.draw(world, pass, view, item)
-    }
-}
-
-/// Draw registration is append-only. Keep native IDs and type indices intact;
-/// wrap each delegate once, including commands added after GPU recovery.
-fn wrap_shadow_draws(
-    functions: Res<DrawFunctions<Shadow>>,
-    mut wrapped: ResMut<WrappedShadowDraws>,
-) {
-    let mut functions = functions.write();
-    if wrapped.0 == functions.draw_functions.len() {
-        return;
-    }
-    let mut tail = functions.draw_functions.split_off(wrapped.0);
-    functions.draw_functions.extend(tail.drain(..).map(|inner| {
-        Box::new(ReceiverCroppedDraw {
-            inner,
-            applied_view: None,
-        }) as Box<dyn Draw<Shadow>>
-    }));
-    wrapped.0 = functions.draw_functions.len();
 }
 
 #[cfg(test)]

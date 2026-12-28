@@ -10,6 +10,7 @@ bevy = { workspace = true, features = ["bevy_light"] }
 lunco-api = { path = "../lunco-api" }
 lunco-api-core = { path = "../lunco-api-core" }
 lunco-environment = { path = "../lunco-environment" }
+lunco-render = { path = "../lunco-render" }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]

@@ -1057,6 +1057,32 @@ far away but receives no shadow, and is not meant to, should carry
 `NotShadowReceiver`. The `object_shadow` editor scene checks the size of a
 small object's shadow and that it holds while the object moves.
 
+## Shadow maps that stay
+
+The shadow pass of the Bevy fork (`bevy_pbr`, `render/shadow_retention.rs`) draws
+a map only when the result would differ from what its texture layer holds. The
+layers live across frames, and a large one is expensive to clear even when no
+caster is in it. `RetainedShadowMaps` describes the contents of each layer by
+value: the shadow view, the light's matrices, the scissor rectangle, the identity
+of every pipeline, and a revision of the casters. The revision changes when a
+caster joins or leaves the phase, when an instance gets another transform or mesh
+(compared bit by bit, since change ticks also report equal writes), and when mesh
+data is uploaded again. A map without casters equals every other empty map, so it
+stays even while the light moves.
+
+A map is drawn in every frame if one of its casters can change without a trace in
+that description: a depth pass that reads the material (alpha masks, a material's own
+vertex stage), a skin, morph targets, a visibility range, occlusion culling, or an
+item that is not a mesh. A depth pass of opaque meshes has no fragment stage, so a
+material without a vertex stage of its own is not bound in it, and meshes of
+different materials share one draw. `ShaderMaterial::uses_prepass_vertex_shader`
+reports whether a vertex stage was authored.
+
+`RenderInventory.shadow_maps` reports the maps `drawn` and `kept` in the last
+rendered frame. The scene test `shadow_map_retention` holds both sides: all maps
+are kept while nothing moves, and the shadows follow a caster that moves,
+disappears or returns, and a light that moves.
+
 ## Directional shadow receiver raster bounds
 
 `lunco-render-bevy::shadow_receiver_crop` owns conservative raster culling for
@@ -1098,27 +1124,21 @@ source record. This application asset lifetime differs from the scene lifetime
 of projected rectangles. `ReceiverCropInputs` is a registered SceneResource;
 the main world computes the exact rectangle map in reusable scratch and
 publishes only changed entries or removals. Camera-owned reflected
-`DirectionalShadowRaster` facts retire with the camera. These facts report
+`DirectionalShadowRaster` facts retire with the camera. The render world hands the
+rectangles to the native pass through `ShadowMapScissors`, which applies them after
+the clear. These facts report
 main-world projected work, not proof that the GPU accepted a rectangle.
 
 Temporal filtering, camera jitter, sub-camera/custom projections and unknown
 material consumers retain the native raster. At the render consumer, PCSS or a
 native shadow viewport with a different allocation size also declines the crop.
-Native shadow attachments clear the full map before the early pass, including
-when the caster phase is empty. Receiver rectangles restrict rasterized draws,
-not the attachment clear, so a removed caster or a moving receiver cannot leave
-old depth in a later sampled region. The late pass loads the native result.
-Camera scheduling and native pass order stay the same, including the
-render-diagnostics wrapper.
-Every point/spot shadow phase explicitly restores the complete native scissor.
-The public native Shadow draw registry retains its IDs and type indices;
-each append-only draw delegate is wrapped once, including after GPU recovery.
-Registration uses typed render resources, preserving parallel preparation.
-Native `BinnedRenderPhase::render` prepares every delegate before encoding its
-pass. Preparation resets the applied-view cache; the first draw selects its
-scissor and subsequent draws for that view reuse it. The cache never spans
-phase preparation, including a new frame or an early/late/shared pass. No
-additional frame clock or duplicate native pass is introduced.
+An early pass that draws clears the full map first. Receiver rectangles restrict
+rasterized draws, not the attachment clear, so a removed caster or a moving
+receiver cannot leave old depth in a later sampled region, and another rectangle
+makes the map another one. The late pass loads the result of the early one.
+Point and spot maps never have a rectangle. The native pass sets the scissor once,
+after the clear, so no draw function is wrapped and nothing has to be restored:
+every render pass starts with the complete one.
 
 The native `TemporalJitter` component is registered for ordinary typed
 reflection. The authored `shadow_receiver_crop.rhai::set_shadow_test_control`

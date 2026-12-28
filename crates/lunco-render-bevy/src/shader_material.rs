@@ -617,6 +617,12 @@ impl Material for ShaderMaterial {
         "embedded://bevy_pbr/prepass/prepass.wesl".into()
     }
 
+    /// Only an authored vertex stage can read the parameters, the camera or the
+    /// time in a depth pass. Without one, depth comes from the mesh alone.
+    fn uses_prepass_vertex_shader(&self) -> bool {
+        self.vertex_shader.is_some()
+    }
+
     fn specialize(
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,

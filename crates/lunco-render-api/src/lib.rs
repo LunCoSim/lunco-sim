@@ -135,7 +135,7 @@ impl ApiQueryProvider for RenderInventoryProvider {
         ApiQuerySchema {
             name: self.name().to_owned(),
             description: Some(
-                "Read the render-relevant size of the scene: entity count, mesh entities with their current view visibility and shadow participation, lights by kind with shadow maps, every camera, and the scene parts that contribute the most mesh entities. ViewVisibility is the union over all views of the last completed frame."
+                "Read the render-relevant size of the scene: entity count, mesh entities with their current view visibility and shadow participation, lights by kind with shadow maps, the shadow maps that the last rendered frame drew and those it kept because their light and casters did not change (absent without a renderer), every camera, and the scene parts that contribute the most mesh entities. ViewVisibility is the union over all views of the last completed frame."
                     .to_owned(),
             ),
             parameters: Some(vec![
@@ -144,7 +144,7 @@ impl ApiQueryProvider for RenderInventoryProvider {
             ]),
             exactly_one_of: Vec::new(),
             response: Some(
-                "{ entities: usize, meshes: { total: usize, visible: usize, shadow_casters: usize, visible_shadow_casters: usize }, lights: { directional: { count, shadows }, point: { count, shadows }, spot: { count, shadows } }, cameras: [{ name: string | (), entity: u64, order: isize, active: bool, target: \"window\" | \"image\" | \"texture_view\" | \"none\" }], mesh_groups: [{ name: string, meshes: usize, visible: usize, shadow_casters: usize }] } with cameras in order and groups by descending mesh count, then name."
+                "{ entities: usize, meshes: { total: usize, visible: usize, shadow_casters: usize, visible_shadow_casters: usize }, lights: { directional: { count, shadows }, point: { count, shadows }, spot: { count, shadows } }, shadow_maps: { drawn: usize, kept: usize } | (), cameras: [{ name: string | (), entity: u64, order: isize, active: bool, target: \"window\" | \"image\" | \"texture_view\" | \"none\" }], mesh_groups: [{ name: string, meshes: usize, visible: usize, shadow_casters: usize }] } with cameras in order and groups by descending mesh count, then name."
                     .to_owned(),
             ),
         }
@@ -241,6 +241,10 @@ impl ApiQueryProvider for RenderInventoryProvider {
                 "point": point.api_value(),
                 "spot": spot.api_value(),
             },
+            "shadow_maps": world.get_resource::<lunco_render::ShadowMapWork>().map(|work| {
+                let (drawn, kept) = work.counts();
+                api_value!({ "drawn": drawn as usize, "kept": kept as usize })
+            }),
             "cameras": cameras
                 .into_iter()
                 .map(|(order, entity, active, name, target)| api_value!({

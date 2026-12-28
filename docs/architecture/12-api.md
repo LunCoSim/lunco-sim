@@ -33,7 +33,8 @@ the most systems. A running schedule is checked out of `Schedules`, so the
 snapshot is captured in `First` and `Last` and rebuilt only when a schedule's
 system count changes. `RenderInventory` (owner `lunco-render-api`, windowed
 hosts only) reports entity and mesh counts with current view visibility and
-shadow participation, lights by kind with shadow maps, every camera, and the
+shadow participation, lights by kind with shadow maps, the shadow maps drawn and
+kept in the last rendered frame, every camera, and the
 scene parts contributing the most mesh entities (`group_depth`, `group_limit`).
 `ReadSky` (same owner) reports the computed sky of a scene on a body with air.
 Together with `CosimStatus` participant sizes they describe what each frame is
