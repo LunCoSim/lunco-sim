@@ -3100,6 +3100,9 @@ pub struct PredictionStateLifecycle<'w> {
     wheel_spins: Option<ResMut<'w, crate::wheel_spin::WheelSpinBuffers>>,
     broken_joints: Option<ResMut<'w, crate::session::HostBrokenJoints>>,
     vessel_inputs: Option<ResMut<'w, crate::session::HostVesselInputs>>,
+    host_pace: Option<ResMut<'w, crate::host_pace::HostPace>>,
+    paced_rate: Option<ResMut<'w, lunco_time::HostPacedRate>>,
+    fixed: Option<Res<'w, Time<Fixed>>>,
 }
 impl PredictionStateLifecycle<'_> {
     /// Take the wheel rates the host had at `host_secs`, as `(gid, rad/s)`.
@@ -3112,6 +3115,18 @@ impl PredictionStateLifecycle<'_> {
             for (gid, rate) in spins {
                 value.report(gid, host_secs, rate);
             }
+        }
+    }
+
+    /// Take the host's report of how far it has simulated and the rate it
+    /// achieves of the `requested` one, and step at the pace that keeps this
+    /// peer's distance to it.
+    pub fn adopt_host_pace(&mut self, host_secs: f64, achieved: Option<f64>, requested: f64) {
+        if let (Some(pace), Some(paced), Some(fixed)) =
+            (&mut self.host_pace, &mut self.paced_rate, &self.fixed)
+        {
+            let rate = pace.observe(host_secs, achieved, requested, simulation_now(fixed));
+            paced.set_if_neq(lunco_time::HostPacedRate(rate));
         }
     }
 
@@ -3179,6 +3194,12 @@ impl PredictionStateLifecycle<'_> {
         if let Some(value) = self.host_paused.as_mut() {
             value.0.clear();
         }
+        if let Some(value) = self.host_pace.as_mut() {
+            **value = crate::host_pace::HostPace::default();
+        }
+        if let Some(value) = self.paced_rate.as_mut() {
+            value.set_if_neq(lunco_time::HostPacedRate::default());
+        }
     }
 }
 fn reset_prediction_scene(
@@ -3234,6 +3255,7 @@ impl Plugin for NetcodePredictionPlugin {
                 .run_if(resource_exists_and_changed::<lunco_core_session::NetworkRole>),
         );
         app.init_resource::<ProxyPlaybackClock>();
+        app.init_resource::<crate::host_pace::HostPace>();
         // Wire-fed session state this plugin consumes. Only this crate touches
         // these resources, so they remain in the networking adapter.
         // Also initialized by `shared::build_networking` for the wire boot;

@@ -38,6 +38,8 @@ use lunco_spatial::attach::{local_pose_to_grid_storage, migrate_to_grid_local_po
 use lunco_spatial::coords::grid_absolute_seeded;
 
 mod collision;
+mod follow_user;
+pub use follow_user::present_followed_user_view;
 pub(crate) mod handoff;
 mod locomotion;
 mod move_to_camera;

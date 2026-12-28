@@ -235,8 +235,8 @@ fn drive(vehicle) {
 // Possession ended (the cancel key, the vehicle's own panel or another program): the view goes back to where it was.
 fn released() {
     if this.driving==() {return;}
-    let back=this.driving.plan; this.driving=();
-    if back && !this.plan_active() {this.enter_plan(());}
+    // The camera returns to the view it had.
+    this.plan=this.driving.plan; this.driving=();
     this.say("");
 }
 

@@ -29,7 +29,6 @@ use avian3d::prelude::{
     AngularVelocity, LinearVelocity, PhysicsSystems, Position, RigidBody, Rotation,
 };
 use bevy::ecs::reflect::ReflectEvent;
-use bevy::ecs::system::SystemParam;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use bevy::reflect::TypePath;
@@ -38,7 +37,6 @@ use big_space::prelude::{CellCoord, Grid};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use leafwing_input_manager::prelude::ActionState;
 use lunco_command_contracts::{Mutation, OpId, SessionId, SyncChannel};
 use lunco_core::GlobalEntityId;
 use lunco_core_runtime::SimTick;
@@ -46,8 +44,7 @@ use lunco_core_session::{
     AppliedInputSeq, LocalSession, NetReplicate, NetSpawn, NetworkRole, ReplicatedSpawn,
     SessionProfiles, SessionRegistry, SyncApplyGuard, authorize,
 };
-use lunco_doc::DocumentId;
-use lunco_embodiment_core::roles::{EmbodimentCorePlugin, LocalEmbodiment};
+use lunco_embodiment_core::roles::EmbodimentCorePlugin;
 use lunco_networking_core::session::SnapshotSample;
 use lunco_spatial::ActivePhysicsFrame;
 
@@ -59,7 +56,6 @@ use lunco_api_codec::{value_from_json, value_to_json};
 use lunco_api_core::{ApiValue, api_value_from_serializable};
 use lunco_celestial::ReferenceFrame;
 use lunco_doc_bevy::JournalResource;
-pub use lunco_doc_bevy::{Presence, PresenceInfo, UserId};
 use lunco_settings::{AppSettingsExt, SettingsSection};
 
 // ── Wire payloads ─────────────────────────────────────────────────────────────
@@ -237,7 +233,7 @@ pub struct DespawnReplicationMsg {
 /// Current positional codec and ordered-control contract.
 /// Bump for wire shape or semantics changes, including command input ordering.
 /// Only this exact version may enter a session.
-pub const WIRE_VERSION: u32 = 16;
+pub const WIRE_VERSION: u32 = 17;
 
 fn validate_wire_version(version: u32) -> Result<(), String> {
     if version != WIRE_VERSION {
@@ -270,23 +266,19 @@ pub struct HandshakeMsg {
 }
 
 /// Low-use resources bundled so [`drain_sync_inbox`] stays within Bevy's
-/// 16-param ceiling: the clock (tutor-status timestamps), the per-command/-capability
-/// authorization policy registry (relay gates), the AOI view centers, and the
-/// client's scenario-manifest stash.
+/// 16-param ceiling: the per-command/-capability authorization policy registry,
+/// what the users see, and the client's scenario-manifest stash.
 ///
 /// (It no longer carries a client-side session-credential store: that resource was
 /// deleted in review N6 — the client stored the handshake token and never read it
 /// back, while authority is bound to the CONNECTION. See [`HandshakeMsg`].)
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct InboundClientCtx<'w, 's> {
-    time: Res<'w, Time>,
     scope: crate::scope::SceneScopeFacts<'w, 's>,
     application_journal: Res<'w, crate::scope::ApplicationJournalBinding>,
     command_policies: Res<'w, lunco_core_session::CommandPolicyRegistry>,
-    // Host-side AOI view centers, updated from inbound `ViewCenter` reports (B4 Phase 1).
-    // Bundled here (vs a top-level param) to keep `drain_sync_inbox` within Bevy's
-    // 16-argument system limit.
-    view_centers: ResMut<'w, ViewCenters>,
+    // What the users see: interest on the host, and the followed view.
+    views: crate::user_view::UserViewInbox<'w, 's>,
     // Client-side stash of the host's scenario manifest (filled by the
     // `ScenarioManifest` arm). Bundled here for the same 16-arg-limit reason;
     // host-side arms are no-ops.
@@ -300,6 +292,9 @@ pub struct InboundClientCtx<'w, 's> {
     unacked_control: ResMut<'w, UnackedControl>,
     // Client: the host's reported transport, followed by the time owner.
     transport_authority: ResMut<'w, lunco_time::TransportAuthority>,
+    // Client: the requested rate and the status that names a slow host.
+    transport: Res<'w, lunco_time::TimeTransport>,
+    status: ResMut<'w, lunco_core_session::NetStatus>,
     // Phase-3 asset transfer queues (bundled for the same 16-arg reason). The
     // arms only enqueue; the actual work runs in `crate::scenario_sync` systems.
     // Client fills `incoming_chunks` (host arm is a no-op); host fills
@@ -316,8 +311,8 @@ pub struct InboundClientCtx<'w, 's> {
     // transport provenance; a client Twin uses its separate scoped mirror.
     // `Option` permits minimal networking hosts without an authored journal.
     journal: Option<ResMut<'w, JournalResource>>,
-    // Named-frame conversion service for observer AOI reports. A sender's
-    // private Grid nesting never crosses the network boundary.
+    // Named-frame conversion for replicated poses: a sender's private grid
+    // nesting never crosses the network boundary.
     frame_index: Res<'w, lunco_celestial_spatial_core::ReferenceFrameIndex>,
     active_physics_frame: Res<'w, ActivePhysicsFrame>,
     frame_parents: Query<'w, 's, &'static ChildOf>,
@@ -344,28 +339,6 @@ pub struct ProfilesMsg {
     pub entries: Vec<(u64, String, [u8; 3])>,
 }
 
-/// Embodiment pose in an explicit semantic reference frame.
-///
-/// The wire never exposes BigSpace's private `(CellCoord, f32 remainder)`
-/// representation. That split depends on the sender's concrete grid nesting
-/// and cannot be interpreted safely by another scene. Position and orientation
-/// cross the boundary in f64; the receiver resolves `frame` and performs its
-/// own terminal BigSpace split automatically.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct FramedAvatarPose {
-    pub position_m: [f64; 3],
-    pub orientation_xyzw: [f64; 4],
-    pub frame: ReferenceFrame,
-}
-
-/// Position in a named semantic frame. Internal BigSpace cell splits are not
-/// stable across processes and therefore never appear here.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct FramedPosition {
-    pub position_m: [f64; 3],
-    pub frame: ReferenceFrame,
-}
-
 /// Build the `(session, name, color)` wire rows for a [`ProfilesMsg`] from the
 /// authoritative [`SessionProfiles`], filling a deterministic per-session color
 /// for any session that has no explicit one. Shared by the periodic broadcast and
@@ -383,100 +356,6 @@ pub fn profile_wire_entries(profiles: &SessionProfiles) -> Vec<(u64, String, [u8
             (s, n.clone(), color)
         })
         .collect()
-}
-
-/// Client→host report of a peer's world-space view center (B4 Phase 1).
-///
-/// A peer that POSSESSES a vehicle has a host-derivable center (the vehicle's
-/// authoritative position), so this report is only load-bearing for a FREE
-/// observer flying the scene with no possession — the host has no other way to
-/// know where it is looking. The client emits it from its `LocalEmbodiment` position
-/// at `interest_hz` on the lossy `ControlStream` (a dropped report just reuses the
-/// last center for one recompute; AOI hysteresis tolerates the staleness).
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ViewCenterMsg {
-    pub center: FramedPosition,
-}
-
-/// Host/client update for mouse cursor positions.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CursorUpdateMsg {
-    pub session: u64,
-    pub cursor: Option<[f32; 2]>,
-    pub color: Option<[u8; 3]>,
-}
-
-/// Persisted user cursor sharing/update preferences.
-#[derive(Resource, serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
-pub struct CursorSettings {
-    /// Update frequency/rate in Hz.
-    pub update_hz: f32,
-    /// Send updates only if the cursor moved by more than a delta.
-    pub update_on_delta_only: bool,
-    /// Whether to broadcast/transmit local mouse cursor to peers.
-    pub enabled: bool,
-    /// User selected cursor / name tag color.
-    pub color: [u8; 3],
-}
-
-impl Default for CursorSettings {
-    fn default() -> Self {
-        Self {
-            update_hz: 10.0,
-            update_on_delta_only: true,
-            enabled: false,
-            color: [137, 220, 235], // default sky blue color
-        }
-    }
-}
-
-impl SettingsSection for CursorSettings {
-    const KEY: &'static str = "presence_cursor";
-}
-
-/// Host/client tutorial state update message.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct TutorStatusMsg {
-    /// The session ID of the tutor.
-    pub tutor_session: u64,
-    /// The active document on the tutor's screen.
-    pub active_doc: Option<DocumentId>,
-    /// The active perspective on the tutor's screen.
-    pub active_perspective: Option<String>,
-    /// The tutor avatar's f64 pose in a named semantic frame.
-    pub avatar_state: Option<FramedAvatarPose>,
-    /// The target client ID, if any (None = Everyone).
-    pub target_client: Option<u64>,
-    /// Whether the tutor is observing the target's view.
-    pub observe_mode: bool,
-    /// Whether the tutor allows students/followers to move freely (disables continuous follow lock).
-    pub allow_free_movement: bool,
-}
-
-/// Student → tutor: streaming student's status back to tutor for observation.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct StudentStatusMsg {
-    /// The session ID of the student.
-    pub student_session: u64,
-    /// The active document on the student's screen.
-    pub active_doc: Option<DocumentId>,
-    /// The active perspective on the student's screen.
-    pub active_perspective: Option<String>,
-    /// The student avatar's f64 pose in a named semantic frame.
-    pub avatar_state: Option<FramedAvatarPose>,
-}
-
-/// Tutor → clients: one-shot perspective sharing.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SharePerspectiveMsg {
-    /// The session ID of the tutor.
-    pub tutor_session: u64,
-    /// The active document on the tutor's screen.
-    pub active_doc: Option<DocumentId>,
-    /// The active perspective on the tutor's screen.
-    pub active_perspective: Option<String>,
-    /// The tutor avatar's f64 pose in a named semantic frame.
-    pub avatar_state: Option<FramedAvatarPose>,
 }
 
 /// Host → clients presence: an experiment run's status advanced (Queued →
@@ -529,59 +408,6 @@ impl PendingRunStatus {
 #[derive(Resource, Default)]
 pub struct RequestManifestRebuild(pub bool);
 
-/// Persisted user tutorial preferences.
-/// Live tutor/student session state. Although registered as a `SettingsSection`
-/// for resource wiring, ALL fields are transient session state — they must NOT
-/// persist across boots (you should never boot already teaching/following, with
-/// a stale target, or with a sticky free-movement choice). Every field is
-/// `#[serde(skip)]`, so a saved config always reloads as `Default`.
-#[derive(Resource, serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug, Default)]
-pub struct TutorialSettings {
-    /// Whether the local user is running as the tutor (streaming state).
-    #[serde(skip)]
-    pub teach_mode: bool,
-    /// Whether the local user is following the tutorial (blocking input, mirroring tutor).
-    #[serde(skip)]
-    pub follow_mode: bool,
-    /// Specific student session ID that the tutor is targeting (None = Everyone).
-    #[serde(skip)]
-    pub target_client: Option<u64>,
-    /// Whether the tutor is currently observing the target student's view instead of broadcasting.
-    #[serde(skip)]
-    pub observe_mode: bool,
-    /// Whether the tutor allows students/followers to move freely (disables continuous follow lock).
-    #[serde(skip)]
-    pub allow_free_movement: bool,
-    /// Local consent: whether *this* user allows a **broadcasting** tutor (one that
-    /// targets Everyone) to lock its view. Opt-in, default `false` — a broadcast
-    /// `TutorStatus` can no longer freeze a peer that hasn't agreed to follow. An
-    /// explicitly-targeted student (`target_client == me`) is a deliberate 1:1
-    /// selection and is honored regardless of this flag. Session-transient (`skip`).
-    #[serde(skip)]
-    pub follow_opt_in: bool,
-}
-
-impl SettingsSection for TutorialSettings {
-    const KEY: &'static str = "presence_tutorial";
-}
-
-/// Local cached tutor status received from the network.
-#[derive(Resource, Default, Clone, Debug)]
-pub struct TutorStatusResource {
-    pub active_doc: Option<DocumentId>,
-    pub active_perspective: Option<String>,
-    pub avatar_state: Option<FramedAvatarPose>,
-    pub target_client: Option<u64>,
-    pub observe_mode: bool,
-    pub allow_free_movement: bool,
-    pub observed_student_doc: Option<DocumentId>,
-    pub observed_student_perspective: Option<String>,
-    pub observed_student_avatar_state: Option<FramedAvatarPose>,
-    pub tutor_active: bool,
-    pub last_received_time: Option<f64>,
-    pub one_shot_snap_request: Option<SharePerspectiveMsg>,
-}
-
 /// Everything that crosses the wire, tagged for reliable/unreliable routing by
 /// the accompanying [`SyncChannel`]. `lunco-networking` (de)serializes these.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -593,19 +419,15 @@ pub enum SyncEnvelope {
     Ownership(OwnershipMsg),
     Profiles(ProfilesMsg),
     Ack(lunco_command_contracts::Ack),
-    Cursor(CursorUpdateMsg),
-    TutorStatus(TutorStatusMsg),
-    StudentStatus(StudentStatusMsg),
-    SharePerspective(SharePerspectiveMsg),
     // Appended LAST on purpose: the bincode codec is positional, so inserting a
     // variant mid-enum shifts every later discriminant and breaks a version-skewed
     // peer (stale wasm bundle vs fresh host). Adding at the end leaves all existing
     // variants' discriminants unchanged; only peers that know `Despawn` use it.
     Despawn(DespawnReplicationMsg),
-    // Same positional-codec rule: append after `Despawn`. Client→host only.
-    ViewCenter(ViewCenterMsg),
+    /// Client → host, and host → the followers of that user: what a user sees.
+    UserView(crate::user_view::UserViewMsg),
     // ── Scenario distribution (appended LAST; see `scenario` mod) ──────────
-    // Same positional-bincode rule: appended after `ViewCenter` so all prior
+    // Same positional-bincode rule: appended after `UserView` so all prior
     // discriminants stay stable. A stale wasm client (no scenario support) vs a
     // fresh host simply doesn't send/handle these — the variants are ignored,
     // never shifted. Reserve all four now so Phase 3 (asset chunk transfer)
@@ -655,6 +477,10 @@ pub enum SyncEnvelope {
     VesselInputs(VesselInputsMsg),
     /// Host → clients: the values the host's programs published.
     SessionValues(SessionValuesMsg),
+    /// Host → clients: how far the host has simulated and how fast it does.
+    HostPace(HostPaceMsg),
+    /// Client → host: whose view the client wants to see.
+    FollowUser(crate::user_view::FollowUserMsg),
 }
 
 /// Host → the client that sent a command: the host did not apply it, and why.
@@ -753,6 +579,17 @@ impl TimeTransportMsg {
             rate: transport.rate,
         }
     }
+}
+
+/// Host → clients, several times a second while the host's simulation runs: the
+/// simulated time it has reached and the rate it achieves, which is less than
+/// the requested one on a host that cannot keep up. A lost report is replaced
+/// by the next, so it rides the best-effort channel.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HostPaceMsg {
+    pub simulated_secs: f64,
+    /// Simulated per real second; `None` until the host has measured it.
+    pub achieved_rate: Option<f64>,
 }
 
 /// A client follows its host's transport from joining until leaving; every other
@@ -1011,7 +848,7 @@ pub struct ReplicationState {
 pub struct PeerInterest(pub HashMap<SessionId, HashSet<u64>>);
 
 /// Host-side latest reported world-space view center per peer, from each client's
-/// [`ViewCenterMsg`]. Read by [`recompute_interest`] for FREE observers (possessing
+/// [`crate::user_view::UserViewMsg`]. Read by [`recompute_interest`] for FREE observers (possessing
 /// peers use their vehicle position instead). Pruned when a session disconnects.
 #[derive(Resource, Default)]
 pub struct ViewCenters(pub HashMap<SessionId, DVec3>);
@@ -1710,31 +1547,17 @@ fn trigger_wire_command(
 // ── Inbox drain (commands / snapshots / spawns / handshake) ───────────────────
 
 /// Host capability gate for inbound envelopes keyed by a well-known capability
-/// (`lunco_core_session::capability::*`): the avatar-control relays
-/// (`TutorStatus`/`StudentStatus`/`SharePerspective`, which seize peers' camera +
-/// input) and the journal plane (`JournalEdit`, who may mutate shared authored
-/// content). The host drops such an envelope from a sender lacking the capability's
-/// role. Single chokepoint for that policy — change the required role in the
-/// registry, not in each arm.
+/// (`lunco_core_session::capability::*`), such as the journal plane
+/// (`JournalEdit`, who may change shared authored content). The host drops such an
+/// envelope from a sender lacking the capability's role.
 ///
-/// Returns whether the arm should keep processing:
-/// - non-host peer → `true` (clients never gate; they trust the host's decisions),
-/// - host + sender satisfies the capability's role → `true` (caller processes it),
-/// - host + sender lacks the role → `false` (caller rejects / `continue`s).
+/// Returns whether the arm should keep processing: always on a client, which
+/// trusts the host's decisions, and on the host if the sender has the role.
 ///
-/// **Policy is data, not hardcoded.** The required role for `capability`
-/// (`lunco_core_session::capability::*`) is resolved from the shared
-/// [`CommandPolicyRegistry`], exactly like a reflected command goes through
-/// [`authorize`]. By default these capabilities are absent from the registry and
-/// resolve to [`CommandPolicy::OPEN`] (Observer floor), so any authenticated peer
-/// may relay — the open-sandbox default. RBAC is introduced by registering or
-/// overriding the capability's policy (e.g. tighten `SHARE_PERSPECTIVE` to
-/// `Operator`), with no change to this gate.
-///
-/// Orthogonal protections remain regardless of role policy: the `authenticated +
-/// server-issued token` credential floor (`SessionRbac::is_authorized`), the
-/// per-sender identity binding done by each relay arm (anti-spoof), and the
-/// per-peer follow opt-in / explicit-target consent in the `TutorStatus` arm.
+/// The required role comes from the shared [`CommandPolicyRegistry`], exactly like
+/// that of a reflected command in [`authorize`]. A capability absent from it
+/// resolves to [`CommandPolicy::OPEN`], so any authenticated peer passes; a
+/// deployment tightens one by registering or overriding its policy.
 #[inline]
 fn authed_for_capability(
     role: &NetworkRole,
@@ -1758,15 +1581,8 @@ pub fn drain_sync_inbox(
     mut ctx: InboundClientCtx,
     mut tick: ResMut<SimTick>,
     mut registry: ResMut<SessionRegistry>,
-    // Host gates tutor/student/perspective relays on the sender's role (same bar
-    // as the other state-mutating commands) and binds their claimed session to the
-    // actual sender — these messages seize peers' avatar camera + input.
     rbac: Res<lunco_core_session::SessionRbac>,
     mut profiles: ResMut<SessionProfiles>,
-    mut presence: ResMut<Presence>,
-    mut outbox: ResMut<SyncOutbox>,
-    mut tutor_status: ResMut<TutorStatusResource>,
-    mut tutorial_settings: ResMut<TutorialSettings>,
     // Resolves a replicated `Despawn`'s gid back to its local proxy entity (O(1)).
     entities: Res<ApiEntityRegistry>,
 ) {
@@ -1811,7 +1627,7 @@ pub fn drain_sync_inbox(
     }
     // Order within a frame: possession/structural commands BEFORE control commands.
     // Only sort when a control command is actually present — otherwise every entry
-    // keys to 0 (the common case: a batch of snapshots/cursors) and the sort is pure
+    // keys to 0 (the common case: a batch of snapshots) and the sort is pure
     // overhead. The stable sort preserves arrival order among equal keys.
     let has_control = drained.iter().any(|entry| {
         matches!(&entry.envelope, SyncEnvelope::Command(m) if is_control_command(&m.payload.type_name))
@@ -2159,224 +1975,36 @@ pub fn drain_sync_inbox(
                     Err(detail) => warn!("[net] rejected host time transport: {detail}"),
                 }
             }
-            SyncEnvelope::Cursor(c) => {
-                let session_id = if role.is_host() {
-                    sender
+            SyncEnvelope::HostPace(report) => {
+                // Authority: only the host reports the session's pace.
+                if role.is_host() {
+                    continue;
+                }
+                let requested = ctx.transport.rate;
+                ctx.scenario.prediction.adopt_host_pace(
+                    report.simulated_secs,
+                    report.achieved_rate,
+                    requested,
+                );
+                let share = report
+                    .achieved_rate
+                    .map(|achieved| achieved / requested)
+                    .filter(|share| *share < lunco_networking_core::host_pace::KEEPS_UP);
+                if ctx.status.host_rate_share != share {
+                    ctx.status.host_rate_share = share;
+                }
+            }
+            SyncEnvelope::UserView(message) => {
+                if role.is_host() {
+                    ctx.views.receive_on_host(sender, local.0, message);
                 } else {
-                    SessionId(c.session)
-                };
-
-                // If it is a client and it's our own cursor, ignore it to prevent echos
-                if !role.is_host() && session_id == local.0 {
-                    continue;
-                }
-
-                // Update presence info in `Presence` resource. Create the entry if the
-                // peer has none yet — presence is normally seeded from `SessionProfiles`
-                // (`sync_presence_with_profiles`), so a just-connected peer that hasn't
-                // set a name would otherwise have its cursor silently dropped until it
-                // names itself. Falls back to its profile name / "Player <id>".
-                let uid = UserId(session_id.0);
-                let info = presence.users.entry(uid).or_insert_with(|| PresenceInfo {
-                    display_name: profiles
-                        .profiles
-                        .get(&session_id.0)
-                        .cloned()
-                        .unwrap_or_else(|| format!("Player {}", session_id.0)),
-                    color: c
-                        .color
-                        .or_else(|| profiles.colors.get(&session_id.0).copied())
-                        .unwrap_or_else(|| generate_user_color(session_id.0)),
-                    active_doc: None,
-                    cursor: None,
-                });
-                info.cursor = c.cursor;
-                if let Some(color) = c.color {
-                    info.color = color;
-                }
-
-                // If we are host, we also need to broadcast this cursor update to all other clients.
-                // Relay a clear (cursor None) reliably so peers never keep a ghost cursor;
-                // live positions stay on the lossy ControlStream.
-                if role.is_host() {
-                    if let Some(color) = c.color {
-                        profiles.colors.insert(session_id.0, color);
-                    }
-                    let channel = if c.cursor.is_none() {
-                        SyncChannel::CommandBus
-                    } else {
-                        SyncChannel::ControlStream
-                    };
-                    outbox.0.push((
-                        channel,
-                        SyncEnvelope::Cursor(CursorUpdateMsg {
-                            session: session_id.0,
-                            cursor: c.cursor,
-                            color: c.color,
-                        }),
-                    ));
+                    ctx.views.adopt(&message);
                 }
             }
-            SyncEnvelope::ViewCenter(vc) => {
-                // Host-only: record the peer's reported free-observer center keyed on
-                // the TRUSTED sender (the connection-bound session), so a peer can't
-                // report a center "as" another session. Clients ignore it (the host is
-                // the sole consumer — it never relays view centers). Convert the
-                // named f64 position into the host's canonical World frame; private
-                // sender cells and local mounts never cross this boundary.
-                if role.is_host() && sender != SessionId::LOCAL {
-                    let Some((world_position, _)) =
-                        lunco_celestial_spatial_core::transform_pose_between_reference_frames(
-                            DVec3::from_array(vc.center.position_m),
-                            DQuat::IDENTITY,
-                            vc.center.frame,
-                            ReferenceFrame::World,
-                            &ctx.frame_index,
-                            &ctx.frame_parents,
-                            &ctx.frame_grids,
-                            &ctx.frame_spatial,
-                        )
-                    else {
-                        error_once!(
-                            "cannot consume view center from {:?}: {:?} -> World is missing or disconnected",
-                            sender,
-                            vc.center.frame
-                        );
-                        continue;
-                    };
-                    ctx.view_centers.0.insert(sender, world_position);
-                }
-            }
-            SyncEnvelope::TutorStatus(mut msg) => {
-                // Host authz + anti-spoof: tutor mode seizes targeted peers' avatar
-                // camera and locks their input. Gate (one chokepoint) then bind the
-                // tutor identity to the actual sender (mirroring the `Cursor` arm) so a
-                // peer can't claim to be another session. See [`authed_for_capability`].
-                if !authed_for_capability(
-                    &role,
-                    &rbac,
-                    &ctx.command_policies,
-                    sender,
-                    lunco_core_session::capability::TUTOR_STATUS,
-                ) {
-                    continue;
-                }
+            SyncEnvelope::FollowUser(message) => {
+                // Only the host sends views on.
                 if role.is_host() {
-                    msg.tutor_session = sender.0;
-                    outbox.0.push((
-                        SyncChannel::ControlStream,
-                        SyncEnvelope::TutorStatus(msg.clone()),
-                    ));
-                }
-
-                // Allow anyone (including host) to follow the teacher, except the teacher themselves
-                if msg.tutor_session != local.0.0 {
-                    tutor_status.active_doc = msg.active_doc;
-                    tutor_status.active_perspective = msg.active_perspective.clone();
-                    tutor_status.target_client = msg.target_client;
-                    tutor_status.observe_mode = msg.observe_mode;
-                    tutor_status.avatar_state = msg.avatar_state;
-
-                    // Update timestamp and active status
-                    let elapsed = ctx.time.elapsed_secs_f64();
-                    tutor_status.last_received_time = Some(elapsed);
-
-                    // Per-peer follow opt-in. The network may force *this* peer's
-                    // follow lock only when the peer consents:
-                    //   - explicit target (`target_client == me`) → deliberate 1:1
-                    //     selection, always honored;
-                    //   - broadcast (`target_client == None`) → only locks peers that
-                    //     opted in (`follow_opt_in`).
-                    // A non-consenting peer's `follow_mode` is left untouched (its own
-                    // manual choice stands), so one broadcast can no longer freeze every
-                    // peer in the session — the residual half of review H2.
-                    let is_explicitly_targeted = msg.target_client == Some(local.0.0);
-                    let is_broadcast = msg.target_client.is_none();
-                    let consented =
-                        is_explicitly_targeted || (is_broadcast && tutorial_settings.follow_opt_in);
-
-                    if consented {
-                        if !tutor_status.tutor_active {
-                            // First status from this tutor: enter follow unless the
-                            // tutor allows free movement.
-                            tutorial_settings.follow_mode = !msg.allow_free_movement;
-                        } else {
-                            let was_locked = !tutor_status.allow_free_movement;
-                            // Tutor flipped locked → free: release the lock (the peer
-                            // may still re-follow voluntarily).
-                            if was_locked && msg.allow_free_movement {
-                                tutorial_settings.follow_mode = false;
-                            }
-                            // Tutor flipped free → locked: re-engage the lock.
-                            if !msg.allow_free_movement {
-                                tutorial_settings.follow_mode = true;
-                            }
-                        }
-                    }
-                    tutor_status.allow_free_movement = msg.allow_free_movement;
-                    tutor_status.tutor_active = true;
-                }
-            }
-            SyncEnvelope::StudentStatus(mut msg) => {
-                // Relay so a *client*-tutor receives it too (the host may not be the
-                // observer). Each peer's arm below filters by teach/observe/target, so a
-                // broadcast is safe — only the observing tutor consumes it. Without this,
-                // observe-mode silently works only when the tutor happens to be the host.
-                //
-                // Anti-spoof: bind the report to its actual sender so a peer can't
-                // impersonate another student and pollute the observing tutor's
-                // mirrored view. See [`authed_for_capability`].
-                if !authed_for_capability(
-                    &role,
-                    &rbac,
-                    &ctx.command_policies,
-                    sender,
-                    lunco_core_session::capability::STUDENT_STATUS,
-                ) {
-                    continue;
-                }
-                if role.is_host() {
-                    msg.student_session = sender.0;
-                    outbox.0.push((
-                        SyncChannel::ControlStream,
-                        SyncEnvelope::StudentStatus(msg.clone()),
-                    ));
-                }
-
-                // If we are currently observing this student:
-                if tutorial_settings.teach_mode
-                    && tutorial_settings.target_client == Some(msg.student_session)
-                    && tutorial_settings.observe_mode
-                {
-                    tutor_status.observed_student_doc = msg.active_doc;
-                    tutor_status.observed_student_perspective = msg.active_perspective.clone();
-                    tutor_status.observed_student_avatar_state = msg.avatar_state;
-                }
-            }
-            SyncEnvelope::SharePerspective(mut msg) => {
-                // Same authz + anti-spoof as TutorStatus: a SharePerspective snaps
-                // every targeted peer's avatar/camera to the sender's view. See
-                // [`authed_for_capability`].
-                if !authed_for_capability(
-                    &role,
-                    &rbac,
-                    &ctx.command_policies,
-                    sender,
-                    lunco_core_session::capability::SHARE_PERSPECTIVE,
-                ) {
-                    continue;
-                }
-                if role.is_host() {
-                    msg.tutor_session = sender.0;
-                    // Relay to other clients
-                    outbox.0.push((
-                        SyncChannel::CommandBus, // reliable
-                        SyncEnvelope::SharePerspective(msg.clone()),
-                    ));
-                }
-
-                if msg.tutor_session != local.0.0 {
-                    tutor_status.one_shot_snap_request = Some(msg);
+                    ctx.views.follow(sender, message);
                 }
             }
             // ── Scenario distribution ───────────────────────────────────────
@@ -2965,6 +2593,7 @@ pub(crate) fn compute_interest_sets(
     dynamic: &HashSet<u64>,
     table: &[(u64, u64)],
     view_centers: &HashMap<SessionId, DVec3>,
+    followers: &crate::user_view::ViewFollowers,
     prev: &HashMap<SessionId, HashSet<u64>>,
     radius: f32,
     exit_radius: f32,
@@ -2984,16 +2613,17 @@ pub(crate) fn compute_interest_sets(
             .iter()
             .filter_map(|&(g, s)| (s == session.0).then_some(g))
             .collect();
-        // Center: possessed vehicle first (host-derivable), else the reported
-        // free-observer center, else fail open to everything.
-        let center = owned
-            .iter()
-            .find_map(|g| positions.get(g).copied())
-            .or_else(|| view_centers.get(&session).copied());
+        // Center: what a user who follows another one sees, else the possessed
+        // vehicle, else what a free observer sees, else fail open to everything.
+        let seen = view_centers.get(&session).copied();
+        let center = seen
+            .filter(|_| followers.follows(session))
+            .or_else(|| owned.iter().find_map(|g| positions.get(g).copied()))
+            .or(seen);
         let Some(c) = center else {
             // FAIL-OPEN, BUT BOUNDED (review N5). A peer with no view center gets
             // "everything" — and that is the state for the first ~200 ms of EVERY
-            // connect, and PERMANENTLY for a free observer whose `ViewCenter` reports
+            // connect, and PERMANENTLY for a free observer whose `UserView` reports
             // are dropped (they ride the lossy `ControlStream`). Unbounded, that
             // silently reinstates full-scene replication for the peer that can least
             // afford it. Cap the fail-open set: keep at most `FAIL_OPEN_CAP` gids,
@@ -3128,8 +2758,8 @@ fn snapshot_refresh_period(gid: u64, refresh_secs: f64) -> f64 {
 ///      `RigidBody::Dynamic` the client locally predicts; their authoritative stream
 ///      can't be culled by raw distance or the prediction silently desyncs.
 ///
-/// View center = the peer's possessed vehicle (host-derivable) if it possesses one,
-/// else its last [`ViewCenterMsg`] report (free observer), else **fail open**
+/// View center = what the peer reports to see ([`crate::user_view::UserViewMsg`]) if it
+/// follows another user or possesses no vehicle, else its possessed vehicle, else **fail open**
 /// (interested in everything) so the cull can never blind a client.
 pub fn recompute_interest(
     role: Res<NetworkRole>,
@@ -3141,6 +2771,7 @@ pub fn recompute_interest(
     registry: Res<SessionRegistry>,
     rbac: Res<lunco_core_session::SessionRbac>,
     view_centers: Res<ViewCenters>,
+    followers: Res<crate::user_view::ViewFollowers>,
     q: Query<(Entity, &GlobalEntityId, Option<&RigidBody>), With<NetReplicate>>,
     q_parents: Query<&ChildOf>,
     q_grids: Query<&Grid>,
@@ -3190,6 +2821,7 @@ pub fn recompute_interest(
         &dynamic,
         &table,
         &view_centers.0,
+        &followers,
         &interest.0,
         config.aoi_radius,
         config.aoi_exit_radius,
@@ -3291,43 +2923,6 @@ pub fn broadcast_despawns(
     }
 }
 
-/// Sync `Presence` users with `SessionProfiles`.
-pub fn sync_presence_with_profiles(profiles: Res<SessionProfiles>, mut presence: ResMut<Presence>) {
-    if !profiles.is_changed() {
-        return;
-    }
-    // Remove users that are no longer in profiles
-    presence
-        .users
-        .retain(|uid, _| profiles.profiles.contains_key(&uid.0));
-
-    // Add/update users from profiles
-    for (&session_id, name) in &profiles.profiles {
-        let uid = UserId(session_id);
-        let color = profiles
-            .colors
-            .get(&session_id)
-            .copied()
-            .unwrap_or_else(|| generate_user_color(session_id));
-        if let Some(info) = presence.users.get_mut(&uid) {
-            if info.display_name != *name {
-                info.display_name = name.clone();
-            }
-            info.color = color;
-        } else {
-            presence.users.insert(
-                uid,
-                PresenceInfo {
-                    display_name: name.clone(),
-                    color,
-                    active_doc: None,
-                    cursor: None,
-                },
-            );
-        }
-    }
-}
-
 /// Generate a stable, pleasant color for a user session based on the Catppuccin palette.
 pub fn generate_user_color(session_id: u64) -> [u8; 3] {
     let colors = [
@@ -3344,874 +2939,6 @@ pub fn generate_user_color(session_id: u64) -> [u8; 3] {
     ];
     let idx = (session_id as usize) % colors.len();
     colors[idx]
-}
-
-/// Seed the local user's cursor/name-tag color from their session id the first frame
-/// a session exists, so peers are visually distinct by default instead of all sharing
-/// the hardcoded `CursorSettings` default (which, once transmitted, used to overwrite
-/// every peer's `generate_user_color` and collapse all tags to one color). A color the
-/// user explicitly saved (anything other than the shared default) is left untouched.
-/// Runs in `Update` rather than `Startup` so it lands after persisted settings load.
-fn seed_local_cursor_color(
-    role: Res<NetworkRole>,
-    local: Option<Res<LocalSession>>,
-    mut settings: ResMut<CursorSettings>,
-    mut done: Local<bool>,
-) {
-    if *done {
-        return;
-    }
-    let Some(local) = local else {
-        return;
-    };
-    // Only seed in a networked session. In Standalone (the default boot mode) the
-    // session is LOCAL(0) and there are no peers to disambiguate against; seeding —
-    // and latching `done` — there would leave a later Standalone→JoinServer client
-    // stuck on color(0) (mauve), colliding with the host. Returning WITHOUT setting
-    // `done` keeps the system armed for the eventual Join.
-    if !role.is_networked() {
-        return;
-    }
-    // A networked client's real session id arrives with the handshake (a few frames
-    // after Join); until then `LocalSession` is LOCAL(0). Seeding now would give
-    // every client color(0) — so wait. The host is authoritatively LOCAL and resolves
-    // immediately, so it seeds right away (its own color legitimately *is* color(0)).
-    if !role.is_host() && local.0 == SessionId::LOCAL {
-        return;
-    }
-    *done = true;
-    if settings.color == CursorSettings::default().color {
-        settings.color = generate_user_color(local.0.0);
-    }
-}
-
-/// Send local mouse cursor updates to the server based on the CursorSettings.
-pub fn send_local_cursor_updates(
-    role: Res<NetworkRole>,
-    local: Res<LocalSession>,
-    settings: Res<CursorSettings>,
-    tutorial_settings: Res<TutorialSettings>,
-    q_window: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    pointer: lunco_interaction_core::PrimaryMousePointer,
-    mut last_sent: Local<Option<[f32; 2]>>,
-    mut timer: Local<f32>,
-    time: Res<Time>,
-    mut outbox: ResMut<SyncOutbox>,
-    mut presence: ResMut<Presence>,
-) {
-    // Only active if we are in a networked session
-    if !role.is_networked() {
-        return;
-    }
-
-    let is_demo = std::env::var("LUNCO_DEMO_CURSOR").is_ok();
-    let is_tutor = tutorial_settings.teach_mode;
-    if !settings.enabled && !is_demo && !is_tutor {
-        // If we previously sent a cursor position, clear it on the network. Send the
-        // clear over the *reliable* CommandBus (not the lossy ControlStream the live
-        // positions use): a dropped clear would leave a ghost cursor frozen on peers.
-        if last_sent.is_some() {
-            *last_sent = None;
-            outbox.0.push((
-                SyncChannel::CommandBus,
-                SyncEnvelope::Cursor(CursorUpdateMsg {
-                    session: local.0.0,
-                    cursor: None,
-                    color: Some(settings.color),
-                }),
-            ));
-            if role.is_host() {
-                let uid = UserId(local.0.0);
-                if let Some(info) = presence.users.get_mut(&uid) {
-                    info.cursor = None;
-                }
-            }
-        }
-        return;
-    }
-
-    *timer += time.delta_secs();
-    let interval = 1.0 / settings.update_hz.max(0.1);
-    if *timer < interval {
-        return;
-    }
-
-    let current_pos = if is_demo {
-        let elapsed = time.elapsed_secs();
-        let (w, h) = q_window
-            .iter()
-            .next()
-            .map(|win| (win.width(), win.height()))
-            .unwrap_or((1920.0, 1080.0));
-        Some([
-            w * (0.5 + (elapsed * 2.0).cos() * 0.25),
-            h * (0.5 + (elapsed * 2.0).sin() * 0.25),
-        ])
-    } else {
-        pointer.position().map(|pos| [pos.x, pos.y])
-    };
-
-    // Check if we need to send the update
-    let should_send = if settings.update_on_delta_only {
-        match (current_pos, *last_sent) {
-            (Some(curr), Some(last)) => {
-                let dx = curr[0] - last[0];
-                let dy = curr[1] - last[1];
-                // Check if moved more than 2 pixels
-                (dx * dx + dy * dy).sqrt() > 2.0
-            }
-            (None, None) => false,
-            _ => true, // transition between Some and None
-        }
-    } else {
-        true
-    };
-
-    if should_send {
-        *timer = 0.0;
-        *last_sent = current_pos;
-
-        // Push update to the outbox so it is sent to the server (or broadcast if host)
-        outbox.0.push((
-            SyncChannel::ControlStream, // Unreliable fast datagram channel
-            SyncEnvelope::Cursor(CursorUpdateMsg {
-                session: local.0.0,
-                cursor: current_pos,
-                color: Some(settings.color),
-            }),
-        ));
-
-        // If we are host, we also update our own cursor in our local Presence registry
-        if role.is_host() {
-            let uid = UserId(local.0.0);
-            if let Some(info) = presence.users.get_mut(&uid) {
-                info.cursor = current_pos;
-            }
-        }
-    }
-}
-
-/// Client → host: report this peer's world-space view center for AOI culling (B4
-/// Phase 1). Emitted from the `LocalEmbodiment` position at `interest_hz` on the lossy
-/// `ControlStream`. Only a remote client reports — the host computes its own interest
-/// directly (and skips itself as `SessionId::LOCAL`). A possessing peer's center is
-/// host-derivable from the vehicle, but reporting unconditionally is cheap (~12 B at
-/// 5 Hz) and lets the host uniformly fall back to the report when possession lapses.
-pub fn send_view_center_updates(
-    role: Res<NetworkRole>,
-    config: Res<NetworkConfig>,
-    avatar_pose: AvatarPoseContext,
-    mut timer: Local<f32>,
-    mut last_sent: Local<Option<FramedPosition>>,
-    time: Res<Time>,
-    mut outbox: ResMut<SyncOutbox>,
-) {
-    // Host knows its own center; only a remote client needs to report.
-    if !role.is_networked() || role.is_host() {
-        return;
-    }
-    *timer += time.delta_secs();
-    let interval = 1.0 / config.interest_hz.max(1.0);
-    if *timer < interval {
-        return;
-    }
-    let Some(pose) = avatar_pose.capture() else {
-        return;
-    };
-    let center = FramedPosition {
-        position_m: pose.position_m,
-        frame: pose.frame,
-    };
-    // Delta gate: skip the send while the avatar is parked. 1 m floor — sub-meter
-    // drift can't change AOI membership at hundred-metre radii, and recompute reuses
-    // the last reported center, so a skipped report costs nothing.
-    if last_sent.is_some_and(|last| {
-        last.frame == center.frame
-            && DVec3::from_array(last.position_m)
-                .distance_squared(DVec3::from_array(center.position_m))
-                < 1.0
-    }) {
-        return;
-    }
-    *timer = 0.0;
-    *last_sent = Some(center);
-    outbox.0.push((
-        SyncChannel::ControlStream,
-        SyncEnvelope::ViewCenter(ViewCenterMsg { center }),
-    ));
-}
-
-/// Send tutor status updates when teach_mode is enabled.
-pub fn send_tutor_status_updates(
-    role: Res<NetworkRole>,
-    local: Res<LocalSession>,
-    settings: Res<TutorialSettings>,
-    // Optional: a headless (`--no-ui`) host has no workspace UI, so the
-    // resource is absent. Tutor status simply reports no active document then.
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-    avatar_pose: AvatarPoseContext,
-    mut timer: Local<f32>,
-    time: Res<Time>,
-    mut outbox: ResMut<SyncOutbox>,
-    #[cfg(feature = "layout-sync")] layout: Option<Res<lunco_workbench_core::WorkbenchSnapshot>>,
-) {
-    if !role.is_networked() {
-        return;
-    }
-
-    if !settings.teach_mode {
-        return;
-    }
-
-    *timer += time.delta_secs();
-    if *timer < 0.1 {
-        return;
-    }
-    *timer = 0.0;
-
-    let active_doc = workspace.as_ref().and_then(|w| w.active_document);
-    let active_perspective = {
-        #[cfg(feature = "layout-sync")]
-        {
-            layout
-                .as_ref()
-                .and_then(|l| l.active_perspective())
-                .map(|pid| pid.as_str().to_string())
-        }
-        #[cfg(not(feature = "layout-sync"))]
-        {
-            None
-        }
-    };
-    let avatar_state = avatar_pose.capture();
-
-    outbox.0.push((
-        SyncChannel::ControlStream,
-        SyncEnvelope::TutorStatus(TutorStatusMsg {
-            tutor_session: local.0.0,
-            active_doc,
-            active_perspective,
-            avatar_state,
-            target_client: settings.target_client,
-            observe_mode: settings.observe_mode,
-            allow_free_movement: settings.allow_free_movement,
-        }),
-    ));
-}
-
-/// Send student status updates back to the tutor if we are the target and the tutor is observing us.
-pub fn send_student_status_updates(
-    role: Res<NetworkRole>,
-    local: Res<LocalSession>,
-    tutor_status: Res<TutorStatusResource>,
-    // Optional for headless hosts (see `send_tutor_status_updates`).
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-    avatar_pose: AvatarPoseContext,
-    mut timer: Local<f32>,
-    time: Res<Time>,
-    mut outbox: ResMut<SyncOutbox>,
-    #[cfg(feature = "layout-sync")] layout: Option<Res<lunco_workbench_core::WorkbenchSnapshot>>,
-) {
-    if !role.is_networked() {
-        return;
-    }
-
-    // Only send if we are the target student and tutor is observing us
-    if tutor_status.target_client != Some(local.0.0) || !tutor_status.observe_mode {
-        return;
-    }
-
-    *timer += time.delta_secs();
-    if *timer < 0.1 {
-        return;
-    }
-    *timer = 0.0;
-
-    let active_doc = workspace.as_ref().and_then(|w| w.active_document);
-    let active_perspective = {
-        #[cfg(feature = "layout-sync")]
-        {
-            layout
-                .as_ref()
-                .and_then(|l| l.active_perspective())
-                .map(|pid| pid.as_str().to_string())
-        }
-        #[cfg(not(feature = "layout-sync"))]
-        {
-            None
-        }
-    };
-    let avatar_state = avatar_pose.capture();
-
-    outbox.0.push((
-        SyncChannel::ControlStream,
-        SyncEnvelope::StudentStatus(StudentStatusMsg {
-            student_session: local.0.0,
-            active_doc,
-            active_perspective,
-            avatar_state,
-        }),
-    ));
-}
-
-/// Read-only frame service shared by all perspective senders.
-///
-/// It resolves the avatar's inherited semantic frame and composes the complete
-/// hierarchy into that frame in f64. Senders never inspect cells or parent-grid
-/// conventions themselves.
-#[derive(SystemParam)]
-pub struct AvatarPoseContext<'w, 's> {
-    local_avatar: Res<'w, lunco_embodiment_core::roles::TheLocalEmbodiment>,
-    frames: Query<'w, 's, &'static ReferenceFrame>,
-    parents: Query<'w, 's, &'static ChildOf>,
-    grids: Query<'w, 's, &'static Grid>,
-    spatial: Query<'w, 's, (Option<&'static CellCoord>, &'static Transform)>,
-    frame_index: Res<'w, lunco_celestial_spatial_core::ReferenceFrameIndex>,
-}
-
-impl AvatarPoseContext<'_, '_> {
-    fn capture(&self) -> Option<FramedAvatarPose> {
-        let avatar = self.local_avatar.0?;
-        let Some(frame) =
-            lunco_celestial::inherited_reference_frame(avatar, &self.parents, &self.frames)
-        else {
-            error_once!(
-                "cannot share avatar {:?}: it is not attached to a semantic reference frame",
-                avatar
-            );
-            return None;
-        };
-        let Some(frame_grid) = self.frame_index.resolve(frame) else {
-            error_once!(
-                "cannot share avatar {:?}: {:?} is missing or ambiguous",
-                avatar,
-                frame
-            );
-            return None;
-        };
-        let Some((position, rotation)) = lunco_spatial::coords::pose_in_grid(
-            avatar,
-            frame_grid,
-            &self.parents,
-            &self.grids,
-            &self.spatial,
-        ) else {
-            error_once!(
-                "cannot share avatar {:?}: its BigSpace branch is disconnected from {:?}",
-                avatar,
-                frame
-            );
-            return None;
-        };
-        Some(FramedAvatarPose {
-            position_m: position.to_array(),
-            orientation_xyzw: rotation.to_array(),
-            frame,
-        })
-    }
-}
-
-/// Snap every `LocalEmbodiment` to a target pose, migrating to the grid that owns
-/// `reference_frame` when it differs
-/// from the avatar's current parent. Shared by all three mirroring paths
-/// (follow, observe, one-shot look-at) so the snap logic lives in one place.
-fn snap_avatars_to(
-    commands: &mut Commands,
-    q_avatar: &mut Query<
-        (
-            Entity,
-            &mut Transform,
-            &mut CellCoord,
-            &ChildOf,
-            Option<&mut lunco_camera_core::FreeFlightCamera>,
-        ),
-        With<LocalEmbodiment>,
-    >,
-    frame_index: &lunco_celestial_spatial_core::ReferenceFrameIndex,
-    q_frames: &Query<&ReferenceFrame>,
-    q_parents: &Query<&ChildOf>,
-    q_grids: &Query<&Grid>,
-    q_grid_spatial: &Query<
-        (Option<&CellCoord>, &Transform),
-        (With<Grid>, Without<LocalEmbodiment>),
-    >,
-    pose: FramedAvatarPose,
-) {
-    let Some(canonical_grid) = frame_index.resolve(pose.frame) else {
-        error_once!(
-            "cannot mirror avatar into {:?}: semantic frame is missing or ambiguous",
-            pose.frame
-        );
-        return;
-    };
-    let canonical_position = DVec3::from_array(pose.position_m);
-    let canonical_rotation = DQuat::from_array(pose.orientation_xyzw);
-    for (avatar_entity, mut transform, mut cell_coord, child_of, freeflight) in q_avatar.iter_mut()
-    {
-        // Keep an existing precision sub-grid when it inherits the requested
-        // frame (for example MoonSurfaceGrid under Moon-fixed). Otherwise mount
-        // on the canonical owner. The wire pose is converted into either target
-        // by the same arbitrary-grid f64 transform.
-        let current_frame =
-            lunco_celestial::inherited_reference_frame(child_of.parent(), q_parents, q_frames);
-        let target_grid =
-            if current_frame == Some(pose.frame) && q_grids.contains(child_of.parent()) {
-                child_of.parent()
-            } else {
-                canonical_grid
-            };
-        let Some((target_position, target_rotation)) =
-            lunco_spatial::coords::transform_pose_between_grids(
-                canonical_position,
-                canonical_rotation,
-                canonical_grid,
-                target_grid,
-                q_parents,
-                q_grids,
-                q_grid_spatial,
-            )
-        else {
-            error_once!(
-                "cannot mirror avatar: {:?} is disconnected from its local mount {:?}",
-                pose.frame,
-                target_grid
-            );
-            continue;
-        };
-        let Ok(target_grid_component) = q_grids.get(target_grid) else {
-            continue;
-        };
-        let (target_cell, target_translation) =
-            target_grid_component.translation_to_grid(target_position);
-        let target_tf = Transform::from_translation(target_translation)
-            .with_rotation(target_rotation.as_quat());
-        // `freeflight_system` rebuilds `Transform.rotation` from stored
-        // yaw/pitch every frame. Update that authoritative rig state from the
-        // converted local rotation so it cannot fight the framed snap.
-        let (target_yaw, target_pitch, _roll) = target_tf.rotation.to_euler(EulerRot::YXZ);
-        if let Some(mut ff) = freeflight {
-            if ff.yaw != target_yaw {
-                ff.yaw = target_yaw;
-            }
-            if ff.pitch != target_pitch {
-                ff.pitch = target_pitch;
-            }
-        }
-        if child_of.0 != target_grid {
-            lunco_spatial::attach::migrate_to_grid(
-                commands,
-                avatar_entity,
-                target_grid,
-                target_cell,
-                target_tf,
-            );
-        } else {
-            if transform.translation != target_tf.translation {
-                transform.translation = target_tf.translation;
-            }
-            if transform.rotation != target_tf.rotation {
-                transform.rotation = target_tf.rotation;
-            }
-            if *cell_coord != target_cell {
-                *cell_coord = target_cell;
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod framed_avatar_pose_tests {
-    use super::*;
-
-    #[derive(Resource, Default)]
-    struct Captured(Option<FramedAvatarPose>);
-
-    #[derive(Resource)]
-    struct Incoming(FramedAvatarPose);
-
-    fn capture_once(context: AvatarPoseContext, mut captured: ResMut<Captured>) {
-        captured.0 = context.capture();
-    }
-
-    #[allow(clippy::type_complexity)]
-    fn apply_once(
-        mut commands: Commands,
-        incoming: Res<Incoming>,
-        frame_index: Res<lunco_celestial_spatial_core::ReferenceFrameIndex>,
-        mut avatars: Query<
-            (
-                Entity,
-                &mut Transform,
-                &mut CellCoord,
-                &ChildOf,
-                Option<&mut lunco_camera_core::FreeFlightCamera>,
-            ),
-            With<LocalEmbodiment>,
-        >,
-        frames: Query<&ReferenceFrame>,
-        parents: Query<&ChildOf>,
-        grids: Query<&Grid>,
-        grid_spatial: Query<
-            (Option<&CellCoord>, &Transform),
-            (With<Grid>, Without<LocalEmbodiment>),
-        >,
-    ) {
-        snap_avatars_to(
-            &mut commands,
-            &mut avatars,
-            &frame_index,
-            &frames,
-            &parents,
-            &grids,
-            &grid_spatial,
-            incoming.0,
-        );
-    }
-
-    fn semantic_surface(world: &mut World) -> (Entity, Entity) {
-        let frame = ReferenceFrame::BodyFixed {
-            body: lunco_celestial::ephemeris_id::MOON,
-        };
-        let canonical = world
-            .spawn((
-                frame,
-                lunco_spatial::WorldGridConfig::default().grid(),
-                CellCoord::ZERO,
-                Transform::IDENTITY,
-            ))
-            .id();
-        let canonical_grid = world.get::<Grid>(canonical).unwrap();
-        let (cell, translation) =
-            canonical_grid.translation_to_grid(DVec3::new(384_000_000.0, 0.0, 0.0));
-        let surface = world
-            .spawn((
-                lunco_spatial::WorldGridConfig::default().grid(),
-                cell,
-                Transform::from_translation(translation),
-                ChildOf(canonical),
-            ))
-            .id();
-        (canonical, surface)
-    }
-
-    #[test]
-    fn capture_exports_f64_pose_in_inherited_semantic_frame() {
-        let mut app = App::new();
-        app.init_resource::<lunco_celestial_spatial_core::ReferenceFrameIndex>()
-            .init_resource::<lunco_embodiment_core::roles::TheLocalEmbodiment>()
-            .init_resource::<Captured>()
-            .add_systems(
-                First,
-                lunco_celestial_spatial_core::update_reference_frame_index,
-            )
-            .add_systems(Update, capture_once);
-        let (_, surface) = semantic_surface(app.world_mut());
-        let avatar = app
-            .world_mut()
-            .spawn((
-                LocalEmbodiment,
-                CellCoord::ZERO,
-                Transform::from_xyz(0.25, 3.0, -7.0),
-                ChildOf(surface),
-            ))
-            .id();
-        app.world_mut()
-            .resource_mut::<lunco_embodiment_core::roles::TheLocalEmbodiment>()
-            .0 = Some(avatar);
-
-        app.update();
-
-        let pose = app.world().resource::<Captured>().0.expect("captured pose");
-        assert_eq!(
-            pose.frame,
-            ReferenceFrame::BodyFixed {
-                body: lunco_celestial::ephemeris_id::MOON
-            }
-        );
-        let position = DVec3::from_array(pose.position_m);
-        assert!((position.x - 384_000_000.25).abs() < 1.0e-6);
-        assert_eq!(position.y, 3.0);
-        assert_eq!(position.z, -7.0);
-    }
-
-    #[test]
-    fn apply_converts_named_pose_into_receivers_private_surface_grid() {
-        let pose = FramedAvatarPose {
-            position_m: [384_000_012.5, 4.0, -9.0],
-            orientation_xyzw: DQuat::from_rotation_y(0.3).to_array(),
-            frame: ReferenceFrame::BodyFixed {
-                body: lunco_celestial::ephemeris_id::MOON,
-            },
-        };
-        let mut app = App::new();
-        app.init_resource::<lunco_celestial_spatial_core::ReferenceFrameIndex>()
-            .insert_resource(Incoming(pose))
-            .add_systems(
-                First,
-                lunco_celestial_spatial_core::update_reference_frame_index,
-            )
-            .add_systems(Update, apply_once);
-        let (_, surface) = semantic_surface(app.world_mut());
-        let avatar = app
-            .world_mut()
-            .spawn((
-                LocalEmbodiment,
-                CellCoord::ZERO,
-                Transform::IDENTITY,
-                ChildOf(surface),
-            ))
-            .id();
-
-        app.update();
-
-        assert_eq!(
-            app.world().get::<ChildOf>(avatar).unwrap().parent(),
-            surface
-        );
-        let surface_grid = app.world().get::<Grid>(surface).unwrap();
-        let cell = app.world().get::<CellCoord>(avatar).unwrap();
-        let transform = app.world().get::<Transform>(avatar).unwrap();
-        let local = surface_grid.grid_position_double(cell, transform);
-        assert!((local - DVec3::new(12.5, 4.0, -9.0)).length() < 1.0e-6);
-        assert!(
-            transform
-                .rotation
-                .angle_between(DQuat::from_rotation_y(0.3).as_quat())
-                < 1.0e-6
-        );
-    }
-}
-
-/// Should local input be suppressed this frame because we are mirroring someone
-/// else's perspective? True when we are a follower locked to the tutor, or when
-/// we are the tutor observing a student (so our own avatar doesn't fight the
-/// mirror). The observed student itself is never blocked — they move, we watch.
-fn perspective_inputs_blocked(
-    settings: &TutorialSettings,
-    tutor_status: &TutorStatusResource,
-    local: Option<&LocalSession>,
-) -> bool {
-    // Tutor observing a target student: freeze the tutor's own avatar control.
-    if settings.teach_mode && settings.observe_mode && settings.target_client.is_some() {
-        return true;
-    }
-    if !settings.follow_mode {
-        return false;
-    }
-    let is_targeted = tutor_status.target_client.is_none()
-        || local.is_some_and(|loc| tutor_status.target_client == Some(loc.0.0));
-    if !is_targeted {
-        return false;
-    }
-    // If we are the observed student, don't block — we move freely, tutor watches.
-    if let Some(loc) = local {
-        if tutor_status.target_client == Some(loc.0.0) && tutor_status.observe_mode {
-            return false;
-        }
-    }
-    true
-}
-
-/// Mirror the tutor's status on clients when follow_mode is enabled.
-pub fn apply_tutorial_mirroring(
-    mut commands: Commands,
-    settings: Res<TutorialSettings>,
-    mut tutor_status: ResMut<TutorStatusResource>,
-    local: Option<Res<LocalSession>>,
-    // Optional for headless hosts (see `send_tutor_status_updates`).
-    mut workspace: Option<ResMut<lunco_workspace::WorkspaceResource>>,
-    mut q_avatar: Query<
-        (
-            Entity,
-            &mut Transform,
-            &mut CellCoord,
-            &ChildOf,
-            Option<&mut lunco_camera_core::FreeFlightCamera>,
-        ),
-        With<LocalEmbodiment>,
-    >,
-    frame_index: Res<lunco_celestial_spatial_core::ReferenceFrameIndex>,
-    q_frames: Query<&ReferenceFrame>,
-    q_parents: Query<&ChildOf>,
-    q_grids: Query<&Grid>,
-    q_grid_spatial: Query<(Option<&CellCoord>, &Transform), (With<Grid>, Without<LocalEmbodiment>)>,
-    #[cfg(feature = "layout-sync")] layout: Option<Res<lunco_workbench_core::WorkbenchSnapshot>>,
-) {
-    // Case 1: Student is in follow mode, mirroring tutor status
-    if settings.follow_mode {
-        // If we are being observed, don't mirror (since the tutor mirrors us, mirroring back creates a loop)
-        if let Some(loc) = &local {
-            if tutor_status.target_client == Some(loc.0.0) && tutor_status.observe_mode {
-                return;
-            }
-        }
-
-        // Check if tutor status is targeted at us (None = everyone)
-        let is_targeted = tutor_status.target_client.is_none()
-            || local
-                .as_ref()
-                .is_some_and(|loc| tutor_status.target_client == Some(loc.0.0));
-
-        if is_targeted {
-            // Mirror active document (no-op on a headless host with no workspace)
-            if let Some(ws) = workspace.as_mut() {
-                if ws.active_document != tutor_status.active_doc {
-                    ws.active_document = tutor_status.active_doc;
-                }
-            }
-
-            // Mirror active perspective
-            #[cfg(feature = "layout-sync")]
-            if let Some(ref target_persp) = tutor_status.active_perspective {
-                if let Some(ref l) = layout {
-                    let current_persp = l.active_perspective();
-                    if current_persp.as_ref().map(|pid| pid.as_str()) != Some(target_persp) {
-                        commands.trigger(lunco_workbench_core::commands::ActivatePerspective {
-                            id: target_persp.clone(),
-                        });
-                    }
-                }
-            }
-
-            // Mirror avatar transform, cell coordinate, and grid parent
-            if let Some(pose) = tutor_status.avatar_state {
-                snap_avatars_to(
-                    &mut commands,
-                    &mut q_avatar,
-                    &frame_index,
-                    &q_frames,
-                    &q_parents,
-                    &q_grids,
-                    &q_grid_spatial,
-                    pose,
-                );
-            }
-        }
-    }
-
-    // Case 2: Tutor is in teach mode and observe mode is enabled, mirroring target student
-    if settings.teach_mode && settings.observe_mode && settings.target_client.is_some() {
-        // Mirror active document from the observed student
-        if let Some(ws) = workspace.as_mut() {
-            if ws.active_document != tutor_status.observed_student_doc {
-                ws.active_document = tutor_status.observed_student_doc;
-            }
-        }
-
-        // Mirror active perspective from the observed student
-        #[cfg(feature = "layout-sync")]
-        if let Some(ref target_persp) = tutor_status.observed_student_perspective {
-            if let Some(ref l) = layout {
-                let current_persp = l.active_perspective();
-                if current_persp.as_ref().map(|pid| pid.as_str()) != Some(target_persp) {
-                    commands.trigger(lunco_workbench_core::commands::ActivatePerspective {
-                        id: target_persp.clone(),
-                    });
-                }
-            }
-        }
-
-        // Mirror avatar transform, cell coordinate, and grid parent from the observed student
-        if let Some(pose) = tutor_status.observed_student_avatar_state {
-            snap_avatars_to(
-                &mut commands,
-                &mut q_avatar,
-                &frame_index,
-                &q_frames,
-                &q_parents,
-                &q_grids,
-                &q_grid_spatial,
-                pose,
-            );
-        }
-    }
-
-    // Case 3: One-shot perspective snap request (Look-At)
-    if let Some(msg) = tutor_status.one_shot_snap_request.take() {
-        // Snap active document
-        if let Some(ws) = workspace.as_mut() {
-            if ws.active_document != msg.active_doc {
-                ws.active_document = msg.active_doc;
-            }
-        }
-
-        // Snap active perspective
-        #[cfg(feature = "layout-sync")]
-        if let Some(ref target_persp) = msg.active_perspective {
-            if let Some(ref l) = layout {
-                let current_persp = l.active_perspective();
-                if current_persp.as_ref().map(|pid| pid.as_str()) != Some(target_persp) {
-                    commands.trigger(lunco_workbench_core::commands::ActivatePerspective {
-                        id: target_persp.clone(),
-                    });
-                }
-            }
-        }
-
-        // Snap avatar transform, cell, and grid parent
-        if let Some(pose) = msg.avatar_state {
-            snap_avatars_to(
-                &mut commands,
-                &mut q_avatar,
-                &frame_index,
-                &q_frames,
-                &q_parents,
-                &q_grids,
-                &q_grid_spatial,
-                pose,
-            );
-        }
-        info!("[net] Snapped to tutor's perspective (one-shot).");
-    }
-}
-
-/// Updates local tutor active/inactive lifecycle status.
-pub fn update_tutor_lifecycle(
-    time: Res<Time>,
-    mut tutor_status: ResMut<TutorStatusResource>,
-    mut settings: ResMut<TutorialSettings>,
-) {
-    if let Some(last_time) = tutor_status.last_received_time {
-        let elapsed = time.elapsed_secs_f64();
-        if elapsed - last_time > 1.0 {
-            // Tutor timed out!
-            if tutor_status.tutor_active {
-                tutor_status.tutor_active = false;
-                tutor_status.active_doc = None;
-                tutor_status.avatar_state = None;
-                settings.follow_mode = false;
-                info!("[net] Tutor inactive, exiting follow mode.");
-            }
-        }
-    }
-}
-
-/// Block Bevy key/mouse button input resources in follow mode.
-pub fn block_bevy_inputs(
-    settings: Res<TutorialSettings>,
-    tutor_status: Res<TutorStatusResource>,
-    local: Option<Res<LocalSession>>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut mouse_buttons: ResMut<ButtonInput<MouseButton>>,
-) {
-    if perspective_inputs_blocked(&settings, &tutor_status, local.as_deref()) {
-        keys.clear();
-        mouse_buttons.clear();
-    }
-}
-
-/// Reset Leafwing action states in follow mode so no actions fire.
-pub fn block_action_states(
-    settings: Res<TutorialSettings>,
-    tutor_status: Res<TutorStatusResource>,
-    local: Option<Res<LocalSession>>,
-    mut q_user_intent: Query<&mut ActionState<lunco_control_core::UserIntent>>,
-) {
-    if perspective_inputs_blocked(&settings, &tutor_status, local.as_deref()) {
-        for mut state in &mut q_user_intent {
-            *state = ActionState::default();
-        }
-    }
 }
 
 // ── Plugin (always-on; inert in single-player) ────────────────────────────────
@@ -4273,153 +3000,6 @@ fn on_update_profile_rbac(
     );
 }
 
-/// Set Teach Mode command.
-#[lunco_core::Command(default, window)]
-pub struct SetTeachMode {
-    pub enabled: bool,
-}
-
-/// Set Follow Mode command.
-#[lunco_core::Command(default, window)]
-pub struct SetFollowMode {
-    pub enabled: bool,
-}
-
-/// Set Target Client command.
-#[lunco_core::Command(default, window)]
-pub struct SetTargetClient {
-    pub target: Option<u64>,
-}
-
-/// Set Observe Mode command.
-#[lunco_core::Command(default, window)]
-pub struct SetObserveMode {
-    pub enabled: bool,
-}
-
-#[lunco_core::on_command(SetTeachMode)]
-fn on_set_teach_mode(trigger: On<SetTeachMode>, mut settings: ResMut<TutorialSettings>) {
-    settings.teach_mode = trigger.event().enabled;
-    if !settings.teach_mode {
-        settings.observe_mode = false;
-    }
-    info!("[net] Command: Teach Mode set to {}", settings.teach_mode);
-}
-
-#[lunco_core::on_command(SetFollowMode)]
-fn on_set_follow_mode(trigger: On<SetFollowMode>, mut settings: ResMut<TutorialSettings>) {
-    settings.follow_mode = trigger.event().enabled;
-    info!("[net] Command: Follow Mode set to {}", settings.follow_mode);
-}
-
-#[lunco_core::on_command(SetTargetClient)]
-fn on_set_target_client(trigger: On<SetTargetClient>, mut settings: ResMut<TutorialSettings>) {
-    settings.target_client = trigger.event().target;
-    info!(
-        "[net] Command: Target Client set to {:?}",
-        settings.target_client
-    );
-}
-
-#[lunco_core::on_command(SetObserveMode)]
-fn on_set_observe_mode(trigger: On<SetObserveMode>, mut settings: ResMut<TutorialSettings>) {
-    settings.observe_mode = trigger.event().enabled;
-    info!(
-        "[net] Command: Observe Mode set to {}",
-        settings.observe_mode
-    );
-}
-
-/// Set Allow Free Movement command.
-#[lunco_core::Command(default, simulation)]
-pub struct SetAllowFreeMovement {
-    pub enabled: bool,
-}
-
-#[lunco_core::on_command(SetAllowFreeMovement)]
-fn on_set_allow_free_movement(
-    trigger: On<SetAllowFreeMovement>,
-    mut settings: ResMut<TutorialSettings>,
-) {
-    settings.allow_free_movement = trigger.event().enabled;
-    info!(
-        "[net] Command: Allow Free Movement set to {}",
-        settings.allow_free_movement
-    );
-}
-
-/// Set Follow Opt-In command: local consent to be locked by a broadcasting tutor.
-#[lunco_core::Command(default, window)]
-pub struct SetFollowOptIn {
-    pub enabled: bool,
-}
-
-#[lunco_core::on_command(SetFollowOptIn)]
-fn on_set_follow_opt_in(trigger: On<SetFollowOptIn>, mut settings: ResMut<TutorialSettings>) {
-    settings.follow_opt_in = trigger.event().enabled;
-    // Opting out while currently following a broadcast releases the lock now,
-    // rather than waiting for the tutor to flip free-movement. An explicitly
-    // targeted lock is unaffected (it doesn't depend on this flag).
-    if !settings.follow_opt_in {
-        settings.follow_mode = false;
-    }
-    info!(
-        "[net] Command: Follow Opt-In set to {}",
-        settings.follow_opt_in
-    );
-}
-
-/// Share Perspective command (Look-At).
-#[lunco_core::Command(default, window)]
-pub struct SharePerspective {}
-
-#[lunco_core::on_command(SharePerspective)]
-fn on_share_perspective(
-    _trigger: On<SharePerspective>,
-    local: Res<LocalSession>,
-    workspace: Res<lunco_workspace::WorkspaceResource>,
-    avatar_pose: AvatarPoseContext,
-    mut outbox: ResMut<SyncOutbox>,
-    #[cfg(feature = "layout-sync")] layout: Option<Res<lunco_workbench_core::WorkbenchSnapshot>>,
-) {
-    let active_doc = workspace.active_document;
-    let active_perspective = {
-        #[cfg(feature = "layout-sync")]
-        {
-            layout
-                .as_ref()
-                .and_then(|l| l.active_perspective())
-                .map(|pid| pid.as_str().to_string())
-        }
-        #[cfg(not(feature = "layout-sync"))]
-        {
-            None
-        }
-    };
-    let avatar_state = avatar_pose.capture();
-
-    outbox.0.push((
-        SyncChannel::CommandBus, // reliable
-        SyncEnvelope::SharePerspective(SharePerspectiveMsg {
-            tutor_session: local.0.0,
-            active_doc,
-            active_perspective,
-            avatar_state,
-        }),
-    ));
-    info!("[net] Shared perspective command sent.");
-}
-
-lunco_core::register_commands!(
-    on_set_teach_mode,
-    on_set_follow_mode,
-    on_set_target_client,
-    on_set_observe_mode,
-    on_share_perspective,
-    on_set_allow_free_movement,
-    on_set_follow_opt_in,
-);
-
 // NOTE: the obstacle-field spec no longer rides a bespoke host→client command
 // broadcast. It is journaled as a `DomainKind::ObstacleField` op at its command
 // chokepoint (`lunco_obstacle_field::journal`) and rides the domain-generic
@@ -4442,6 +3022,7 @@ impl Plugin for SyncPlugin {
         // LunCoCoreSessionPlugin (lunco-core-session), never here. SyncPlugin is
         // behind the `networking` feature, so initializing substrate here panics
         // single-player builds.
+        crate::user_view::build(app);
         app.init_resource::<lunco_core::ActiveCommandId>();
         app.add_observer(capture_port_control);
         app.init_resource::<SyncOutbox>()
@@ -4456,21 +3037,15 @@ impl Plugin for SyncPlugin {
             // ingest; nothing outside this crate touches it).
             .init_resource::<lunco_networking_core::session::IncomingSnapshots>()
             .init_resource::<NetworkConfig>()
-            .init_resource::<CursorSettings>()
-            .init_resource::<TutorialSettings>()
-            .init_resource::<TutorStatusResource>()
-            .init_resource::<Presence>()
             // B4 interest management: persistent per-gid state (written by
             // `gather_snapshot`) + per-peer interest sets (written by
             // `recompute_interest`, consumed by the server-side per-peer assembler)
-            // + reported free-observer view centers (from inbound `ViewCenter`).
             .init_resource::<ReplicationState>()
             .init_resource::<crate::scenario_sync::DeferredSceneMessages>()
             .init_resource::<crate::journal_plane::ReplicatedJournal>()
             .init_resource::<crate::scenario_sync::HandshakenConnection>()
             .init_resource::<crate::scope::ApplicationJournalBinding>()
             .init_resource::<PeerInterest>()
-            .init_resource::<ViewCenters>()
             // Scenario distribution: the client-side stash of the host's
             // manifest (filled by the `ScenarioManifest` arm of
             // `drain_sync_inbox`). The host-side publisher resource
@@ -4506,8 +3081,6 @@ impl Plugin for SyncPlugin {
             // missing-resource class as `PendingAssetOffers` above.
             .init_resource::<PendingRunStatus>()
             .init_resource::<crate::journal_plane::JournalIngressOrigins>()
-            .register_settings_section::<CursorSettings>()
-            .register_settings_section::<TutorialSettings>()
             .register_settings_section::<NetworkTimingSettings>()
             .init_resource::<SyncChannelRegistry>()
             .add_observer(apply_sync_command)
@@ -4536,7 +3109,6 @@ impl Plugin for SyncPlugin {
                     .chain()
                     .run_if(resource_added::<lunco_doc_bevy::JournalResource>),
             )
-            .add_systems(PreUpdate, block_bevy_inputs)
             .add_systems(
                 PreUpdate,
                 bind_transport_authority.run_if(resource_exists_and_changed::<NetworkRole>),
@@ -4547,14 +3119,6 @@ impl Plugin for SyncPlugin {
                     drain_sync_inbox,
                     track_spawn_info,
                     broadcast_despawns,
-                    sync_presence_with_profiles,
-                    seed_local_cursor_color,
-                    send_local_cursor_updates,
-                    send_view_center_updates,
-                    send_tutor_status_updates,
-                    send_student_status_updates,
-                    apply_tutorial_mirroring,
-                    block_action_states,
                     // B4 Phase 1: compute per-peer AOI interest sets (host-only, throttled
                     // to `interest_hz`). The server-side `assemble_and_send_snapshots`
                     // routes pose updates by these sets.
@@ -4566,21 +3130,9 @@ impl Plugin for SyncPlugin {
                     // so there is no separate policy broadcast.
                     crate::journal_plane::broadcast_journal_entries,
                 )
-                    // Standalone skips the whole presence/tutor/journal/interest
-                    // pass (C12) — every system here is a wire producer or
-                    // consumer, and `Standalone` has no wire. The input-blocking
-                    // systems (`block_bevy_inputs`/`block_action_states`) stay
-                    // UNGATED: they also *clear* a block left over from a
-                    // session, so they must keep running after LeaveServer —
-                    // as does `update_tutor_lifecycle` below, whose timeout is
-                    // what exits follow mode when the tutor's stream stops.
+                    // Standalone has no wire to produce for or consume from.
                     .run_if(crate::wire_is_live),
             )
-            // See the gate note above: the lifecycle timeout must fire even
-            // after the wire is gone, or a LeaveServer mid-follow leaves
-            // `follow_mode` latched and the (ungated) input blockers block
-            // forever. Two resource reads/frame — nothing to gate.
-            .add_systems(Update, update_tutor_lifecycle)
             // Scenario asset transfer (Phase 3 + G1/G2/G3), client-side. Split
             // into its own tuple (bevy caps system-tuple arity); ordered after
             // `drain_sync_inbox` so the manifest/chunk queues it fills are current
@@ -4654,7 +3206,6 @@ impl Plugin for SyncPlugin {
                     .pipe(gather_snapshot)
                     .run_if(stopped_with_ungathered_steps),
             );
-        register_all_commands(app);
         // Scenario-distribution commands (PromoteScenario) — its own
         // `register_commands!` set in the `scenario_sync` module.
         crate::scenario_sync::register_all_commands(app);
@@ -5023,7 +3574,7 @@ mod codec_roundtrip {
         // is the discriminant on the wire. `Despawn` was deliberately appended
         // LAST so it doesn't shift any pre-existing variant's discriminant (which
         // would silently break a version-skewed peer). Lock that: Handshake stays
-        // at index 3, Despawn at 11. A mid-enum insert shifts them and fails here.
+        // at index 3, Despawn at 7. A mid-enum insert shifts them and fails here.
         //
         // Encoding is bincode 2 `standard()` — varint, so an index < 128 is a
         // SINGLE leading byte (see `shared::serialize_env`). These asserts used to
@@ -5045,7 +3596,7 @@ mod codec_roundtrip {
                 scope: crate::scope::WireSceneScope::Application,
                 gid: 9
             })),
-            11,
+            7,
             "Despawn must not move (it is no longer last — see `JournalBatch`)"
         );
     }
@@ -5087,22 +3638,6 @@ mod codec_roundtrip {
             assert!(error.contains(&format!(
                 "wire version {version} is unsupported; expected {WIRE_VERSION}"
             )));
-        }
-    }
-
-    #[test]
-    fn view_center_roundtrips_named_f64_frame() {
-        let center = FramedPosition {
-            position_m: [384_400_000.125, -2.5, 8.0],
-            frame: ReferenceFrame::BodyFixed {
-                body: lunco_celestial::ephemeris_id::MOON,
-            },
-        };
-        let env = SyncEnvelope::ViewCenter(ViewCenterMsg { center });
-        let back = deserialize_env(&serialize_env(&env).expect("serialize")).expect("deserialize");
-        match back {
-            SyncEnvelope::ViewCenter(msg) => assert_eq!(msg.center, center),
-            _ => panic!("wrong variant after round-trip"),
         }
     }
 
@@ -5198,23 +3733,12 @@ mod codec_roundtrip {
     }
 
     #[test]
-    fn scenario_variants_appended_after_viewcenter_keep_discriminants_stable() {
+    fn scenario_variants_keep_their_discriminants() {
         // Same positional-bincode rule as `Despawn` (and the same single-byte
         // varint discriminant — see `discriminant_of`): the scenario variants are
-        // appended after `ViewCenter` (index 12) so no prior discriminant shifts.
+        // appended after `UserView` (index 8) so no prior discriminant shifts.
         // Lock the indices so a future mid-enum insert fails loudly instead of
         // silently breaking a version-skewed peer (stale wasm bundle vs fresh host).
-        assert_eq!(
-            discriminant_of(&SyncEnvelope::ViewCenter(ViewCenterMsg {
-                center: FramedPosition {
-                    position_m: [0.0; 3],
-                    frame: ReferenceFrame::World,
-                }
-            })),
-            12,
-            "ViewCenter discriminant moved"
-        );
-
         let manifest =
             SyncEnvelope::ScenarioManifest(lunco_networking_scenario::ScenarioManifestMsg {
                 mount_id: 1,
@@ -5229,8 +3753,8 @@ mod codec_roundtrip {
             });
         assert_eq!(
             discriminant_of(&manifest),
-            13,
-            "ScenarioManifest must be index 13"
+            9,
+            "ScenarioManifest must be index 9"
         );
 
         assert_eq!(
@@ -5239,8 +3763,8 @@ mod codec_roundtrip {
                     missing: Vec::new(),
                 }
             )),
-            14,
-            "AssetRequest must be index 14"
+            10,
+            "AssetRequest must be index 10"
         );
 
         assert_eq!(
@@ -5252,16 +3776,16 @@ mod codec_roundtrip {
                     data: Vec::new(),
                 },
             )),
-            15,
-            "AssetChunk must be index 15"
+            11,
+            "AssetChunk must be index 11"
         );
 
         assert_eq!(
             discriminant_of(&SyncEnvelope::AssetHave(
                 lunco_networking_scenario::AssetHaveMsg { cid: Vec::new() },
             )),
-            16,
-            "AssetHave must be index 16"
+            12,
+            "AssetHave must be index 12"
         );
 
         assert_eq!(
@@ -5269,8 +3793,8 @@ mod codec_roundtrip {
                 scope: crate::scope::WireSceneScope::Application,
                 json: String::new()
             })),
-            17,
-            "JournalEntry must be index 17"
+            13,
+            "JournalEntry must be index 13"
         );
     }
 
@@ -5477,6 +4001,7 @@ mod aoi {
             dynamic,
             table,
             view_centers,
+            &Default::default(),
             &HashMap::new(),
             radius,
             exit_radius,
@@ -5548,6 +4073,7 @@ mod aoi {
             &HashSet::new(),
             &table,
             &HashMap::new(),
+            &Default::default(),
             &HashMap::new(),
             R_ENTER,
             R_EXIT,
@@ -5566,6 +4092,7 @@ mod aoi {
             &HashSet::new(),
             &table,
             &HashMap::new(),
+            &Default::default(),
             &prev,
             R_ENTER,
             R_EXIT,
@@ -5631,7 +4158,7 @@ mod aoi {
 
     /// **Review N5.** Fail-open must not mean "replicate the whole scene". It is the
     /// state of every connect's first ~200 ms, and the PERMANENT state of a free
-    /// observer whose `ViewCenter` reports drop (they ride the lossy `ControlStream`)
+    /// observer whose `UserView` reports drop (they ride the lossy `ControlStream`)
     /// — so on a large scene it silently reinstated full-scene replication for the
     /// peer that can least afford it. It is now capped, deterministically, and the
     /// peer's own vessels are still never culled.
@@ -5747,6 +4274,7 @@ mod aoi {
             &HashSet::new(),
             &[(1u64, 10)],
             &HashMap::new(),
+            &Default::default(),
             &HashMap::new(),
             R_ENTER,
             R_EXIT,

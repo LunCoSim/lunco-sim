@@ -206,6 +206,7 @@ fn on_join_server(
     status.role = NetworkRole::Client;
     status.endpoint = address;
     status.connected = false;
+    status.host_rate_share = None;
     // Clear any session carried over from a prior connection. Until the new
     // host's Handshake lands, this client has no authoritative identity —
     // leaving the stale `LocalSession` in place makes `update_client_netstatus`
@@ -249,6 +250,7 @@ fn on_leave_server(
     *role = NetworkRole::Standalone;
     status.role = NetworkRole::Standalone;
     status.connected = false;
+    status.host_rate_share = None;
     status.peers = 0;
     status.endpoint = String::new();
     status.last_error.clear();
@@ -387,6 +389,7 @@ fn on_client_disconnected(
     // Outbox growth meanwhile is bounded by `client_send_outbox` (clears when there's
     // no live sender).
     status.connected = false;
+    status.host_rate_share = None;
     status.peers = 0;
     warn!("[net] client disconnected: {}", status.last_error);
 }

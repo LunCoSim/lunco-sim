@@ -889,6 +889,19 @@ impl ApiQueryProvider for NetworkStatusProvider {
             ("endpoint", ApiValue::str(&status.endpoint)),
             ("connected", ApiValue::Bool(status.connected)),
             ("peers", api_value_from_u64(u64::from(status.peers))),
+            (
+                "host_rate_share",
+                status
+                    .host_rate_share
+                    .map_or(ApiValue::Unit, ApiValue::Float),
+            ),
+            (
+                "following",
+                world
+                    .get_resource::<lunco_core_session::FollowedUser>()
+                    .and_then(|followed| followed.session)
+                    .map_or(ApiValue::Unit, api_value_from_u64),
+            ),
             ("last_error", ApiValue::str(&status.last_error)),
             ("invite_hint", ApiValue::str(&status.invite_hint)),
             (

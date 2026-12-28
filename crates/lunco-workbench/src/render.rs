@@ -834,6 +834,7 @@ pub(crate) fn render_network_menu(ui: &mut egui::Ui, world: &mut World) {
         ui.label(&status.last_error);
     }
     ui.separator();
+    render_session_users(ui, world);
 
     match status.role {
         NetworkRole::Host => {
@@ -2945,9 +2946,18 @@ fn net_state(status: &lunco_core_session::NetStatus) -> Option<(NetTone, String)
                 format!("Hosting {} · {} peer{s}", status.endpoint, status.peers),
             )
         }
-        NetworkRole::Client if status.connected => {
-            (NetTone::Live, format!("Connected to {}", status.endpoint))
-        }
+        NetworkRole::Client if status.connected => match status.host_rate_share {
+            // The whole session runs at the pace the server reaches.
+            Some(share) => (
+                NetTone::Waiting,
+                format!(
+                    "Connected to {} · server at {:.0}% speed",
+                    status.endpoint,
+                    share * 100.0
+                ),
+            ),
+            None => (NetTone::Live, format!("Connected to {}", status.endpoint)),
+        },
         NetworkRole::Client if failed => (
             NetTone::Failed,
             format!("Not connected to {}", status.endpoint),
@@ -2961,8 +2971,68 @@ fn net_state(status: &lunco_core_session::NetStatus) -> Option<(NetTone, String)
     })
 }
 
+/// The name of the user this window follows, if any.
+fn followed_user_name(world: &World) -> Option<String> {
+    let user = world
+        .get_resource::<lunco_core_session::FollowedUser>()?
+        .session?;
+    Some(user_name(world, user))
+}
+
+fn user_name(world: &World, session: u64) -> String {
+    world
+        .get_resource::<lunco_core_session::SessionProfiles>()
+        .and_then(|profiles| profiles.profiles.get(&session))
+        .filter(|name| !name.trim().is_empty())
+        .cloned()
+        .unwrap_or_else(|| format!("User {session}"))
+}
+
+/// Everyone else in the session, each with a button that shows this window
+/// what that user sees.
+fn render_session_users(ui: &mut egui::Ui, world: &mut World) {
+    use lunco_core_session::{LocalSession, SessionProfiles, commands::FollowUserView};
+    let local = world.get_resource::<LocalSession>().map(|local| local.0.0);
+    let mut users: Vec<u64> = world
+        .get_resource::<SessionProfiles>()
+        .map(|profiles| profiles.profiles.keys().copied().collect())
+        .unwrap_or_default();
+    users.retain(|user| Some(*user) != local);
+    if users.is_empty() {
+        return;
+    }
+    users.sort_unstable();
+    let followed = world
+        .get_resource::<lunco_core_session::FollowedUser>()
+        .and_then(|followed| followed.session);
+    for user in users {
+        let name = user_name(world, user);
+        ui.horizontal(|ui| {
+            let session = if followed == Some(user) {
+                ui.strong(&name);
+                ui.button("Stop following")
+                    .on_hover_text("Moving the camera also stops it")
+                    .clicked()
+                    .then_some(None)
+            } else {
+                ui.label(&name);
+                ui.button("Follow")
+                    .on_hover_text(format!("See what {name} sees, until you move"))
+                    .clicked()
+                    .then_some(Some(user))
+            };
+            if let Some(session) = session {
+                trigger_or_defer(world, FollowUserView { session });
+                ui.close();
+            }
+        });
+    }
+    ui.separator();
+}
+
 /// Render the networking chip in the status bar: a coloured dot and the state
-/// in words, with the last error on hover. A build without networking has none.
+/// in words, or the followed user, with the rest on hover. A build without
+/// networking has none.
 fn render_net_chip(ui: &mut egui::Ui, world: &World, theme: &lunco_theme::Theme, width: f32) {
     let Some(status) = world.get_resource::<lunco_core_session::NetStatus>() else {
         return;
@@ -2972,10 +3042,11 @@ fn render_net_chip(ui: &mut egui::Ui, world: &World, theme: &lunco_theme::Theme,
     };
     let dot = net_tone_color(tone, &theme.tokens);
     let hover = if status.last_error.is_empty() {
-        format!("{label}\nFile ▸ Network connects and disconnects")
+        format!("{label}\nFile ▸ Network connects, disconnects and follows users")
     } else {
         format!("{label}\n{}", status.last_error)
     };
+    let label = followed_user_name(world).map_or(label, |name| format!("Following {name}"));
     ui.allocate_ui_with_layout(
         egui::vec2(width, 18.0),
         egui::Layout::left_to_right(egui::Align::Center),
@@ -4556,6 +4627,16 @@ mod tests {
         assert_eq!(
             state(status(NetworkRole::Client, true, "")),
             (NetTone::Live, "Connected to host:5888".to_owned())
+        );
+        assert_eq!(
+            state(NetStatus {
+                host_rate_share: Some(0.4),
+                ..status(NetworkRole::Client, true, "")
+            }),
+            (
+                NetTone::Waiting,
+                "Connected to host:5888 · server at 40% speed".to_owned()
+            )
         );
         assert_eq!(
             state(status(NetworkRole::Client, false, "offline")),

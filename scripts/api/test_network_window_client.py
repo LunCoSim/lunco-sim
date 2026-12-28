@@ -15,6 +15,9 @@ The gate checks, with ordinary pointer and key input in the client's window:
 - the cancel key gives the rover back;
 - a rover the host holds cannot be taken: the client is told and keeps no
   control of it;
+- a user follows another one's view: the window shows what the other user's
+  camera sees while it moves, until the user moves, takes a rover or the other
+  user leaves;
 - leaving closes the host's scene without an error;
 - joining a port nobody listens on ends in a state that names the
   reason.
@@ -42,6 +45,22 @@ WINDOW = ROOT / "target" / "debug" / "luncosim"
 ROVER = "Scout"
 HELD_ROVER = "Comet"
 MOVED_M = 1.0
+# The followed camera and the following one, once the followed one rests.
+SAME_VIEW_M = 0.05
+
+
+def camera(session: ProductionSession) -> dict:
+    """Where this peer's scene camera is and looks."""
+    text = rhai(session, "let ray = viewport_ray([640.0, 360.0]); "
+                         "if ray != () { for v in ray.origin { print(v); } for v in ray.direction { print(v); } }")
+    values = [float(line) for line in text.splitlines() if line and line != "()"][:6]
+    if len(values) < 6:
+        raise RuntimeError(f"port {session.port} shows no scene camera: {text}")
+    return {"at": values[:3], "to": values[3:]}
+
+
+def apart(first: dict, second: dict) -> float:
+    return max(math.dist(first["at"], second["at"]), math.dist(first["to"], second["to"]))
 
 
 def rhai(session: ProductionSession, code: str) -> str:
@@ -81,11 +100,77 @@ def click(session: ProductionSession, at: tuple[float, float], count: int) -> No
             time.sleep(0.03)
 
 
+def check_following(client: ProductionSession, guest_api: int, session_port: int, rover: int) -> None:
+    """A user sees through the camera of another one."""
+    cache = WORK / "guest-cache"
+    cache.mkdir()
+    guest = ProductionSession(
+        guest_api, windowed=True, require_readiness=False, log_path=WORK / "guest.log",
+        extra_args=["--no-load-default-scene", "--connect", f"127.0.0.1:{session_port}"],
+        env=gate.peer_env("guest", LUNCOSIM_CACHE=str(cache)))
+    with guest:
+        wait_until("the guest's API", lambda: runtime.port_is_open(guest_api), 60)
+        wait_until("the guest to admit the scene", lambda: network(guest)["scene_admitted"], 120)
+        wait_for_ready(guest_api)
+        other = network(guest)["local_session"]
+        wait_until("the client to list the guest",
+                   lambda: any(row["session"] == other and row["name"] for row in network(client)["sessions"]), 10)
+
+        def follow() -> None:
+            execute(client, "FollowUserView", session=other)
+            wait_until("the client to follow", lambda: network(client)["following"] == other, 5)
+            wait_until("both windows to show the same view", lambda: apart(camera(client), camera(guest)) < SAME_VIEW_M, 10)
+
+        def look(yaw: float, seconds: float) -> None:
+            execute(guest, "SetPivotCamera", pivot=position(guest, rover), distance_m=12.0,
+                    yaw_deg=yaw, pitch_deg=-30.0, duration_s=seconds)
+
+        try:
+            execute(client, "FollowUserView", session=network(client)["local_session"])
+        except RuntimeError as refusal:
+            if "your own view" not in str(refusal):
+                raise
+        else:
+            raise RuntimeError("a user could follow their own view")
+        look(20.0, 0.0)
+        time.sleep(1.0)
+        if apart(camera(client), camera(guest)) < 1.0:
+            raise RuntimeError("the two windows show the same view before one follows the other")
+        follow()
+        client.capture_screenshot(WORK / "following.png")
+        guest.capture_screenshot(WORK / "followed.png")
+        look(110.0, 3.0)
+        behind = []
+        until = time.monotonic() + 3.0
+        while time.monotonic() < until:
+            behind.append(apart(camera(guest), camera(client)))
+            time.sleep(0.1)
+        wait_until("the windows to agree after the turn", lambda: apart(camera(client), camera(guest)) < SAME_VIEW_M, 5)
+        print(f"  the client's window follows the guest's camera, at most {max(behind):.1f} m behind during a turn")
+
+        key(client, "KeyW", "Pressed")
+        time.sleep(0.2)
+        key(client, "KeyW", "Released")
+        wait_until("moving to end the following", lambda: network(client)["following"] is None, 5)
+        look(-60.0, 0.0)
+        time.sleep(1.5)
+        if apart(camera(client), camera(guest)) < 1.0:
+            raise RuntimeError("the client's window still follows after the user moved")
+        follow()
+        execute(client, "AcquireControl", target=rover, bind_camera=True)
+        wait_until("taking a rover to end the following", lambda: network(client)["following"] is None, 10)
+        execute(client, "ReleaseControlClaim", target=rover)
+        print("  moving the camera or taking a rover ends it")
+        follow()
+    wait_until("the guest's leaving to end the following", lambda: network(client)["following"] is None, 15)
+    print("  so does the other user's leaving")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--port", type=int, default=4651, help="first of four free ports")
+    parser.add_argument("--port", type=int, default=4651, help="first of five free ports")
     args = parser.parse_args()
-    host_api, client_api, session_port, asset_port = range(args.port, args.port + 4)
+    host_api, client_api, session_port, asset_port, guest_api = range(args.port, args.port + 5)
     shutil.rmtree(WORK, ignore_errors=True)
     cache = WORK / "client-cache"
     cache.mkdir(parents=True)
@@ -191,6 +276,8 @@ def main() -> None:
             if answer["command"] != "navigation.send" or "being driven" not in answer["reason"] or orders(host):
                 raise RuntimeError(f"the host did not explain why it sends no driven rover: {answer}")
             print(f"  an order for it is refused: {answer['reason']}")
+
+            check_following(client, guest_api, session_port, rover)
 
             execute(client, "LeaveServer")
             wait_until("the client to be local", lambda: network(client)["role"] == "standalone", 10)
