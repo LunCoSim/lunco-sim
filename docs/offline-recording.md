@@ -458,7 +458,9 @@ picture,sim_s,wall_s,/World/Rover.speed,/World/Engine.thrust
   with its time in the app's schedules, its wait for the render and the card's
   share of that;
 - the render of a drawn frame by stage (extracting, preparing, queueing,
-  running the passes), and card and processor time by render pass;
+  running the passes), and card and processor time by render pass. A pass that runs
+  in a few frames, such as the filtering of a new sky, counts as its mean over all of
+  the last frames (up to 120);
 - what the recorder did in each frame (granted a step, waited for a fixed
   cycle, a co-simulated model, the presentation, the read-back, ...), so a
   frame that draws nothing names its reason;

@@ -40,7 +40,7 @@
 //! and reddened by the same air. The drawn disc of the Sun is limited to
 //! [`SUN_DISC_LUMINANCE`]: the `DistantLight` is the light of the disc.
 
-use crate::dome::{DomeBoundCamera, DomeCubemap, UsdDomeEnvironment};
+use crate::dome::{DomeBoundCamera, DomeCubemap, DomeLightCubemap, UsdDomeEnvironment};
 use bevy::ecs::{lifecycle::HookContext, system::SystemParam, world::DeferredWorld};
 use bevy::image::Image;
 use bevy::light::{EnvironmentMapLight, GeneratedEnvironmentMapLight, Skybox};
@@ -60,6 +60,10 @@ use std::sync::Arc;
 /// Largest cubemap face. The air has no finer detail than a tenth of a degree,
 /// and a picture is uploaded each time the Sun or the height moves a step.
 const MAX_FACE_SIZE: u32 = 1024;
+/// Largest face of the cubemap that the light of the sky is filtered from. A texel
+/// is a third of a degree, which a perfect mirror shows and other surfaces do not. The
+/// card filters it each time the sky changes, in a time that grows with the texels.
+const MAX_LIGHT_FACE_SIZE: u32 = 256;
 /// Luminance in cd/m² of a texel with the value 1. It keeps the glow around the
 /// Sun inside the range of a half float.
 pub(crate) const TEXEL_LUMINANCE: f32 = 8.0;
@@ -160,9 +164,9 @@ fn stepped(value: f64, step: f64) -> f64 {
 pub struct SkyProjection {
     wanted: Option<SkyInputs>,
     held: Option<SkyInputs>,
-    /// Cubemap of `held`.
-    cube: Option<AssetId<Image>>,
-    /// The filtered light of `cube` exists on the card.
+    /// Cubemap that the light of `held` is filtered from.
+    light: Option<AssetId<Image>>,
+    /// The filtered light exists on the card.
     filtered: bool,
     reading: Option<SkyReading>,
     tables: Option<Arc<AirTables>>,
@@ -217,6 +221,7 @@ pub struct SunThroughAir {
 
 struct SkyBake {
     image: Image,
+    light: Image,
     tables: Arc<AirTables>,
     reading: SkyReading,
 }
@@ -264,12 +269,17 @@ async fn bake(inputs: SkyInputs, tables: Option<Arc<AirTables>>) -> Result<SkyBa
         })
         .collect();
     let size = inputs.face_size as usize;
+    let light_size = inputs.face_size.min(MAX_LIGHT_FACE_SIZE);
     let mut data = Vec::with_capacity(size * size * 6 * 8);
+    let mut light = Vec::with_capacity((light_size * light_size) as usize * 6 * 8);
     for face in faces {
-        data.extend(face.await);
+        let (texels, light_texels) = face.await;
+        data.extend(texels);
+        light.extend(light_texels);
     }
     Ok(SkyBake {
         image: crate::dome::cubemap_image(data, inputs.face_size),
+        light: crate::dome::cubemap_image(light, light_size),
         tables,
         reading,
     })
@@ -310,8 +320,38 @@ fn face_of(direction: DVec3) -> (usize, f64, f64) {
     }
 }
 
+/// Texels of the cubemap for luminances in cd/m².
+fn texels(luminance: impl ExactSizeIterator<Item = DVec3>) -> Vec<u8> {
+    let mut data = Vec::with_capacity(luminance.len() * 8);
+    for light in luminance {
+        // The half float of the card is the narrowing boundary.
+        let value = light / f64::from(TEXEL_LUMINANCE);
+        let limit = f64::from(half::f16::MAX) / value.max_element().max(f64::MIN_POSITIVE);
+        let value = value * limit.min(1.0);
+        for channel in [value.x, value.y, value.z, 1.0] {
+            data.extend_from_slice(&half::f16::from_f64(channel).to_le_bytes());
+        }
+    }
+    data
+}
+
+/// A face of `size` texels to a side in blocks of `block` to a side, each with its mean.
+fn reduced(luminance: &[DVec3], size: usize, block: usize) -> Vec<DVec3> {
+    let side = size / block;
+    let mut mean = vec![DVec3::ZERO; side * side];
+    for (row, texels) in luminance.chunks_exact(size).enumerate() {
+        for (column, light) in texels.iter().enumerate() {
+            mean[row / block * side + column / block] += *light;
+        }
+    }
+    let texels = (block * block) as f64;
+    mean.iter_mut().for_each(|light| *light /= texels);
+    mean
+}
+
 impl SkyPicture {
-    fn face(&self, face: usize) -> Vec<u8> {
+    /// The texels of a face, for the background and for the light.
+    fn face(&self, face: usize) -> (Vec<u8>, Vec<u8>) {
         let size = self.inputs.face_size;
         // The widest texel, in the middle of a face.
         let texel = 2.0 / f64::from(size);
@@ -345,17 +385,9 @@ impl SkyPicture {
         for &(texel, light) in &self.stars[face] {
             luminance[texel] += light;
         }
-        let mut data = Vec::with_capacity(luminance.len() * 8);
-        for light in luminance {
-            // The half float of the card is the narrowing boundary.
-            let value = light / f64::from(TEXEL_LUMINANCE);
-            let limit = f64::from(half::f16::MAX) / value.max_element().max(f64::MIN_POSITIVE);
-            let value = value * limit.min(1.0);
-            for channel in [value.x, value.y, value.z, 1.0] {
-                data.extend_from_slice(&half::f16::from_f64(channel).to_le_bytes());
-            }
-        }
-        data
+        let block = size.div_ceil(MAX_LIGHT_FACE_SIZE);
+        let light = reduced(&luminance, size as usize, block as usize);
+        (texels(luminance.into_iter()), texels(light.into_iter()))
     }
 
     fn sun_disc(&self, direction: DVec3, sun: DVec3) -> DVec3 {
@@ -792,19 +824,22 @@ pub(crate) fn project_site_sky(
             match bake {
                 Ok(bake) => {
                     let cube = images.add(bake.image);
-                    sky.cube = Some(cube.id());
+                    let light = images.add(bake.light);
+                    sky.light = Some(light.id());
                     sky.held = Some(inputs);
                     sky.reading = Some(bake.reading);
                     sky.tables = Some(bake.tables);
-                    commands.entity(entity).try_insert(DomeCubemap(cube));
+                    commands
+                        .entity(entity)
+                        .try_insert((DomeCubemap(cube), DomeLightCubemap(light)));
                 }
                 Err(error) => sky.refused = Some((inputs, error)),
             }
         }
-        sky.filtered = sky.cube.is_some() && (!shown || filtered.map(|done| done.0) == sky.cube);
+        sky.filtered = sky.light.is_some() && (!shown || filtered.map(|done| done.0) == sky.light);
         // The next picture waits for the light of the present one, so a Sun that
         // moves all the time still gets complete pictures.
-        if sky.task.is_none() && sky.wanted != sky.held && (sky.cube.is_none() || sky.filtered) {
+        if sky.task.is_none() && sky.wanted != sky.held && (sky.light.is_none() || sky.filtered) {
             sky.task = Some((
                 seen.inputs,
                 AsyncComputeTaskPool::get().spawn(bake(seen.inputs, sky.tables.clone())),
@@ -872,6 +907,7 @@ pub(crate) fn project_site_sky(
 fn withdraw(commands: &mut Commands, sky: Entity) {
     commands.entity(sky).try_remove::<(
         DomeCubemap,
+        DomeLightCubemap,
         GeneratedEnvironmentMapLight,
         EnvironmentMapLight,
         EnvironmentFiltered,
@@ -944,6 +980,17 @@ mod tests {
                 assert!(((b + 1.0) * 8.0 - 0.5 - f64::from(py)).abs() < 1e-5);
             }
         }
+    }
+
+    #[test]
+    fn the_light_has_the_mean_of_the_background() {
+        let face: Vec<DVec3> = (0..64).map(|i| DVec3::splat(f64::from(i))).collect();
+        let light = reduced(&face, 8, 4);
+        assert_eq!(light.len(), 4);
+        // Rows 0 to 3 and columns 0 to 3
+        assert_eq!(light[0], DVec3::splat(13.5));
+        assert_eq!(light.iter().sum::<DVec3>() / 4.0, DVec3::splat(31.5));
+        assert_eq!(reduced(&face, 8, 1), face);
     }
 
     #[test]

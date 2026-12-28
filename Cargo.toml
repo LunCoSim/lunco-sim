@@ -731,17 +731,17 @@ strip = "none"
 # - render, shader, sprite_render, picking: retained instance buffers, exact picking reuse
 # - pbr: retained uniforms and shadow layers, the air of a planet before every surface
 # - solari: the path tracer with media, local lights and air
-bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "c42e110367285bef8912f156eb82c164cccfcec8" }
-bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "c42e110367285bef8912f156eb82c164cccfcec8" }
-bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "c42e110367285bef8912f156eb82c164cccfcec8" }
-bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "c42e110367285bef8912f156eb82c164cccfcec8" }
-bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "c42e110367285bef8912f156eb82c164cccfcec8" }
-bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "c42e110367285bef8912f156eb82c164cccfcec8" }
-bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "c42e110367285bef8912f156eb82c164cccfcec8" }
-bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "c42e110367285bef8912f156eb82c164cccfcec8" }
-bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "c42e110367285bef8912f156eb82c164cccfcec8" }
-bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "c42e110367285bef8912f156eb82c164cccfcec8" }
-bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "c42e110367285bef8912f156eb82c164cccfcec8" }
+bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "5146946512e83d3ee8a580e18532a50166e738fd" }
+bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "5146946512e83d3ee8a580e18532a50166e738fd" }
+bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "5146946512e83d3ee8a580e18532a50166e738fd" }
+bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "5146946512e83d3ee8a580e18532a50166e738fd" }
+bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "5146946512e83d3ee8a580e18532a50166e738fd" }
+bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "5146946512e83d3ee8a580e18532a50166e738fd" }
+bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "5146946512e83d3ee8a580e18532a50166e738fd" }
+bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "5146946512e83d3ee8a580e18532a50166e738fd" }
+bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "5146946512e83d3ee8a580e18532a50166e738fd" }
+bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "5146946512e83d3ee8a580e18532a50166e738fd" }
+bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "5146946512e83d3ee8a580e18532a50166e738fd" }
 # `TaffyTree` resolves `calc()` lengths through a caller-supplied function.
 taffy = { git = "https://github.com/LunCoSim/taffy", rev = "367f9e9efe2db88c966d79d548a9569358a7df8f" }
 openusd = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797eadfdb5e8759cb060b7733b7fc962747e" }

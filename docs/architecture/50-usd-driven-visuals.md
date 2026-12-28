@@ -312,7 +312,8 @@ be present or missing alone. Edits of these attributes act at once.
   picture adds a flat light to that of the sky, which `air-with-flat-light` reports.
 
 A new picture is made off the frame when the height or the Sun moves by a step
-(`crates/lunco-usd-bevy-light/src/site_sky.rs`). A recording waits for it, so each
+(`crates/lunco-usd-bevy-light/src/site_sky.rs`), and the light of the sky is filtered
+from a smaller copy of it. A recording waits for it, so each
 image has its own sky. Tests: `sky_raster`, `sky_path_traced`, `sky_moon`,
 `sky_lint`, `path_traced_air`, `path_traced_air_disabled`, `path_traced_vacuum`,
 `raster_air`, `raster_vacuum`. Model, sources and limits: [`open-daytime-sky`](../reviews/open-daytime-sky.md).

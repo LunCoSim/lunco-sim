@@ -141,6 +141,12 @@ struct DomeSource {
 #[derive(Component)]
 pub struct DomeCubemap(pub Handle<Image>);
 
+/// The same picture with fewer texels, for the light of the dome. Filtering costs
+/// the card time for each texel, and the light needs less detail than the
+/// background. A dome without it filters its [`DomeCubemap`].
+#[derive(Component)]
+pub(crate) struct DomeLightCubemap(pub(crate) Handle<Image>);
+
 /// In-flight `equirect → cubemap` projection. Held on the dome entity; the
 /// `Without<DomeProjection>` guard on [`project_dome_textures`] is what makes
 /// the work fire exactly once.
@@ -648,7 +654,7 @@ fn bind_dome_to_cameras(
     domes: Query<(
         Entity,
         AnyOf<(&UsdDomeEnvironment, &SkyProjection)>,
-        &DomeCubemap,
+        (&DomeCubemap, Option<&DomeLightCubemap>),
         Option<&GlobalTransform>,
         Option<&GeneratedEnvironmentMapLight>,
         Option<&EnvironmentMapLight>,
@@ -689,7 +695,7 @@ fn bind_dome_to_cameras(
         unbind(&mut commands);
         return;
     }
-    let Some((dome_entity, (dome, sky), cube, xform, source, filtered, done)) = domes
+    let Some((dome_entity, (dome, sky), (cube, light_cube), xform, source, filtered, done)) = domes
         .iter()
         .find(|(_, (dome, _), ..)| dome.is_some() || authored == 0)
     else {
@@ -715,12 +721,13 @@ fn bind_dome_to_cameras(
         (None, None) => return,
     };
 
+    let lit_from = light_cube.map_or(&cube.0, |light| &light.0);
     // A new cubemap may have another face size, and Bevy sizes the filtered
     // maps when it derives them: drop them so they are derived again. Cameras
     // keep the maps they have until the new ones exist, so the sky does not
     // flash black.
-    let complete = filtered.is_some() && done.is_some_and(|done| done.0 == cube.0.id());
-    let new_source = !complete && source.is_none_or(|source| source.environment_map != cube.0);
+    let complete = filtered.is_some() && done.is_some_and(|done| done.0 == lit_from.id());
+    let new_source = !complete && source.is_none_or(|source| source.environment_map != *lit_from);
     if complete {
         if source.is_some() {
             commands
@@ -735,7 +742,7 @@ fn bind_dome_to_cameras(
             owner.remove::<(EnvironmentMapLight, lunco_render::EnvironmentFiltered)>();
         }
         owner.try_insert(GeneratedEnvironmentMapLight {
-            environment_map: cube.0.clone(),
+            environment_map: lit_from.clone(),
             intensity,
             rotation,
             ..default()

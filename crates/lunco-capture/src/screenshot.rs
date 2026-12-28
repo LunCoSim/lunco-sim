@@ -501,6 +501,45 @@ struct ProfileClock {
     drew_before: std::sync::atomic::AtomicBool,
     frame_started: std::sync::Mutex<Option<web_time::Instant>>,
     frame_ended: std::sync::Mutex<Option<web_time::Instant>>,
+    passes: std::sync::Mutex<PassCosts>,
+}
+
+/// Milliseconds of each render pass over the pictures of a take.
+#[derive(Default)]
+struct PassCosts {
+    total_ms: std::collections::HashMap<String, f64>,
+    read_to: Option<web_time::Instant>,
+}
+
+impl PassCosts {
+    /// Add what the renderer has measured since the last call.
+    fn read(&mut self, passes: &bevy::diagnostic::DiagnosticsStore, now: web_time::Instant) {
+        let since = self.read_to.replace(now);
+        for diagnostic in passes.iter() {
+            let Some(name) = diagnostic.path().as_str().strip_prefix("render/") else {
+                continue;
+            };
+            let new: f64 = diagnostic
+                .measurements()
+                .filter(|measured| since.is_none_or(|since| measured.time > since))
+                .map(|measured| measured.value)
+                .sum();
+            if new > 0.0 {
+                *self.total_ms.entry(name.to_owned()).or_default() += new;
+            }
+        }
+    }
+
+    /// Of the passes whose name ends in `suffix`, over `frames`.
+    fn per_frame(&self, suffix: &str, frames: u64) -> Vec<(String, f64)> {
+        self.total_ms
+            .iter()
+            .filter(|_| frames > 0)
+            .filter_map(|(name, ms)| {
+                Some((name.strip_suffix(suffix)?.to_owned(), ms / frames as f64))
+            })
+            .collect()
+    }
 }
 
 /// What the recorder did in an app frame of a take, in the order of a
@@ -572,6 +611,7 @@ impl OfflineRecordingProfile {
         }
         *self.0.stage_mark.lock().unwrap() = None;
         *self.0.frame_ended.lock().unwrap() = None;
+        self.0.passes.lock().unwrap().total_ms.clear();
     }
 
     /// For the frames that draw (`true`) or wait: how many a picture, and the
@@ -614,9 +654,14 @@ fn profile_frame_end(
     profile: Option<Res<OfflineRecordingProfile>>,
     state: Res<OfflineRecordingState>,
     held: Res<CaptureViewAdmission>,
+    passes: Option<Res<bevy::diagnostic::DiagnosticsStore>>,
     mut was_active: Local<bool>,
 ) {
     let Some(profile) = profile else { return };
+    if let Some(passes) = passes {
+        let mut costs = profile.0.passes.lock().unwrap();
+        costs.read(&passes, web_time::Instant::now());
+    }
     if state.active && !*was_active {
         profile.reset();
         *profile.0.began.lock().unwrap() = Some(web_time::Instant::now());
@@ -662,11 +707,7 @@ fn profile_frame_end(
 /// The lines a profiled take ends with: what a frame that draws a picture
 /// costs, what a frame that waits costs and how many of each a picture takes,
 /// and what each render pass cost the card.
-fn profile_lines(
-    profile: &OfflineRecordingProfile,
-    pictures: u64,
-    passes: Option<&bevy::diagnostic::DiagnosticsStore>,
-) -> Vec<String> {
+fn profile_lines(profile: &OfflineRecordingProfile, pictures: u64) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some((frames, seconds)) = *profile.0.lead_in.lock().unwrap() {
         lines.push(format!(
@@ -717,7 +758,8 @@ fn profile_lines(
             frames.join(", ")
         ));
     }
-    let Some(passes) = passes else { return lines };
+    let drawn = profile.0.frames[1].load(std::sync::atomic::Ordering::Relaxed);
+    let passes = profile.0.passes.lock().unwrap();
     for (suffix, what) in [
         ("/elapsed_gpu", "card time by render pass, ms a drawn frame"),
         (
@@ -725,15 +767,8 @@ fn profile_lines(
             "processor time by render pass, ms a drawn frame",
         ),
     ] {
-        let mut costs: Vec<(String, f64)> = passes
-            .iter()
-            .filter_map(|diagnostic| {
-                let path = diagnostic.path().as_str();
-                let name = path.strip_prefix("render/")?.strip_suffix(suffix)?;
-                Some((name.to_owned(), diagnostic.average()?))
-            })
-            .filter(|(_, ms)| *ms >= 0.05)
-            .collect();
+        let mut costs = passes.per_frame(suffix, drawn);
+        costs.retain(|(_, ms)| *ms >= 0.05);
         if costs.is_empty() {
             continue;
         }
@@ -2750,7 +2785,6 @@ fn on_stop_offline_recording(
     mut video_sink: ResMut<OfflineVideoSink>,
     progress: Res<OfflineRecordingProgress>,
     profile: Option<Res<OfflineRecordingProfile>>,
-    passes: Option<Res<bevy::diagnostic::DiagnosticsStore>>,
     mut commands: Commands,
 ) {
     // Disarm unconditionally: a scenario that gives up on a shot while the gate is
@@ -2772,7 +2806,7 @@ fn on_stop_offline_recording(
             None => info!("[offline-record] stopped recording"),
         }
         if let Some(profile) = profile {
-            for line in profile_lines(&profile, state.frame_index, passes.as_deref()) {
+            for line in profile_lines(&profile, state.frame_index) {
                 info!("[offline-record] {line}");
             }
         }
@@ -4742,6 +4776,43 @@ mod recording_readiness_tests {
         });
         world.init_resource::<OfflineRecordingProgress>();
         world
+    }
+
+    #[test]
+    fn a_pass_costs_the_sum_of_its_frames() {
+        use bevy::diagnostic::{
+            Diagnostic, DiagnosticMeasurement, DiagnosticPath, DiagnosticsStore,
+        };
+        let began = web_time::Instant::now();
+        let at = |frame: u64| began + std::time::Duration::from_millis(frame);
+        let mut store = DiagnosticsStore::default();
+        for name in ["render/filter/elapsed_gpu", "fps"] {
+            store.add(Diagnostic::new(DiagnosticPath::new(name)));
+        }
+        let mut costs = PassCosts::default();
+        for frame in 1..=200 {
+            for name in ["render/filter/elapsed_gpu", "fps"] {
+                if frame % 50 == 0 {
+                    let measured = DiagnosticMeasurement {
+                        time: at(frame),
+                        value: 30.0,
+                    };
+                    store
+                        .get_mut(&DiagnosticPath::new(name))
+                        .unwrap()
+                        .add_measurement(measured);
+                }
+            }
+            costs.read(&store, at(frame));
+        }
+        assert_eq!(
+            costs.per_frame("/elapsed_gpu", 200),
+            [("filter".to_owned(), 0.6)]
+        );
+        assert!(costs.per_frame("/elapsed_cpu", 200).is_empty());
+        costs.total_ms.clear();
+        costs.read(&store, at(201));
+        assert!(costs.total_ms.is_empty());
     }
 
     #[test]

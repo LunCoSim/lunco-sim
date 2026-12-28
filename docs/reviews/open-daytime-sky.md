@@ -80,7 +80,9 @@ With 32 steps per ray the luminance is within 2.5 % of 800 steps.
 - Heights below the datum show the sky of the datum. Refraction, airglow,
   moonlight and clouds are not part of the model.
 - A picture of 1024² faces is 48 MB, uploaded for each step. A fast ascent or an
-  orbit makes one after another, and the window shows each as it is ready.
+  orbit makes one after another, and the window shows each as it is ready. The light of
+  the sky is filtered from faces of 256², each texel the mean of the background's. A
+  perfect mirror therefore shows the sky with texels of a third of a degree.
 
 ## Haze of the rasterizer
 
@@ -92,10 +94,16 @@ With 32 steps per ray the luminance is within 2.5 % of 800 steps.
   of the air over its ray, which is the scattered light divided by the light that is
   taken away. That mean is smooth where the light itself is not. Its layers are even in
   the logarithm of the distance in the air, up to the longest way that a ray can have.
-- **Fragment.** `through_air` (`haze.wesl`) computes the exact transmittance of its own
-  ray in four steps to each side of the lowest point and reads the mean from the volume.
+- **Fragment.** `through_air` (`haze.wesl`) computes the transmittance of its own ray
+  without steps (`air_way`) and reads the mean from the volume. Up to 50 km and 2 km of
+  rise, which is most of what a camera on the ground sees, one exponential of the middle
+  height and a series give the depth. Otherwise the height around the densest point of
+  the ray is a parabola of the distance, so the integral of an exponential density is a
+  scaled complementary error function, and that of the ozone a polynomial. The
+  transmittance is within 0.0005 of the exact one from 2 m to 450 km above the ground.
   So the horizon has no bands, and MSAA edges and transparency by layers (OIT) have the
-  haze of each fragment.
+  haze of each fragment. The path tracer dims its rays to the Sun and to lamps with the
+  same function.
 - **Accuracy**, computed outside the engine against 128 steps, for lit grey surfaces up
   to 2000 km away; the largest error in 95 % of the picture: 0.3 % for a camera at 2 m,
   0.6 % at 10 km, 1.3 % at 50 km, 2 to 3 % at 400 km. In 0.5 % of the picture, along the
@@ -108,7 +116,22 @@ With 32 steps per ray the luminance is within 2.5 % of 800 steps.
 
 ## Open
 
-The cost on the GPU and the time of a picture have not been measured.
+The time of a picture on the CPU has not been measured. On the GPU, at 1920x1080 with
+the whole picture ground, the development build measures:
+
+| | GeForce RTX 5060 Laptop | Radeon 610M (integrated) |
+|---|---|---|
+| Transmittance alone, camera at 2 m / 3 km / 400 km | 0.04 / 0.09 / 0.07 ms | 0.8 / 2.4 / 2.0 ms |
+| Haze in the main pass, near / far ground | not above the noise | 5.6 / 4.7 ms |
+| Volume of scattered light | 0.14 ms | 0.4 ms |
+| Light of a new sky, once for each step | about 1 ms | about 60 ms |
+
+The last row is an estimate: the filtering of a take of one minute, divided by the five
+steps that the Sun moves in it. Single runs of the integrated card differ by 20 %.
+
+The haze costs the integrated card two to three times more inside a lit shader than
+alone. The reason is not known; the shader does not use more registers. Most of the
+light of a new sky is the irradiance pass, whose samples read the full source at random.
 
 ## Decisions for the owner
 
