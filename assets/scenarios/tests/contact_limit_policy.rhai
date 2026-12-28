@@ -4,7 +4,9 @@ fn simulation_dependencies(me, ctx) {
       entity_reads: [me], entity_writes: [me],
       query_reads: ["ReadPorts"], required_inputs: []}
 }
-fn on_start(me, ctx) { subscribe("test.contact-speed-limit"); }
+fn on_start(me, ctx) {
+    subscribe_from("test.contact-speed-limit", find_path(usd_path(me) + "/ContactValidity"));
+}
 fn on_event(me, evt, ctx) {
     let model = find_path(usd_path(me) + "/ContactValidity");
     if evt.name != "test.contact-speed-limit" || evt.source != model { return; }

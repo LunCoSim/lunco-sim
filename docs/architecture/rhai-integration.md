@@ -989,7 +989,8 @@ the UI. No second event model.
 **Rhai event verbs use the shared stamped telemetry bus:**
 - `emit(name, value)` publishes a causal event in serial script order.
 - `on_event(me, evt, ctx)` receives the subscribed names, prefixes or exact
-  source identities. Native task waits and mission objectives admit their own
+  source identities; without a subscription it receives every event except those
+  of Modelica models the scenario does not declare. Native task waits and mission objectives admit their own
   declared interests. UI and scene gestures are routed by their scene-bound
   tool policies before an unclaimed action is published to the Twin.
 

@@ -14,7 +14,7 @@ A compiled scenario has three parts, split by the discriminator *"is it in `key(
 | hook mask (`on_visualization/start/tick/stop/event` present bits) | **structure** | `AST` | ✅ derived with the AST |
 | `scope` (top-level initialization) | **state** | one explicit run per scenario instance; may touch the world | ❌ never |
 | `this` (per-entity map) | **state** | runtime | ❌ never |
-| event `filter` (`subscribe`) | **state** | `on_start` | ❌ never |
+| event `filter` (`subscribe…`) | **state** | `on_start` | ❌ never |
 
 Compilation builds only immutable structure. The top-level body runs later, once
 per attached scenario, after dependency planning at the owner boundary. The AST
@@ -95,7 +95,7 @@ rhai's `AST` is **not `Serialize`**, so [`lunco-precompute`](efficiency-and-main
 Two gates decide whether a `TelemetryEvent` enters the VM for an entity's `on_event`, both before any `call_fn`:
 
 1. **Hook mask (structure).** `ProgramMask::event` is derived once at compile. If the program has no `on_event`, the per-event call is skipped entirely — no AST scan, no VM entry. This replaces the old per-`(entity, event)` `ast.iter_functions().any(...)` scan.
-2. **Subscription filter (state, opt-in).** `subscribe("name")` / `subscribe_prefix("enter:")`, called in `on_start`, narrow delivery to named events. Default (no `subscribe`) = **all events** — behaviour-identical to before, and *forgetting* to subscribe is safe (you get everything, never a silent drop). Subscribing trades a small footgun (an unnamed event skips `on_event`) for skipping the VM entry on every event it doesn't name.
+2. **Subscription filter (state, opt-in).** `subscribe("name")`, `subscribe_from("name", source)` and `subscribe_prefix("enter:")`, called in `on_start`, narrow delivery to what they name; any one of them sets the filter. Without a subscription a scenario hears **every event it may read**: all events except those of Modelica models it does not declare in `simulation_dependencies`. Asking by name (a subscription, a task `wait_for` or a mission objective) for an event of an undeclared model is an error on the scenario, because its delivery time would depend on the worker. Use `subscribe_from` when several models send the same event name.
 
 The filter gates **only the user `on_event`**. The native scenario runtime keeps
 one bounded name/source event projection for both task `wait_for` leaves and the

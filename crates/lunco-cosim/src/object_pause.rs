@@ -11,8 +11,8 @@ use lunco_cosim_core::{SimComponent, SimConnection, SimStatus};
 use lunco_modelica_runtime::ModelicaModel;
 use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue};
 
-/// Suspend a complete coupled system. A Modelica step in flight ends at its own
-/// communication point and is the model's last.
+/// Suspend a complete coupled system. A participant's step in flight ends at its
+/// own communication point and is that participant's last.
 /// Membership follows active dynamic joints, physical ownership and all live
 /// simulation connections. Shared port connections therefore share suspension.
 /// Supervisors outside that graph remain live to explain or restart the scene.
@@ -109,27 +109,10 @@ fn on_pause_simulation_object(
             }
         }
 
-        // A Modelica step in flight does not refuse the pause: whether its worker
-        // has answered yet depends on the load of the computer. The paused model
-        // keeps the step's receipt, takes its exact result at the stop time fixed
-        // when the step was sent, and starts no other step.
-        for (entity, model) in &models {
-            if members.contains(&entity) && model.is_compiling {
-                return Err(format!(
-                    "system pause requires a compiled Modelica model: {} is compiling",
-                    model.model_name
-                ));
-            }
-        }
-        for (entity, component) in &components {
-            if members.contains(&entity) && component.is_stepping && !models.contains(entity) {
-                return Err(format!(
-                    "system pause requires a completed participant boundary: {} is busy",
-                    component.model_name
-                ));
-            }
-        }
-
+        // Work in flight never refuses the pause: whether a worker has answered
+        // yet depends on the load of the computer. A paused participant keeps its
+        // receipt, takes the exact result at the time fixed when the work was
+        // sent, and starts nothing after it; a compile ends in a paused model.
         let mut dynamic_bodies: Vec<_> = members
             .iter()
             .copied()
@@ -200,50 +183,92 @@ register_commands!(on_pause_simulation_object);
 /// Condition identity of a pause caused by a crash.
 pub(crate) const CRASH_CONDITION: &str = "structural-crash";
 
-/// How many frames a crashed object keeps asking to pause, for example while one
-/// of its Modelica models compiles. Physics holds it at rest meanwhile.
-const CRASH_PAUSE_ATTEMPTS: u32 = 600;
-
-/// Pause every crashed object while the rest of the scene runs.
+/// Pause every newly crashed object while the rest of the scene runs.
 ///
 /// A crash is judged inside the physics step, but the pause runs once the step
 /// is written back: pausing disables the object's colliders, and Avian rebuilds
 /// its collider tree on a task that spans the step, so a collider removed
-/// mid-step would return to the tree as a stale entry. The same system runs in
-/// `Update` to ask again when a participant refused the pause;
-/// physics holds the crashed bodies at rest meanwhile.
+/// mid-step would return to the tree as a stale entry.
 fn pause_crashed_objects(
-    crashed: Query<(Entity, &lunco_physics::Crashed), Without<SimulationObjectPaused>>,
-    mut attempts: Local<bevy::ecs::entity::EntityHashMap<u32>>,
+    crashed: Query<
+        (Entity, &lunco_physics::Crashed),
+        (
+            Added<lunco_physics::Crashed>,
+            Without<SimulationObjectPaused>,
+        ),
+    >,
     mut commands: Commands,
 ) {
-    attempts.retain(|origin, _| crashed.contains(*origin));
     for (entity, crash) in &crashed {
-        if crash.origin != entity {
-            continue;
+        if crash.origin == entity {
+            commands.trigger(PauseSimulationObject {
+                target: entity,
+                condition: CRASH_CONDITION.to_owned(),
+                detail: crash.detail.clone(),
+            });
         }
-        let tries = attempts.entry(entity).or_default();
-        *tries += 1;
-        if *tries > CRASH_PAUSE_ATTEMPTS {
-            continue;
-        }
-        commands.trigger(PauseSimulationObject {
-            target: entity,
-            condition: CRASH_CONDITION.to_owned(),
-            detail: crash.detail.clone(),
-        });
     }
 }
 
 pub(crate) fn install(app: &mut App) {
-    app.register_type::<SimulationObjectPaused>()
-        .add_systems(
-            PhysicsSchedule,
-            pause_crashed_objects
-                .in_set(PhysicsSystems::Writeback)
-                .after(avian3d::schedule::PhysicsStepSystems::Last)
-                .before(PhysicsSystems::Last),
-        )
-        .add_systems(Update, pause_crashed_objects);
+    app.register_type::<SimulationObjectPaused>().add_systems(
+        PhysicsSchedule,
+        pause_crashed_objects
+            .in_set(PhysicsSystems::Writeback)
+            .after(avian3d::schedule::PhysicsStepSystems::Last)
+            .before(PhysicsSystems::Last),
+    );
     register_all_commands(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_participant_with_work_in_flight_does_not_refuse_the_pause() {
+        let mut app = App::new();
+        app.init_resource::<lunco_core::CommandResults>()
+            .init_resource::<lunco_core::ActiveCommandId>();
+        register_all_commands(&mut app);
+        let body = app
+            .world_mut()
+            .spawn((RigidBody::Dynamic, GlobalEntityId::from_raw(7)))
+            .id();
+        let stepping = app
+            .world_mut()
+            .spawn((
+                ChildOf(body),
+                SimComponent {
+                    is_stepping: true,
+                    status: SimStatus::Running,
+                    ..default()
+                },
+            ))
+            .id();
+        let compiling = app
+            .world_mut()
+            .spawn((
+                ChildOf(body),
+                ModelicaModel {
+                    is_compiling: true,
+                    resume_after_compile: true,
+                    ..default()
+                },
+            ))
+            .id();
+        app.world_mut().trigger(PauseSimulationObject {
+            target: body,
+            condition: "test".to_owned(),
+            detail: "test".to_owned(),
+        });
+        app.world_mut().flush();
+        for member in [body, stepping, compiling] {
+            assert!(app.world().get::<SimulationObjectPaused>(member).is_some());
+        }
+        let component = app.world().get::<SimComponent>(stepping).unwrap();
+        assert!(component.is_stepping && component.status == SimStatus::Paused);
+        let model = app.world().get::<ModelicaModel>(compiling).unwrap();
+        assert!(model.paused && !model.resume_after_compile);
+    }
 }

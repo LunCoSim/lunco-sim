@@ -3302,8 +3302,8 @@ const SCRIPT_EVENT_BUFFER_CAPACITY: usize = lunco_scripting::scenario::SCRIPT_EV
 /// the VM entry on every event it doesn't care about — the P2 optimisation, opt-in.
 #[derive(Clone, Debug, Default)]
 enum EventFilter {
-    /// No filter — deliver every event (the default; forgetting to subscribe is
-    /// safe, it just means "all", never a silent drop).
+    /// No filter (the default): every event except those of Modelica models the
+    /// scenario does not declare in `simulation_dependencies`.
     #[default]
     All,
     /// Only events whose name is in `exact`, starts with a `prefixes` entry
@@ -3350,7 +3350,7 @@ struct SubsAccum {
 
 impl SubsAccum {
     fn into_filter(self) -> EventFilter {
-        if self.exact.is_empty() && self.prefixes.is_empty() {
+        if self.exact.is_empty() && self.prefixes.is_empty() && self.exact_sources.is_empty() {
             EventFilter::All
         } else {
             EventFilter::Named {
@@ -4764,6 +4764,14 @@ impl lunco_scripting::scenario::ScenarioRuntime for RhaiScenarioRuntime {
             !st.event_buffer_faulted
                 && ((st.program.mask.event && st.filter.matches(&event.name, event.source))
                     || st.native_event_interest(event))
+        })
+    }
+
+    fn requests_event(&self, entity: Entity, event: &TelemetryEvent) -> bool {
+        self.states.get(&entity).is_some_and(|st| {
+            matches!(st.filter, EventFilter::Named { .. })
+                && st.filter.matches(&event.name, event.source)
+                || st.native_event_interest(event)
         })
     }
 

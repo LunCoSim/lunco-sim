@@ -256,7 +256,7 @@ use bevy::prelude::Component;
 
 /// Stops a member of a suspended coupled system until that system is retired.
 /// Backend run controls cannot override this component. The co-simulation
-/// owner resolves membership and installs it at a completed exchange boundary.
+/// owner resolves membership and installs it; work in flight ends paused.
 #[derive(Component, Clone, Debug, Reflect)]
 #[reflect(Component)]
 pub struct SimulationObjectPaused {

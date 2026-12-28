@@ -55,7 +55,8 @@ fn route_path(me) {
     parent_path(program_path(me))
 }
 
-fn simulation_dependencies(me, ctx) {
+// The live entity of the vehicle that the route program drives.
+fn declared_subject(me) {
     let program = program_path(me);
     if program == () {
         throw "route program path is unavailable while resolving its Modelica dependency for "
@@ -76,7 +77,11 @@ fn simulation_dependencies(me, ctx) {
         throw "route subject has no live entity while resolving its Modelica dependency: "
             + targets[0];
     }
-    #{ modelica_entities: [subject], entity_reads: [], entity_writes: [me],
+    subject
+}
+
+fn simulation_dependencies(me, ctx) {
+    #{ modelica_entities: [declared_subject(me)], entity_reads: [], entity_writes: [me],
        query_reads: ["QueryUsdPrim", "QueryUsdPrims", "ResolveUsdTarget", "SensorOccupants", "InspectSelection",
                      "InspectUsdDocument", "TerrainHeights", "QueryRuntimeMarkers"],
        required_inputs: [] }
@@ -883,10 +888,11 @@ fn apply_toggle_transition(me, state, enabled) {
 }
 
 fn on_start(me, ctx) {
-    // The events `on_event` acts on. Without a filter the program would also be
-    // offered the events of models it does not depend on.
+    // The events `on_event` acts on. Driving inputs count only from the vehicle
+    // that the route drives.
+    subscribe_from("intent.edge", declared_subject(me));
     for name in ["route.live.edit", "usd.document.projected", "scene_view.removed", "program.selected",
-        "runtime.ui.action", "cmd:ReleaseControl", "intent.edge", "route_start", "SENSOR_ENTER"] {
+        "runtime.ui.action", "cmd:ReleaseControl", "route_start", "SENSOR_ENTER"] {
         subscribe(name);
     }
     subscribe_prefix("enter:");

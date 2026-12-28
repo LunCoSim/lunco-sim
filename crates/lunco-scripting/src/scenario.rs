@@ -705,6 +705,13 @@ pub trait ScenarioRuntime: Send + Sync + 'static {
         true
     }
 
+    /// Whether this actor asked for the event by name. An actor that listens to
+    /// everything hears the models it declares; one that names an event of a model
+    /// it does not declare has a missing dependency, which the driver reports.
+    fn requests_event(&self, entity: Entity, event: &TelemetryEvent) -> bool {
+        self.accepts_event(entity, event)
+    }
+
     /// Deliver one event to `entity`'s event hook (no-op if undefined).
     fn deliver_event(
         &mut self,
@@ -2914,6 +2921,9 @@ impl<R: ScenarioRuntime> ScenarioDriver<R> {
                                             .scenario_declares_dependency(entity, source)
                                 });
                             if undeclared_modelica_event {
+                                if !runtime.requests_event(entity, &ev.event) {
+                                    continue;
+                                }
                                 runtime_errors.push(Diagnostic::error(
                                     format!(
                                         "scenario received event {:?} from Modelica entity {} without this scenario's declared dependency in simulation_dependencies(me, ctx)",
@@ -4361,6 +4371,7 @@ mod lifecycle_readiness_tests {
             },
             calls: calls.clone(),
             plan_calls: plan_calls.clone(),
+            subscribed: Vec::new(),
         }));
         ScenarioDriver::<DependencyRuntime>::prepare_compiles(&mut world, ScriptLanguage::Rhai);
         ScenarioDriver::<DependencyRuntime>::run(&mut world, ScriptLanguage::Rhai);
@@ -4444,6 +4455,7 @@ mod lifecycle_readiness_tests {
             },
             calls: calls.clone(),
             plan_calls: plan_calls.clone(),
+            subscribed: Vec::new(),
         }));
 
         ScenarioDriver::<DependencyRuntime>::prepare_compiles(&mut world, ScriptLanguage::Rhai);
@@ -4477,6 +4489,74 @@ mod lifecycle_readiness_tests {
                 .resource::<lunco_core_runtime::SimulationProgress>()
                 .is_held()
         );
+    }
+
+    #[test]
+    fn an_undeclared_model_event_faults_only_the_scenario_that_asked_for_it() {
+        for (subscribed, faults) in [(Vec::new(), false), (vec!["model.limit"], true)] {
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let mut world = World::new();
+            world.insert_resource(scene_coordinator_at_generation(1));
+            world.insert_resource(ScriptRegistry::default());
+            world.insert_resource(DocumentDiagnostics::default());
+            world.insert_resource(ScriptEventInbox::default());
+            world.insert_resource(lunco_core_runtime::SimTick(0));
+            world.init_resource::<lunco_core_runtime::SimulationProgress>();
+            world.init_resource::<lunco_api::ApiEntityRegistry>();
+            let model_id = lunco_core::GlobalEntityId::from_raw(9);
+            let model = world.spawn(model_id).id();
+            world
+                .resource_mut::<lunco_api::ApiEntityRegistry>()
+                .assign(model, model_id);
+            let mut participants = lunco_core_runtime::SimulationBarrierParticipants::default();
+            participants.replace_modelica_entities([model]);
+            world.insert_resource(participants);
+            world.resource_mut::<ScriptRegistry>().insert_document(
+                DocumentId::new(82),
+                ScriptDocument::new(82, ScriptLanguage::Rhai, "scenario"),
+            );
+            world.spawn(ScriptedModel {
+                document_id: Some(82),
+                language: Some(ScriptLanguage::Rhai),
+                ..Default::default()
+            });
+            world.insert_resource(ScenarioDriver::with_runtime(DependencyRuntime {
+                plan: ScenarioDependencyPlan::default(),
+                calls: calls.clone(),
+                plan_calls: Arc::new(Mutex::new(0)),
+                subscribed,
+            }));
+            ScenarioDriver::<DependencyRuntime>::prepare_compiles(&mut world, ScriptLanguage::Rhai);
+            ScenarioDriver::<DependencyRuntime>::run(&mut world, ScriptLanguage::Rhai);
+            for (name, source) in [("model.limit", 9), ("operator.note", 0)] {
+                world
+                    .resource_mut::<ScriptEventInbox>()
+                    .enqueue(TelemetryEvent {
+                        name: name.to_owned(),
+                        source,
+                        severity: lunco_telemetry_core::Severity::Info,
+                        data: lunco_telemetry_core::TelemetryValue::F64(1.0),
+                        timestamp: 0.0,
+                        sim_secs: 0.0,
+                        sim_tick: 0,
+                    });
+            }
+            world.resource_mut::<lunco_core_runtime::SimTick>().0 = 1;
+            ScenarioDriver::<DependencyRuntime>::run(&mut world, ScriptLanguage::Rhai);
+            let calls = calls.lock().unwrap();
+            assert!(calls.contains(&RecordedCall::Event("operator.note".to_owned())));
+            assert!(!calls.contains(&RecordedCall::Event("model.limit".to_owned())));
+            let faulted = world
+                .resource::<DocumentDiagnostics>()
+                .get(DocumentId::new(82))
+                .is_some_and(|report| {
+                    report
+                        .diagnostics
+                        .iter()
+                        .any(|diagnostic| diagnostic.message.contains("model.limit"))
+                });
+            assert_eq!(faulted, faults);
+        }
     }
 
     #[test]
@@ -4666,6 +4746,7 @@ mod lifecycle_readiness_tests {
         plan: ScenarioDependencyPlan,
         calls: Arc<Mutex<Vec<RecordedCall>>>,
         plan_calls: Arc<Mutex<usize>>,
+        subscribed: Vec<&'static str>,
     }
 
     impl ScenarioRuntime for DependencyRuntime {
@@ -4713,6 +4794,10 @@ mod lifecycle_readiness_tests {
                 ScenarioHook::Stop => RecordedCall::Stop,
             });
             None
+        }
+
+        fn requests_event(&self, _entity: Entity, event: &TelemetryEvent) -> bool {
+            self.subscribed.contains(&event.name.as_str())
         }
 
         fn deliver_event(

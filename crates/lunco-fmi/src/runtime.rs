@@ -422,6 +422,7 @@ fn receive(
     mut commands: Commands,
     channels: Res<Channels>,
     mut models: Query<(Entity, &mut FmuParticipant, &mut SimComponent)>,
+    suspended: Query<(), With<lunco_core::SimulationObjectPaused>>,
     mut progress: ResMut<SimulationProgress>,
     mut faults: ResMut<RuntimeFaults>,
     mut removed: RemovedComponents<FmuParticipant>,
@@ -471,7 +472,11 @@ fn receive(
                 component.model_name = description.name;
                 component.inputs = description.inputs.into_iter().collect();
                 component.outputs = description.outputs.into_iter().collect();
-                component.status = SimStatus::Running;
+                component.status = if suspended.contains(reply.entity) {
+                    SimStatus::Paused
+                } else {
+                    SimStatus::Running
+                };
                 model.fmu_can_restore_state = description.rollback;
                 model.output_dependencies = description.dependencies;
                 model.source_revision = source_revision;
