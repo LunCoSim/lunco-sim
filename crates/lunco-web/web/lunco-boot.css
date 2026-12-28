@@ -132,3 +132,13 @@ body {
     background: #e57373;
     animation: none;
 }
+
+#lc-loading button {
+    margin-top: 14px;
+    padding: 6px 16px;
+    color: #e8e8e8;
+    background: #2a2a2a;
+    border: 1px solid #3a3a3a;
+    border-radius: 6px;
+    cursor: pointer;
+}

@@ -37,10 +37,11 @@ fn fragment(
     @if(MULTISAMPLED) @builtin(sample_mask) coverage: u32,
 ) -> @location(0) vec4<f32> {{
     // Without the scene's depth the volume would cover what stands in front of it.
-    @if(!DEPTH_PREPASS) return vec4<f32>(0.0);
-    @if(DEPTH_PREPASS && !MULTISAMPLED) let coverage = 1u;
-    @if(DEPTH_PREPASS) let ray = volume_stage::volume_ray(input, coverage);
-    @if(DEPTH_PREPASS) return volume_stage::volume_picture(ray, {VOLUME_FUNCTION}(ray));
+    // WebGL has no depth to read, and there the depth test hides it.
+    @if(!DEPTH_PREPASS && !WEBGL2) return vec4<f32>(0.0);
+    @if((DEPTH_PREPASS || WEBGL2) && !MULTISAMPLED) let coverage = 1u;
+    @if(DEPTH_PREPASS || WEBGL2) let ray = volume_stage::volume_ray(input, coverage);
+    @if(DEPTH_PREPASS || WEBGL2) return volume_stage::volume_picture(ray, {VOLUME_FUNCTION}(ray));
 }}
 "
     );

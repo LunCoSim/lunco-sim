@@ -5,6 +5,7 @@
 //! regolith statistics and the Graphics quality resolution, never on a scene.
 //! The bake runs on a worker during loading and is persisted in the shared
 //! content-addressed cache (`terrain/regolith`), so later launches only read it.
+//! A browser page has one thread, so there a web worker bakes and stores it.
 //!
 //! The uploaded result is published as [`lunco_materials::RegolithDetail`]. The
 //! render binder fills the repeatable detail roles of every shader that
@@ -36,7 +37,7 @@ struct RegolithDetailLibrary {
 struct PendingRegolithBake {
     key: u64,
     tile_size_m: f32,
-    task: Task<(MippedRegolith, ExternalWorkPermit)>,
+    task: Task<(Result<MippedRegolith, String>, ExternalWorkPermit)>,
 }
 
 struct MippedRegolith {
@@ -82,7 +83,7 @@ impl RegolithBake {
 
 impl lunco_precompute::Bake for RegolithBake {
     type Output = RegolithDetailMaps;
-    const NAMESPACE: &'static str = "terrain/regolith";
+    const NAMESPACE: &'static str = lunco_terrain_bake::REGOLITH_CACHE_NAMESPACE;
 
     fn key(&self) -> u64 {
         Self::spec_key(&self.spec)
@@ -183,15 +184,17 @@ fn start_regolith_bake(
     let tile_size_m = spec.tile_size_m as f32;
     #[cfg(not(target_arch = "wasm32"))]
     let root = lunco_assets_core::cache_dir();
-    // TODO(web): the wasm task pool runs on the page thread, so the uncached
-    // bake stalls the UI. Move it to a web worker or split it into slices.
     let task = AsyncComputeTaskPool::get().spawn(async move {
         let bake = RegolithBake { spec };
         #[cfg(not(target_arch = "wasm32"))]
-        let maps = lunco_precompute::bake_or_load(&bake, &root);
+        let maps: Result<_, String> = Ok(lunco_precompute::bake_or_load(&bake, &root));
         #[cfg(target_arch = "wasm32")]
-        let maps = lunco_precompute::Bake::bake(&bake);
-        (mip(maps), permit)
+        let maps = lunco_terrain_bake::worker_client::bake_regolith_detail(
+            &bake.spec,
+            &lunco_precompute::key_hex(key),
+        )
+        .await;
+        (maps.map(mip), permit)
     });
     library.pending = Some(PendingRegolithBake {
         key,
@@ -216,6 +219,13 @@ fn finish_regolith_bake(
         return;
     };
     let pending = library.pending.take().expect("polled bake is pending");
+    let maps = match maps {
+        Ok(maps) => maps,
+        Err(reason) => {
+            warn!("[terrain] surfaces stay without regolith detail: {reason}");
+            return;
+        }
+    };
     let res = maps.res;
     library.current_key = Some(pending.key);
     commands.insert_resource(RegolithDetail {

@@ -1,6 +1,6 @@
 import bevy_pbr::render::view_transformations::{frag_coord_to_ndc, position_ndc_to_world};
 import super::volume_resolution::volume_frag_coord;
-@if(DEPTH_PREPASS)
+@if(DEPTH_PREPASS || WEBGL2)
 import super::volume_resolution::volume_scene_depth;
 @if(DEPTH_PREPASS && MULTISAMPLED)
 import bevy_pbr::render::mesh_view_bindings::depth_prepass_texture;
@@ -58,9 +58,9 @@ struct SolidSamples {
     distance_m: array<f32, 8>,
 }
 
-@if(!DEPTH_PREPASS)
+@if(!DEPTH_PREPASS && !WEBGL2)
 fn solid_samples(ray: VolumeRay) -> SolidSamples { return SolidSamples(0u, 0.0, array<f32, 8>()); }
-@if(DEPTH_PREPASS)
+@if(DEPTH_PREPASS || WEBGL2)
 fn solid_samples(ray: VolumeRay) -> SolidSamples {
     @if(MULTISAMPLED) let samples = min(textureNumSamples(depth_prepass_texture), 8u);
     @if(!MULTISAMPLED) let samples = 1u;

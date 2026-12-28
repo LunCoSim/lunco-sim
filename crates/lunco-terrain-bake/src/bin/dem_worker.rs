@@ -8,6 +8,9 @@
 //! emits the full grid. Replies carry a bincode `BakeReplyHeader` and transferred
 //! f64 heights. The worker calls the shared `finish_bake` implementation.
 //!
+//! A message `{ regolith: bincode RegolithDetailSpec, key }` asks for a regolith
+//! detail bake instead. The reply is `{ maps: ArrayBuffer }` or `{ error }`.
+//!
 //! Mirrors `lunica_worker`: a separate wasm-bindgen bin (own linear memory), no
 //! atomics / SharedArrayBuffer. The native build gets an inert stub `main`.
 
@@ -23,6 +26,7 @@ mod wasm {
     use lunco_terrain_bake::{
         BakeReplyHeader, BakeStage, BakedGrid, DemBakeJob, decode_raw, finish_bake,
     };
+    use lunco_terrain_core::{RegolithDetailMaps, RegolithDetailSpec, bake_regolith_detail};
     use wasm_bindgen::JsCast;
     use wasm_bindgen::prelude::*;
     use web_sys::{DedicatedWorkerGlobalScope, MessageEvent};
@@ -34,6 +38,7 @@ mod wasm {
     fn get_u8(data: &JsValue, key: &str) -> Vec<u8> {
         Reflect::get(data, &JsValue::from_str(key))
             .ok()
+            .filter(|v| !v.is_undefined())
             .map(|v| v.unchecked_into::<Uint8Array>().to_vec())
             .unwrap_or_default()
     }
@@ -105,8 +110,53 @@ mod wasm {
         let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
     }
 
+    /// Bake regolith detail, or read it from storage, and post it. The caller
+    /// ends this worker after the reply, so the result is stored before that.
+    async fn regolith(spec: Vec<u8>, key_hex: String) {
+        let obj = Object::new();
+        let transfer = Array::new();
+        match bincode::serde::decode_from_slice::<RegolithDetailSpec, _>(
+            &spec,
+            bincode::config::standard(),
+        ) {
+            Ok((spec, _)) => {
+                let namespace = lunco_terrain_bake::REGOLITH_CACHE_NAMESPACE;
+                let stored = lunco_storage::opfs_blob::read(namespace, &key_hex)
+                    .await
+                    .filter(|bytes| RegolithDetailMaps::from_bytes(spec.res, bytes).is_some());
+                let bytes = match stored {
+                    Some(bytes) => bytes,
+                    None => {
+                        let bytes = bake_regolith_detail(&spec).to_bytes();
+                        lunco_storage::opfs_blob::write(namespace, &key_hex, &bytes).await;
+                        bytes
+                    }
+                };
+                let maps = Uint8Array::from(bytes.as_slice()).buffer();
+                transfer.push(&maps);
+                let _ = Reflect::set(&obj, &"maps".into(), &maps);
+            }
+            Err(e) => {
+                let error = JsValue::from_str(&format!("regolith spec decode: {e}"));
+                let _ = Reflect::set(&obj, &"error".into(), &error);
+            }
+        }
+        if let Err(e) = scope().post_message_with_transfer(&obj, &transfer) {
+            web_sys::console::error_2(&"[dem_worker] post failed".into(), &e);
+        }
+    }
+
     fn handle(ev: MessageEvent) {
         let data = ev.data();
+        let spec = get_u8(&data, "regolith");
+        if !spec.is_empty() {
+            let key = Reflect::get(&data, &JsValue::from_str("key"))
+                .ok()
+                .and_then(|key| key.as_string())
+                .unwrap_or_default();
+            wasm_bindgen_futures::spawn_local(regolith(spec, key));
+            return;
+        }
         let id = Reflect::get(&data, &JsValue::from_str("id"))
             .ok()
             .and_then(|v| v.as_f64())

@@ -28,6 +28,7 @@ preview resample → apply the serializable `StampSpec`s) → a `HeightGrid`.
 | `stamp` | crater placement + stamp (`stamp_spec_craters`, deterministic from a seed). |
 | `DemBakeJob` / `StampSpec` | serializable bake inputs — so the worker reconstructs the SAME stamps without holding a `dyn TerrainLayer`. |
 | `worker_client` (wasm) | main-thread client over `lunco-worker-transport`: transfers the tif, drains coarse+full replies. |
+| `worker_client::bake_regolith_detail` (wasm) | bakes the regolith detail rasters once in a worker of its own; the worker keeps them in OPFS. |
 | `bin/dem_worker` (wasm) | the companion worker owns content-keyed OPFS grid caching and full-precision DEM baking. |
 
 ## Progressive

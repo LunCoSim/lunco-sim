@@ -3,13 +3,13 @@ import bevy_pbr::render::{mesh_functions, forward_io::VertexOutput, mesh_view_bi
 import bevy_pbr::render::view_transformations::{frag_coord_to_ndc, position_ndc_to_world};
 import super::volume::{VolumeLight, VolumeRay, solid_distance};
 import super::volume_resolution::volume_frag_coord;
-@if(DEPTH_PREPASS)
+@if(DEPTH_PREPASS || WEBGL2)
 import super::volume_resolution::volume_scene_depth;
 
 //! What the engine does for every volume shader, before and after its `light_along`. The
 //! fragment that calls these is written by `volume_stage.rs` of `lunco-render-bevy`.
 
-@if(DEPTH_PREPASS)
+@if(DEPTH_PREPASS || WEBGL2)
 fn volume_ray(input: VertexOutput, coverage: u32) -> VolumeRay {
     let ndc = frag_coord_to_ndc(volume_frag_coord(input.position)).xy;
     let world_start = position_ndc_to_world(vec3<f32>(ndc, 1.0));
