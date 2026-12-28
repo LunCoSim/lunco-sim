@@ -88,7 +88,8 @@ Word wrap is enabled by default. With wrap disabled, long lines extend to the
 right inside the editor's horizontal scroll area; the first columns stay at
 the panel's left edge. Both scrollbars remain within the editor viewport.
 
-**Settings → Modelica → Text scale** changes only source text (50–300%).
+**Text size** in the Modelica settings panel (**Settings → Modelica**, or
+`EditModelicaSetting`) changes only source text (50–300%).
 While the editor is focused or hovered, Ctrl/Cmd +/− changes text size and
 Ctrl/Cmd + 0 resets it. Ctrl/Cmd + mouse wheel and trackpad pinch over the
 editor also zoom text; ordinary wheel/two-finger scrolling still scrolls.

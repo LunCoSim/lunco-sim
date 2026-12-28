@@ -82,6 +82,8 @@ fn on_action(ctx) {
     }
     if action == "console.clear" { return cmd("ClearConsole", #{}); }
     if action == "console.copy" { return cmd("CopyConsole", #{}); }
+    if action == "modelica_library.install" { return cmd("InstallModelicaLibrary", #{}); }
+    if action == "modelica_library.reinstall" { return cmd("InstallModelicaLibrary", #{ again: true }); }
     if action == "modelica_workspace.show" { return cmd("ShowActiveModel", #{}); }
     if action == "modelica_workspace.new" { return cmd("CreateNewScratchModel", #{}); }
     if action == "modelica_workspace.open" { return cmd("ShowOpenFilePicker", #{}); }

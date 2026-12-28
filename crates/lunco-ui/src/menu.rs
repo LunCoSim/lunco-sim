@@ -49,6 +49,138 @@ pub(super) struct MenuPath {
     reopen: bool,
 }
 
+/// Open a menu at a point of the window, for a right click the engine sees
+/// itself. The surface shows while its menu is open.
+#[derive(Event, Clone, Debug)]
+pub struct OpenContextMenu {
+    /// Id and namespace of the surface that holds the menu and its rows.
+    pub surface: String,
+    /// The point, in logical pixels from the corner of the window.
+    pub at: [f32; 2],
+    /// The tags of the `<menu>`: `ui_source` and what a choice runs.
+    pub tags: Vec<(String, String)>,
+}
+
+/// The context menu that was asked for or is open.
+#[derive(Resource, Default)]
+struct ContextMenu {
+    request: Option<OpenContextMenu>,
+    /// Frames the request waits for its surface.
+    waited: u8,
+    open: Option<OpenedMenu>,
+}
+
+struct OpenedMenu {
+    surface: String,
+    /// The place the popup opens at.
+    place: Entity,
+    /// Frames until the place is laid out.
+    delay: u8,
+}
+
+/// Frames until the place of a context menu is laid out.
+const CONTEXT_MENU_DELAY: u8 = 2;
+/// Frames a surface has to appear for its menu.
+const CONTEXT_MENU_PATIENCE: u8 = 60;
+
+fn request_context_menu(
+    event: On<OpenContextMenu>,
+    mut menu: ResMut<ContextMenu>,
+    mut exposures: ResMut<EngineExposures>,
+    mut commands: Commands,
+) {
+    let request = event.event().clone();
+    if let Some(open) = menu.open.take() {
+        commands.entity(open.place).try_despawn();
+        exposures.writer(&open.surface).visible(false);
+    }
+    exposures.writer(&request.surface).visible(true);
+    menu.request = Some(request);
+    menu.waited = 0;
+}
+
+fn drive_context_menu(
+    mut menu: ResMut<ContextMenu>,
+    mut exposures: ResMut<EngineExposures>,
+    roots: Query<(
+        Entity,
+        &RuntimeUiSurface,
+        &InheritedVisibility,
+        &ComputedNode,
+        &UiGlobalTransform,
+    )>,
+    popups: Query<&ChildOf, With<bevy_ui_widgets::MenuPopup>>,
+    mut commands: Commands,
+) {
+    if menu.request.is_none() && menu.open.is_none() {
+        return;
+    }
+    let menu = &mut *menu;
+    if let Some(open) = &mut menu.open {
+        if open.delay > 0 {
+            open.delay -= 1;
+            if open.delay == 0 {
+                commands.trigger(MenuEvent {
+                    source: open.place,
+                    action: MenuAction::Open(NavAction::First),
+                });
+            }
+        } else if !popups.iter().any(|popup| popup.parent() == open.place) {
+            commands.entity(open.place).try_despawn();
+            exposures.writer(&open.surface).visible(false);
+            menu.open = None;
+        }
+        return;
+    }
+    let Some(request) = &menu.request else {
+        return;
+    };
+    let root = roots.iter().find(|(_, surface, visible, node, _)| {
+        surface.layout_id == request.surface && visible.get() && !node.is_empty()
+    });
+    let Some((root, _, _, node, transform)) = root else {
+        menu.waited += 1;
+        if menu.waited > CONTEXT_MENU_PATIENCE {
+            warn!(
+                "no menu opens: the surface `{}` is not there",
+                request.surface
+            );
+            exposures.writer(&request.surface).visible(false);
+            menu.request = None;
+        }
+        return;
+    };
+    let corner = (transform.translation - node.size() / 2.0) * node.inverse_scale_factor;
+    let at = Vec2::from(request.at) - corner;
+    let mut tags = Tags::default();
+    for (name, value) in &request.tags {
+        tags.insert(name.clone(), value.clone());
+    }
+    let place = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(at.x),
+                top: px(at.y),
+                width: px(1.0),
+                height: px(1.0),
+                ..default()
+            },
+            RuntimeUiHtmlMenu,
+            tags,
+            Pickable::IGNORE,
+            ChildOf(root),
+        ))
+        .observe(drive_menu)
+        .id();
+    menu.open = Some(OpenedMenu {
+        surface: request.surface.clone(),
+        place,
+        delay: CONTEXT_MENU_DELAY,
+    });
+    menu.request = None;
+}
+
 /// The classes of a popup row; `focused` joins them while the keyboard is on it.
 #[derive(Component)]
 struct MenuRowClasses(String);
@@ -64,8 +196,11 @@ pub(super) fn install(app: &mut App) {
                 .before(bevy_hui::HuiSystems::Style),
             mark_focused_item.before(bevy_hui::HuiSystems::Style),
             reopen_menus,
+            drive_context_menu,
         ),
-    );
+    )
+    .init_resource::<ContextMenu>()
+    .add_observer(request_context_menu);
 }
 
 /// The rows with a key and a label, in published order. Those with a `list`

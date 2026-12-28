@@ -4,13 +4,15 @@ use bevy::prelude::*;
 use bevy_egui::egui;
 use lunco_doc::DocumentId;
 use lunco_workbench_core::commands::OpenTab;
-use lunco_workbench_core::tabs::PendingTabCloses;
-use lunco_workbench_core::{InstancePanel, PanelCtx, PanelId, PanelScrollPolicy, PanelSlot};
+use lunco_workbench_core::{
+    InstancePanel, PanelCtx, PanelId, PanelScrollPolicy, PanelSlot, TabMenuItem,
+};
 
 use super::context::{resolve_tab_target, resolve_tab_title, sync_active_tab_to_doc};
 use crate::model_tabs::ModelTabs;
 use crate::model_tabs_types::{ModelViewMode, TabId, TabRenderContext};
 use crate::ui::MODEL_VIEW_KIND;
+use crate::ui::commands::{PendingTabCloseScopes, TabCloseScope};
 use crate::ui::document_context::ModelicaDocuments;
 use crate::ui::panels::code_editor;
 use crate::ui::panels::{canvas_diagram, documentation, icon_view, tab_page};
@@ -165,86 +167,53 @@ impl InstancePanel for ModelViewPanel {
         });
     }
 
-    fn tab_context_menu(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx, instance: u64) {
-        let tab_id: TabId = instance;
-        let (doc, drilled, pinned) = match ctx
-            .resource::<ModelTabs>()
-            .and_then(|t| t.get(tab_id))
-            .map(|s| (s.doc, s.drilled_class.clone(), s.pinned))
-        {
-            Some(t) => t,
-            None => return,
+    fn tab_menu(&self, world: &World, instance: u64) -> Vec<TabMenuItem> {
+        let tabs = world.get_resource::<ModelTabs>();
+        let Some(state) = tabs.and_then(|tabs| tabs.get(instance)) else {
+            return Vec::new();
         };
+        let pin = if state.pinned { "Unpin" } else { "Pin tab" };
+        vec![
+            TabMenuItem::new("pin", pin),
+            TabMenuItem::new("new_view", "Open in new view"),
+            TabMenuItem::new("close_others", "Close others"),
+            TabMenuItem::new("close_right", "Close to the right"),
+            TabMenuItem::new("close_saved", "Close saved"),
+            TabMenuItem::new("close_all", "Close all"),
+        ]
+    }
 
-        if ui
-            .button(if pinned { "Unpin" } else { "Pin tab" })
-            .clicked()
-        {
-            let _ = ctx.resource_scope::<ModelTabs, _>(|_, tabs| {
-                if let Some(state) = tabs.get_mut(tab_id) {
-                    state.pinned = !pinned;
-                }
-            });
-            ui.close();
-        }
-
-        ui.separator();
-
-        if ui.button("Open in new view").clicked() {
-            let new_id = ctx.resource_scope::<ModelTabs, _>(|_, tabs| tabs.open_new(doc, drilled));
-            if let Some(new_id) = new_id {
-                ctx.trigger(OpenTab {
-                    kind: MODEL_VIEW_KIND.as_str().to_owned(),
-                    instance: new_id,
+    /// Closing several tabs asks for each that has unsaved changes.
+    fn choose_tab_menu_item(&mut self, ctx: &mut PanelCtx, instance: u64, key: &str) {
+        let scope = match key {
+            "pin" => {
+                ctx.resource_scope::<ModelTabs, _>(|_, tabs| {
+                    if let Some(state) = tabs.get_mut(instance) {
+                        state.pinned = !state.pinned;
+                    }
                 });
+                return;
             }
-            ui.close();
-        }
-
-        ui.separator();
-
-        // VS-Code-style closes. Single "Close" reuses the per-tab
-        // pipeline directly; the multi-tab scopes queue an intent that
-        // `resolve_tab_close_scopes` expands in dock order. Both routes
-        // funnel through `PendingTabCloses`, so unsaved tabs still
-        // prompt to Save before they vanish.
-        use crate::ui::commands::TabCloseScope;
-        if ui.button("Close").clicked() {
-            let _ = ctx.resource_scope::<PendingTabCloses, _>(|_, pending| {
-                pending.push(lunco_workbench_core::TabId::Instance {
-                    kind: MODEL_VIEW_KIND,
-                    instance,
+            "new_view" => {
+                let opened = ctx.resource_scope::<ModelTabs, _>(|_, tabs| {
+                    let state = tabs.get(instance)?;
+                    let (doc, class) = (state.doc, state.drilled_class.clone());
+                    Some(tabs.open_new(doc, class))
                 });
-            });
-            ui.close();
-        }
-        if ui.button("Close Others").clicked() {
-            let _ =
-                ctx.resource_scope::<crate::ui::commands::PendingTabCloseScopes, _>(|_, scopes| {
-                    scopes.push(instance, TabCloseScope::Others)
-                });
-            ui.close();
-        }
-        if ui.button("Close to the Right").clicked() {
-            let _ =
-                ctx.resource_scope::<crate::ui::commands::PendingTabCloseScopes, _>(|_, scopes| {
-                    scopes.push(instance, TabCloseScope::Right)
-                });
-            ui.close();
-        }
-        if ui.button("Close Saved").clicked() {
-            let _ =
-                ctx.resource_scope::<crate::ui::commands::PendingTabCloseScopes, _>(|_, scopes| {
-                    scopes.push(instance, TabCloseScope::Saved)
-                });
-            ui.close();
-        }
-        if ui.button("Close All").clicked() {
-            let _ =
-                ctx.resource_scope::<crate::ui::commands::PendingTabCloseScopes, _>(|_, scopes| {
-                    scopes.push(instance, TabCloseScope::All)
-                });
-            ui.close();
-        }
+                if let Some(instance) = opened.flatten() {
+                    ctx.trigger(OpenTab {
+                        kind: MODEL_VIEW_KIND.as_str().to_owned(),
+                        instance,
+                    });
+                }
+                return;
+            }
+            "close_others" => TabCloseScope::Others,
+            "close_right" => TabCloseScope::Right,
+            "close_saved" => TabCloseScope::Saved,
+            "close_all" => TabCloseScope::All,
+            _ => return,
+        };
+        ctx.resource_scope::<PendingTabCloseScopes, _>(|_, scopes| scopes.push(instance, scope));
     }
 }

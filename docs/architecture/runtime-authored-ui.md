@@ -410,6 +410,7 @@ contract; the others that `InspectWorkbench` lists may change.
 | Experiments | `modelica_experiments` |
 | Model documentation (inside a model tab) | `modelica_documentation` |
 | Toolbar (one for each model tab) | `modelica_toolbar` |
+| Modelica settings | `modelica_settings` |
 | Model icon (inside a model tab) | `modelica_icon` |
 | Twin settings | `lunco.workbench.twin_settings` |
 | Keybindings | `input_keybindings` |
@@ -904,6 +905,10 @@ of an action, and no Rhai forwards it:
   `RuntimeUiCommandCatalog` and runs the command for the user through the
   command dispatcher, like a command from the API. A failure is shown as a
   notification.
+- Engine code that sees a right click itself, such as on a dock tab, opens a
+  `<menu>` at the pointer with `lunco_ui::OpenContextMenu`: it names the surface
+  that has the rows, which shows while the menu is open, and gives the tags of
+  the menu.
 - A control that names a command or a field that does not exist, or gives a
   literal the field cannot hold, raises `control-invalid` when it is drawn.
   `scripts/check_ui_actions.sh` finds an unknown command without running the

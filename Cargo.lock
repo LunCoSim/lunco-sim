@@ -9772,6 +9772,7 @@ dependencies = [
  "lunco-assets-datasets",
  "lunco-assets-path",
  "lunco-assets-runtime",
+ "lunco-command-contracts",
  "lunco-core",
  "lunco-modelica-ast",
  "lunco-modelica-compiler",

@@ -6,10 +6,10 @@ use lunco_doc::DocumentId;
 use lunco_doc_bevy::DocumentRegistry;
 use lunco_usd_document::document::UsdDocument;
 use lunco_usd_viewport_core::{
-    ApplyUsdInspectionPreset, CloseUsdPreviewView, DeleteUsdInspectionPreset, FocusUsdPreviewView,
-    FrameUsdPreviewView, OpenUsdPreviewView, ResetUsdPreviewView, SaveUsdInspectionPreset,
-    SetUsdPreviewProjection, SetUsdPreviewTextLayer, SetUsdPreviewViewMode, UsdInspectionSettings,
-    UsdPreviewId, UsdPreviewProjection, UsdPreviewStage, UsdPreviewTextLayer, UsdPreviewViewId,
+    ApplyUsdInspectionPreset, DeleteUsdInspectionPreset, FocusUsdPreviewView, FrameUsdPreviewView,
+    OpenUsdPreviewView, ResetUsdPreviewView, SaveUsdInspectionPreset, SetUsdPreviewProjection,
+    SetUsdPreviewTextLayer, SetUsdPreviewViewMode, UsdInspectionSettings, UsdPreviewId,
+    UsdPreviewProjection, UsdPreviewStage, UsdPreviewTextLayer, UsdPreviewViewId,
     UsdPreviewViewMeasured, UsdPreviewViewMode, UsdPreviewViewPresented, UsdViewportClick,
     UsdViewportMeasured, UsdViewportOrbitInput, UsdViewportState, preview_drag_channels,
 };
@@ -20,7 +20,6 @@ use lunco_viewport_core::PanelRect;
 use lunco_workbench_core::scene_pick::ScenePickGate;
 use lunco_workbench_core::{
     InstancePanel, Panel, PanelCtx, PanelId, PanelRenderTarget, PanelScrollPolicy, PanelSlot,
-    commands::CloseTab,
 };
 
 // UsdViewportPanel
@@ -608,17 +607,6 @@ impl InstancePanel for UsdPreviewViewPanel {
 
     fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx, instance: u64) {
         render_preview_view(ui, ctx, UsdPreviewViewId(instance), false);
-    }
-
-    fn tab_context_menu(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx, instance: u64) {
-        if ui.button("Close view").clicked() {
-            let view = UsdPreviewViewId(instance);
-            ctx.trigger(CloseUsdPreviewView { view });
-            ctx.trigger(CloseTab {
-                kind: USD_PREVIEW_VIEW_PANEL_ID.as_str().to_owned(),
-                instance,
-            });
-        }
     }
 }
 

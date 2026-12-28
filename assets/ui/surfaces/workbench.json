@@ -142,6 +142,29 @@
         }
       ],
       "placement": { "mode": "panel", "slot": "center", "perspective": "input_settings" }
+    },
+    {
+      "id": "workbench_tab_menu",
+      "title": "Tab menu",
+      "owner": "application",
+      "overlay": true,
+      "user_dismissible": false,
+      "namespace": "workbench_tab_menu",
+      "template": "ui/tab_menu.html",
+      "stylesheet": "ui/tab_menu.css",
+      "interactive": true,
+      "data_sources": [
+        {
+          "source": "items",
+          "key": "key"
+        }
+      ],
+      "placement": {
+        "mode": "window",
+        "anchor": "top_left",
+        "width": 1,
+        "height": 1
+      }
     }
   ]
 }

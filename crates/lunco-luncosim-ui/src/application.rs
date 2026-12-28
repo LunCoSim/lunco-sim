@@ -1577,6 +1577,7 @@ fn mirror_modelica_engine_to_presentation(app: &mut App) {
     mirror_documents_to_presentation::<lunco_modelica_document::ModelicaDocument>(app);
     mirror_resource_to_presentation::<lunco_assets_runtime::library::LibraryLoadState>(app);
     mirror_resource_to_presentation::<lunco_modelica_source_roots::LibraryEditorIndexState>(app);
+    mirror_resource_to_presentation::<lunco_modelica_source_roots::LibrarySettings>(app);
     mirror_resource_to_presentation::<lunco_modelica_source_roots::SourceRootLoadStatus>(app);
     mirror_resource_to_presentation::<lunco_modelica_source_roots::resources::ResourceContextHandle>(
         app,

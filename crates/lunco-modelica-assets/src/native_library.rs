@@ -15,6 +15,7 @@ use lunco_assets_datasets::{
     DatasetProvisioningActive, DatasetRegistry, DatasetScope, DatasetState, RequestDataset,
 };
 use lunco_assets_runtime::library::{LibraryLoadPhase, LibraryLoadState};
+use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{Command, on_command, register_commands};
 use lunco_modelica_index::visual_diagram::LIBRARY_INDEX_FILE_NAME;
 use lunco_modelica_library::source_library::PARSED_LIBRARY_BUNDLE_FILE_NAME;
@@ -243,6 +244,33 @@ fn drain_native_library_install(
     }
 }
 
+/// Use a source library of the user from the next start on. The path is that of
+/// its folder; an empty one returns to the downloaded library.
+#[Command(default, simulation)]
+pub struct SetModelicaLibraryFolder {
+    /// The absolute path of a folder that exists, or nothing.
+    pub path: String,
+}
+
+#[on_command(SetModelicaLibraryFolder)]
+fn on_set_modelica_library_folder(
+    trigger: On<SetModelicaLibraryFolder>,
+    mut settings: ResMut<lunco_modelica_library::LibrarySettings>,
+) -> Result<Ack, String> {
+    let path = trigger.event().path.trim();
+    let folder = if path.is_empty() {
+        None
+    } else {
+        lunco_assets_core::canonical_directory_root(std::path::Path::new(path))
+            .map_err(|error| format!("`{path}` cannot hold the library: {error}"))?;
+        Some(std::path::PathBuf::from(path))
+    };
+    if settings.local_root_override != folder {
+        settings.local_root_override = folder;
+    }
+    Ok(Ack::new(OpId::new()))
+}
+
 #[on_command(RebuildModelicaLibraryIndex)]
 fn on_rebuild_modelica_library_index(
     trigger: On<RebuildModelicaLibraryIndex>,
@@ -437,7 +465,10 @@ fn publish_library_inventory(
     }
 }
 
-register_commands!(on_rebuild_modelica_library_index);
+register_commands!(
+    on_rebuild_modelica_library_index,
+    on_set_modelica_library_folder
+);
 
 #[cfg(test)]
 mod tests {

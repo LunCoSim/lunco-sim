@@ -40,6 +40,7 @@ pub mod model_view;
 pub mod package_browser;
 pub mod palette;
 pub mod placeholder;
+pub(crate) mod settings;
 pub(crate) mod tab_page;
 pub mod telemetry;
 pub mod welcome;

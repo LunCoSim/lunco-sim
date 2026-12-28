@@ -1068,6 +1068,13 @@ destinations to quick navigation from the same policy result.
 
 Editor owners publish exact URI/purpose through `InstancePanel::navigation_source`.
 Document tab tooltips expose it, and the tab context menu offers Reveal in Twin.
+
+A right click on a dock tab opens the surface `workbench_tab_menu`. The kind of
+the tab gives its own entries (`InstancePanel::tab_menu`,
+`choose_tab_menu_item`), and the workbench adds those that every tab has: Reveal
+in Twin, Move to its own window and Close. `ChooseTabMenuItem {kind, instance,
+item}` runs an entry without the menu and refuses one that the tab does not
+offer. Closing asks first when the tab has unsaved changes.
 USD preview titles explicitly say Preview. The shell never infers document
 identity from a tab instance id. Context stays local to the document tab and the
 existing menus. View → Back/Forward and Alt+Left/Right visit bounded document and

@@ -1,0 +1,79 @@
+<template>
+  <!-- The preferences of the Modelica tools (crates/lunco-modelica-ui/src/ui/panels/settings.rs). -->
+  <property name="library">—</property>
+  <property name="index">—</property>
+  <property name="root">—</property>
+
+  <node id="modelica-settings" tag:class="panel">
+    <node tag:class="form-scroll" tag:ui_scroll_area="vertical">
+      <text tag:class="panel-heading">Code editor</text>
+      <checkbox id="modelica-word-wrap" tag:ui_form="modelica_settings" tag:ui_field="word_wrap" tag:ui_label="Word wrap" tag:ui_tooltip="Wrap long lines at the width of the editor"
+                tag:ui_command="EditModelicaSetting" tag:arg_setting="word_wrap" tag:arg_value="$value" />
+      <checkbox id="modelica-auto-indent" tag:ui_form="modelica_settings" tag:ui_field="auto_indent" tag:ui_label="Auto indent" tag:ui_tooltip="Enter copies the indent of the line above"
+                tag:ui_command="EditModelicaSetting" tag:arg_setting="auto_indent" tag:arg_value="$value" />
+      <node tag:class="form-row">
+        <text tag:class="form-label">Text size</text>
+        <number id="modelica-text-percent" tag:ui_form="modelica_settings" tag:ui_field="text_percent" tag:aria_label="Text size" tag:ui_unit="%" tag:ui_min="50" tag:ui_max="300" tag:ui_step="5"
+                tag:ui_tooltip="The text of the editor only. Ctrl + and Ctrl − change it too, Ctrl 0 resets it"
+                tag:ui_command="EditModelicaSetting" tag:arg_setting="text_percent" tag:arg_value="$value" />
+        <button id="modelica-text-reset" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="EditModelicaSetting" tag:arg_setting="text_percent" tag:arg_value="100"><text>Reset</text></button>
+      </node>
+
+      <text tag:class="panel-heading">Component library</text>
+      <checkbox id="modelica-partial-classes" tag:ui_form="modelica_settings" tag:ui_field="partial_classes" tag:ui_label="Show partial classes" tag:ui_tooltip="A partial class needs a complete implementation before a model can use it"
+                tag:ui_command="EditModelicaSetting" tag:arg_setting="partial_classes" tag:arg_value="$value" />
+
+      <text tag:class="panel-heading">Diagram</text>
+      <checkbox id="modelica-snap" tag:ui_form="modelica_settings" tag:ui_field="snap" tag:ui_label="Snap to the grid while dragging"
+                tag:ui_command="EditModelicaSetting" tag:arg_setting="snap" tag:arg_value="$value" />
+      <node tag:class="form-row">
+        <text tag:class="form-label">Grid step</text>
+        <number id="modelica-grid-step" tag:ui_form="modelica_settings" tag:ui_field="grid_step" tag:aria_label="Grid step" tag:ui_unit="units" tag:ui_min="0.5" tag:ui_max="50" tag:ui_step="0.5"
+                tag:ui_tooltip="In units of the diagram, which is 200 wide: 2 is fine, 5 medium, 10 coarse"
+                tag:ui_command="EditModelicaSetting" tag:arg_setting="grid_step" tag:arg_value="$value" />
+      </node>
+      <node tag:class="form-row">
+        <text tag:class="form-label">Most components</text>
+        <number id="modelica-max-nodes" tag:ui_form="modelica_settings" tag:ui_field="max_nodes" tag:aria_label="Most components" tag:ui_whole="true" tag:ui_min="10" tag:ui_max="100000" tag:ui_step="10"
+                tag:ui_tooltip="A diagram with more components is not drawn"
+                tag:ui_command="EditModelicaSetting" tag:arg_setting="max_nodes" tag:arg_value="$value" />
+      </node>
+      <node tag:class="form-row">
+        <text tag:class="form-label">Time limit</text>
+        <number id="modelica-timeout" tag:ui_form="modelica_settings" tag:ui_field="timeout_secs" tag:aria_label="Time limit" tag:ui_unit="s" tag:ui_min="1" tag:ui_max="3600" tag:ui_step="1"
+                tag:ui_tooltip="Preparing a diagram stops after this long"
+                tag:ui_command="EditModelicaSetting" tag:arg_setting="timeout_secs" tag:arg_value="$value" />
+      </node>
+
+      <text tag:class="panel-heading">Source library</text>
+      <node tag:class="form-row">
+        <text tag:class="form-label">Files</text>
+        <text id="modelica-library" tag:class="panel-note" tag:ui_show="!library_failed">{library}</text>
+        <text tag:class="form-problem" tag:ui_show="library_failed">{library}</text>
+      </node>
+      <node tag:class="form-row">
+        <text tag:class="form-label">Editor index</text>
+        <text id="modelica-index" tag:class="panel-note" tag:ui_show="!index_failed">{index}</text>
+        <text tag:class="form-problem" tag:ui_show="index_failed">{index}</text>
+      </node>
+      <node tag:class="form-row">
+        <text tag:class="form-label">Folder</text>
+        <text id="modelica-root" tag:class="panel-note">{root}</text>
+      </node>
+      <button id="modelica-rebuild" tag:class="panel-button" tag:ui_show="can_rebuild" on_press="runtime_ui_authored_action" tag:command="RebuildModelicaLibraryIndex"
+              tag:ui_tooltip="Read the installed files again. Nothing is downloaded"><text>Prepare the library again</text></button>
+      <button id="modelica-install" tag:class="panel-button" tag:ui_show="can_install" on_press="runtime_ui_authored_action" tag:action="modelica_library.install"
+              tag:ui_tooltip="Download the library and prepare it"><text>Install the library</text></button>
+      <button id="modelica-reinstall" tag:class="panel-button" tag:ui_show="can_reinstall" on_press="runtime_ui_authored_action" tag:action="modelica_library.reinstall"
+              tag:ui_tooltip="Remove the library, download it again and prepare it"><text>Install the library again</text></button>
+      <node tag:class="form-row" tag:ui_show="native">
+        <text tag:class="form-label">Folder of your own</text>
+        <input id="modelica-local-root" type="text" tag:class="form-input" tag:aria_label="Folder of your own" tag:ui_form="modelica_settings" tag:ui_field="local_root"
+               tag:ui_tooltip="A library on this computer to use instead of the downloaded one"
+               tag:ui_command="SetModelicaLibraryFolder" tag:arg_path="$value" />
+      </node>
+      <text tag:class="panel-note" tag:ui_show="native">Used from the next start on. Leave it empty for the downloaded library.</text>
+      <text tag:class="panel-note" tag:ui_show="native">Settings → Data and libraries downloads the library.</text>
+    </node>
+  </node>
+</template>

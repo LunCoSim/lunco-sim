@@ -42,10 +42,11 @@ are present; indexed library examples and bundled LunCoSim demos remain
 available when no curated path matches.
 
 On desktop, install a source-library dataset through **Settings → Data &
-libraries**, or configure a local source root through **Settings → Modelica**.
+libraries**, or configure a local source root through **Settings → Modelica → Modelica
+settings…**.
 Models can use the library as soon as its sources are parsed. The workbench then
 builds the editor index for the palette and the class search in the background;
-if that fails, **Settings → Modelica** shows why and prepares it again. Both can
+if that fails, the **Modelica settings** panel shows why and prepares it again. Both can
 also be generated directly for a configured source root:
    ```bash
    cargo run --release -p lunco-modelica-assets --bin modelica_library_indexer

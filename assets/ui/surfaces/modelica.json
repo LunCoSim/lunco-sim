@@ -534,6 +534,32 @@
         }
       ],
       "placement": { "mode": "dock_panel", "panel": "modelica_diagram" }
+    },
+    {
+      "id": "modelica_settings",
+      "requires": "modelica",
+      "title": "Modelica settings",
+      "owner": "application",
+      "namespace": "modelica_settings",
+      "template": "ui/modelica_settings.html",
+      "stylesheet": "ui/modelica_settings.css",
+      "interactive": true,
+      "bindings": {
+        "library": {
+          "source": "library"
+        },
+        "index": {
+          "source": "index"
+        },
+        "root": {
+          "source": "root"
+        }
+      },
+      "placement": {
+        "mode": "panel",
+        "slot": "right",
+        "group": "lunica"
+      }
     }
   ]
 }
