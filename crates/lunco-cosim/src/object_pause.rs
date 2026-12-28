@@ -11,7 +11,8 @@ use lunco_cosim_core::{SimComponent, SimConnection, SimStatus};
 use lunco_modelica_runtime::ModelicaModel;
 use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue};
 
-/// Suspend a complete coupled system at a completed communication boundary.
+/// Suspend a complete coupled system. A Modelica step in flight ends at its own
+/// communication point and is the model's last.
 /// Membership follows active dynamic joints, physical ownership and all live
 /// simulation connections. Shared port connections therefore share suspension.
 /// Supervisors outside that graph remain live to explain or restart the scene.
@@ -108,19 +109,20 @@ fn on_pause_simulation_object(
             }
         }
 
-        // Nothing changes until every participant is at a completed boundary.
-        // In-flight workers retain their existing receipt/clock transaction;
-        // dropping a receipt would strand its barrier or publish a partial stop.
+        // A Modelica step in flight does not refuse the pause: whether its worker
+        // has answered yet depends on the load of the computer. The paused model
+        // keeps the step's receipt, takes its exact result at the stop time fixed
+        // when the step was sent, and starts no other step.
         for (entity, model) in &models {
-            if members.contains(&entity) && (model.is_stepping || model.is_compiling) {
+            if members.contains(&entity) && model.is_compiling {
                 return Err(format!(
-                    "system pause requires a completed Modelica boundary: {} is busy",
+                    "system pause requires a compiled Modelica model: {} is compiling",
                     model.model_name
                 ));
             }
         }
         for (entity, component) in &components {
-            if members.contains(&entity) && component.is_stepping {
+            if members.contains(&entity) && component.is_stepping && !models.contains(entity) {
                 return Err(format!(
                     "system pause requires a completed participant boundary: {} is busy",
                     component.model_name
@@ -199,7 +201,7 @@ register_commands!(on_pause_simulation_object);
 pub(crate) const CRASH_CONDITION: &str = "structural-crash";
 
 /// How many frames a crashed object keeps asking to pause, for example while one
-/// of its Modelica models finishes a step. Physics holds it at rest meanwhile.
+/// of its Modelica models compiles. Physics holds it at rest meanwhile.
 const CRASH_PAUSE_ATTEMPTS: u32 = 600;
 
 /// Pause every crashed object while the rest of the scene runs.
@@ -208,7 +210,7 @@ const CRASH_PAUSE_ATTEMPTS: u32 = 600;
 /// is written back: pausing disables the object's colliders, and Avian rebuilds
 /// its collider tree on a task that spans the step, so a collider removed
 /// mid-step would return to the tree as a stale entry. The same system runs in
-/// `Update` to ask again when a busy Modelica boundary refused the pause;
+/// `Update` to ask again when a participant refused the pause;
 /// physics holds the crashed bodies at rest meanwhile.
 fn pause_crashed_objects(
     crashed: Query<(Entity, &lunco_physics::Crashed), Without<SimulationObjectPaused>>,

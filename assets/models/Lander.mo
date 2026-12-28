@@ -107,6 +107,8 @@ model Lander
     "Vertical speed below which contact may become settled touchdown (m/s)";
   input Real touchdown_angular_speed_rad_s = 0.005
     "Body angular speed below which flight authority may pass to the gear (rad/s)";
+  input Real touchdown_dwell_s = 0.0
+    "Time the quiet contact must last before it counts as landed; 0 accepts its first instant (s)";
   input Real engine_cutoff_ground_speed_mps = 0.08
     "Maximum horizontal speed for qualified pad-contact engine cutoff (m/s)";
   input Real engine_cutoff_descent_speed_mps = 0.20
@@ -199,7 +201,8 @@ model Lander
   Real engine_cutoff_angular_speed_gate;
   Real maximum_leg_speed;
   Real suspension_rate_gate;
-  Real settled_touchdown_target;
+  Real quiet_contact;
+  Real quiet_contact_time(start = 0.0, unit = "s");
   Real engine_cutoff_latch(start = 0.0);
   Real propulsion_cutoff;
   Real flight_handoff;
@@ -378,7 +381,7 @@ equation
   // margins made a physically valid quiet landing asymptotically approach a
   // value below the flight computer's touchdown threshold. Each predicate is
   // instead derived directly from an authored tolerance and a measured
-  // property; the state filter below supplies the temporal qualification.
+  // property; `quiet_contact_time` supplies the temporal qualification.
   ground_speed_gate = max(0.0, min(1.0,
     (max(0.0, touchdown_ground_speed_mps) + predicate_band - ground_speed)
       / predicate_band));
@@ -443,14 +446,22 @@ equation
     * upright_contact_gate
     * engine_cutoff_ground_speed_gate * engine_cutoff_descent_speed_gate;
   engine_cutoff_contact = pad_contact_phase * engine_cutoff_angular_speed_gate;
-  landing_contact = all_legs_contact
+  quiet_contact = all_legs_contact
     * upright_contact_gate * ground_speed_gate * descent_speed_gate
     * angular_speed_gate * suspension_rate_gate;
-  settled_touchdown_target = landing_contact;
+  // A hull that rocks on its gear is quiet for an instant each time the motion
+  // reverses. The contact counts as landed once it has stayed quiet for the
+  // authored dwell; a disturbance starts the time again.
+  der(quiet_contact_time) = noEvent(
+    if quiet_contact > 0.5 then
+      (if quiet_contact_time < touchdown_dwell_s then 1.0 else 0.0)
+    else -quiet_contact_time / 0.01);
+  landing_contact = noEvent(
+    if quiet_contact_time >= touchdown_dwell_s then quiet_contact else 0.0);
   // Contact alone is not yet a landing: a vehicle can touch four pads while
   // still translating or descending fast enough to slide across the surface.
   // Once every physical predicate is true, touchdown is an event-ready fact.
-  // No low-pass state delays or weakens it: the event layer latches this exact
-  // measured transition if later contact bits flicker during solver sleep.
-  touchdown = settled_touchdown_target;
+  // The event layer latches this exact measured transition if later contact
+  // bits flicker during solver sleep.
+  touchdown = landing_contact;
 end Lander;

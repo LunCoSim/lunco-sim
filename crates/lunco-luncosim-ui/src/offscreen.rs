@@ -44,16 +44,6 @@ impl Plugin for LunCoSimOffscreenPlugin {
         // `setup_luncosim`'s twin-load path panics without it.
         app.add_plugins(lunco_workspace::WorkspacePlugin);
 
-        // `CloseWindow` is a presentation intent in the shared recording
-        // script. Offscreen has no OS window; the recorder's drained-state
-        // exit owns process lifetime, so acknowledge this explicit intent
-        // through the shared scenario-command policy instead of advertising a
-        // window command whose semantics would terminate before the video
-        // trailer is written.
-        app.insert_resource(lunco_scripting_bridge_core::IgnoredScenarioCommands::new([
-            "CloseWindow",
-        ]));
-
         // Recording owns its deterministic clock. Do not inherit a persisted
         // editor cadence (especially the scene-test EXACT setting), which
         // makes the expensive celestial cluster solve on every evaluation.

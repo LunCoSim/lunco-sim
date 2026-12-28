@@ -11,12 +11,14 @@ package LanderContactContracts
     parameter Real handoff_accepted = 0.0;
     parameter Real strut_speed = 0.0;
     parameter Real cutoff_rate_limit = 0.05;
+    parameter Real dwell = 0.0;
     Lander controller(leg_contact_px=contact,
       leg_contact_nx=other_contacts,leg_contact_pz=other_contacts,
       leg_contact_nz=other_contacts,gyro_x=rate,
       navigation_velocity_y=vertical_speed,navigation_velocity_x=ground_speed,
       upright_axis_y=upright,leg_velocity_px=strut_speed,
       engine_cutoff_angular_speed_rad_s=cutoff_rate_limit,
+      touchdown_dwell_s=dwell,
       attitude_hold=1.0,attitude_error_x=0.2,guidance_throttle=0.6,
       landing_engine_cutoff=cutoff_accepted,landing_handoff=handoff_accepted);
     output Real cutoff = controller.engine_cutoff_contact;
@@ -54,6 +56,9 @@ package LanderContactContracts
   model SettledRateBoundary
     extends QuietFourPads(rate=0.005);
   end SettledRateBoundary;
+  model QuietForTheDwell
+    extends QuietFourPads(dwell=0.1);
+  end QuietForTheDwell;
   model AcceptedCutoff
     extends SoftContact(cutoff_accepted=1.0);
   end AcceptedCutoff;

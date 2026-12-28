@@ -883,6 +883,13 @@ fn apply_toggle_transition(me, state, enabled) {
 }
 
 fn on_start(me, ctx) {
+    // The events `on_event` acts on. Without a filter the program would also be
+    // offered the events of models it does not depend on.
+    for name in ["route.live.edit", "usd.document.projected", "scene_view.removed", "program.selected",
+        "runtime.ui.action", "cmd:ReleaseControl", "intent.edge", "route_start", "SENSOR_ENTER"] {
+        subscribe(name);
+    }
+    subscribe_prefix("enter:");
     this.live_route = ();
     this.live_route_pending = ();
     this.route_occupancy_pending = false;

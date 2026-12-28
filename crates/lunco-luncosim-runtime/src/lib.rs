@@ -52,12 +52,10 @@ lunco_workspace::declare_twin_setting! {
 /// How a simulation is presented, as its host composes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SimulationPresentation {
-    /// No presentation surface: presentation-only scenario commands are
+    /// No window, with or without rendered pictures (a server, a test, an
+    /// offscreen recording): commands for the window's guided panels are
     /// acknowledged without effect, and the run is unattended.
     None,
-    /// Rendered with no person watching (offscreen recording): presentation
-    /// commands execute, and the run is unattended.
-    Recorded,
     /// A window presents it, from this App or from a presentation World:
     /// presentation commands execute, and a person may control the run.
     Window,
@@ -198,6 +196,8 @@ impl Plugin for LunCoSimRuntimePlugin {
                 "FocusPanel",
                 "SetTourStep",
                 "ClearTour",
+                // A take without a window ends when its recorder has drained.
+                "CloseWindow",
             ]));
         }
 

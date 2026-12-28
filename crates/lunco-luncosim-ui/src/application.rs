@@ -1905,7 +1905,7 @@ fn build_gui_app_with_profile(
     app.add_plugins(LunCoSimRuntimePlugin {
         headless: false,
         presentation: if offscreen {
-            SimulationPresentation::Recorded
+            SimulationPresentation::None
         } else {
             SimulationPresentation::Window
         },

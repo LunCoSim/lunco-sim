@@ -943,8 +943,9 @@ the stage that moves it.
       The host states how it presents a simulation
       (`SimulationPresentation`): the split simulation is presented by a
       window, so its scenarios run attended and their presentation commands
-      reach the window; a headless host acknowledges them without effect,
-      and offscreen recording runs them unattended.
+      reach the window; a host without a window, headless or offscreen,
+      runs its scenarios unattended and acknowledges those commands without
+      effect.
 
       The window samples USD `timeSamples` animation itself
       (`UsdAnimationPlugin`): visibility, appearance and the transforms of
