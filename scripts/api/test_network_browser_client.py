@@ -273,6 +273,8 @@ def share_session(host: ProductionSession, desktop: ProductionSession, page: Bro
         wait_until("the page to finish the scene", finished, 300, 1.0)
     except RuntimeError as error:
         raise RuntimeError(f"{error}; the page reports {ready}") from None
+    wait_until("the page to draw the scene",
+               lambda: any("drew its first complete frame" in line for line in page.console), 120, 0.5)
     print("  the page joins the server of its deployment and shows its scene")
     page_rover, desktop_rover = rover_id(page, PAGE_ROVER), rover_id(desktop, DESKTOP_ROVER)
     if (page_rover, desktop_rover) != (rover_id(host, PAGE_ROVER), rover_id(host, DESKTOP_ROVER)):
