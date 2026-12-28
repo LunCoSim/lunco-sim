@@ -12019,6 +12019,7 @@ dependencies = [
  "lunco-api",
  "lunco-api-core",
  "lunco-assets-core",
+ "lunco-assets-path",
  "lunco-assets-runtime",
  "lunco-command-contracts",
  "lunco-core",
@@ -12030,6 +12031,7 @@ dependencies = [
  "lunco-geometry-core",
  "lunco-port-core",
  "lunco-storage",
+ "lunco-telemetry-core",
  "lunco-twin",
  "lunco-twin-journal",
  "lunco-usd-authoring",
@@ -12048,6 +12050,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "workspace-hack",
+ "zip 9.0.5",
 ]
 
 [[package]]
@@ -12901,7 +12904,6 @@ dependencies = [
  "bevy",
  "ignore",
  "lunco-assets-core",
- "lunco-assets-path",
  "lunco-command-contracts",
  "lunco-core",
  "lunco-doc",
@@ -12911,7 +12913,6 @@ dependencies = [
  "lunco-telemetry-core",
  "lunco-twin",
  "lunco-twin-journal",
- "lunco-usd-compose",
  "semver",
  "serde",
  "serde_json",

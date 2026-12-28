@@ -33,6 +33,7 @@ use lunco_workspace::WorkspaceResource;
 pub mod browser_dispatch;
 pub mod browser_section;
 pub mod loaded_stages;
+mod scene_export;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scene_files;
 pub mod session_codec;
@@ -94,6 +95,7 @@ impl Plugin for UsdUiPlugin {
         app.add_observer(drop_workspace_stage_on_doc_closed);
         app.add_observer(on_usd_document_ready_status);
         app.add_observer(on_save_as_document_ui);
+        scene_export::install(app);
 
         // Document hot-exit: persist & restore open USD buffers via the
         // per-Twin workspace-state, mirroring Modelica. See `session_codec`.

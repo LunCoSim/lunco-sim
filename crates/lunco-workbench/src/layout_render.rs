@@ -449,19 +449,6 @@ pub(super) fn render_layout(
                     });
                     ui.close();
                 }
-                if ui
-                    .add_enabled(twin_open, egui::Button::new("Export Scene for USD Tools…"))
-                    .on_hover_text("The Twin's default scene with everything it refers to, for usdview and other USD programs")
-                    .on_disabled_hover_text("No Twin open")
-                    .clicked()
-                {
-                    trigger_or_defer(world, lunco_workspace::export::ExportScene {
-                        scene: String::new(),
-                        path: String::new(),
-                        replace: false,
-                    });
-                    ui.close();
-                }
                 ui.separator();
 
                 // Network actions belong to File because they operate on the

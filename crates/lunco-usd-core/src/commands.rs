@@ -76,6 +76,19 @@ pub struct WriteUsdLayer {
     pub text: String,
 }
 
+/// Pack one scene of the active Twin, with every file it depends on and with
+/// relative asset paths, into the zip archive `path` for other USD tools.
+/// Empty `path` asks the windowed workbench where to save it.
+#[Command(default, simulation)]
+pub struct ExportScene {
+    /// Twin-relative USD layer. Empty means the Twin's default scene.
+    pub scene: String,
+    /// Destination `.zip` file.
+    pub path: String,
+    /// Overwrite an existing file at `path`.
+    pub replace: bool,
+}
+
 /// Apply one [`UsdOp`] to a document through the typed command bus.
 ///
 /// The `lunco-usd-commands` runtime observes this command and routes it through the
