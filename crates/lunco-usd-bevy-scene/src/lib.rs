@@ -425,6 +425,11 @@ fn fail_awaiting_stage_prims(
 #[derive(Component, Debug, Clone, Copy)]
 pub struct GlbPlaceholder;
 
+/// Marks a prim with `lunco:placeholder = true`: a hidden shape that stands for the
+/// glTF scene of a sibling prim in tools that cannot load the scene.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct AuthoredPlaceholder;
+
 /// Asset URI associated with a [`GlbPlaceholder`].
 #[derive(Component, Debug, Clone)]
 pub struct PlaceholderAssetUri(pub String);

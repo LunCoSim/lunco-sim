@@ -10,7 +10,8 @@
 //
 // ReadSky gives the numbers. The pictures show that both renderers use them: the
 // zenith and its reflection in a mirror are blue, space and the night are black,
-// and the limb of the Earth has a blue rim.
+// and the limb of the Earth has a blue rim. Three telephoto pictures at the
+// horizon show that both renderers see the sky with the texels of its picture.
 const TEST_KIND = "editor";
 const TEST_REQUIRES = "ray_query";
 const TITLE = "SKY";
@@ -46,13 +47,16 @@ fn steps() {
     let rows = [
         row("zenith", "/Up", DAY_JD, 37.02, 2.0),
         row("horizon", "/Horizon", DAY_JD, 37.02, 2.0),
+        row("ground", "/Ground", DAY_JD, 37.02, 2.0),
+        row("edge", "/Edge", DAY_JD, 37.02, 2.0),
+        row("above", "/Above", DAY_JD, 37.02, 2.0),
         row("mirror", "/Reflection", DAY_JD, 37.02, 5.0),
         row("space", "/Space", DAY_JD, 37.02, 100000.0),
         row("orbit", "/Orbit", DAY_JD, 37.02, 400000.0),
         row("low sun", "/Horizon", LOW_JD, 2.0, 2.0),
         row("night", "/Up", NIGHT_JD, -30.0, 2.0),
     ];
-    rows[4].region = LIMB;
+    rows[7].region = LIMB;
     rows
 }
 
@@ -97,6 +101,18 @@ fn judge(step, picture) {
     } else if step.name == "horizon" {
         this.check(picture.mean_luma > this.zenith_luma + 0.05,
             "the picture of the horizon, " + picture.mean_luma + ", is brighter than that of the zenith, " + this.zenith_luma);
+    } else if step.name == "ground" {
+        this.below_red = rgb[0] / rgb[2];
+    } else if step.name == "edge" {
+        this.edge_red = rgb[0] / rgb[2];
+    } else if step.name == "above" {
+        // The pictures lie 0.7 and 0.17 degrees below and 0.4 degrees above the level.
+        let above_red = rgb[0] / rgb[2];
+        let difference = this.below_red - above_red;
+        print("horizon " + this.backend + ": red to blue " + [this.below_red, this.edge_red, above_red]);
+        this.check(difference > 0.05, "red to blue in the sky, " + above_red + ", is less than on the far ground, " + this.below_red);
+        this.check(abs(this.edge_red - this.below_red) < 0.15 * difference,
+            "the horizon is sharp: red to blue " + this.edge_red + " just below it, " + this.below_red + " further down, " + above_red + " above");
     } else if step.name == "mirror" {
         this.check(rgb[2] > rgb[0] + 0.05, "a mirror shows the blue sky: " + rgb);
     } else if step.name == "space" {

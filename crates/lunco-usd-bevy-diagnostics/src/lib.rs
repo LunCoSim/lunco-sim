@@ -9,7 +9,9 @@
 
 use bevy::prelude::*;
 use lunco_render::{PbrLook, PbrTextures, SurfaceAlpha};
-use lunco_usd_bevy_scene::{GlbPlaceholder, PlaceholderAssetUri, UsdPrimPath, UsdVisualMeshTarget};
+use lunco_usd_bevy_scene::{
+    AuthoredPlaceholder, GlbPlaceholder, PlaceholderAssetUri, UsdPrimPath, UsdVisualMeshTarget,
+};
 use lunco_usd_bevy_stage::{
     UsdStageAsset,
     canonical::CanonicalStages,
@@ -367,8 +369,9 @@ fn bake_pending_labels(
     }
 }
 
-/// Removes the primitive Cube/Sphere/Cylinder fallback mesh once its
-/// sibling [`WorldAssetRoot`] reports its glTF [`WorldAsset`] asset fully loaded.
+/// Removes the shapes that stand for a glTF scene once its [`WorldAsset`] is fully
+/// loaded: the primitive of the prim that owns the [`WorldAssetRoot`], and the
+/// siblings that are authored as placeholders. Other siblings are scene geometry.
 fn hide_glb_placeholder_meshes(
     mut commands: Commands,
     // `Option<...>` so the system no-ops (instead of panicking on param
@@ -386,7 +389,7 @@ fn hide_glb_placeholder_meshes(
         With<GlbPlaceholder>,
     >,
     children: Query<&Children>,
-    has_mesh: Query<(), With<Mesh3d>>,
+    placeholders: Query<Option<&UsdVisualMeshTarget>, With<AuthoredPlaceholder>>,
     mut visibility: Query<&mut Visibility>,
 ) {
     let Some(mut events) = events else { return };
@@ -412,8 +415,13 @@ fn hide_glb_placeholder_meshes(
                     if let Some(parent) = parent {
                         if let Ok(siblings) = children.get(parent.0) {
                             for sib in siblings.iter() {
-                                if sib != e && has_mesh.get(sib).is_ok() {
-                                    commands.entity(sib).remove::<Mesh3d>().remove::<PbrLook>();
+                                if sib != e
+                                    && let Ok(target) = placeholders.get(sib)
+                                {
+                                    commands
+                                        .entity(target.map_or(sib, |target| target.0))
+                                        .remove::<Mesh3d>()
+                                        .remove::<PbrLook>();
                                 }
                             }
                         }
@@ -548,5 +556,46 @@ pub fn reveal_placeholder_on_failure(
                 },
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_loaded_model_removes_its_placeholder_and_keeps_the_shapes_beside_it() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<WorldAsset>()
+            .init_asset::<Mesh>()
+            .add_systems(Update, hide_glb_placeholder_meshes);
+        let model = app
+            .world_mut()
+            .resource_mut::<Assets<WorldAsset>>()
+            .reserve_handle();
+        let scene = app.world_mut().spawn_empty().id();
+        let shape = |app: &mut App| {
+            app.world_mut()
+                .spawn((Mesh3d::default(), ChildOf(scene)))
+                .id()
+        };
+        let own = shape(&mut app);
+        let ground = shape(&mut app);
+        let placeholder = shape(&mut app);
+        app.world_mut()
+            .entity_mut(placeholder)
+            .insert(AuthoredPlaceholder);
+        app.world_mut()
+            .entity_mut(own)
+            .insert((WorldAssetRoot(model.clone()), GlbPlaceholder));
+
+        app.world_mut()
+            .write_message(AssetEvent::LoadedWithDependencies { id: model.id() });
+        app.update();
+
+        assert!(app.world().get::<Mesh3d>(own).is_none());
+        assert!(app.world().get::<Mesh3d>(placeholder).is_none());
+        assert!(app.world().get::<Mesh3d>(ground).is_some());
     }
 }

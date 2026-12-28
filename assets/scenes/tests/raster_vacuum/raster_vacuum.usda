@@ -49,6 +49,26 @@ def Xform "AirTest" (
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         rel material:binding = </AirTest/Looks/HalfBlack>
     }
+    def Xform "GlassPane" (
+        doc = "Clear glass 5 km away, before Board10 again for the camera Glass, 40 km aside. It bends and reflects nothing."
+        prepend payload = @lunco://scenes/tests/raster_vacuum/glass_pane.glb@
+    )
+    {
+        double3 xformOp:translate = (-40000.0, 2.0, -5000.0)
+        float3 xformOp:scale = (400.0, 400.0, 1.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+    def Cube "GlassBoard" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Board10 again, behind GlassPane."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (-40000.0, 2.0, -10000.0)
+        float3 xformOp:scale = (520.0, 520.0, 100.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </AirTest/Looks/Black>
+    }
     def Cube "WeslBoard" (
         prepend apiSchemas = ["MaterialBindingAPI"]
         doc = "Board10 again for the camera Wesl, 20 km aside, drawn by a lit WESL shader."
@@ -88,6 +108,16 @@ def Xform "AirTest" (
         double3 xformOp:translate = (-20000.0, 2.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         double3 lunco:cameraLookAt = (-20000.0, 2.0, -100.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.1, 200000.0)
+    }
+    def Camera "Glass" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (-40000.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (-40000.0, 2.0, -100.0)
         float focalLength = 35.0
         float2 clippingRange = (0.1, 200000.0)
     }

@@ -25,7 +25,7 @@
 //! part of the model.
 
 use bevy::math::{DVec3, UVec2};
-use bevy::prelude::{Component, Vec3};
+use bevy::prelude::{Color, Component, LinearRgba, Vec3};
 use core::f64::consts::{PI, TAU};
 use lunco_celestial::air::{Air, AirError};
 use std::sync::Arc;
@@ -609,6 +609,25 @@ impl SkyView {
         self.horizon
     }
 
+    /// Zenith angle of the edge of the air, radians: 0 inside it.
+    pub fn edge_rad(&self) -> f64 {
+        self.edge
+    }
+
+    /// The columns of the table, its rows above the horizon and its rows below it.
+    pub fn table_size(&self) -> (UVec2, u32) {
+        (
+            UVec2::new(VIEW_AZIMUTHS as u32, VIEW_ABOVE as u32),
+            VIEW_BELOW as u32,
+        )
+    }
+
+    /// The rows from the horizon up and then those from it down. `radiance` has
+    /// the places of the rows and columns.
+    pub fn table(&self) -> impl Iterator<Item = DVec3> {
+        self.above.iter().chain(&self.below).copied()
+    }
+
     /// Radiance per unit of solar illuminance from a unit direction.
     pub fn radiance(&self, direction: DVec3) -> DVec3 {
         let across = (direction.x * direction.x + direction.z * direction.z).sqrt();
@@ -635,6 +654,17 @@ pub fn sky_direction(zenith_rad: f64, azimuth_rad: f64) -> DVec3 {
     let (sine, cosine) = zenith_rad.sin_cos();
     let (z, x) = azimuth_rad.rem_euclid(TAU).sin_cos();
     DVec3::new(sine * x, cosine, sine * z)
+}
+
+/// A `DirectionalLight` whose colour is the one that the air of the scene leaves at
+/// the camera. The owner of the sky keeps it. A renderer that dims the light for
+/// each point starts from `outside`.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct SunThroughAir {
+    /// The colour outside the air, which the scene states.
+    pub outside: LinearRgba,
+    /// The colour that the owner gave the light.
+    pub applied: Color,
 }
 
 /// The air whose sky the cameras of a scene show, as it lies in the render world.

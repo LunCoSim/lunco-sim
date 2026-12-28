@@ -1,0 +1,177 @@
+#usda 1.0
+(
+    defaultPrim = "SunTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A Sun 3 degrees high on the X axis, a grey board near the ground and one 3 km up, and two black boards 1.4 km away with and without a wall that keeps the Sun off the air before them. No body is named, so there is no air. The scenes air_sunlight_raster and air_sunlight_traced add it."
+)
+
+def Xform "SunTest"
+{
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 11.0
+    }
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+        float inputs:intensity = 123900
+        float inputs:shadow:distance = 3000
+        double3 xformOp:rotateXYZ = (-3.0, 90.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def Scope "Looks"
+    {
+        def Material "Black"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SunTest/Looks/Black/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.0, 0.0, 0.0)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        def Material "Grey"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SunTest/Looks/Grey/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.05, 0.05, 0.05)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+    }
+    def Cube "Ground" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Its upper face is on the datum."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, -1.0, 0.0)
+        float3 xformOp:scale = (8000.0, 2.0, 8000.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SunTest/Looks/Black>
+    }
+    def Cube "LowBoard" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Faces the Sun."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (-60.0, 12.0, -60.0)
+        float3 xformOp:scale = (2.0, 20.0, 20.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SunTest/Looks/Grey>
+    }
+    def Cube "HighBoard" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Faces the Sun, 3 km above the camera."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (-2000.0, 3000.0, -2000.0)
+        float3 xformOp:scale = (10.0, 500.0, 500.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SunTest/Looks/Grey>
+    }
+    def Cube "OpenBoard" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "In the Sun."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 40.0, -1400.0)
+        float3 xformOp:scale = (80.0, 80.0, 2.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SunTest/Looks/Black>
+    }
+    def Cube "ShadeBoard" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "In the shadow of Wall."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (-2500.0, 40.0, -1400.0)
+        float3 xformOp:scale = (80.0, 80.0, 2.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SunTest/Looks/Black>
+    }
+    def Cube "Wall" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Between the Sun and the way from the camera Shade to ShadeBoard."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (-2440.0, 150.0, -650.0)
+        float3 xformOp:scale = (10.0, 300.0, 1700.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SunTest/Looks/Black>
+    }
+    def Camera "Low" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (-60.0, 12.0, -60.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.1, 200000.0)
+    }
+    def Camera "High" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (-2000.0, 3000.0, -2000.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.1, 200000.0)
+    }
+    def Camera "Open" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 20.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 30.0, -1400.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.1, 200000.0)
+    }
+    def Camera "Shade" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (-2500.0, 20.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (-2500.0, 30.0, -1400.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.1, 200000.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Low",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/air_sunlight.rhai@
+    }
+}

@@ -92,6 +92,36 @@ def Xform "SkyTest" (
         float focalLength = 35.0
         float2 clippingRange = (0.01, 10000.0)
     }
+    def Camera "Ground" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, -10.2179, 1000.0)
+        float focalLength = 2000.0
+        float2 clippingRange = (0.01, 10000.0)
+    }
+    def Camera "Edge" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, -0.9671, 1000.0)
+        float focalLength = 2000.0
+        float2 clippingRange = (0.01, 10000.0)
+    }
+    def Camera "Above" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 8.9814, 1000.0)
+        float focalLength = 2000.0
+        float2 clippingRange = (0.01, 10000.0)
+    }
     def Camera "Reflection" (
         prepend apiSchemas = ["LunCoCameraAPI"]
     )

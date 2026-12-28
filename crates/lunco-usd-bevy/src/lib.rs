@@ -65,13 +65,13 @@ use lunco_usd_bevy_mesh::{
     retessellate_primitive_meshes_on_quality_change,
 };
 use lunco_usd_bevy_scene::{
-    GlbPlaceholder, PlaceholderAssetUri, UsdAnimated, UsdPointInstance, UsdPointInstancer,
-    UsdPoseGeometryBasis, UsdPreviewOnly, UsdPrimPath, UsdSceneAwaitingStage, UsdSceneChangeBatch,
-    UsdSceneGeometryPending, UsdScenePlugin, UsdSceneProjected, UsdSceneProjectionFailed,
-    UsdSceneProjectionQueued, UsdSceneRoot, UsdSceneSyncSet, UsdSurfaceDependencies,
-    UsdVisualMeshTarget, UsdVisualProjectionSet, UsdVisualVisibility, is_preview_only,
-    primitive_frame_is_shared, read_geometry_orientation, read_primitive_axis, read_shape_dims,
-    scene_root_ancestor, usd_axis_to_quat,
+    AuthoredPlaceholder, GlbPlaceholder, PlaceholderAssetUri, UsdAnimated, UsdPointInstance,
+    UsdPointInstancer, UsdPoseGeometryBasis, UsdPreviewOnly, UsdPrimPath, UsdSceneAwaitingStage,
+    UsdSceneChangeBatch, UsdSceneGeometryPending, UsdScenePlugin, UsdSceneProjected,
+    UsdSceneProjectionFailed, UsdSceneProjectionQueued, UsdSceneRoot, UsdSceneSyncSet,
+    UsdSurfaceDependencies, UsdVisualMeshTarget, UsdVisualProjectionSet, UsdVisualVisibility,
+    is_preview_only, primitive_frame_is_shared, read_geometry_orientation, read_primitive_axis,
+    read_shape_dims, scene_root_ancestor, usd_axis_to_quat,
 };
 use lunco_usd_bevy_stage::read::{
     attr_has_time_samples, read_authored_bool_strict, read_primvar_f32_strict,
@@ -1127,6 +1127,11 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
         let is_placeholder = reader
             .boolean(&sdf_path, "lunco:placeholder")
             .unwrap_or(false);
+        if is_placeholder {
+            commands.entity(entity).try_insert(AuthoredPlaceholder);
+        } else {
+            commands.entity(entity).try_remove::<AuthoredPlaceholder>();
+        }
 
         // **Placeholder + payload pattern**: when a binary payload/reference
         // is present, we still build the primitive Cube/Sphere/Cylinder

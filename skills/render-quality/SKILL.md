@@ -634,7 +634,10 @@ The haze of the Earth's air over distance is part of its computed sky, in both
 renderers. When a surface lacks it, check `ReadSky`, then the `fog_enabled` flag of
 its material. A volume on `outputs:volume` always has it; look at the `distance_m`
 that its shader returns. The tests
-`raster_air` and `path_traced_air` hold the renderers to the same values.
+`raster_air` and `path_traced_air` hold the renderers to the same values, and
+`air_sunlight_raster` and `air_sunlight_traced` do so for the colour of the Sun at two
+heights and for a shadow in the air. In the rasterizer that shadow ends with the shadow
+map of the Sun.
 
 Fog, haze or gas that is even inside a Sphere, Cylinder or Cube uses `outputs:volume`
 with `uniform_medium.wesl`; one look then holds in both renderers. A medium that changes from

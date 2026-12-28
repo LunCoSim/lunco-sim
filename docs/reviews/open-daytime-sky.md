@@ -9,8 +9,8 @@ This page holds the decision, its reasons and what stays open.
 
 The body has the air, and the site says where on the body the scene lies, so a scene
 has its air without an object for it. `lunco-environment` computes the sky on the CPU
-from the air's parameters, and it fills a cubemap of the kind that a dome with an
-image fills. Everything after the cubemap exists already: background, filtered light,
+from the air's parameters as a table over directions, and the graphics card draws a
+cubemap from it, of the kind that a dome with an image has. Everything after the cubemap exists already: background, filtered light,
 and the environment of the path tracer's rays.
 
 | Question | Answer |
@@ -21,8 +21,8 @@ and the environment of the path tracer's rays.
 | Model | single scattering marched per direction, and the isotropic table for the higher orders: Hillaire 2020 |
 | Coefficients | Bruneton and Neyret 2008 and 2017, as Hillaire states them; turbidity after Preetham 1999; wavelength dependence of the aerosol after Ångström 1929 |
 | Units | the `DistantLight` gives lux outside the air; the sky gives cd/m² |
-| Direct Sun | its colour is multiplied by what the air lets through at the camera, and by the part of the disc above the horizon. Night has no Sun |
-| Update | only when the camera's height changes the dip of the horizon by 0.1 degrees, the Sun moves 0.05 degrees in elevation, or a parameter changes. The vertical and the Sun's azimuth are a rotation and cost nothing |
+| Direct Sun | its colour is multiplied by what the air lets through to each lit point, and by the part of the disc above the horizon there. Night has no Sun |
+| Update | the background when the camera's height changes the dip of the horizon by 0.02 degrees or the Sun moves 0.01 degrees in elevation, a quarter of a texel; the light of the sky at five times these steps; both when a parameter changes. The vertical and the Sun's azimuth are a rotation and cost nothing |
 | Recording | the steps depend on the present state alone. The status `DOME_SOURCE` is busy until the cameras show the picture of the moment, and the recorder takes no image before |
 | Moon | its entry in the registry has no air, so there is no sky, no haze and no message |
 
@@ -67,22 +67,26 @@ With 32 steps per ray the luminance is within 2.5 % of 800 steps.
 
 ## Limits
 
-- **No shadows in the air of the rasterizer.** The path tracer has them
-  ([aerial perspective](open-path-traced-media.md#step-5-aerial-perspective-done)). The
-  rasterizer also has no air in reflections or behind a surface with transmission, and
-  a surface that multiplies what is behind it gets none.
+- **Shadows in the air of the rasterizer** come from the shadow map of the Sun, so they
+  end where it ends (600 m to 3 km, by the quality profile), and a texel of the volume is
+  more than a degree wide: a hill or a hangar throws a shadow into the haze, a mast does
+  not. The horizon maps of terrain are not read. The path tracer has all shadows
+  ([aerial perspective](open-path-traced-media.md#step-5-aerial-perspective-done)).
+- A surface that multiplies what is behind it gets no haze in the rasterizer.
 - One sky for all cameras of a scene: that of the active camera drawn first.
-- One Sun for the scene, dimmed for that camera. Objects at another height get the
-  same light.
+- What reads the colour of the `DirectionalLight` itself, such as a WESL shader with its
+  own lighting, has the Sun as it is at that camera.
 - Solar panels and other consumers of `SunState` read the Sun outside the air.
 - The stars have the brightness distribution of the real sky but not its
   constellations. They are photometric, so a daylight exposure shows none.
 - Heights below the datum show the sky of the datum. Refraction, airglow,
   moonlight and clouds are not part of the model.
-- A picture of 1024² faces is 48 MB, uploaded for each step. A fast ascent or an
-  orbit makes one after another, and the window shows each as it is ready. The light of
-  the sky is filtered from faces of 256², each texel the mean of the background's. A
-  perfect mirror therefore shows the sky with texels of a third of a degree.
+- The background is two cubemaps of up to 1024² faces, 48 MB each: the cameras show one
+  while the card draws the other. A fast ascent or an orbit makes one after another, and
+  the window shows each as it is ready. The light of the sky is filtered from faces of
+  256², drawn from the same model. In
+  the rasterizer a perfect mirror therefore shows the sky with texels of a third of a
+  degree. The rays of the path tracer see the background's own picture.
 
 ## Haze of the rasterizer
 
@@ -104,6 +108,14 @@ With 32 steps per ray the luminance is within 2.5 % of 800 steps.
   So the horizon has no bands, and MSAA edges and transparency by layers (OIT) have the
   haze of each fragment. The path tracer dims its rays to the Sun and to lamps with the
   same function.
+- **Shadows.** Each layer of a texel looks for the Sun along four rays in the shadow map.
+- **Sunlight.** The engine marks the Sun with `DimmedByAir`. The lit functions multiply
+  its colour outside the air by one sample of the table of transmittance, for the height
+  of the fragment and the Sun's elevation there. The path tracer reads the same table for
+  each point that it lights, also inside smoke.
+- **Glass.** What a surface with transmission shows is a copy of the picture, which has
+  the air up to the camera. `without_air` takes the part before the surface away, and the
+  haze of the surface puts it back once.
 - **Accuracy**, computed outside the engine against 128 steps, for lit grey surfaces up
   to 2000 km away; the largest error in 95 % of the picture: 0.3 % for a camera at 2 m,
   0.6 % at 10 km, 1.3 % at 50 km, 2 to 3 % at 400 km. In 0.5 % of the picture, along the
@@ -122,16 +134,16 @@ the whole picture ground, the development build measures:
 | | GeForce RTX 5060 Laptop | Radeon 610M (integrated) |
 |---|---|---|
 | Transmittance alone, camera at 2 m / 3 km / 400 km | 0.04 / 0.09 / 0.07 ms | 0.8 / 2.4 / 2.0 ms |
-| Haze in the main pass, near / far ground | not above the noise | 5.6 / 4.7 ms |
-| Volume of scattered light | 0.14 ms | 0.4 ms |
-| Light of a new sky, once for each step | about 1 ms | about 60 ms |
+| Haze and sunlight by height in the main pass, near / far ground | the whole pass is below 0.5 ms | 6.8 / 2.8 ms |
+| Volume of scattered light with shadows, near / far ground | 0.10 / 0.05 ms | 1.1 / 0.6 ms |
+| Light of a new sky, once for each step | below 1 ms | about 34 ms |
 
 The last row is an estimate: the filtering of a take of one minute, divided by the five
-steps that the Sun moves in it. Single runs of the integrated card differ by 20 %.
+steps that the Sun moves in it. Haze is the mean of three rounds with the air on and off
+in turn; single runs of the integrated card differ by 20 %.
 
 The haze costs the integrated card two to three times more inside a lit shader than
-alone. The reason is not known; the shader does not use more registers. Most of the
-light of a new sky is the irradiance pass, whose samples read the full source at random.
+alone. The reason is not known; the shader does not use more registers.
 
 ## Decisions for the owner
 

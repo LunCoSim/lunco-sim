@@ -59,6 +59,7 @@ pub use solar::{
 pub mod air;
 /// What the computed sky of the scene is now.
 pub mod sky;
+pub mod sky_picture;
 
 /// Direction sources, and the relationship-targeted sight lines that publish
 /// them to co-simulation.

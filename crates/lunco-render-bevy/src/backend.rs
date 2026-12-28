@@ -9,7 +9,7 @@ use bevy::core_pipeline::{
     schedule::{Core3d, Core3dSystems},
     tonemapping::tonemapping,
 };
-use bevy::light::{PointLightTexture, RectLight, SpotLightTexture};
+use bevy::light::{PointLightTexture, RectLight, Skybox, SpotLightTexture};
 use bevy::material::descriptor::PipelineDescriptor;
 use bevy::math::DVec3;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
@@ -667,6 +667,7 @@ fn bind_backend(
                 (
                     Option<&GeneratedEnvironmentMapLight>,
                     Option<&EnvironmentMapLight>,
+                    Option<&Skybox>,
                 ),
             ),
             (With<Camera3d>, Without<lunco_render::EditorPreviewCamera>),
@@ -1060,11 +1061,16 @@ fn bind_backend(
                     });
                 // The picture that `extract_raytracing_environment_map_light`
                 // reads. It turns with the sky, which is no other picture.
-                let environment = match environment {
+                let (generated, filtered, background) = environment;
+                let light = match (generated, filtered) {
                     (Some(light), _) => Some((light.environment_map.id(), light.intensity)),
                     (None, Some(light)) => Some((light.specular_map.id(), light.intensity)),
                     (None, None) => None,
                 };
+                let environment = light.map(|(picture, intensity)| {
+                    let background = background.and_then(|sky| sky.image.as_ref());
+                    (background.map_or(picture, |image| image.id()), intensity)
+                });
                 let environment_changed = *last_environment != environment;
                 *last_environment = environment;
                 if let Some(mut pathtracer) = pathtracer {

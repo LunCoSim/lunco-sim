@@ -285,7 +285,8 @@ be present or missing alone. Edits of these attributes act at once.
 - **Between the camera and what it sees** lies the same air, in both renderers:
   distant ground is dimmed and gets the light that the air scatters, per colour, and
   fades into the horizon. The background has this light already and gets no more, and
-  the Sun's light on surfaces is dimmed once, for the height of the camera. The sky
+  the Sun's light is dimmed for the height of each point that it shines on: a summit is
+  in white light while the valley is in red. The sky
   publishes `SunlitAir` (`lunco_environment::air`), and `lunco-render-bevy` hands it to
   the renderer (`planet_air.rs`). A scene without air pays
   nothing for it. The light of lamps is not seen in the air: put a
@@ -293,9 +294,9 @@ be present or missing alone. Edits of these attributes act at once.
 - **The path tracer** also has the air between surfaces: mirrors show it, lamps and
   flames far away are dimmed, and objects throw shadows into the air.
 - **The rasterizer** has the air before each surface, opaque or see-through, for every
-  camera of the scene, and no shadows in it: the air behind a mountain is as bright as
-  beside it. A mirror shows its picture without the air on the way to it, and what is
-  seen through a surface with transmission keeps the haze that it had. Preview surfaces, terrain, globes and WESL surfaces that end in
+  camera of the scene. Large objects throw shadows into it, as far as the shadow map of
+  the Sun goes. A mirror shows the sky, which has its air. Clear glass of a glTF model
+  (`KHR_materials_transmission`) shows what is behind it with its haze. Preview surfaces, terrain, globes and WESL surfaces that end in
   `main_pass_post_lighting_processing` have it without more. A volume on
   `outputs:volume` has it too: the engine puts the air before it
   ([What a volume shader is](#what-a-volume-shader-is)). A see-through or unlit WESL
@@ -311,12 +312,14 @@ be present or missing alone. Edits of these attributes act at once.
   place of the computed picture; the haze and the dimmed Sun stay. One without a
   picture adds a flat light to that of the sky, which `air-with-flat-light` reports.
 
-A new picture is made off the frame when the height or the Sun moves by a step
-(`crates/lunco-usd-bevy-light/src/site_sky.rs`), and the light of the sky is filtered
-from a smaller copy of it. A recording waits for it, so each
+A new picture is made when the height or the Sun moves by a step too small to be seen
+(`crates/lunco-usd-bevy-light/src/site_sky.rs`): a table off the frame, and the cubemap on
+the graphics card (`SkyDrawings`, `sky_picture.wesl`). The light of the sky is filtered
+from a smaller picture with larger steps. A recording waits for it, so each
 image has its own sky. Tests: `sky_raster`, `sky_path_traced`, `sky_moon`,
 `sky_lint`, `path_traced_air`, `path_traced_air_disabled`, `path_traced_vacuum`,
-`raster_air`, `raster_vacuum`. Model, sources and limits: [`open-daytime-sky`](../reviews/open-daytime-sky.md).
+`raster_air`, `raster_vacuum`, `air_sunlight_raster`, `air_sunlight_traced`,
+`air_sunlight_vacuum`. Model, sources and limits: [`open-daytime-sky`](../reviews/open-daytime-sky.md).
 
 ## Why not gizmos
 

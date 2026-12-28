@@ -13,14 +13,14 @@
 //! cameras have it with either renderer.
 //!
 //! The sky behind the scene is taken as it is: it already is the light of all the
-//! air along a ray. The `DirectionalLight` of the Sun already has the colour that
-//! the air leaves at the camera, so it is not dimmed again; the light that the air
-//! scatters starts from the illuminance outside it.
+//! air along a ray. The `DirectionalLight` of the Sun has the colour that the air
+//! leaves at the camera. The lit surfaces and the path tracer take the colour
+//! outside the air instead ([`DimmedByAir`]) and dim it for the height of each point.
 
-use bevy::pbr::air::{AirHaze, PlanetAir, PlanetAirTables, ViewAir};
+use bevy::pbr::air::{AirHaze, DimmedByAir, PlanetAir, PlanetAirTables, ViewAir};
 use bevy::prelude::*;
 use bevy::render::{Extract, ExtractSchedule, RenderApp};
-use lunco_environment::air::{AirTables, SunlitAir};
+use lunco_environment::air::{AirTables, SunThroughAir, SunlitAir};
 use lunco_render::{EditorPreviewCamera, SceneCamera, camera::CameraFeedCamera};
 use std::sync::Arc;
 
@@ -28,10 +28,24 @@ use std::sync::Arc;
 type TablesInUse = Option<(Arc<AirTables>, Arc<PlanetAirTables>)>;
 
 pub(crate) fn build(app: &mut App) {
-    app.add_systems(Update, show_air);
+    app.add_systems(Update, show_air)
+        .add_observer(dim_sun)
+        .add_observer(undim_sun);
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.add_systems(ExtractSchedule, extract_planet_air);
     }
+}
+
+fn dim_sun(event: On<Insert<SunThroughAir>>, suns: Query<&SunThroughAir>, mut commands: Commands) {
+    if let Ok(sun) = suns.get(event.entity) {
+        commands.entity(event.entity).try_insert(DimmedByAir {
+            outside: sun.outside,
+        });
+    }
+}
+
+fn undim_sun(event: On<Remove<SunThroughAir>>, mut commands: Commands) {
+    commands.entity(event.entity).try_remove::<DimmedByAir>();
 }
 
 /// Every camera of the scene shows the air: the window, the views of a take and

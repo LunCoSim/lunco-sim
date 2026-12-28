@@ -348,8 +348,9 @@ lit without light samples and all of it with them.
 - **Once only.** A ray that leaves the scene takes the environment map alone, which is
   the light of the whole air. With media this stays exact on average: a ray that a medium
   ends has the air up to there, and one that passes has the sky.
-- **The Sun.** `SunThroughAir` has dimmed the `DirectionalLight` for the camera's height,
-  so rays from surfaces to the Sun are dimmed by media only. The light that the air
+- **The Sun.** A ray to the Sun starts from the illuminance outside the air
+  (`DimmedByAir`) and is dimmed for the height of its own origin, by the table of
+  transmittance, and then by media. The light that the air
   scatters starts from the illuminance outside the air and is dimmed for the height
   of each point.
 - **Owner:** `lunco_celestial::air::Air` of the site's body, with what the site states in

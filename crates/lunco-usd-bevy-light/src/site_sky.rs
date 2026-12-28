@@ -4,10 +4,11 @@
 //! state what is different there (`lunco_celestial::air::SiteAir`). A flat scene, which
 //! lies on no body, names the one whose air it has. A scene with air
 //! has this sky without any light or volume of its own. The projection keeps one
-//! entity for it, whose cubemap comes from [`lunco_environment::air`] for the height
-//! of the active camera and the elevation of the scene's Sun, and goes the same way
-//! as the cubemap of an image dome: background, filtered light and the environment
-//! that the path tracer samples. Both renderers therefore show and use one picture.
+//! entity for it. [`lunco_environment::air`] gives what the height of the active
+//! camera and the elevation of the scene's Sun see, and the renderer draws cubemaps of
+//! it ([`SkyDrawings`]). They go the same way as the cubemap of an image dome:
+//! background, filtered light and the environment that the path tracer samples. Both
+//! renderers therefore show and use one picture.
 //!
 //! A `DomeLight` with a texture takes the place of the picture. The air stays: it
 //! dims the Sun and lies between the camera and what it sees.
@@ -20,12 +21,15 @@
 //!
 //! # Updates
 //!
-//! Height and elevation enter in steps: a tenth of a degree in the dip of the
-//! horizon, a twentieth in the Sun's elevation. A new picture is made only when a
-//! step or an authored value changes, on the async pool, and the cameras keep the
-//! last one until the next is filtered. The steps are functions of the present
-//! state alone, so the same moment gives the same picture in a window and in a
-//! recording; the recorder waits for [`SkyProjection::is_settled`].
+//! Height and elevation enter in steps. Those of the background are too small to be
+//! seen: a fiftieth of a degree in the dip of the horizon and a hundredth in the Sun's
+//! elevation. The light of the sky is filtered from a small picture of its own with
+//! steps five times as large, which change the light by about 1 %. A new picture is
+//! made only when a step or an authored value changes: its table on the async pool and
+//! its texels on the card. The cameras keep the last one until the next exists. The
+//! steps are functions of the present state alone, so the same moment gives the same
+//! picture in a window and in a recording; the recorder waits for
+//! [`SkyProjection::is_settled`].
 //!
 //! # Haze
 //!
@@ -41,6 +45,7 @@
 //! [`SUN_DISC_LUMINANCE`]: the `DistantLight` is the light of the disc.
 
 use crate::dome::{DomeBoundCamera, DomeCubemap, DomeLightCubemap, UsdDomeEnvironment};
+use bevy::asset::RenderAssetUsages;
 use bevy::ecs::{lifecycle::HookContext, system::SystemParam, world::DeferredWorld};
 use bevy::image::Image;
 use bevy::light::{EnvironmentMapLight, GeneratedEnvironmentMapLight, Skybox};
@@ -50,15 +55,19 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use lunco_celestial::air::{Air, AirError, SiteAir};
 use lunco_celestial::{BodyDescriptor, CelestialBodyRegistry, Geodetic, GeodeticAnchor};
 use lunco_core::{RuntimeDiagnostic, RuntimeDiagnostics, SceneOwned, SunAngularDiameter};
-use lunco_environment::air::{AirTables, SkyView, SunlitAir, sky_direction};
+use lunco_environment::air::{AirTables, SkyView, SunThroughAir, SunlitAir, sky_direction};
 use lunco_environment::sky::{SkyProblem, SkyReading, SkyState};
+use lunco_environment::sky_picture::{PictureOf, SkyDrawing, SkyDrawings, SkyPicture};
 use lunco_environment::{SunRenderState, solar::MountedDirectionalLights};
 use lunco_render::{EnvironmentFiltered, RenderingQualitySettings, SceneCamera};
 use lunco_usd_bevy_scene::UsdPrimPath;
 use std::sync::Arc;
+use wgpu_types::{
+    Extent3d, TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor,
+    TextureViewDimension,
+};
 
-/// Largest cubemap face. The air has no finer detail than a tenth of a degree,
-/// and a picture is uploaded each time the Sun or the height moves a step.
+/// Largest cubemap face. The air has no finer detail than a tenth of a degree.
 const MAX_FACE_SIZE: u32 = 1024;
 /// Largest face of the cubemap that the light of the sky is filtered from. A texel
 /// is a third of a degree, which a perfect mirror shows and other surfaces do not. The
@@ -71,8 +80,11 @@ pub(crate) const TEXEL_LUMINANCE: f32 = 8.0;
 /// and adds about 4 lux to the light of the scene.
 pub const SUN_DISC_LUMINANCE: f64 = 60_000.0;
 
+/// Steps of the light of the sky.
 const DIP_STEP_DEG: f64 = 0.1;
 const ELEVATION_STEP_DEG: f64 = 0.05;
+/// The background follows in finer steps: a quarter of a texel.
+const BACKGROUND_REFINEMENT: f64 = 5.0;
 /// The light of the Sun is one table lookup, so it follows in finer steps.
 const SUN_LIGHT_REFINEMENT: f64 = 10.0;
 /// The illuminance follows the distance to the Sun; its steps are 0.5 %.
@@ -81,6 +93,13 @@ const ILLUMINANCE_STEP: f64 = 0.005;
 const GROUND_EYE_HEIGHT_M: f64 = 2.0;
 /// Step of the components of the star axes: a tenth of a degree.
 const STAR_AXIS_STEP: f64 = 0.1 * core::f64::consts::PI / 180.0;
+
+/// The two pictures of a moment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SkyRequest {
+    background: SkyInputs,
+    light: SkyInputs,
+}
 
 /// Everything that a picture of the sky depends on.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -109,7 +128,7 @@ impl SkyInputs {
     }
 }
 
-/// The X and Y axes of the picture in the frame of the stars, in steps.
+/// The X and Y axes of the picture in the frame of the stars, in equal steps.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct StarAxes {
     x: [i32; 3],
@@ -119,9 +138,9 @@ struct StarAxes {
 }
 
 impl StarAxes {
-    fn new(x: DVec3, y: DVec3, gain: DVec3) -> Self {
-        // Components of unit vectors: at most 573 steps.
-        let steps = |v: DVec3| (v / STAR_AXIS_STEP).round().to_array().map(|c| c as i32);
+    /// `step` is that of the components.
+    fn new(x: DVec3, y: DVec3, gain: DVec3, step: f64) -> Self {
+        let steps = |v: DVec3| (v / step).round().to_array().map(|c| c as i32);
         Self {
             x: steps(x),
             y: steps(y),
@@ -162,19 +181,73 @@ fn stepped(value: f64, step: f64) -> f64 {
 #[derive(Component, Default)]
 #[component(on_remove = retire_sunlit_air)]
 pub struct SkyProjection {
-    wanted: Option<SkyInputs>,
-    held: Option<SkyInputs>,
-    /// Cubemap that the light of `held` is filtered from.
+    wanted: Option<SkyRequest>,
+    held: Option<SkyRequest>,
+    /// The pictures of `held` that the renderer draws at present.
+    drawing: Option<NextPictures>,
+    backgrounds: Targets,
+    lights: Targets,
+    /// Cubemap that the light of the sky is filtered from.
     light: Option<AssetId<Image>>,
     /// The filtered light exists on the card.
     filtered: bool,
     reading: Option<SkyReading>,
     tables: Option<Arc<AirTables>>,
-    task: Option<(SkyInputs, Task<Result<SkyBake, AirError>>)>,
-    /// Inputs that describe no sky.
-    refused: Option<(SkyInputs, AirError)>,
+    task: Option<(SkyRequest, Task<Result<SkyBake, AirError>>)>,
+    /// A request that describes no sky.
+    refused: Option<(SkyRequest, AirError)>,
     rotation: Quat,
     judged: bool,
+}
+
+/// Cubemaps that take the place of the present ones when they are drawn.
+struct NextPictures {
+    drawings: SkyDrawings,
+    background: Handle<Image>,
+    light: Option<Handle<Image>>,
+}
+
+/// Two cubemaps in turn: the cameras show one while the renderer draws the other,
+/// and what reads them sees a new one each time.
+#[derive(Default)]
+struct Targets {
+    images: [Option<(u32, Handle<Image>)>; 2],
+    next: usize,
+}
+
+impl Targets {
+    fn take(&mut self, face_size: u32, images: &mut Assets<Image>) -> Handle<Image> {
+        let slot = &mut self.images[self.next];
+        self.next = 1 - self.next;
+        match slot {
+            Some((size, image)) if *size == face_size => image.clone(),
+            _ => {
+                let image = images.add(target_cubemap(face_size));
+                *slot = Some((face_size, image.clone()));
+                image
+            }
+        }
+    }
+}
+
+/// A cubemap for the renderer to draw into.
+fn target_cubemap(face_size: u32) -> Image {
+    let mut image = Image::new_uninit(
+        Extent3d {
+            width: face_size,
+            height: face_size,
+            depth_or_array_layers: 6,
+        },
+        TextureDimension::D2,
+        TextureFormat::Rgba16Float,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT;
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::Cube),
+        ..default()
+    });
+    image
 }
 
 fn retire_sunlit_air(mut world: DeferredWorld, context: HookContext) {
@@ -187,12 +260,14 @@ fn retire_sunlit_air(mut world: DeferredWorld, context: HookContext) {
 impl SkyProjection {
     /// The cameras show the sky of the present moment, or the scene has none.
     pub fn is_settled(&self) -> bool {
-        self.judged && self.wanted == self.held && (self.held.is_none() || self.filtered)
+        self.judged
+            && self.wanted == self.held
+            && (self.held.is_none() || (self.drawing.is_none() && self.filtered))
     }
 
     /// The air of the picture that the cameras show, around the camera of now.
     fn sunlit_air(&self, seen: &Observation) -> Option<SunlitAir> {
-        let held = self.held?;
+        let held = self.held?.background;
         let tables = self.tables.as_ref().filter(|tables| held.fits(tables))?;
         let zenith_angle = core::f64::consts::FRAC_PI_2 - held.sun_elevation_rad;
         Some(SunlitAir {
@@ -211,37 +286,31 @@ impl SkyProjection {
     }
 }
 
-/// The colour of a Sun whose light passes through the scene's air.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
-pub struct SunThroughAir {
-    /// Colour outside the air.
-    authored: LinearRgba,
-    applied: Color,
-}
-
 struct SkyBake {
-    image: Image,
-    light: Image,
+    background: SkyPicture,
+    /// `None` when the light stays as it is.
+    light: Option<SkyPicture>,
     tables: Arc<AirTables>,
     reading: SkyReading,
 }
 
-/// What a picture is made from, shared by the tasks of its six faces.
-struct SkyPicture {
-    inputs: SkyInputs,
-    tables: Arc<AirTables>,
-    view: SkyView,
-    /// Star light per face: texel and luminance.
-    stars: [Vec<(usize, DVec3)>; 6],
-}
-
-async fn bake(inputs: SkyInputs, tables: Option<Arc<AirTables>>) -> Result<SkyBake, AirError> {
+/// What the pictures of a request show. `lit` is what the present light is for.
+async fn bake(
+    request: SkyRequest,
+    tables: Option<Arc<AirTables>>,
+    lit: Option<SkyInputs>,
+) -> Result<SkyBake, AirError> {
+    let inputs = request.background;
     let tables = match tables {
         Some(tables) if inputs.fits(&tables) => tables,
         _ => Arc::new(inputs.tables()?),
     };
+    let light = (lit != Some(request.light)).then(|| {
+        let tables = tables.clone();
+        AsyncComputeTaskPool::get().spawn(async move { picture(&request.light, &tables).0 })
+    });
+    let (background, view) = picture(&inputs, &tables);
     let (height, sun) = (inputs.height_m, inputs.sun_elevation_rad);
-    let view = SkyView::new(&tables, height, sun);
     let reading = SkyReading {
         body: inputs.body,
         height_m: height,
@@ -255,163 +324,33 @@ async fn bake(inputs: SkyInputs, tables: Option<Arc<AirTables>>) -> Result<SkyBa
         sky_illuminance: tables.sky_illuminance(height, sun) * inputs.illuminance,
         stars: inputs.stars.is_some(),
     };
-    let stars = star_texels(&inputs, &tables, view.horizon_rad());
-    let picture = Arc::new(SkyPicture {
-        inputs,
-        tables: tables.clone(),
-        view,
-        stars,
-    });
-    let faces: Vec<_> = (0..6)
-        .map(|face| {
-            let picture = picture.clone();
-            AsyncComputeTaskPool::get().spawn(async move { picture.face(face) })
-        })
-        .collect();
-    let size = inputs.face_size as usize;
-    let light_size = inputs.face_size.min(MAX_LIGHT_FACE_SIZE);
-    let mut data = Vec::with_capacity(size * size * 6 * 8);
-    let mut light = Vec::with_capacity((light_size * light_size) as usize * 6 * 8);
-    for face in faces {
-        let (texels, light_texels) = face.await;
-        data.extend(texels);
-        light.extend(light_texels);
-    }
     Ok(SkyBake {
-        image: crate::dome::cubemap_image(data, inputs.face_size),
-        light: crate::dome::cubemap_image(light, light_size),
+        background,
+        light: match light {
+            Some(light) => Some(light.await),
+            None => None,
+        },
         tables,
         reading,
     })
 }
 
-/// Direction in the axes of the picture that a camera sees at a texel. Cameras
-/// look a cubemap up with the third axis reversed.
-fn texel_direction(face: usize, px: u32, py: u32, size: u32, dx: f32, dy: f32) -> DVec3 {
-    let d = crate::dome::face_dir_at(face, px, py, size, dx, dy);
-    DVec3::new(f64::from(d.x), f64::from(d.y), -f64::from(d.z))
+fn picture(inputs: &SkyInputs, tables: &AirTables) -> (SkyPicture, SkyView) {
+    let view = SkyView::new(tables, inputs.height_m, inputs.sun_elevation_rad);
+    let of = PictureOf {
+        face_size: inputs.face_size,
+        height_m: inputs.height_m,
+        sun_elevation_rad: inputs.sun_elevation_rad,
+        illuminance: inputs.illuminance,
+        texel_luminance: f64::from(TEXEL_LUMINANCE),
+        sun_disc_luminance: SUN_DISC_LUMINANCE,
+    };
+    let stars = stars_above(inputs, tables, view.horizon_rad());
+    (SkyPicture::new(of, tables, &view, stars), view)
 }
 
 fn zenith_angle(direction: DVec3) -> f64 {
     direction.y.clamp(-1.0, 1.0).acos()
-}
-
-/// Face and face coordinates in `-1..=1` of a direction in the axes of the
-/// picture: the inverse of [`texel_direction`].
-fn face_of(direction: DVec3) -> (usize, f64, f64) {
-    let d = DVec3::new(direction.x, direction.y, -direction.z);
-    let a = d.abs();
-    if a.x >= a.y && a.x >= a.z {
-        if d.x > 0.0 {
-            (0, -d.z / a.x, -d.y / a.x)
-        } else {
-            (1, d.z / a.x, -d.y / a.x)
-        }
-    } else if a.y >= a.z {
-        if d.y > 0.0 {
-            (2, d.x / a.y, d.z / a.y)
-        } else {
-            (3, d.x / a.y, -d.z / a.y)
-        }
-    } else if d.z > 0.0 {
-        (4, d.x / a.z, -d.y / a.z)
-    } else {
-        (5, -d.x / a.z, -d.y / a.z)
-    }
-}
-
-/// Texels of the cubemap for luminances in cd/m².
-fn texels(luminance: impl ExactSizeIterator<Item = DVec3>) -> Vec<u8> {
-    let mut data = Vec::with_capacity(luminance.len() * 8);
-    for light in luminance {
-        // The half float of the card is the narrowing boundary.
-        let value = light / f64::from(TEXEL_LUMINANCE);
-        let limit = f64::from(half::f16::MAX) / value.max_element().max(f64::MIN_POSITIVE);
-        let value = value * limit.min(1.0);
-        for channel in [value.x, value.y, value.z, 1.0] {
-            data.extend_from_slice(&half::f16::from_f64(channel).to_le_bytes());
-        }
-    }
-    data
-}
-
-/// A face of `size` texels to a side in blocks of `block` to a side, each with its mean.
-fn reduced(luminance: &[DVec3], size: usize, block: usize) -> Vec<DVec3> {
-    let side = size / block;
-    let mut mean = vec![DVec3::ZERO; side * side];
-    for (row, texels) in luminance.chunks_exact(size).enumerate() {
-        for (column, light) in texels.iter().enumerate() {
-            mean[row / block * side + column / block] += *light;
-        }
-    }
-    let texels = (block * block) as f64;
-    mean.iter_mut().for_each(|light| *light /= texels);
-    mean
-}
-
-impl SkyPicture {
-    /// The texels of a face, for the background and for the light.
-    fn face(&self, face: usize) -> (Vec<u8>, Vec<u8>) {
-        let size = self.inputs.face_size;
-        // The widest texel, in the middle of a face.
-        let texel = 2.0 / f64::from(size);
-        let radius = self.inputs.sun_angular_radius_rad;
-        let sun = sky_direction(
-            core::f64::consts::FRAC_PI_2 - self.inputs.sun_elevation_rad,
-            0.0,
-        );
-        let near_sun = (radius + texel).min(core::f64::consts::PI).cos();
-        let mut luminance = Vec::with_capacity((size * size) as usize);
-        for py in 0..size {
-            for px in 0..size {
-                let direction = texel_direction(face, px, py, size, 0.0, 0.0);
-                let from_horizon = zenith_angle(direction) - self.view.horizon_rad();
-                let mut light = if from_horizon.abs() < texel {
-                    mean_over_texel(4, |dx, dy| {
-                        self.view
-                            .radiance(texel_direction(face, px, py, size, dx, dy))
-                    })
-                } else {
-                    self.view.radiance(direction)
-                } * self.inputs.illuminance;
-                if radius > 0.0 && direction.dot(sun) > near_sun {
-                    light += mean_over_texel(8, |dx, dy| {
-                        self.sun_disc(texel_direction(face, px, py, size, dx, dy), sun)
-                    });
-                }
-                luminance.push(light);
-            }
-        }
-        for &(texel, light) in &self.stars[face] {
-            luminance[texel] += light;
-        }
-        let block = size.div_ceil(MAX_LIGHT_FACE_SIZE);
-        let light = reduced(&luminance, size as usize, block as usize);
-        (texels(luminance.into_iter()), texels(light.into_iter()))
-    }
-
-    fn sun_disc(&self, direction: DVec3, sun: DVec3) -> DVec3 {
-        let radius = self.inputs.sun_angular_radius_rad;
-        if zenith_angle(direction) > self.view.horizon_rad() || direction.dot(sun) < radius.cos() {
-            return DVec3::ZERO;
-        }
-        let solid_angle = core::f64::consts::TAU * (1.0 - radius.cos());
-        let light = self.tables.transmittance(self.inputs.height_m, direction.y)
-            * self.inputs.illuminance
-            / solid_angle;
-        light * (SUN_DISC_LUMINANCE / light.max_element().max(f64::MIN_POSITIVE)).min(1.0)
-    }
-}
-
-fn mean_over_texel(side: u32, sample: impl Fn(f32, f32) -> DVec3) -> DVec3 {
-    let at = |i: u32| (i as f32 + 0.5) / side as f32 - 0.5;
-    let mut sum = DVec3::ZERO;
-    for y in 0..side {
-        for x in 0..side {
-            sum += sample(at(x), at(y));
-        }
-    }
-    sum / f64::from(side * side)
 }
 
 // ── Stars ────────────────────────────────────────────────────────────────────
@@ -453,40 +392,21 @@ fn brightest_star_luminance(face_size: u32) -> f64 {
     star_lux(1) / (2.0 / f64::from(face_size)).powi(2)
 }
 
-fn star_texels(
-    inputs: &SkyInputs,
-    tables: &AirTables,
-    horizon_rad: f64,
-) -> [Vec<(usize, DVec3)>; 6] {
-    let mut faces: [Vec<(usize, DVec3)>; 6] = Default::default();
+/// Directions in the axes of the picture and illuminances at the camera, in lux.
+fn stars_above(inputs: &SkyInputs, tables: &AirTables, horizon_rad: f64) -> Vec<(DVec3, DVec3)> {
     let Some(axes) = inputs.stars else {
-        return faces;
+        return Vec::new();
     };
     let to_sky = axes.to_sky();
-    let size = f64::from(inputs.face_size);
-    for rank in (1..).take_while(|rank| star_magnitude(*rank) <= FAINTEST_MAGNITUDE) {
-        let direction = to_sky * star_direction(rank);
-        if zenith_angle(direction) >= horizon_rad {
-            continue;
-        }
-        let light = star_lux(rank) * axes.gain * tables.transmittance(inputs.height_m, direction.y);
-        let (face, a, b) = face_of(direction);
-        let texel = (2.0 / size).powi(2) / (1.0 + a * a + b * b).powf(1.5);
-        let (x, y) = ((a + 1.0) * 0.5 * size - 0.5, (b + 1.0) * 0.5 * size - 0.5);
-        // The star spreads over the four texels around it, so it moves smoothly.
-        let (left, top) = (x.floor(), y.floor());
-        for (i, along_x) in [(left, left + 1.0 - x), (left + 1.0, x - left)] {
-            for (j, along_y) in [(top, top + 1.0 - y), (top + 1.0, y - top)] {
-                let column = i.clamp(0.0, size - 1.0) as usize;
-                let row = j.clamp(0.0, size - 1.0) as usize;
-                faces[face].push((
-                    row * inputs.face_size as usize + column,
-                    light * along_x * along_y / texel,
-                ));
-            }
-        }
-    }
-    faces
+    (1..)
+        .take_while(|rank| star_magnitude(*rank) <= FAINTEST_MAGNITUDE)
+        .map(|rank| (rank, to_sky * star_direction(rank)))
+        .filter(|(_, direction)| zenith_angle(*direction) < horizon_rad)
+        .map(|(rank, direction)| {
+            let passed = tables.transmittance(inputs.height_m, direction.y);
+            (direction, star_lux(rank) * axes.gain * passed)
+        })
+        .collect()
 }
 
 // ── The scene ────────────────────────────────────────────────────────────────
@@ -593,7 +513,7 @@ type SunQuery<'w, 's> = Query<
 >;
 
 struct Observation {
-    inputs: SkyInputs,
+    request: SkyRequest,
     rotation: Quat,
     /// The camera in the render world, and its height above the datum.
     eye: Vec3,
@@ -628,7 +548,7 @@ fn observe(
         entity: sun_entity,
         colour: through
             .filter(|through| through.applied == light.color)
-            .map_or_else(|| light.color.to_linear(), |through| through.authored),
+            .map_or_else(|| light.color.to_linear(), |through| through.outside),
         illuminance_lux: light.illuminance,
         angular_radius_rad: f64::from(diameter_deg).to_radians() / 2.0,
     };
@@ -678,23 +598,29 @@ fn observe(
         0.0
     };
     let colour = DVec3::from_array(sun.colour.to_f32_array_no_alpha().map(f64::from));
-    let mut inputs = SkyInputs {
+    let face_size = quality.dome_cubemap_face_size.min(MAX_FACE_SIZE);
+    let inputs = |refinement: f64, face_size: u32| SkyInputs {
         air: site.air,
         body: body.ephemeris_id,
         ground_radius_m: body.radius_m,
         sun_angular_radius_rad: sun.angular_radius_rad,
-        height_m: stepped_height(height, body.radius_m, DIP_STEP_DEG),
-        sun_elevation_rad: stepped(elevation, ELEVATION_STEP_DEG).to_radians(),
+        height_m: stepped_height(height, body.radius_m, DIP_STEP_DEG / refinement),
+        sun_elevation_rad: stepped(elevation, ELEVATION_STEP_DEG / refinement).to_radians(),
         illuminance: illuminance * colour,
-        face_size: quality.dome_cubemap_face_size.min(MAX_FACE_SIZE),
+        face_size,
         stars: None,
+    };
+    let mut request = SkyRequest {
+        background: inputs(BACKGROUND_REFINEMENT, face_size),
+        light: inputs(1.0, face_size.min(MAX_LIGHT_FACE_SIZE)),
     };
     // A sky a hundred times brighter than the brightest star hides all of them.
     let dark = tables.is_some_and(|tables| {
-        let zenith = (tables.zenith_radiance(inputs.height_m, inputs.sun_elevation_rad)
-            * inputs.illuminance)
+        let zenith = (tables
+            .zenith_radiance(request.light.height_m, request.light.sun_elevation_rad)
+            * request.light.illuminance)
             .max_element();
-        zenith < 100.0 * site.star_gain * brightest_star_luminance(inputs.face_size)
+        zenith < 100.0 * site.star_gain * brightest_star_luminance(face_size)
     });
     if let Some(time) = scene.time.as_deref().filter(|_| dark) {
         // The stars of a flat scene stand still over it.
@@ -703,16 +629,21 @@ fn observe(
                 * lunco_celestial::geo::LocalTangentFrame::body_fixed(site, body.radius_m)
                     .scene_to_frame_rotation()
         });
-        inputs.stars = Some(StarAxes::new(
-            to_stars * x,
-            to_stars * up,
-            DVec3::splat(site.star_gain),
-        ));
+        let axes = |refinement: f64| {
+            StarAxes::new(
+                to_stars * x,
+                to_stars * up,
+                DVec3::splat(site.star_gain),
+                STAR_AXIS_STEP / refinement,
+            )
+        };
+        request.background.stars = Some(axes(BACKGROUND_REFINEMENT));
+        request.light.stars = Some(axes(1.0));
     }
     let to_world = frame.rotation().as_dquat().normalize();
     let axes = DMat3::from_cols(to_world * x, to_world * up, to_world * x.cross(up));
     Ok(Some(Observation {
-        inputs,
+        request,
         rotation: bevy::math::DQuat::from_mat3(&axes).normalize().as_quat(),
         eye: camera.translation(),
         eye_height_m: height,
@@ -784,7 +715,7 @@ pub(crate) fn project_site_sky(
             Err(problem) => Err(problem.clone()),
         }
         .and_then(|seen| match (seen, sky.refused) {
-            (Some(seen), Some((inputs, error))) if seen.inputs == inputs => {
+            (Some(seen), Some((inputs, error))) if seen.request == inputs => {
                 Err(SkyProblem::InvalidAir(error))
             }
             (seen, _) => Ok(seen),
@@ -796,7 +727,7 @@ pub(crate) fn project_site_sky(
                 continue;
             }
             Err(problem) => {
-                if sky.held.is_some() || sky.task.is_some() {
+                if sky.held.is_some() || sky.task.is_some() || sky.drawing.is_some() {
                     *sky = SkyProjection {
                         refused: sky.refused,
                         ..default()
@@ -811,7 +742,7 @@ pub(crate) fn project_site_sky(
             }
         };
         sky.judged = true;
-        sky.wanted = Some(seen.inputs);
+        sky.wanted = Some(seen.request);
         sky.rotation = seen.rotation;
 
         let finished = sky
@@ -819,30 +750,56 @@ pub(crate) fn project_site_sky(
             .as_mut()
             .and_then(|(_, task)| block_on(future::poll_once(task)));
         if let Some(bake) = finished
-            && let Some((inputs, _)) = sky.task.take()
+            && let Some((request, _)) = sky.task.take()
         {
             match bake {
                 Ok(bake) => {
-                    let cube = images.add(bake.image);
-                    let light = images.add(bake.light);
-                    sky.light = Some(light.id());
-                    sky.held = Some(inputs);
+                    let background = sky.backgrounds.take(bake.background.face_size, &mut images);
+                    let mut drawings = vec![SkyDrawing::new(background.clone(), bake.background)];
+                    let light = bake.light.map(|picture| {
+                        let target = sky.lights.take(picture.face_size, &mut images);
+                        drawings.push(SkyDrawing::new(target.clone(), picture));
+                        target
+                    });
+                    let drawings = SkyDrawings(drawings);
+                    commands.entity(entity).try_insert(drawings.clone());
+                    sky.held = Some(request);
                     sky.reading = Some(bake.reading);
                     sky.tables = Some(bake.tables);
-                    commands
-                        .entity(entity)
-                        .try_insert((DomeCubemap(cube), DomeLightCubemap(light)));
+                    sky.drawing = Some(NextPictures {
+                        drawings,
+                        background,
+                        light,
+                    });
                 }
-                Err(error) => sky.refused = Some((inputs, error)),
+                Err(error) => sky.refused = Some((request, error)),
+            }
+        }
+        if let Some(next) = sky
+            .drawing
+            .take_if(|next| next.drawings.0.iter().all(SkyDrawing::is_drawn))
+        {
+            commands
+                .entity(entity)
+                .try_insert(DomeCubemap(next.background))
+                .try_remove::<SkyDrawings>();
+            if let Some(light) = next.light {
+                sky.light = Some(light.id());
+                commands.entity(entity).try_insert(DomeLightCubemap(light));
             }
         }
         sky.filtered = sky.light.is_some() && (!shown || filtered.map(|done| done.0) == sky.light);
-        // The next picture waits for the light of the present one, so a Sun that
+        // The next picture waits for the present one and its light, so a Sun that
         // moves all the time still gets complete pictures.
-        if sky.task.is_none() && sky.wanted != sky.held && (sky.light.is_none() || sky.filtered) {
+        if sky.task.is_none()
+            && sky.drawing.is_none()
+            && sky.wanted != sky.held
+            && (sky.light.is_none() || sky.filtered)
+        {
+            let lit = sky.held.map(|held| held.light);
             sky.task = Some((
-                seen.inputs,
-                AsyncComputeTaskPool::get().spawn(bake(seen.inputs, sky.tables.clone())),
+                seen.request,
+                AsyncComputeTaskPool::get().spawn(bake(seen.request, sky.tables.clone(), lit)),
             ));
         }
         let next_sunlit = sky.sunlit_air(&seen);
@@ -864,7 +821,11 @@ pub(crate) fn project_site_sky(
                 light.rotation = sky.rotation;
             }
         }
-        if let Some(tables) = sky.tables.as_deref().filter(|t| seen.inputs.fits(t)) {
+        if let Some(tables) = sky
+            .tables
+            .as_deref()
+            .filter(|t| seen.request.background.fits(t))
+        {
             let passed = tables.sunlight(seen.sun_light_height_m, seen.sun_light_elevation_rad);
             lit = Some((seen.sun, passed.as_vec3()));
         } else if let Some((_, light, _, Some(_))) = suns.get(seen.sun.entity).ok() {
@@ -908,6 +869,7 @@ fn withdraw(commands: &mut Commands, sky: Entity) {
     commands.entity(sky).try_remove::<(
         DomeCubemap,
         DomeLightCubemap,
+        SkyDrawings,
         GeneratedEnvironmentMapLight,
         EnvironmentMapLight,
         EnvironmentFiltered,
@@ -927,7 +889,7 @@ fn light_suns(commands: &mut Commands, suns: &mut SunQuery, lit: Option<(SunLigh
                     sun.colour.blue * passed.z,
                 ));
                 let next = SunThroughAir {
-                    authored: sun.colour,
+                    outside: sun.colour,
                     applied,
                 };
                 if light.color != applied {
@@ -940,7 +902,7 @@ fn light_suns(commands: &mut Commands, suns: &mut SunQuery, lit: Option<(SunLigh
             _ => {
                 if let Some(through) = through {
                     if light.color == through.applied {
-                        light.color = Color::LinearRgba(through.authored);
+                        light.color = Color::LinearRgba(through.outside);
                     }
                     commands.entity(entity).try_remove::<SunThroughAir>();
                 }
@@ -970,27 +932,14 @@ mod tests {
     }
 
     #[test]
-    fn a_direction_finds_its_texel_again() {
-        let size = 16;
-        for face in 0..6 {
-            for (px, py) in [(0, 0), (3, 12), (15, 7)] {
-                let (found, a, b) = face_of(texel_direction(face, px, py, size, 0.0, 0.0));
-                assert_eq!(found, face);
-                assert!(((a + 1.0) * 8.0 - 0.5 - f64::from(px)).abs() < 1e-5);
-                assert!(((b + 1.0) * 8.0 - 0.5 - f64::from(py)).abs() < 1e-5);
-            }
-        }
-    }
-
-    #[test]
-    fn the_light_has_the_mean_of_the_background() {
-        let face: Vec<DVec3> = (0..64).map(|i| DVec3::splat(f64::from(i))).collect();
-        let light = reduced(&face, 8, 4);
-        assert_eq!(light.len(), 4);
-        // Rows 0 to 3 and columns 0 to 3
-        assert_eq!(light[0], DVec3::splat(13.5));
-        assert_eq!(light.iter().sum::<DVec3>() / 4.0, DVec3::splat(31.5));
-        assert_eq!(reduced(&face, 8, 1), face);
+    fn a_target_is_not_the_one_that_is_shown() {
+        let mut images = Assets::<Image>::default();
+        let mut targets = Targets::default();
+        let first = targets.take(64, &mut images);
+        let second = targets.take(64, &mut images);
+        assert_ne!(first, second);
+        assert_eq!(targets.take(64, &mut images), first);
+        assert_ne!(targets.take(128, &mut images), second);
     }
 
     #[test]
@@ -1005,7 +954,7 @@ mod tests {
     #[test]
     fn star_axes_are_a_rotation_near_the_exact_one() {
         let exact = DMat3::from_rotation_y(0.7) * DMat3::from_rotation_x(-1.1);
-        let axes = StarAxes::new(exact.x_axis, exact.y_axis, DVec3::ONE).to_sky();
+        let axes = StarAxes::new(exact.x_axis, exact.y_axis, DVec3::ONE, STAR_AXIS_STEP).to_sky();
         assert!((axes.determinant() - 1.0).abs() < 1e-12);
         let turned = axes * exact;
         assert!((turned.x_axis - DVec3::X).length() < 2.0 * STAR_AXIS_STEP);

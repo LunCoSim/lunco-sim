@@ -724,8 +724,8 @@ fn bind_dome_to_cameras(
     let lit_from = light_cube.map_or(&cube.0, |light| &light.0);
     // A new cubemap may have another face size, and Bevy sizes the filtered
     // maps when it derives them: drop them so they are derived again. Cameras
-    // keep the maps they have until the new ones exist, so the sky does not
-    // flash black.
+    // keep the maps they have until the card has filled the new ones, so the
+    // light of the sky does not flash black.
     let complete = filtered.is_some() && done.is_some_and(|done| done.0 == lit_from.id());
     let new_source = !complete && source.is_none_or(|source| source.environment_map != *lit_from);
     if complete {
@@ -749,7 +749,7 @@ fn bind_dome_to_cameras(
         });
     }
     let light = filtered
-        .filter(|_| !new_source)
+        .filter(|_| complete)
         .map(|filtered| EnvironmentMapLight {
             intensity,
             rotation,
@@ -1255,6 +1255,7 @@ def DomeLight "Dome"
         }
 
         // Bevy derives the filtered maps beside the request; stand in for it.
+        // They are empty until the renderer reports them.
         app.world_mut()
             .entity_mut(dome)
             .insert(EnvironmentMapLight {
@@ -1262,6 +1263,17 @@ def DomeLight "Dome"
                 specular_map: specular.clone(),
                 ..default()
             });
+        app.update();
+        for &camera in &cameras {
+            assert!(app.world().get::<EnvironmentMapLight>(camera).is_none());
+        }
+
+        // The renderer reports the maps complete: the dome stops asking for
+        // them and lights the cameras with them.
+        app.world_mut()
+            .entity_mut(dome)
+            .insert(lunco_render::EnvironmentFiltered(cube.id()));
+        app.update();
         app.update();
         let world = app.world();
         for &camera in &cameras {
@@ -1274,14 +1286,6 @@ def DomeLight "Dome"
             assert!(world.get::<GeneratedEnvironmentMapLight>(camera).is_none());
         }
 
-        // The renderer reports the maps complete: the dome stops asking for
-        // them and the cameras keep them.
-        app.world_mut()
-            .entity_mut(dome)
-            .insert(lunco_render::EnvironmentFiltered(cube.id()));
-        app.update();
-        app.update();
-        let world = app.world();
         assert!(world.get::<GeneratedEnvironmentMapLight>(dome).is_none());
         assert_eq!(
             world.get::<EnvironmentMapLight>(dome).unwrap().specular_map,

@@ -53,6 +53,7 @@ graphify-out/
 .tmpdir/
 *.png
 *.glb
+!assets/scenes/tests/**/*.glb
 assets/icons/macos/luncosim.icns
 assets/icons/windows/luncosim.ico
 assets/icons/linux/

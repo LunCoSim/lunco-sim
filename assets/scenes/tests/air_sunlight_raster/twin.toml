@@ -1,0 +1,5 @@
+name = "air_sunlight_raster"
+version = "0.1.0"
+
+[settings]
+"render.backend" = "raster"

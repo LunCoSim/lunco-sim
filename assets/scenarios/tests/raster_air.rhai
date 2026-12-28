@@ -1,7 +1,8 @@
 // @timing presentation
 // The air between the camera and what it sees, drawn by the rasterizer. Three
 // scenes run this file, with black boards at 1, 10 and 50 km, smoke, a half
-// see-through board, a board of a lit WESL shader, and black ground seen from 400 km:
+// see-through board, a board of a lit WESL shader, a board behind clear glass, and
+// black ground seen from 400 km:
 //   raster_air      the Earth site of path_traced_air, which has air
 //   raster_air_flat the same air over a flat scene, which names the body
 //   raster_vacuum   negative case: no site, so no air
@@ -14,7 +15,7 @@ const TITLE = "RASTER AIR";
 const VERDICT = "RASTER_AIR";
 
 const ROOT = "/AirTest";
-const STEPS = ["Near", "Mid", "Far", "Horizon", "ThroughSmoke", "SeeThrough", "Wesl", "High"];
+const STEPS = ["Near", "Mid", "Far", "Horizon", "ThroughSmoke", "SeeThrough", "Wesl", "Glass", "High"];
 const TOLERANCE = 0.015;
 const LIT = 0.05;
 const REGION = [780, 480, 40, 40];
@@ -37,8 +38,9 @@ fn on_start(me, ctx) {
     this.advance("settle");
 }
 
-// Mean luma of the same views in path_traced_air. Wesl is the view Mid with a WESL shader.
-fn traced() { #{ Near: 0.236, Mid: 0.530, Far: 0.616, Horizon: 0.636, ThroughSmoke: 0.461, Wesl: 0.530 } }
+// Mean luma of the same views in path_traced_air. Wesl is the view Mid with a WESL shader, and
+// Glass is Mid through a pane at 5 km: the air before the pane is there once.
+fn traced() { #{ Near: 0.236, Mid: 0.530, Far: 0.616, Horizon: 0.636, ThroughSmoke: 0.461, Wesl: 0.530, Glass: 0.530 } }
 
 fn check(ok, message) { this.checks.push(t_true(ok, message)); }
 
