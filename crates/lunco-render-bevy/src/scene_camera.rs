@@ -51,7 +51,6 @@ pub(crate) fn build(app: &mut App) {
             Update,
             (
                 sync_new_scene_camera,
-                sync_auto_cluster_configs.run_if(resource_changed::<ClusterableObjectCount>),
                 apply_graphics_camera_quality.run_if(
                     resource_changed::<lunco_render::RenderingQualitySettings>
                         .or_else(resource_changed::<lunco_render::SceneBloomOverride>),
@@ -60,6 +59,12 @@ pub(crate) fn build(app: &mut App) {
                 sync_depth_of_field,
             )
                 .chain(),
+        )
+        .add_systems(
+            PostUpdate,
+            sync_auto_cluster_configs
+                .after(bevy::camera::CameraUpdateSystems)
+                .before(bevy::light::SimulationLightSystems::AssignLightsToClusters),
         )
         .add_systems(
             PostUpdate,
@@ -407,6 +412,10 @@ fn bind_camera_feed(
 /// LunCoSim scenes have no clusterable objects at all. Keep the decision at the
 /// render camera owner, but drive it from component lifecycle events so a light
 /// added by a live USD projection receives the correct Bevy path automatically.
+/// Bevy fills the grid of every camera that has one, also of a camera that draws
+/// nothing, and does so on the page's thread in a browser. Only an active camera
+/// therefore gets more than one cell. An inactive one keeps that cell, because the
+/// viewport activates a camera only once it has cells.
 #[derive(Resource, Debug, Default, PartialEq, Eq)]
 struct ClusterableObjectCount(usize);
 
@@ -450,8 +459,8 @@ impl ClusterableObjectCount {
             .expect("clusterable object removal without a matching addition");
     }
 
-    fn config(&self) -> ClusterConfig {
-        if self.0 == 0 {
+    fn config(&self, camera: &Camera) -> ClusterConfig {
+        if !camera.is_active || self.0 == 0 {
             ClusterConfig::Single
         } else {
             ClusterConfig::default()
@@ -475,35 +484,29 @@ fn track_clusterable_object_removed<T: Component>(
 
 fn sync_auto_cluster_configs(
     count: Res<ClusterableObjectCount>,
-    mut cameras: Query<&mut ClusterConfig, With<AutoClusterConfig>>,
+    mut cameras: Query<(&Camera, &mut ClusterConfig), With<AutoClusterConfig>>,
 ) {
-    for mut config in &mut cameras {
-        let desired = count.config();
-        match (&mut *config, desired) {
-            (current, ClusterConfig::Single) if !matches!(current, ClusterConfig::Single) => {
-                *current = ClusterConfig::Single;
-            }
-            (current, ClusterConfig::FixedZ { .. }) if matches!(current, ClusterConfig::Single) => {
-                *current = desired;
-            }
-            _ => {}
+    for (camera, mut config) in &mut cameras {
+        let desired = count.config(camera);
+        if core::mem::discriminant(&*config) != core::mem::discriminant(&desired) {
+            *config = desired;
         }
     }
 }
 
 fn bind_camera_cluster_config(
     add: On<Add<Camera3d>>,
-    existing_cluster_configs: Query<(), With<ClusterConfig>>,
+    cameras: Query<&Camera, Without<ClusterConfig>>,
     clusterable_objects: Res<ClusterableObjectCount>,
     mut commands: Commands,
 ) {
     let e = add.entity;
-    if existing_cluster_configs.get(e).is_ok() {
+    let Ok(camera) = cameras.get(e) else {
         return;
-    }
+    };
     commands
         .entity(e)
-        .try_insert((clusterable_objects.config(), AutoClusterConfig));
+        .try_insert((clusterable_objects.config(camera), AutoClusterConfig));
 }
 
 /// Largest blur disk the raster depth of field draws, in pixels. The effect
@@ -1276,6 +1279,25 @@ mod tests {
             Some(ClusterConfig::Single)
         ));
         assert!(a.world().entity(e).contains::<AutoClusterConfig>());
+    }
+
+    #[test]
+    fn only_an_active_camera_has_more_than_one_cluster() {
+        let mut a = app();
+        let camera = a.world_mut().spawn(SceneCamera::default()).id();
+        a.world_mut().spawn(PointLight::default());
+        for active in [true, false, true] {
+            // A capture switches a camera without marking it as changed.
+            a.world_mut()
+                .get_mut::<Camera>(camera)
+                .unwrap()
+                .bypass_change_detection()
+                .is_active = active;
+            a.update();
+            let config = a.world().entity(camera).get::<ClusterConfig>();
+            assert_eq!(matches!(config, Some(ClusterConfig::FixedZ { .. })), active);
+            assert_eq!(matches!(config, Some(ClusterConfig::Single)), !active);
+        }
     }
 
     #[test]
