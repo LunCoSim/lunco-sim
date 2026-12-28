@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**476 commands** across **65** crates. All documented.
+**479 commands** across **65** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -34,7 +34,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Modelica modeling & simulation**
 
 - [`lunco-modelica-core`](#lunco-modelica-core) (1 command)
-- [`lunco-modelica-ui`](#lunco-modelica-ui) (46 commands)
+- [`lunco-modelica-ui`](#lunco-modelica-ui) (47 commands)
 
 **Co-simulation**
 
@@ -52,7 +52,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Workbench UI & panels**
 
 - [`lunco-ui`](#lunco-ui) (26 commands)
-- [`lunco-workbench`](#lunco-workbench) (14 commands)
+- [`lunco-workbench`](#lunco-workbench) (15 commands)
 
 **Scripting & scenarios**
 
@@ -102,7 +102,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-luncosim-services`](#lunco-luncosim-services) (2 commands)
 - [`lunco-luncosim-ui`](#lunco-luncosim-ui) (18 commands)
 - [`lunco-modelica-api`](#lunco-modelica-api) (30 commands)
-- [`lunco-modelica-assets`](#lunco-modelica-assets) (1 command)
+- [`lunco-modelica-assets`](#lunco-modelica-assets) (2 commands)
 - [`lunco-modelica-runtime`](#lunco-modelica-runtime) (1 command)
 - [`lunco-modelica-source-roots`](#lunco-modelica-source-roots) (1 command)
 - [`lunco-modelica-ui-core`](#lunco-modelica-ui-core) (3 commands)
@@ -1054,6 +1054,18 @@ actually call, with the fields the deserializer actually accepts. See the
 | `y` | `f64` |   |
 | `remove` | `bool` |   |
 
+#### `EditModelicaSetting`
+
+ Change one Modelica setting from the text of its control. A value outside
+ the limits of the setting is refused and changes nothing.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/settings.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `setting` | `String` |  `word_wrap`, `auto_indent`, `text_percent`, `partial_classes`,  `max_nodes`, `timeout_secs`, `snap` or `grid_step`. |
+| `value` | `String` |  The new value as text: `true`, `12` or `0.5`. |
+
 #### `FastRunActiveModel`
 
  Fast Run — a view's Run gesture for the run setup it shows. It resolves
@@ -1930,6 +1942,19 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
 - *fields:* none — call with `AddKeybindingParameter` (no params)
+
+#### `ChooseTabMenuItem`
+
+ Run an entry of the context menu of a dock tab. An entry the tab does not
+ offer now is refused.
+
+- *defined in:* `crates/lunco-workbench/src/tab_menu.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `kind` | `String` |  The kind of the tab, or the id of a panel that has one tab. |
+| `instance` | `Option < u64 >` |  The instance of a tab that has siblings of its kind. |
+| `item` | `String` |  The entry's `key`. |
 
 #### `ConfigureDiagramPresentation`
 
@@ -4308,6 +4333,17 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-modelica-assets/src/native_library.rs`
 - *fields:* none — call with `RebuildModelicaLibraryIndex` (no params)
+
+#### `SetModelicaLibraryFolder`
+
+ Use a source library of the user from the next start on. The path is that of
+ its folder; an empty one returns to the downloaded library.
+
+- *defined in:* `crates/lunco-modelica-assets/src/native_library.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `path` | `String` |  The absolute path of a folder that exists, or nothing. |
 
 ### `lunco-modelica-runtime` <a id="lunco-modelica-runtime"></a>
 

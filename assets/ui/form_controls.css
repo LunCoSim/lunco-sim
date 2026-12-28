@@ -63,7 +63,7 @@
 .select-option.selected { background-color: var(--panel-inner); }
 .select-option.focused, .select-option:hover { background-color: var(--highlight-color); }
 .select-option-label { font-size: var(--font-button); color: var(--text-color); }
-.select-option.disabled .select-option-label { color: var(--muted-color); }
+.select-option.disabled .select-option-label, .menu-item.disabled .menu-item-label { color: var(--muted-color); }
 
 .checkbox { display: flex; align-items: center; }
 .checkbox-box { border-color: var(--button-border); background-color: var(--panel-inner); }

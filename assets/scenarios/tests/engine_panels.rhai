@@ -36,6 +36,8 @@ const GRAPHS = "plots-1";
 const PLOT_OPTIONS = "plot_options";
 const DOCUMENTATION = "modelica_documentation";
 const ICON = "modelica_icon";
+const TAB_MENU = "workbench_tab_menu";
+const SETTINGS = "modelica_settings";
 const DIAGRAM = "modelica_diagram";
 const CODE = "modelica_code";
 const CODE_TEXT = "modelica-code-text";
@@ -355,6 +357,93 @@ fn graph(accept, what) {
 
 // The curves of finished runs in a chart: their legend names the run.
 fn run_curves(chart) { chart.series.filter(|series| series.label.contains(" · ")) }
+
+// Click with the right button on the row of tabs above the shown model, this far
+// to the right of its page's edge.
+fn right_click_tab(right) {
+    seq([
+        wait_until(|m| {
+            let bench = this.window_query("landmarks", "InspectWorkbench", #{});
+            if bench == () || !("model_view.view_toggles" in bench.landmarks) { return false; }
+            let views = bench.landmarks["model_view.view_toggles"];
+            this.tab_at = #{ x: views[0] + right, y: views[1] - 22.0 };
+            true
+        }),
+        // A press that lasts is no click.
+        wait_until(|m| this.window_command("point", "InjectWindowInput", #{ event: #{ PointerMove: this.tab_at } }) != ()),
+        answers(4),
+        wait_until(|m| this.window_command("press", "InjectWindowInput", #{ event: this.tab_button("Pressed") }) != ()),
+        wait_until(|m| this.window_command("release", "InjectWindowInput", #{ event: this.tab_button("Released") }) != ()),
+    ])
+}
+fn tab_button(state) { #{ PointerButton: #{ x: this.tab_at.x, y: this.tab_at.y, button: "Secondary", state: state } } }
+
+// Wait until a control of a surface satisfies `accept`.
+fn control_is(surface, accept, what) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let view = this.window_command("control", "InspectRuntimeUiNodes", #{ surface: surface });
+            if view == () { return false; }
+            this.answers += 1;
+            let nodes = if view.ok == true { view.data.nodes } else { [] };
+            let ok = nodes.some(|node| accept.call(node));
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            let seen = "";
+            if !ok { seen = ": " + nodes; }
+            this.checks.push(t_true(ok, what + seen));
+            true
+        }),
+    ])
+}
+// Pin the tab whose menu is open, or unpin it, whichever is offered.
+fn press_pin() {
+    seq([
+        wait_until(|m| {
+            let view = this.window_command("pins", "InspectRuntimeUiNodes", #{ surface: TAB_MENU });
+            if view == () || view.ok != true { return false; }
+            let pins = view.data.nodes.filter(|node| node.label == "Pin tab" || node.label == "Unpin");
+            if pins.is_empty() { return false; }
+            this.pin = pins[0].label;
+            true
+        }),
+        wait_until(|m| this.window_command("pin", "PressRuntimeUiNode", #{ surface: TAB_MENU, label: this.pin }) != ()),
+    ])
+}
+
+// Wait until the open menu offers the opposite of what was pressed.
+fn pin_changed(what) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let view = this.window_command("pins", "InspectRuntimeUiNodes", #{ surface: TAB_MENU });
+            if view == () { return false; }
+            this.answers += 1;
+            let next = if this.pin == "Unpin" { "Pin tab" } else { "Unpin" };
+            let labels = if view.ok == true { view.data.nodes.map(|node| node.label) } else { [] };
+            let ok = labels.contains(next);
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(ok, what));
+            true
+        }),
+    ])
+}
+fn checked(surface, id, on, what) { control_is(surface, |node| node.id == id && node.text == on.to_string(), what) }
+fn field(surface, label, text, what) { control_is(surface, |node| node.label == label && node.text == text, what) }
+
+// Wait until a panel is not drawn any more.
+fn gone(panel, what) {
+    seq([
+        answers(20),
+        wait_until(|m| {
+            let bench = this.window_query("gone", "InspectWorkbench", #{});
+            if bench == () { return false; }
+            let shown = bench.rendered_panels.some(|shown| shown.id == panel);
+            this.checks.push(t_true(!shown, what));
+            true
+        }),
+    ])
+}
 
 // Each model tab has a toolbar of its own. Keep the one of the tab called `title`.
 fn use_toolbar(title) {
@@ -871,6 +960,45 @@ fn task(me, ctx) {
         use_toolbar("RoverDrivetrain"),
         toolbar(|bar| "toolbar-read-only" in bar && "toolbar-duplicate" in bar, "a library model says that it is read-only and offers a copy"),
         shot("toolbar_read_only"),
+
+        // The menu of a tab, opened with the pointer.
+        right_click_tab(230.0),
+        shows(TAB_MENU, ["Open in new view", "Close others", "Close to the right", "Close saved", "Close all", "Reveal in Twin", "Close"], [],
+            "a right click on a model tab opens its menu"),
+        shot("tab_menu"),
+        press_pin(),
+        shows(TAB_MENU, [], ["Pin tab", "Unpin", "Close all"], "a chosen entry closes the menu"),
+        right_click_tab(230.0),
+        pin_changed("and the next menu offers the opposite"),
+        input(#{ Key: #{ key: "Escape", state: "Pressed" } }),
+        input(#{ Key: #{ key: "Escape", state: "Released" } }),
+        shows(TAB_MENU, [], ["Close all"], "Escape closes the menu"),
+        right_click_tab(60.0),
+        shows(TAB_MENU, ["Close"], ["Unpin", "Pin tab", "Close all"], "a tab without entries of its own can be closed"),
+        input(#{ Key: #{ key: "Escape", state: "Pressed" } }),
+        input(#{ Key: #{ key: "Escape", state: "Released" } }),
+        refused("ChooseTabMenuItem", #{ kind: "modelica_workspace", item: "pin" }, "no entry"),
+        refused("ChooseTabMenuItem", #{ kind: "modelica_model_view", instance: 999999, item: "pin" }, "no tab"),
+
+        // The settings of the Modelica tools.
+        act("FocusPanel", #{ id: SETTINGS }),
+        shows(SETTINGS, ["Code editor", "Component library", "Diagram", "Source library", "Editor index"], ["Install the library"], "the Modelica settings are a panel"),
+        shot("modelica_settings"),
+        checked(SETTINGS, "modelica-word-wrap", true, "Word wrap is on"),
+        press(SETTINGS, "Word wrap"),
+        checked(SETTINGS, "modelica-word-wrap", false, "a press turns it off"),
+        act("EditModelicaSetting", #{ setting: "word_wrap", value: "true" }),
+        checked(SETTINGS, "modelica-word-wrap", true, "the panel follows a command"),
+        act("EditModelicaSetting", #{ setting: "text_percent", value: "150" }),
+        field(SETTINGS, "Text size", "150", "also for the size of the text"),
+        press(SETTINGS, "Reset"),
+        field(SETTINGS, "Text size", "100", "which Reset sets back"),
+        refused("EditModelicaSetting", #{ setting: "text_percent", value: "20" }, "from 50 to 300"),
+        refused("EditModelicaSetting", #{ setting: "max_nodes", value: "many" }, "not a number"),
+        refused("SetModelicaLibraryFolder", #{ path: "no/such/folder" }, "cannot hold the library"),
+        refused("EditModelicaSetting", #{ setting: "colour", value: "red" }, "no Modelica setting"),
+        act("ChooseTabMenuItem", #{ kind: SETTINGS, item: "workbench.close" }),
+        gone(SETTINGS, "the menu's Close closes a panel"),
         act("CreateNewScratchModel", #{ name: "Bare", source: "model Bare Real x = 1; end Bare;" }),
         answers(40),
         act("SetViewMode", #{ mode: "icon" }),

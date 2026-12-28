@@ -80,6 +80,7 @@ mod navigation;
 mod recent_events;
 mod render;
 mod resource_preview;
+mod tab_menu;
 mod twin_settings;
 mod ui_refresh;
 mod viewport;
@@ -104,6 +105,7 @@ pub mod perspective_command;
 pub mod theme_command;
 pub use interface_scale::SetInterfaceScale;
 pub use recent_events::PostRecentEvent;
+pub use tab_menu::ChooseTabMenuItem;
 
 /// Desired pixel widths for the side / right dock panes. Read each
 /// frame by [`WorkbenchLayout::enforce_fixed_widths`] which rewrites
@@ -973,6 +975,7 @@ impl Plugin for WorkbenchPlugin {
             .init_resource::<OfflineRecordingPresentation>()
             .init_resource::<PendingTabRequests>()
             .init_resource::<PendingLayoutRequests>()
+            .add_plugins(tab_menu::install)
             .init_resource::<PendingPanelFocus>()
             .init_resource::<authored_panels::AuthoredPanelHosts>()
             .init_resource::<HelpAnchors>()

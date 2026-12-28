@@ -8,7 +8,7 @@ pub(crate) struct RuntimeUiTextInput {
     pub(crate) owner_twin_id: Option<u64>,
     pub(crate) form_id: String,
     pub(crate) field_id: String,
-    /// The text last published to the field or reported through `ui_action`.
+    /// The text last published to the field or reported to its action or command.
     pub(crate) reported: String,
 }
 
@@ -121,7 +121,13 @@ pub(crate) fn attach_runtime_ui_text_inputs(
     }
 }
 
-/// Report the text of an input that has a `ui_action` when Enter is pressed.
+/// Whether the input gives its text to an action or a command.
+fn reports(tags: &Tags) -> bool {
+    let tags = tags.tags();
+    tags.contains_key("ui_action") || tags.contains_key("ui_command")
+}
+
+/// Report the text of an input that has an action or a command when Enter is pressed.
 /// Escape restores the text last reported.
 pub(crate) fn text_input_key(
     event: On<bevy::input_focus::FocusedInput<bevy::input::keyboard::KeyboardInput>>,
@@ -137,7 +143,7 @@ pub(crate) fn text_input_key(
         }
         KeyCode::Escape => {
             if let Ok((input, mut editable, tags)) = inputs.get_mut(event.focused_entity)
-                && tags.tags().contains_key("ui_action")
+                && reports(tags)
             {
                 editable.editor_mut().set_text(&input.reported);
             }
@@ -164,7 +170,7 @@ fn report_text_input(
         return;
     };
     let text = editable.value().to_string();
-    if !tags.tags().contains_key("ui_action") || text == input.reported {
+    if !reports(tags) || text == input.reported {
         return;
     }
     input.reported.clone_from(&text);

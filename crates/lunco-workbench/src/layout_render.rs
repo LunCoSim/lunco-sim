@@ -1152,6 +1152,7 @@ pub(super) fn render_layout(
             let dock_rect = viewport_ui.available_rect_before_wrap();
             DockArea::new(dock)
                 .style(style)
+                .tab_context_menus(false)
                 .show_inside(&mut viewport_ui, &mut viewer);
             // Guidance occupies only a tab-less leaf, so it never paints over a
             // panel wherever that panel is docked, and is clipped to the leaf.

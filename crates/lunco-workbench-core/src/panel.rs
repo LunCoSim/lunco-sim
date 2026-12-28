@@ -388,8 +388,45 @@ pub trait InstancePanel: Send + Sync + 'static {
     }
     /// Paint one instance.
     fn render(&mut self, ui: &mut Ui, ctx: &mut PanelCtx, instance: u64);
-    /// Paint an optional tab context menu.
-    fn tab_context_menu(&mut self, _ui: &mut Ui, _ctx: &mut PanelCtx, _instance: u64) {}
+    /// The entries that a right click on the tab offers before those of the
+    /// workbench, such as Close.
+    fn tab_menu(&self, _world: &World, _instance: u64) -> Vec<TabMenuItem> {
+        Vec::new()
+    }
+    /// Run the entry of [`Self::tab_menu`] with this key.
+    fn choose_tab_menu_item(&mut self, _ctx: &mut PanelCtx, _instance: u64, _key: &str) {}
+}
+
+/// An entry of the menu of a dock tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabMenuItem {
+    /// Names the entry in `ChooseTabMenuItem`. Keys that start with
+    /// `workbench.` belong to the workbench.
+    pub key: String,
+    /// What the user reads.
+    pub label: String,
+    /// Whether it can be chosen.
+    pub enabled: bool,
+}
+
+impl TabMenuItem {
+    /// An entry that can be chosen.
+    pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            enabled: true,
+        }
+    }
+
+    /// A line that only tells something.
+    pub fn note(label: impl Into<String>) -> Self {
+        Self {
+            key: "workbench.note".to_owned(),
+            label: label.into(),
+            enabled: false,
+        }
+    }
 }
 
 /// A discoverable entry for an instance-panel kind.

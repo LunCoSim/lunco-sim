@@ -123,6 +123,7 @@ pub use input_regions::*;
 use lazy_rows::*;
 pub use manifest::*;
 pub use manifest_state::*;
+pub use menu::OpenContextMenu;
 pub use placement::*;
 pub use rich_text::escape_rich_text;
 use rows::*;

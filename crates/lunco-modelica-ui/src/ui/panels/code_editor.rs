@@ -64,19 +64,6 @@ impl lunco_settings::SettingsSection for EditorSettings {
     }
 }
 
-/// The Settings menu changed the preferences.
-#[derive(Event, Clone, Copy, Debug)]
-pub struct EditorSettingsChanged {
-    pub settings: EditorSettings,
-}
-
-fn on_editor_settings_changed(
-    trigger: On<EditorSettingsChanged>,
-    mut settings: ResMut<EditorSettings>,
-) {
-    settings.set_if_neq(trigger.settings);
-}
-
 /// An entry of the Edit menu, for the source that is shown.
 #[derive(Event, Clone, Copy, Debug)]
 pub struct CodeEditorMenuAction(pub CodeCommand);
@@ -139,7 +126,6 @@ fn shown_document(world: &mut World) -> Option<DocumentId> {
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<ModelicaCodeTexts>()
         .init_resource::<EditorJumpRequest>()
-        .add_observer(on_editor_settings_changed)
         .add_observer(on_code_editor_menu_action)
         .add_systems(
             Update,

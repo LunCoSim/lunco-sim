@@ -24,6 +24,7 @@ use bevy::prelude::*;
 use lunco_assets_runtime::library::LibraryLoadState;
 /// State of the library's editor index, which a presentation World mirrors
 /// beside [`SourceRootLoadStatus`].
+pub use lunco_modelica_library::LibrarySettings;
 pub use lunco_modelica_library::source_library::LibraryEditorIndexState;
 #[cfg(target_arch = "wasm32")]
 use lunco_modelica_runtime::source_asset::read_text_sync;

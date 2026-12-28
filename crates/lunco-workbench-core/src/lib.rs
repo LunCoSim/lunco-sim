@@ -35,6 +35,7 @@ pub use menu::{
 pub use panel::{
     InstancePanel, InstancePanelMenuEntry, Panel, PanelCtx, PanelId, PanelIntents, PanelMenuGroup,
     PanelRenderTarget, PanelScrollPolicy, PanelSlot, PanelSurfaceStyle, RequestClosePanel, TabId,
+    TabMenuItem,
 };
 pub use perspective::{
     ExplicitPerspectiveChoice, PanelCorner, Perspective, PerspectiveAdmission,
