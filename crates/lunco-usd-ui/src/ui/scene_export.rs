@@ -19,21 +19,15 @@ fn register_file_menu(menus: Option<ResMut<WorkbenchMenuRegistry>>) {
     let Some(mut menus) = menus else {
         return;
     };
-    menus.register_file_menu(|ui, ctx| {
+    menus.register_file_menu(|menu, ctx| {
         let twin_open = ctx
             .resource::<WorkspaceResource>()
             .is_some_and(|workspace| workspace.active_twin.is_some());
-        ui.add_enabled_ui(twin_open, |ui| {
-            if ui
-                .button("Export Scene for USD Tools…")
-                .on_hover_text("The Twin's default scene with everything it refers to, for usdview and other USD programs")
-                .on_disabled_hover_text("No Twin open")
-                .clicked()
-            {
-                ctx.trigger(ExportScene::default());
-                ui.close();
-            }
-        });
+        menu.item("export_scene", "Export Scene for USD Tools…", |ctx| {
+            ctx.trigger(ExportScene::default());
+        })
+        .hint("The Twin's default scene with everything it refers to, for usdview and other USD programs")
+        .enabled(twin_open, "No Twin open");
     });
 }
 

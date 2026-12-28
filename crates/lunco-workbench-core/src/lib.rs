@@ -9,6 +9,7 @@ pub mod app_close;
 mod authored_panel;
 mod default_interface;
 mod menu;
+pub mod menu_entries;
 pub mod navigation;
 mod panel;
 mod perspective;
@@ -28,10 +29,11 @@ pub mod presentation;
 pub use authored_panel::{AuthoredPanel, AuthoredPanelBody, AuthoredPanels, DockBodyFill};
 pub use default_interface::DefaultInterface;
 pub use menu::{
-    CustomMenu, DeferredWorldTriggers, HudMenuGroup, HudMenuRow, HudVisibility, MenuCallback,
-    MenuCtx, MenuIntents, ScriptedMenu, SetAllHudVisibility, UndoProbe,
-    UndoProbeCtx, WorkbenchMenuRegistry, trigger_command_with_origin, trigger_or_defer,
+    CustomMenu, DeferredWorldTriggers, HudMenuGroup, HudVisibility, MenuContribution, MenuCtx,
+    MenuIntents, ScriptedMenu, SetAllHudVisibility, UndoProbe, UndoProbeCtx, WorkbenchMenuRegistry,
+    trigger_command_with_origin, trigger_or_defer,
 };
+pub use menu_entries::{MenuEntry, MenuKind, MenuMark, MenuRows, find_menu_entry, menu_id};
 pub use panel::{
     InstancePanel, InstancePanelMenuEntry, Panel, PanelCtx, PanelId, PanelIntents, PanelMenuGroup,
     PanelRenderTarget, PanelScrollPolicy, PanelSlot, PanelSurfaceStyle, RequestClosePanel, TabId,

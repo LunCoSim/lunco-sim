@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**480 commands** across **65** crates. All documented.
+**482 commands** across **65** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -52,7 +52,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Workbench UI & panels**
 
 - [`lunco-ui`](#lunco-ui) (27 commands)
-- [`lunco-workbench`](#lunco-workbench) (15 commands)
+- [`lunco-workbench`](#lunco-workbench) (17 commands)
 
 **Scripting & scenarios**
 
@@ -1954,6 +1954,18 @@ actually call, with the fields the deserializer actually accepts. See the
 - *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
 - *fields:* none — call with `AddKeybindingParameter` (no params)
 
+#### `ChooseMenuEntry`
+
+ Choose a row of a menu of the title bar, such as `file.save_all`. No menu has
+ to be open. `InspectMenus` lists the rows; one that is not offered now is
+ refused with the reason.
+
+- *defined in:* `crates/lunco-workbench/src/menu_bar.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `entry` | `String` |  The row's `key`. |
+
 #### `ChooseTabMenuItem`
 
  Run an entry of the context menu of a dock tab. An entry the tab does not
@@ -2004,6 +2016,17 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `key` | `String` |  The key in `[settings]` of `twin.toml`. |
 | `value` | `String` |  The new value as text: `true`, `12`, `0.5` or any text. |
+
+#### `InspectMenus`
+
+ List the rows of a menu of the title bar as they are now, with the reason why
+ a row is disabled.
+
+- *defined in:* `crates/lunco-workbench/src/menu_bar.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `menu` | `String` |  A menu, such as `view`, or one of its rows, such as `view.huds`; empty for the menus themselves. |
 
 #### `PostRecentEvent`
 

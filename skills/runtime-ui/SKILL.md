@@ -217,7 +217,7 @@ surfaces are not dismissible HUDs. Camera-status follows its authored setting au
 celestial-view uses the native application preference, not a second hide bit. Inspect HTML HUD permission, eligibility, and root visibility with
 `InspectRuntimeHuds`. Use `SetRuntimeHudVisibility {id, visible}` to change a listed HUD for the current scene. Omit `visible` to reset to automatic. Restore the captured `override` value after a temporary recording override. Window HUDs anchored to the scene may set
 `"region": "scene_viewport"` to constrain their authored and dragged rectangles
-to its measured dock leaf. Verify native interactions with `scripts/api/test_hud_visibility.py --port <free-port>`.
+to its measured dock leaf. Make a HUD choice of the menu with `ChooseMenuEntry {entry: "view.huds…"}`; `InspectMenus` lists the keys. Verify native interactions with `scripts/api/test_hud_visibility.py --port <free-port>`.
 
 ## Camera views and configurable mission cards
 

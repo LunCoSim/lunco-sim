@@ -1,0 +1,71 @@
+@import "form_controls.css";
+
+#bar {
+  position: absolute;
+  top: 0px;
+  left: 0px;
+  width: 100%;
+  height: var(--titlebar-height);
+  display: flex;
+  align-items: center;
+  column-gap: var(--space-item);
+  background-color: var(--dock-background);
+}
+
+#bar-left, #bar-right, #bar-menus, #bar-tabs, #bar-pickers, .bar-window {
+  display: flex;
+  flex-shrink: 0;
+  height: 100%;
+  align-items: center;
+}
+
+/* The system draws its window buttons here. */
+.bar-inset { width: 78px; }
+
+#bar-title {
+  display: flex;
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-width: 0px;
+  justify-content: center;
+  overflow: hidden;
+}
+#bar-title-text { font-size: var(--font-label); color: var(--muted-color); -bevy-line-break: no-wrap; }
+
+#bar .menu {
+  height: 24px;
+  padding: 0px 8px;
+  border-color: transparent;
+  background-color: transparent;
+}
+#bar .menu:hover, #bar .menu:focus { border-color: transparent; background-color: var(--highlight-color); }
+
+.bar-tab {
+  height: 24px;
+  align-items: center;
+  padding: 0px 8px;
+  border-radius: var(--radius-button);
+  background-color: var(--ui-fill);
+}
+.bar-tab text { font-size: var(--font-button); color: var(--ui-ink); -bevy-line-break: no-wrap; }
+.bar-tab:hover { background-color: var(--highlight-color); }
+
+.bar-button {
+  min-width: 28px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  column-gap: 3px;
+  border-radius: var(--radius-button);
+  background-color: transparent;
+}
+.bar-button text { font-size: var(--font-button); color: var(--text-color); }
+.bar-close text { font-size: var(--font-title); }
+.bar-button:hover { background-color: var(--highlight-color); }
+.bar-close:hover { background-color: var(--danger-color); }
+.bar-resume { padding: 0px 8px; }
+.bar-pause { width: 3px; height: 11px; background-color: var(--text-color); }
+.bar-minimize { width: 11px; height: 1px; background-color: var(--text-color); }
+.bar-maximize { width: 11px; height: 11px; border-width: 1px; border-color: var(--text-color); }
+.bar-restore { width: 9px; height: 9px; border-width: 2px 1px 1px 1px; border-color: var(--text-color); }
+.bar-window { margin-left: 8px; }

@@ -183,6 +183,41 @@
       "placement": { "mode": "panel", "slot": "center", "perspective": "input_settings" }
     },
     {
+      "id": "workbench_menu_bar",
+      "title": "Title bar",
+      "owner": "application",
+      "overlay": true,
+      "user_dismissible": false,
+      "namespace": "workbench_menu_bar",
+      "template": "ui/menu_bar.html",
+      "stylesheet": "ui/menu_bar.css",
+      "interactive": true,
+      "bindings": { "title": { "source": "title" } },
+      "data_sources": [{ "source": "entries", "key": "key" }],
+      "collections": [
+        {
+          "source": "menus",
+          "container": "bar-menus",
+          "key": "key",
+          "template": "ui/menu_bar_menu.html"
+        },
+        {
+          "source": "tabs",
+          "container": "bar-tabs",
+          "key": "key",
+          "template": "ui/menu_bar_tab.html",
+          "css": ["fill", "ink"]
+        },
+        {
+          "source": "pickers",
+          "container": "bar-pickers",
+          "key": "key",
+          "template": "ui/menu_bar_menu.html"
+        }
+      ],
+      "placement": { "mode": "viewport" }
+    },
+    {
       "id": "workbench_tab_menu",
       "title": "Tab menu",
       "owner": "application",

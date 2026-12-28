@@ -12625,6 +12625,7 @@ version = "0.1.0-dev"
 dependencies = [
  "bevy",
  "bevy_egui",
+ "bevy_hui",
  "egui_dock",
  "lunco-api",
  "lunco-api-core",
@@ -12643,6 +12644,7 @@ dependencies = [
  "lunco-input-core",
  "lunco-input-ui",
  "lunco-interaction-core",
+ "lunco-notifications-core",
  "lunco-render",
  "lunco-render-recovery",
  "lunco-settings",

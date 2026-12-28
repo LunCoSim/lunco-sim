@@ -1246,8 +1246,8 @@ producers, API/status consumers, scripting, and the sampling engine. Projects ty
 ### Workbench & UI Tools
 
 **`lunco-workbench`**
-The engineering-IDE shell. It renders the concrete egui/bevy docking and
-shell menus while consuming layout state and perspective materialization from
+The engineering-IDE shell. It renders the concrete egui/bevy docking and publishes the
+HTML title bar with its menus, while consuming layout state and perspective materialization from
 `lunco-workbench-layout`. File workflow and generic source editing are composed from
 `lunco-workbench-file-ops` and `lunco-workbench-text-editor`. Shared
 hierarchy-row and text/icon presentation lives in `lunco-workbench-widgets`;

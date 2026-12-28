@@ -9,7 +9,6 @@ use lunco_workbench_core::commands::{
 #[cfg(feature = "api")]
 use lunco_workbench_core::navigation::NavigationSource;
 use lunco_workbench_core::navigation::{NavigationEntry, NavigationRegistry};
-use lunco_workbench_core::trigger_or_defer;
 
 /// Surface id, exposure namespace and form id.
 const NAVIGATION: &str = "navigation";
@@ -452,39 +451,13 @@ fn focused_source(layout: &WorkbenchLayout, world: &World) -> Option<NavigationS
         .navigation_source(world, instance)
 }
 
-pub(super) fn render_menu(ui: &mut egui::Ui, world: &mut World) {
-    if crate::render::menu_item(
-        ui,
-        true,
-        "Find files…",
-        &crate::render::configured_command_shortcut(world, "navigation.find"),
-        "",
-    )
-    .clicked()
-    {
-        trigger_or_defer(world, SearchNavigation::default());
-        ui.close();
-    }
+/// Whether there is somewhere to go back and forward to.
+pub(super) fn directions(world: &World) -> (bool, bool) {
     let history = world.resource::<NavigationHistory>();
-    let back = history.cursor > 0;
-    let forward = history.cursor + 1 < history.locations.len();
-    for (label, enabled, forward, binding) in [
-        ("Back", back, false, "navigation.back"),
-        ("Forward", forward, true, "navigation.forward"),
-    ] {
-        if crate::render::menu_item(
-            ui,
-            enabled,
-            label,
-            &crate::render::configured_command_shortcut(world, binding),
-            "No destination in that direction",
-        )
-        .clicked()
-        {
-            trigger_or_defer(world, NavigateHistory { forward });
-            ui.close();
-        }
-    }
+    (
+        history.cursor > 0,
+        history.cursor + 1 < history.locations.len(),
+    )
 }
 
 #[cfg(feature = "api")]

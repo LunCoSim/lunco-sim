@@ -7,7 +7,6 @@ use super::*;
 use lunco_viz::{TelemetrySparklineOptions, render_values_sparkline, telemetry_values_stats};
 use lunco_workbench_core::{DeferredWorldTriggers, trigger_or_defer};
 use lunco_workbench_perf_ui::{PerfHudSettings, PerfStats};
-use std::borrow::Cow;
 
 #[derive(Resource)]
 pub(crate) struct WorkbenchVisualsCache {
@@ -61,61 +60,32 @@ pub(crate) fn render_workbench(
     world: &mut World,
     state: &mut bevy::ecs::system::SystemState<(
         EguiContexts,
-        Res<WorkbenchMenuRegistry>,
         Query<Entity, With<lunco_workbench_core::SceneOverlayEguiContext>>,
     )>,
-    mut menu_snapshot: Local<Option<WorkbenchMenuRegistry>>,
-    mut direct_menu_labels: Local<Vec<String>>,
-    mut direct_menu_twin: Local<Option<u64>>,
-    mut direct_menu_initialized: Local<bool>,
-    mut anchor_rects: Local<Vec<(Cow<'static, str>, egui::Rect)>>,
 ) {
-    let (ctx, menu_registry_changed, backdrop_camera) = {
-        let Ok((mut contexts, menus, backdrop)) = state.get_mut(world) else {
+    let (ctx, backdrop_camera) = {
+        let Ok((mut contexts, backdrop)) = state.get_mut(world) else {
             return;
         };
         let ctx = match contexts.ctx_mut() {
             Ok(ctx) => ctx.clone(),
             Err(_) => return,
         };
-        (ctx, menus.is_changed(), backdrop.single().ok())
+        (ctx, backdrop.single().ok())
     };
-    if menu_registry_changed || menu_snapshot.is_none() {
-        let snapshot = world.resource::<WorkbenchMenuRegistry>().clone();
-        *menu_snapshot = Some(snapshot);
-    }
-    let active_twin_id = world
-        .get_resource::<lunco_workspace::WorkspaceResource>()
-        .and_then(|workspace| workspace.active_twin)
-        .map(lunco_workspace::TwinId::raw);
-    if menu_registry_changed || !*direct_menu_initialized || *direct_menu_twin != active_twin_id {
-        *direct_menu_labels = direct_menu_width_labels(
-            menu_snapshot
-                .as_ref()
-                .expect("menu snapshot is initialized above"),
-            active_twin_id,
-        );
-        *direct_menu_twin = active_twin_id;
-        *direct_menu_initialized = true;
-    }
 
-    if !world.contains_resource::<WorkbenchLayout>()
-        || !world.contains_resource::<WorkbenchMenuRegistry>()
-    {
+    if !world.contains_resource::<WorkbenchLayout>() {
         return;
     }
 
     let _span = bevy::log::info_span!("workbench_shell_render").entered();
-    // Panel and menu callbacks need mutable access to both their owner state
-    // and the rest of the world. The private dock state is the only resource
-    // scoped out for that split; the menu registry stays installed in the
-    // world and is snapshotted below. Typed events emitted by callbacks are
-    // queued until the layout scope ends, so observers never see a transiently
-    // missing workbench resource.
+    // Panels need mutable access both to their owner state and to the rest of the
+    // world, so the layout is scoped out while they draw. Typed events they emit
+    // wait until it is back, so observers never miss it.
     world.insert_resource(DeferredWorldTriggers::default());
 
-    // Clear stale anchor rects at the start of each frame; menu /
-    // panel writers refresh them as they render.
+    // Clear stale anchor rects at the start of each frame; the panels and the
+    // HTML surfaces refresh them.
     if let Some(mut anchors) = world.get_resource_mut::<HelpAnchors>() {
         anchors.clear();
     }
@@ -136,8 +106,6 @@ pub(crate) fn render_workbench(
     if let Some(mut gate) = world.get_resource_mut::<ScenePickGate>() {
         gate.mark_rendered();
     }
-
-    anchor_rects.clear();
 
     let (theme_revision, theme_changed) = {
         let theme_ref = world
@@ -187,23 +155,8 @@ pub(crate) fn render_workbench(
         Arc::clone(&cache.theme)
     };
 
-    // The menu registry remains installed in the world while the layout is
-    // scoped out. Its local snapshot is refreshed only when the typed resource
-    // changes, so stable frames do not clone the contribution vectors.
-    let menus = menu_snapshot
-        .as_ref()
-        .expect("the menu snapshot is initialized before the render pass");
     world.resource_scope(|world, mut layout: Mut<WorkbenchLayout>| {
-        layout_render::render_layout(
-            &ctx,
-            &mut layout,
-            world,
-            backdrop_camera,
-            &theme,
-            &menus,
-            &direct_menu_labels,
-            &mut anchor_rects,
-        );
+        layout_render::render_layout(&ctx, &mut layout, world, backdrop_camera, &theme);
     });
 
     let deferred = world
@@ -215,29 +168,6 @@ pub(crate) fn render_workbench(
     }
     // No scene-pointer gate is computed here: scene picking is bevy_picking-driven
     // and egui occlusion is handled by bevy_egui's picking backend.
-}
-
-/// Build the unique top-level labels used to measure the responsive menu row.
-/// The registry snapshot is stable until its owner changes, so this projection
-/// is prepared with that snapshot instead of allocating a vector and set on
-/// every egui pass.
-fn direct_menu_width_labels(
-    menus: &WorkbenchMenuRegistry,
-    active_twin_id: Option<u64>,
-) -> Vec<String> {
-    let mut seen = std::collections::HashSet::new();
-    let mut labels = Vec::with_capacity(6 + menus.custom_menus.len() + menus.scripted_menus.len());
-    for label in ["File", "Edit", "View"]
-        .into_iter()
-        .chain(menus.custom_menus.iter().map(|(name, _)| name.as_str()))
-        .chain(menus.scripted_menu_labels_for_active_twin(active_twin_id))
-        .chain(["Settings", "Help", "Time"])
-    {
-        if seen.insert(label) {
-            labels.push(label.to_owned());
-        }
-    }
-    labels
 }
 
 /// Return the screen rect occupied by the dock leaves containing any panel in
@@ -651,743 +581,6 @@ impl<'a> TabViewer for PanelTabViewer<'a> {
     }
 }
 
-/// One menu row in the top-bar drop-downs: label + optional shortcut,
-/// greys out when `enabled` is false and then explains itself via
-/// `disabled_hint` ("No document open", "Nothing to undo", …).
-///
-/// Extracted because the `add_enabled(…, Button::new("Label\tShortcut"))`
-/// pattern is shared by Save / Close / Undo / Redo and every copy needs the
-/// disabled hint — with the hint a
-/// required parameter it can't be forgotten on the next menu item.
-/// Returns the [`egui::Response`] so callers can still chain
-/// `.on_hover_text(…)` and `.clicked()`.
-pub(crate) fn menu_item(
-    ui: &mut egui::Ui,
-    enabled: bool,
-    label: &str,
-    shortcut: &str,
-    disabled_hint: &str,
-) -> egui::Response {
-    let text = if shortcut.is_empty() {
-        label.to_owned()
-    } else {
-        format!("{label}\t{shortcut}")
-    };
-    ui.add_enabled(enabled, egui::Button::new(text))
-        .on_disabled_hover_text(disabled_hint)
-}
-
-pub(crate) fn configured_command_shortcut(world: &World, id: &str) -> String {
-    world
-        .get_resource::<lunco_input_core::ActiveInputBindings>()
-        .and_then(|settings| settings.label(id))
-        .unwrap_or_default()
-}
-
-pub(crate) fn new_document_menu_label(index: usize, display: &str, shortcut: &str) -> String {
-    if index == 0 && !shortcut.is_empty() {
-        format!("{display}\t{shortcut}")
-    } else {
-        display.to_owned()
-    }
-}
-
-/// Run one contributed menu callback behind the capability-limited
-/// [`MenuCtx`], then apply its typed intent. Observer triggers are deferred by
-/// the active render queue until the workbench layout has been restored.
-pub(crate) fn run_menu_callback(
-    ui: &mut egui::Ui,
-    world: &mut World,
-    callback: &(dyn Fn(&mut egui::Ui, &mut MenuCtx) + Send + Sync),
-) {
-    let mut menu = MenuCtx::new(world);
-    callback(ui, &mut menu);
-    menu.take_intents().apply(world);
-}
-
-/// Edit the saved display name through its owner's command. The field keeps
-/// its own draft while focused, because the saved name returns a frame or more
-/// after each edit when the simulation runs in another World.
-fn render_profile_name(ui: &mut egui::Ui, saved: String, world: &mut World) {
-    let draft_id = ui.make_persistent_id("lunco_network_menu_username");
-    let mut username = ui
-        .data(|data| data.get_temp::<String>(draft_id))
-        .unwrap_or(saved);
-    let response = ui
-        .horizontal(|ui| {
-            ui.label("Name:");
-            ui.add(lunco_workbench_widgets::text_editor::singleline(
-                &mut username,
-            ))
-        })
-        .inner;
-    if let Some(mut anchors) =
-        world.get_resource_mut::<lunco_workbench_core::presentation::HelpAnchors>()
-    {
-        anchors.set_static("menu.network.name", response.rect);
-    }
-    if response.changed() {
-        trigger_or_defer(
-            world,
-            lunco_core_session::commands::SetUserProfile {
-                username: username.clone(),
-            },
-        );
-    }
-    // Read the focus first: it takes the same egui lock as `data_mut`.
-    let editing = response.has_focus();
-    ui.data_mut(|data| {
-        if editing {
-            data.insert_temp(draft_id, username);
-        } else {
-            data.remove::<String>(draft_id);
-        }
-    });
-}
-
-/// Render the network controls shared by the File → Network submenu.
-///
-/// The workbench owns only the menu surface; the networking adapter in the
-/// simulation serves the `JoinServer` and `LeaveServer` commands.
-pub(crate) fn render_network_menu(ui: &mut egui::Ui, world: &mut World) {
-    use lunco_core_session::{
-        NetStatus, NetworkRole, PUBLIC_SERVER_ADDRESS,
-        commands::{JoinServer, LeaveServer},
-    };
-
-    let status = world
-        .get_resource::<NetStatus>()
-        .cloned()
-        .unwrap_or_default();
-
-    // The host that owns the user's profile edits it; a host without one
-    // offers no name field.
-    if let Some(profile) = world.get_resource::<lunco_settings::ProfileSettings>() {
-        render_profile_name(ui, profile.username.clone(), world);
-        ui.separator();
-    }
-
-    let Some((tone, state)) = net_state(&status) else {
-        ui.label("This build has no networking");
-        return;
-    };
-    let color = net_tone_color(tone, &world.resource::<lunco_theme::Theme>().tokens);
-    ui.label(egui::RichText::new(state).color(color));
-    if !status.last_error.is_empty() {
-        ui.label(&status.last_error);
-    }
-    ui.separator();
-    render_session_users(ui, world);
-
-    match status.role {
-        NetworkRole::Host => {
-            // Copy invite link. The address a guest should dial isn't
-            // knowable from the host side (which interface?), so it's
-            // editable — prefilled with the best-guess LAN IP:port the
-            // adapter detected (`invite_hint`). The link carries the
-            // self-signed cert digest in its `#fragment` so a browser
-            // guest can pin it. Built inline (workbench keeps no
-            // networking dep, D7); the canonical format lives in
-            // `lunco_networking::connect_link`.
-            let addr_id = ui.make_persistent_id("lunco_network_invite_address");
-            let mut invite_addr = ui.data_mut(|d| {
-                d.get_temp::<String>(addr_id)
-                    .unwrap_or_else(|| status.invite_hint.clone())
-            });
-            ui.horizontal(|ui| {
-                ui.label("Guest dials:");
-                ui.add(lunco_workbench_widgets::text_editor::singleline(
-                    &mut invite_addr,
-                ));
-            });
-            let digest = status.invite_digest.trim();
-            let frag = if digest.is_empty() {
-                String::new()
-            } else {
-                format!("#{digest}")
-            };
-            let a = invite_addr.trim();
-            let enabled = !a.is_empty();
-            // The public server's host also serves the browser application.
-            let site = PUBLIC_SERVER_ADDRESS
-                .rsplit_once(':')
-                .map_or(PUBLIC_SERVER_ADDRESS, |(host, _)| host);
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(enabled, egui::Button::new("Copy web link"))
-                    .on_hover_text(format!("https://{site}/?connect=… — opens in a browser"))
-                    .on_disabled_hover_text("Enter the address guests should dial first")
-                    .clicked()
-                {
-                    let link = format!("https://{site}/?connect={a}{frag}");
-                    ui.ctx().copy_text(link);
-                }
-                let app_q = if digest.is_empty() {
-                    String::new()
-                } else {
-                    format!("&digest={digest}")
-                };
-                if ui
-                    .add_enabled(enabled, egui::Button::new("Copy app link"))
-                    .on_hover_text("luncosim://connect?… — opens the desktop app")
-                    .on_disabled_hover_text("Enter the address guests should dial first")
-                    .clicked()
-                {
-                    let link = format!("luncosim://connect?address={a}{app_q}");
-                    ui.ctx().copy_text(link);
-                }
-            });
-            ui.data_mut(|d| d.insert_temp(addr_id, invite_addr));
-        }
-        NetworkRole::Client => {
-            if !status.last_error.is_empty() && ui.button("Try again").clicked() {
-                trigger_or_defer(
-                    world,
-                    JoinServer {
-                        address: status.endpoint.clone(),
-                        digest: String::new(),
-                    },
-                );
-                ui.close();
-            }
-            if ui.button("Disconnect").clicked() {
-                trigger_or_defer(world, LeaveServer {});
-                ui.close();
-            }
-        }
-        NetworkRole::Standalone => {
-            if ui
-                .button("Connect to the global server")
-                .on_hover_text(format!(
-                    "Join everyone on {PUBLIC_SERVER_ADDRESS}. Its scene replaces the open one."
-                ))
-                .clicked()
-            {
-                trigger_or_defer(
-                    world,
-                    JoinServer {
-                        address: PUBLIC_SERVER_ADDRESS.to_owned(),
-                        digest: String::new(),
-                    },
-                );
-                ui.close();
-            }
-            ui.separator();
-            // Editable address persisted in egui temp memory so it
-            // survives across frames while the menu is open. Seeded
-            // from the adapter's `connect_hint` (page origin / local).
-            let id = ui.make_persistent_id("lunco_network_menu_address");
-            let mut address = ui.data_mut(|d| {
-                d.get_temp::<String>(id)
-                    .unwrap_or_else(|| status.connect_hint.clone())
-            });
-            ui.horizontal(|ui| {
-                ui.label("Server:");
-                ui.add(lunco_workbench_widgets::text_editor::singleline(
-                    &mut address,
-                ));
-            });
-            // Optional self-signed cert digest to pin. A browser
-            // joining a self-signed LAN/dev host by IP needs this
-            // (it can't skip TLS validation); paste the digest the
-            // host prints (`🔐 WebTransport cert digest: …`). Leave
-            // blank for a CA-cert host or a native bare-IP dial.
-            let digest_id = ui.make_persistent_id("lunco_network_menu_digest");
-            let mut digest = ui
-                .data_mut(|d| d.get_temp::<String>(digest_id))
-                .unwrap_or_default();
-            ui.horizontal(|ui| {
-                ui.label("Cert digest:");
-                ui.add(
-                    text_editor::singleline(&mut digest).hint_text("optional — self-signed host"),
-                );
-            });
-            let enabled = !address.trim().is_empty();
-            if ui
-                .add_enabled(enabled, egui::Button::new("Connect"))
-                .on_disabled_hover_text("Enter a server address first")
-                .clicked()
-            {
-                trigger_or_defer(
-                    world,
-                    JoinServer {
-                        address: address.trim().to_owned(),
-                        digest: digest.trim().to_owned(),
-                    },
-                );
-                ui.close();
-            }
-            ui.data_mut(|d| d.insert_temp(id, address));
-            ui.data_mut(|d| d.insert_temp(digest_id, digest));
-        }
-    }
-}
-
-/// Render the document-editing commands used by both the direct Edit menu and
-/// the compact title-bar overflow menu.
-pub(crate) fn render_edit_menu(
-    ui: &mut egui::Ui,
-    world: &mut World,
-    menus: &WorkbenchMenuRegistry,
-) {
-    let has_active = world
-        .resource::<WorkspaceResource>()
-        .active_document
-        .is_some();
-    // Ask the domain probes whether the active document's undo/redo stacks are
-    // actually non-empty; first probe to recognise the document wins (same
-    // contract as the EditorIntent resolvers). No probe answering falls back
-    // to plain "a document is active" so a domain that registered no probe
-    // keeps working entries.
-    let (can_undo, can_redo) = menus
-        .undo_probes
-        .iter()
-        .find_map(|probe| probe(&UndoProbeCtx::new(world)))
-        .unwrap_or((has_active, has_active));
-    let undo_hint = if has_active {
-        "Nothing to undo"
-    } else {
-        "No document open"
-    };
-    let redo_hint = if has_active {
-        "Nothing to redo"
-    } else {
-        "No document open"
-    };
-    if menu_item(
-        ui,
-        can_undo,
-        "Undo",
-        &configured_command_shortcut(world, "editor.undo"),
-        undo_hint,
-    )
-    .clicked()
-    {
-        trigger_or_defer(world, lunco_doc_bevy::EditorIntent::Undo);
-        ui.close();
-    }
-    if menu_item(
-        ui,
-        can_redo,
-        "Redo",
-        &configured_command_shortcut(world, "editor.redo"),
-        redo_hint,
-    )
-    .clicked()
-    {
-        trigger_or_defer(world, lunco_doc_bevy::EditorIntent::Redo);
-        ui.close();
-    }
-
-    // Domain plugins (e.g. the Modelica code editor) contribute Cut/Copy/
-    // Paste/Select-All here via `register_edit_menu`. The capability-limited
-    // MenuCtx keeps the command path shared with the direct menu.
-    if !menus.edit_menu.is_empty() {
-        ui.separator();
-        for cb in &menus.edit_menu {
-            run_menu_callback(ui, world, cb.as_ref());
-        }
-    }
-}
-
-/// Render Settings in either its direct top-level menu or the compact
-/// overflow menu. Settings submenu sizing remains owned by the existing
-/// viewport-bounded helper.
-pub(crate) fn render_settings_menu(
-    ui: &mut egui::Ui,
-    world: &mut World,
-    menus: &WorkbenchMenuRegistry,
-) {
-    ui.label(
-        egui::RichText::new("Theme")
-            .text_style(lunco_theme::TypographyRole::Label.text_style())
-            .weak(),
-    );
-    let mut request = None;
-    if let Some(selection) = world.get_resource::<crate::theme_command::ThemeSelection>() {
-        for choice in selection.choices() {
-            let selected = selection.selected() == Some(choice.id.as_str());
-            if ui.radio(selected, &choice.label).clicked() && !selected {
-                request = Some(choice.id.clone());
-            }
-        }
-    }
-    if let Some(name) = request {
-        world.trigger(crate::theme_command::SetTheme {
-            name,
-            persist: None,
-        });
-    }
-    ui.separator();
-
-    let pages: Vec<_> = world
-        .get_resource::<lunco_ui::settings_panel::SettingsPages>()
-        .map(|pages| pages.list().collect())
-        .unwrap_or_default();
-    for (page, title) in pages {
-        if ui.button(format!("{title}…")).clicked() {
-            world.trigger(lunco_ui::settings_panel::OpenSettings { page: page.into() });
-            ui.close();
-        }
-    }
-
-    // Script settings use the same replaceable provider and Twin lifetimes as
-    // scripted workbench menus.
-    let active_twin_id = world
-        .get_resource::<lunco_workspace::WorkspaceResource>()
-        .and_then(|workspace| workspace.active_twin)
-        .map(lunco_workspace::TwinId::raw);
-    let mut scripted: Vec<_> = menus
-        .scripted_settings_submenus
-        .iter()
-        .filter(|submenu| submenu.is_visible_for_active_twin(active_twin_id))
-        .collect();
-    scripted.sort_by(|left, right| {
-        (&left.label, left.order, &left.provider).cmp(&(&right.label, right.order, &right.provider))
-    });
-    if !scripted.is_empty() {
-        ui.separator();
-    }
-    for submenus in scripted.chunk_by(|left, right| left.label == right.label) {
-        ui.menu_button(&submenus[0].label, |ui| {
-            let max_width = settings_submenu_max_width(ui.ctx().content_rect().width());
-            let max_height = ui.spacing().interact_size.y * 24.0;
-            egui::ScrollArea::vertical()
-                .max_width(max_width)
-                .max_height(max_height)
-                .auto_shrink([true, true])
-                .show(ui, |ui| {
-                    for (index, submenu) in submenus.iter().enumerate() {
-                        if index > 0 && submenu.separator_before {
-                            ui.separator();
-                        }
-                        run_menu_callback(ui, world, submenu.callback.as_ref());
-                    }
-                });
-        });
-    }
-}
-
-/// Render Help in either its direct top-level menu or the compact overflow
-/// menu.
-pub(crate) fn render_help_menu(
-    ui: &mut egui::Ui,
-    world: &mut World,
-    menus: &WorkbenchMenuRegistry,
-    layout: &WorkbenchLayout,
-) {
-    ui.menu_button("Perspective help", |ui| {
-        for perspective in &layout.perspectives {
-            if ui.button(perspective.title()).clicked() {
-                trigger_or_defer(
-                    world,
-                    lunco_workbench_help_ui::OpenPerspectiveHelp {
-                        perspective: perspective.id().as_str().to_owned(),
-                    },
-                );
-                ui.close();
-            }
-        }
-    });
-    ui.hyperlink_to(
-        "LunCoSim documentation",
-        "https://luncosim.github.io/luncosim-docs/#current-status",
-    );
-    ui.separator();
-    if let Some(identity) = world.get_resource::<lunco_core::BuildIdentity>() {
-        ui.label(format!(
-            "{} · {}",
-            running_app_name(),
-            identity.version_label()
-        ));
-        if let Some(source_url) = identity.source_url() {
-            ui.hyperlink_to("View source commit on GitHub", source_url);
-        } else {
-            ui.label(
-                egui::RichText::new("Source commit unavailable")
-                    .weak()
-                    .italics(),
-            );
-        }
-    }
-    if !menus.help_menu.is_empty() {
-        ui.separator();
-        for cb in &menus.help_menu {
-            run_menu_callback(ui, world, cb.as_ref());
-        }
-    }
-}
-
-/// Render Time in either its direct top-level menu or the compact overflow
-/// menu. Every rate still uses the single TimeTransport command authority.
-pub(crate) fn render_time_menu(
-    ui: &mut egui::Ui,
-    world: &mut World,
-    menus: &WorkbenchMenuRegistry,
-) {
-    ui.label(
-        egui::RichText::new("Simulation rate")
-            .text_style(lunco_theme::TypographyRole::Label.text_style())
-            .weak(),
-    );
-    let (paused, rate) = world
-        .get_resource::<lunco_time::TimeTransport>()
-        .map(|t| (matches!(t.mode, lunco_time::TransportMode::Paused), t.rate))
-        .unwrap_or((false, 1.0));
-    if let Some(transport) = world.get_resource::<lunco_time::TimeTransport>() {
-        let achieved = world
-            .get_resource::<lunco_time::TransportThroughput>()
-            .and_then(|throughput| throughput.achieved_rate(transport));
-        let target = lunco_time::realtime_rate_label(rate);
-        let status = if paused {
-            format!("Target {target} · Paused")
-        } else if let Some(achieved) = achieved {
-            format!("Target {target} · Actual {achieved:.2}x")
-        } else {
-            format!("Target {target} · Actual —")
-        };
-        ui.label(status).on_hover_text("Measured completed simulation time per real second. The target does not change the physics timestep; limited compute can reduce the achieved rate.");
-    }
-
-    // Every listed rate uses the same causal fixed-step path. Higher rates
-    // drain more fixed iterations per render frame while the fixed timestep
-    // and solver fidelity stay unchanged.
-    ui.label(
-        egui::RichText::new("Physics realtime")
-            .text_style(lunco_theme::TypographyRole::Label.text_style())
-            .weak(),
-    );
-    ui.horizontal(|ui| {
-        for &m in lunco_time::REALTIME_RATE_OPTIONS {
-            let on = !paused && (rate - m).abs() < f64::EPSILON;
-            if ui
-                .selectable_label(on, lunco_time::realtime_rate_label(m))
-                .on_hover_text("Request this simulation rate (physics included)")
-                .clicked()
-            {
-                trigger_or_defer(
-                    world,
-                    lunco_time::SetTimeTransport {
-                        playing: Some(true),
-                        rate: Some(m),
-                    },
-                );
-            }
-        }
-    });
-    if !rate.is_finite() || rate > lunco_time::MAX_REALTIME_RATE {
-        // `Res<Theme>`, NOT `lunco_theme::active(ctx)`: the latter reads a
-        // per-frame copy that only the Modelica canvas ever publishes, so
-        // everywhere else it silently returns the system theme.
-        let warn = world
-            .get_resource::<lunco_theme::Theme>()
-            .map(|t| t.tokens.warning)
-            .unwrap_or(egui::Color32::YELLOW);
-        ui.label(egui::RichText::new(format!("Unsupported live rate: {rate:.0}x")).color(warn))
-            .on_hover_text("Live transport is bounded to 64x; higher rates are rejected.");
-    }
-
-    if !menus.time_menu.is_empty() {
-        ui.separator();
-        for cb in &menus.time_menu {
-            run_menu_callback(ui, world, cb.as_ref());
-        }
-    }
-}
-
-/// Render registered custom menus without creating a second callback path.
-pub(crate) fn render_custom_menus(
-    ui: &mut egui::Ui,
-    world: &mut World,
-    menus: &WorkbenchMenuRegistry,
-    mut anchors: Option<&mut Vec<(Cow<'static, str>, egui::Rect)>>,
-) {
-    let active_twin_id = world
-        .get_resource::<lunco_workspace::WorkspaceResource>()
-        .and_then(|workspace| workspace.active_twin)
-        .map(lunco_workspace::TwinId::raw);
-    let _span = bevy::log::info_span!(
-        "workbench_custom_menus_render",
-        custom_menu_count = menus.custom_menus.len(),
-        scripted_menu_count = menus.scripted_menus.len(),
-    )
-    .entered();
-    for (name, cb) in &menus.custom_menus {
-        let response = ui.menu_button(name, |ui| {
-            run_menu_callback(ui, world, cb.as_ref());
-            let mut contributions = menus
-                .scripted_menus
-                .iter()
-                .filter(|contribution| {
-                    contribution.label == *name
-                        && contribution.is_visible_for_active_twin(active_twin_id)
-                })
-                .collect::<Vec<_>>();
-            contributions.sort_by(|left, right| {
-                left.order
-                    .cmp(&right.order)
-                    .then_with(|| left.provider.cmp(&right.provider))
-            });
-            let mut has_previous = true;
-            for contribution in &contributions {
-                if has_previous && contribution.separator_before {
-                    ui.separator();
-                }
-                run_menu_callback(ui, world, contribution.callback.as_ref());
-                has_previous = true;
-            }
-        });
-        if let Some(anchors) = anchors.as_deref_mut() {
-            anchors.push((Cow::Owned(name.clone()), response.response.rect));
-        }
-    }
-    for (index, menu) in menus.scripted_menus.iter().enumerate() {
-        if !menu.is_visible_for_active_twin(active_twin_id) {
-            continue;
-        }
-        if menus
-            .custom_menus
-            .iter()
-            .any(|(name, _)| name == &menu.label)
-            || menus.scripted_menus[..index].iter().any(|earlier| {
-                earlier.label == menu.label && earlier.is_visible_for_active_twin(active_twin_id)
-            })
-        {
-            continue;
-        }
-        let response = ui.menu_button(&menu.label, |ui| {
-            let mut contributions = menus
-                .scripted_menus
-                .iter()
-                .filter(|contribution| {
-                    contribution.label == menu.label
-                        && contribution.is_visible_for_active_twin(active_twin_id)
-                })
-                .collect::<Vec<_>>();
-            contributions.sort_by(|left, right| {
-                left.order
-                    .cmp(&right.order)
-                    .then_with(|| left.provider.cmp(&right.provider))
-            });
-            let mut has_previous = false;
-            for contribution in &contributions {
-                if has_previous && contribution.separator_before {
-                    ui.separator();
-                }
-                run_menu_callback(ui, world, contribution.callback.as_ref());
-                has_previous = true;
-            }
-        });
-        if let Some(anchors) = anchors.as_deref_mut() {
-            anchors.push((Cow::Owned(menu.label.clone()), response.response.rect));
-        }
-    }
-}
-
-/// The title-bar policy is based on measured widget widths and the same
-/// available width that egui gives the menu row. File and View remain direct
-/// on compact windows; the registered domain menus plus secondary application
-/// menus move together under More so no command is duplicated or lost.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TopMenuMode {
-    Direct,
-    Overflow,
-}
-
-fn measured_menu_button_width(ui: &egui::Ui, label: &str) -> f32 {
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    ui.painter()
-        .layout_no_wrap(label.to_owned(), font, ui.visuals().text_color())
-        .size()
-        .x
-        + 2.0 * ui.spacing().button_padding.x
-}
-
-pub(crate) fn measured_menu_row_width<'a>(
-    ui: &egui::Ui,
-    labels: impl IntoIterator<Item = &'a str>,
-) -> f32 {
-    let (buttons, count) = labels
-        .into_iter()
-        .fold((0.0, 0usize), |(buttons, count), label| {
-            (buttons + measured_menu_button_width(ui, label), count + 1)
-        });
-    buttons + ui.spacing().item_spacing.x * count.saturating_sub(1) as f32
-}
-
-pub(crate) fn top_menu_mode(
-    available_width: f32,
-    direct_menu_width: f32,
-    right_controls_width: f32,
-) -> TopMenuMode {
-    if available_width >= direct_menu_width + right_controls_width {
-        TopMenuMode::Direct
-    } else {
-        TopMenuMode::Overflow
-    }
-}
-
-pub(crate) fn measured_titlebar_right_width(
-    ui: &egui::Ui,
-    tabs: &[(PerspectiveId, String, bool)],
-    titlebar_control_size: egui::Vec2,
-) -> f32 {
-    let tab_width = measured_menu_row_width(ui, tabs.iter().map(|(_, title, _)| title.as_str()));
-    let transport_width = titlebar_control_size.x;
-    #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-    let window_controls_width = titlebar_control_size.x * 3.0;
-    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
-    let window_controls_width = 0.0;
-    #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-    let window_control_count = 3;
-    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
-    let window_control_count = 0;
-    let buttons = tabs.len() + 1 + window_control_count;
-    let gaps = buttons.saturating_sub(1) as f32 * ui.spacing().item_spacing.x;
-    tab_width + transport_width + window_controls_width + gaps + ui.spacing().item_spacing.x * 2.0
-}
-
-pub(crate) fn truncate_title_to_width(ui: &egui::Ui, title: &str, max_width: f32) -> String {
-    let font = lunco_theme::TypographyRole::Label.font_id(ui.style().as_ref());
-    let color = ui.visuals().text_color();
-    if max_width <= 0.0 {
-        return String::new();
-    }
-    let width = |text: &str| {
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), font.clone(), color)
-            .size()
-            .x
-    };
-    if width(title) <= max_width {
-        return title.to_owned();
-    }
-    // The listening endpoint is the operational part of the title. Preserve
-    // it ahead of the decorative application name when a compact gap cannot
-    // fit the complete window title.
-    if let Some(index) = title.find("Listening on") {
-        let listening = &title[index..];
-        if width(listening) <= max_width {
-            return listening.to_owned();
-        }
-    }
-    let ellipsis = "…";
-    let ellipsis_width = width(ellipsis);
-    if ellipsis_width > max_width {
-        return String::new();
-    }
-    let mut chars: Vec<char> = title.chars().collect();
-    while !chars.is_empty() {
-        chars.pop();
-        let mut candidate: String = chars.iter().collect();
-        candidate.push_str(ellipsis);
-        if width(&candidate) <= max_width {
-            return candidate;
-        }
-    }
-    String::new()
-}
-
 pub(crate) fn needs_full_backdrop(
     layout: &WorkbenchLayout,
     viewport_empty: bool,
@@ -1421,125 +614,6 @@ pub(crate) fn scene_camera_is_exposed(world: &World) -> bool {
         .ok()
         .and_then(|entity| entity.get::<Camera>())
         .is_some_and(|camera| camera.is_active)
-}
-
-/// Build the title-bar perspective entries from the registered perspectives.
-/// Registration controls availability for authored flows and API commands;
-/// [`Perspective::show_in_switcher`] controls only everyday navigation chrome.
-pub(crate) fn perspective_switcher_tabs(
-    layout: &WorkbenchLayout,
-) -> Vec<(PerspectiveId, String, bool)> {
-    let active = layout.active_perspective.as_ref();
-    layout
-        .perspectives
-        .iter()
-        .filter(|perspective| perspective.show_in_switcher())
-        .map(|perspective| {
-            let id = perspective.id();
-            (id.clone(), perspective.title(), active == Some(&id))
-        })
-        // Iterate in reverse so right-to-left layout still puts them in
-        // registration order from left to right.
-        .rev()
-        .collect()
-}
-
-/// Stable help-anchor key for a perspective tab in the title bar.
-pub(crate) fn perspective_help_anchor(id: PerspectiveId) -> String {
-    format!("menu.perspective.{}", id.as_str())
-}
-
-/// One-line menu hint for a perspective: the first sentence of its authored
-/// description. The help popup shows the full description.
-pub(crate) fn perspective_hint(description: &str) -> &str {
-    let description = description.trim();
-    description
-        .match_indices(". ")
-        .next()
-        .map_or(description, |(end, _)| &description[..=end])
-}
-
-/// Perspective picker shared by View → Perspectives and the compact title-bar
-/// picker. Each entry shows its one-line hint and a help action; pinned tasks
-/// come first, specialist perspectives (hidden from the switcher) follow.
-pub(crate) fn render_perspective_menu(
-    ui: &mut egui::Ui,
-    world: &mut World,
-    layout: &WorkbenchLayout,
-) {
-    // Keeps the wrapped hints to a readable column inside the menu popup.
-    const HINT_WIDTH: f32 = 300.0;
-    let theme = lunco_theme::active(ui.ctx());
-    let muted = theme.tokens.text_subdued;
-    let help_shortcut = configured_command_shortcut(world, "workbench.help");
-    ui.set_max_width(HINT_WIDTH);
-    for (pinned, heading) in [(true, "Tasks"), (false, "Specialist")] {
-        let mut entries = layout
-            .perspectives
-            .iter()
-            .filter(|perspective| perspective.show_in_switcher() == pinned)
-            .peekable();
-        if entries.peek().is_none() {
-            continue;
-        }
-        ui.label(egui::RichText::new(heading).small().color(muted));
-        for perspective in entries {
-            let id = perspective.id();
-            let title = perspective.title();
-            let active = layout.active_perspective.as_ref() == Some(&id);
-            ui.horizontal(|ui| {
-                let activate = ui
-                    .selectable_label(active, title.as_str())
-                    .on_hover_text(perspective.description());
-                let help = lunco_workbench_widgets::icon_button(
-                    ui,
-                    lunco_workbench_widgets::UiIcon::Info,
-                    &format!("What can I do in {title}?"),
-                );
-                if activate.clicked() {
-                    world
-                        .resource_mut::<PendingLayoutRequests>()
-                        .0
-                        .push(LayoutRequest::ActivatePerspective(id.as_str().to_owned()));
-                    ui.close();
-                }
-                if help.clicked() {
-                    trigger_or_defer(
-                        world,
-                        lunco_workbench_help_ui::OpenPerspectiveHelp {
-                            perspective: id.as_str().to_owned(),
-                        },
-                    );
-                    ui.close();
-                }
-            });
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(perspective_hint(perspective.description()))
-                        .small()
-                        .color(muted),
-                )
-                .wrap(),
-            );
-            ui.add_space(theme.spacing.item_spacing);
-        }
-        ui.separator();
-    }
-    if menu_item(
-        ui,
-        layout.active_perspective.is_some(),
-        "Help for this view",
-        &help_shortcut,
-        "No perspective is active yet",
-    )
-    .clicked()
-    {
-        trigger_or_defer(
-            world,
-            lunco_workbench_help_ui::OpenPerspectiveHelp::default(),
-        );
-        ui.close();
-    }
 }
 
 /// Render the bottom status strip, its active-progress notice, and the
@@ -2306,18 +1380,6 @@ const STATUS_POPUP_VIEWPORT_MARGIN: f32 = 24.0;
 const STATUS_POPUP_VIEWPORT_RATIO: f32 = 0.5;
 const STATUS_POPUP_MIN_WIDTH: f32 = 420.0;
 const STATUS_POPUP_MAX_WIDTH: f32 = 960.0;
-const SETTINGS_SUBMENU_MAX_WIDTH: f32 = 640.0;
-
-/// Bound a menu's requested width to the usable egui content viewport.
-///
-/// Menu callbacks use the result with `Ui::set_width`, which keeps the popup
-/// from growing back to an intrinsic long-label width after the callback has
-/// established its content policy.
-pub fn menu_popup_max_width(content_width: f32, requested_max_width: f32) -> f32 {
-    let available = (content_width - STATUS_POPUP_VIEWPORT_MARGIN).max(1.0);
-    available.min(requested_max_width.max(1.0))
-}
-
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 enum StatusEventKey {
     Discrete(u64),
@@ -2583,10 +1645,6 @@ fn status_progress_card_width(content_width: f32) -> f32 {
         .max(1.0)
 }
 
-fn settings_submenu_max_width(content_width: f32) -> f32 {
-    menu_popup_max_width(content_width, SETTINGS_SUBMENU_MAX_WIDTH)
-}
-
 const STATUS_BAR_MIN_SCOPE_WIDTH: f32 = 48.0;
 const STATUS_BAR_NOTIFICATION_MAX_WIDTH: f32 = 336.0;
 const STATUS_BAR_NOTIFICATION_POPUP_RATIO: f32 = 0.36;
@@ -2830,130 +1888,13 @@ fn status_bar_right_widths(
     }
 }
 
-/// How the network state reads at a glance.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NetTone {
-    /// Not in a session, by choice.
-    Idle,
-    /// Hosting, or connected to a host.
-    Live,
-    /// Waiting for the host's answer.
-    Waiting,
-    /// The session could not start, or it ended.
-    Failed,
-}
-
-fn net_tone_color(tone: NetTone, tokens: &lunco_theme::DesignTokens) -> egui::Color32 {
+fn net_tone_color(tone: network::NetTone, tokens: &lunco_theme::DesignTokens) -> egui::Color32 {
     match tone {
-        NetTone::Idle => tokens.text_subdued,
-        NetTone::Live => tokens.success,
-        NetTone::Waiting => tokens.warning,
-        NetTone::Failed => tokens.error,
+        network::NetTone::Idle => tokens.text_subdued,
+        network::NetTone::Live => tokens.success,
+        network::NetTone::Waiting => tokens.warning,
+        network::NetTone::Failed => tokens.error,
     }
-}
-
-/// The network state in words, for the status bar and the Network menu.
-/// `None` when this build has no networking.
-fn net_state(status: &lunco_core_session::NetStatus) -> Option<(NetTone, String)> {
-    use lunco_core_session::NetworkRole;
-    if !status.available() {
-        return None;
-    }
-    let failed = !status.last_error.is_empty();
-    Some(match status.role {
-        NetworkRole::Host => {
-            let s = if status.peers == 1 { "" } else { "s" };
-            (
-                if failed {
-                    NetTone::Failed
-                } else {
-                    NetTone::Live
-                },
-                format!("Hosting {} · {} peer{s}", status.endpoint, status.peers),
-            )
-        }
-        NetworkRole::Client if status.connected => match status.host_rate_share {
-            // The whole session runs at the pace the server reaches.
-            Some(share) => (
-                NetTone::Waiting,
-                format!(
-                    "Connected to {} · server at {:.0}% speed",
-                    status.endpoint,
-                    share * 100.0
-                ),
-            ),
-            None => (NetTone::Live, format!("Connected to {}", status.endpoint)),
-        },
-        NetworkRole::Client if failed => (
-            NetTone::Failed,
-            format!("Not connected to {}", status.endpoint),
-        ),
-        NetworkRole::Client => (
-            NetTone::Waiting,
-            format!("Connecting to {}…", status.endpoint),
-        ),
-        NetworkRole::Standalone if failed => (NetTone::Failed, "Not connected".to_owned()),
-        NetworkRole::Standalone => (NetTone::Idle, "Not connected".to_owned()),
-    })
-}
-
-/// The name of the user this window follows, if any.
-fn followed_user_name(world: &World) -> Option<String> {
-    let user = world
-        .get_resource::<lunco_core_session::FollowedUser>()?
-        .session?;
-    Some(user_name(world, user))
-}
-
-fn user_name(world: &World, session: u64) -> String {
-    world
-        .get_resource::<lunco_core_session::SessionProfiles>()
-        .and_then(|profiles| profiles.profiles.get(&session))
-        .filter(|name| !name.trim().is_empty())
-        .cloned()
-        .unwrap_or_else(|| format!("User {session}"))
-}
-
-/// Everyone else in the session, each with a button that shows this window
-/// what that user sees.
-fn render_session_users(ui: &mut egui::Ui, world: &mut World) {
-    use lunco_core_session::{LocalSession, SessionProfiles, commands::FollowUserView};
-    let local = world.get_resource::<LocalSession>().map(|local| local.0.0);
-    let mut users: Vec<u64> = world
-        .get_resource::<SessionProfiles>()
-        .map(|profiles| profiles.profiles.keys().copied().collect())
-        .unwrap_or_default();
-    users.retain(|user| Some(*user) != local);
-    if users.is_empty() {
-        return;
-    }
-    users.sort_unstable();
-    let followed = world
-        .get_resource::<lunco_core_session::FollowedUser>()
-        .and_then(|followed| followed.session);
-    for user in users {
-        let name = user_name(world, user);
-        ui.horizontal(|ui| {
-            let session = if followed == Some(user) {
-                ui.strong(&name);
-                ui.button("Stop following")
-                    .on_hover_text("Moving the camera also stops it")
-                    .clicked()
-                    .then_some(None)
-            } else {
-                ui.label(&name);
-                ui.button("Follow")
-                    .on_hover_text(format!("See what {name} sees, until you move"))
-                    .clicked()
-                    .then_some(Some(user))
-            };
-            if let Some(session) = session {
-                trigger_or_defer(world, FollowUserView { session });
-                ui.close();
-            }
-        });
-    }
-    ui.separator();
 }
 
 /// Render the networking chip in the status bar: a coloured dot and the state
@@ -2963,16 +1904,20 @@ fn render_net_chip(ui: &mut egui::Ui, world: &World, theme: &lunco_theme::Theme,
     let Some(status) = world.get_resource::<lunco_core_session::NetStatus>() else {
         return;
     };
-    let Some((tone, label)) = net_state(status) else {
+    let Some((tone, label)) = network::state(status) else {
         return;
     };
     let dot = net_tone_color(tone, &theme.tokens);
     let hover = if status.last_error.is_empty() {
-        format!("{label}\nFile ▸ Network connects, disconnects and follows users")
+        format!("{label}\nFile → Network connects, disconnects and follows users")
     } else {
         format!("{label}\n{}", status.last_error)
     };
-    let label = followed_user_name(world).map_or(label, |name| format!("Following {name}"));
+    let followed = world
+        .get_resource::<lunco_core_session::FollowedUser>()
+        .and_then(|user| user.session)
+        .map(|user| network::user_name(world.get_resource(), user));
+    let label = followed.map_or(label, |name| format!("Following {name}"));
     ui.allocate_ui_with_layout(
         egui::vec2(width, 18.0),
         egui::Layout::left_to_right(egui::Align::Center),
@@ -3096,18 +2041,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn new_document_shortcut_only_labels_the_default_entry() {
-        assert_eq!(
-            new_document_menu_label(0, "Modelica Model", "Ctrl+N"),
-            "Modelica Model\tCtrl+N"
-        );
-        assert_eq!(
-            new_document_menu_label(1, "USD Stage", "Ctrl+N"),
-            "USD Stage"
-        );
-    }
-
     /// `FocusPanel` can arrive from another UI/domain plugin before (or without)
     /// `WorkbenchPlugin`; an absent dock is a valid no-op state, not a fatal
     /// observer-parameter error.
@@ -3186,32 +2119,6 @@ mod tests {
         assert_eq!(status_popup_width(1024.0), 500.0);
         assert_eq!(status_popup_width(1920.0), 948.0);
         assert_eq!(status_popup_width(4000.0), STATUS_POPUP_MAX_WIDTH);
-    }
-
-    #[test]
-    fn settings_submenu_width_is_content_bounded_by_the_viewport() {
-        assert_eq!(settings_submenu_max_width(200.0), 176.0);
-        assert_eq!(
-            settings_submenu_max_width(1024.0),
-            SETTINGS_SUBMENU_MAX_WIDTH
-        );
-        assert_eq!(
-            settings_submenu_max_width(4000.0),
-            SETTINGS_SUBMENU_MAX_WIDTH
-        );
-    }
-
-    #[test]
-    fn menu_popup_width_never_exceeds_the_content_viewport() {
-        assert_eq!(menu_popup_max_width(200.0, 420.0), 176.0);
-        assert_eq!(menu_popup_max_width(1024.0, 420.0), 420.0);
-        assert_eq!(menu_popup_max_width(4000.0, 420.0), 420.0);
-    }
-
-    #[test]
-    fn top_menu_overflow_starts_before_right_controls_can_collide() {
-        assert_eq!(top_menu_mode(800.0, 500.0, 300.0), TopMenuMode::Direct);
-        assert_eq!(top_menu_mode(799.0, 500.0, 300.0), TopMenuMode::Overflow);
     }
 
     #[test]
@@ -3716,19 +2623,22 @@ mod tests {
             last_error: last_error.to_owned(),
             ..Default::default()
         };
-        let state = |status: NetStatus| net_state(&status).expect("networking is available");
-        assert_eq!(net_state(&NetStatus::default()), None);
+        let state = |status: NetStatus| network::state(&status).expect("networking is available");
+        assert_eq!(network::state(&NetStatus::default()), None);
         assert_eq!(
             state(status(NetworkRole::Standalone, false, "")),
-            (NetTone::Idle, "Not connected".to_owned())
+            (network::NetTone::Idle, "Not connected".to_owned())
         );
         assert_eq!(
             state(status(NetworkRole::Client, false, "")),
-            (NetTone::Waiting, "Connecting to host:5888…".to_owned())
+            (
+                network::NetTone::Waiting,
+                "Connecting to host:5888…".to_owned()
+            )
         );
         assert_eq!(
             state(status(NetworkRole::Client, true, "")),
-            (NetTone::Live, "Connected to host:5888".to_owned())
+            (network::NetTone::Live, "Connected to host:5888".to_owned())
         );
         assert_eq!(
             state(NetStatus {
@@ -3736,13 +2646,16 @@ mod tests {
                 ..status(NetworkRole::Client, true, "")
             }),
             (
-                NetTone::Waiting,
+                network::NetTone::Waiting,
                 "Connected to host:5888 · server at 40% speed".to_owned()
             )
         );
         assert_eq!(
             state(status(NetworkRole::Client, false, "offline")),
-            (NetTone::Failed, "Not connected to host:5888".to_owned())
+            (
+                network::NetTone::Failed,
+                "Not connected to host:5888".to_owned()
+            )
         );
     }
 
@@ -4263,40 +3176,17 @@ GPU memory: 0.50 GiB reserved by the renderer"
             });
         }
 
-        let ids = perspective_switcher_tabs(&layout)
+        let ids = crate::menu_bar::switcher_tabs(&layout)
             .into_iter()
-            .map(|(id, _, _)| id)
+            .map(|(id, _)| id)
             .collect::<Vec<_>>();
-        assert_eq!(ids, vec![PerspectiveId::new("b"), PerspectiveId::new("a")]);
+        assert_eq!(ids, vec![PerspectiveId::new("a"), PerspectiveId::new("b")]);
 
         // Hiding navigation chrome must not remove the activation/API path.
         layout.activate_perspective(PerspectiveId::new("hidden"));
         assert_eq!(
             layout.active_perspective(),
             Some(PerspectiveId::new("hidden"))
-        );
-    }
-
-    #[test]
-    fn perspective_help_anchor_uses_the_registered_id() {
-        assert_eq!(
-            perspective_help_anchor(PerspectiveId::new(
-                lunco_workbench_core::VIEW_PERSPECTIVE_ID,
-            )),
-            "menu.perspective.sandbox_view"
-        );
-    }
-
-    #[test]
-    fn perspective_hint_is_the_first_sentence_of_the_description() {
-        assert_eq!(
-            perspective_hint("Observe the running Twin. Right-drag to orbit."),
-            "Observe the running Twin."
-        );
-        assert_eq!(perspective_hint("  Single sentence  "), "Single sentence");
-        assert_eq!(
-            perspective_hint("Ends with a period."),
-            "Ends with a period."
         );
     }
 

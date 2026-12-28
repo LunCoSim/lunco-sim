@@ -11,7 +11,7 @@ hud_perspectives([]);
 fn steps() {
     [
         #{ anchor: "",                      title: "Join your team",        body: "This tour shows the team-session flow. Use Next to move through the steps; use Back to review one." },
-        #{ anchor: "",                      title: "Connect to the server", body: "Open Network in the top menu. Enter the server address and access key from your instructor, then connect." },
+        #{ anchor: "",                      title: "Connect to the server", body: "Open File → Network in the title bar. Enter the server address and access key from your instructor, then connect." },
         #{ anchor: "panel.center",          title: "Find your rover",       body: "Find the rover in your team colour at its start marker. Hold " + input_hint("look_button") + " and drag to look around." },
         #{ anchor: "panel.command_deck",    title: "Take control",          body: "Select your rover. Click Possess in Command Deck. Only one driver controls a rover at a time." },
         #{ anchor: "panel.sandbox_inspector", title: "Check the setup",       body: "With the rover selected, read its class and tuning in Inspector. Explorer LT, Standard, and Hauler handle differently." },

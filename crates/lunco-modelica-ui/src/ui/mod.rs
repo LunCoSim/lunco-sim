@@ -704,29 +704,23 @@ fn register_edit_menu(world: &mut World) {
             .host(doc)?;
         Some((host.can_undo(), host.can_redo()))
     });
-    menus.register_edit_menu(|ui, ctx| {
+    menus.register_edit_menu(|menu, _| {
         use lunco_ui::CodeCommand;
         use panels::code_editor::CodeEditorMenuAction;
-        if ui.button("Cut\tCtrl+X").clicked() {
-            ctx.trigger(CodeEditorMenuAction(CodeCommand::Cut));
-            ui.close();
-        }
-        if ui.button("Copy\tCtrl+C").clicked() {
-            ctx.trigger(CodeEditorMenuAction(CodeCommand::Copy));
-            ui.close();
-        }
-        if ui.button("Paste\tCtrl+V").clicked() {
-            ctx.trigger(CodeEditorMenuAction(CodeCommand::Paste));
-            ui.close();
-        }
-        ui.separator();
-        if ui.button("Select All\tCtrl+A").clicked() {
-            ctx.trigger(CodeEditorMenuAction(CodeCommand::SelectAll));
-            ui.close();
-        }
-        if ui.button("Find\tCtrl+F").clicked() {
-            ctx.trigger(CodeEditorMenuAction(CodeCommand::Find));
-            ui.close();
+        for (id, label, keys, command) in [
+            ("cut", "Cut", "Ctrl+X", CodeCommand::Cut),
+            ("copy", "Copy", "Ctrl+C", CodeCommand::Copy),
+            ("paste", "Paste", "Ctrl+V", CodeCommand::Paste),
+            ("select_all", "Select All", "Ctrl+A", CodeCommand::SelectAll),
+            ("find", "Find", "Ctrl+F", CodeCommand::Find),
+        ] {
+            if id == "select_all" {
+                menu.separator();
+            }
+            menu.item(id, label, move |ctx| {
+                ctx.trigger(CodeEditorMenuAction(command))
+            })
+            .shortcut(keys);
         }
     });
 }

@@ -683,43 +683,36 @@ Tutorial rings, coach/recovery cards, and completion prompts use
 `lunco_workbench_guided_ui::GUIDED_OVERLAY_ORDER` (`UI_ORDER`); the lesson HUD is
 a specific-HUD readout;
 their scrims use the shared `GUIDED_SCRIM_ORDER` (`egui::Order::Background`).
-Workbench menus and window controls are egui `Foreground` surfaces and therefore
-remain above both tutorial layers visually and for input. The workbench measures
-the live menu row and right-side control group; on compact widths it keeps File
-and View direct and places registered domain menus plus Edit, Settings, Help, and
-Time under one keyboard-reachable `More` entry. The direct and overflow surfaces
-call the same menu renderers, so command semantics and callback state have one
-owner. Build responsive menu measurements from the registry snapshot and group
-scripted contributions only when their popup opens. Keep this one shared layer
-contract; do not rely on system execution order
-or give a tutorial surface a `Foreground`/`Tooltip` order that can cover
-application controls. The tutorial
+The title bar with its menus is the HTML surface `workbench_menu_bar`, an
+application surface above egui and both tutorial layers. The tutorial
 draw systems are chained within their shared layer, so their relative paint order
 is deterministic as well.
 
-Rhai-contributed workbench menus use the shared
-`lunco_workbench::menu_popup_max_width` helper with the egui content viewport,
-fix that width before laying out wrapped rows, and let short lists shrink
-vertically instead of reserving an empty scroll region. Completion state uses
-the shared vector `UiIcon::Check` and `UiIcon::Pending` with accessible status
-text; do not render status words or font-dependent glyphs as a second status
-system. Menu contributions retain typed action descriptions under a
-provider-owned ECS root; replace the root and widget scope together. Menu rows
-stay disabled until the current Rhai endpoint is registered. Empty-viewport
-actions use the same live readiness check, and quick-open destinations come
-from current provider state. On selection the shell resolves the endpoint
-again, then pins the owner-bound invocation child to its exact provider and
+A menu entry is data, never drawing code. Register
+`Fn(&mut MenuRows, &MenuCtx)` in `WorkbenchMenuRegistry`; describe the rows as
+they are now with `.item`, `.menu`, `.check`, `.radio`, `.shortcut`,
+`.stay_open` and `.enabled(on, why_not)`, and trigger typed intents from the
+row's action. A crate with settings adds a settings page, not a menu. To see or use
+a menu from outside, call `InspectMenus {menu}` and `ChooseMenuEntry {entry}`;
+keys are paths such as `view.huds.show_all`, and each shown row is the landmark
+`menu.<key>`. See "Menus" in `docs/architecture/11-workbench.md`.
+
+A script's menu rows stay disabled until the current Rhai endpoint is registered.
+Empty-viewport actions use the same live readiness check, and quick-open
+destinations come from current provider state. On selection the shell resolves the
+endpoint again, then pins the owner-bound invocation child to its exact provider and
 target Twin. Retire that child on every admission failure or completion, and
 retire the provider root on replacement or its Twin's close. See `runtime-ui`
 for the full callback lifecycle and production gate.
 
 The workbench scopes only its private mutable layout out of the `World` while
-painting. The authoritative `WorkbenchMenuRegistry` remains installed and is
-read through an immutable frame snapshot, so layout resets do not clear menu
-contributions. `PanelCtx` and `MenuCtx` trigger intents, together with shell
-menu actions, go through `DeferredWorldTriggers` and are applied after the
-egui pass restores the layout; do not call observer events directly from a
-render callback when a typed context can queue the intent.
+panels draw. `PanelCtx` triggers intents through `DeferredWorldTriggers`, which
+are applied after the egui pass restores the layout; do not call observer events
+directly from a render callback when a typed context can queue the intent.
+
+Completion state uses the shared vector `UiIcon::Check` and `UiIcon::Pending`
+with accessible status text; do not render status words or font-dependent glyphs as a
+second status system.
 
 Egui developer overlays are owned by the shell's persisted
 `WorkbenchAppearanceSettings::egui_debug_overlays`, off by default. Debug builds

@@ -5,9 +5,7 @@
 //!
 //! ```text
 //! ┌─────────────────────────────────────────────────────────────┐
-//! │ menu bar                                                    │
-//! ├─────────────────────────────────────────────────────────────┤
-//! │ perspective tabs                                            │
+//! │ title bar: menus, title, perspective tabs, window buttons   │
 //! ├───┬─────────────────────────────────────────────────────────┤
 //! │ A │                                                         │
 //! │ c │      egui_dock tree                                     │
@@ -59,10 +57,9 @@ use lunco_workbench_core::viewport::{PanelRects, VIEWPORT_PANEL_ID};
 use lunco_workbench_core::{
     ApplicationOverlayRenderSet, InstancePanel, MenuCtx, Panel, PanelCtx, PanelId, PanelMenuGroup,
     PanelRenderTarget, PanelScrollPolicy, PanelSlot, PanelSurfaceStyle, Perspective, PerspectiveId,
-    TabId, UndoProbeCtx, WorkbenchMenuRegistry, WorkbenchPanelRegistry, WorkbenchRenderSet,
-    WorkbenchSnapshot, WorkbenchSnapshotPublishSet,
+    TabId, WorkbenchMenuRegistry, WorkbenchPanelRegistry, WorkbenchRenderSet, WorkbenchSnapshot,
+    WorkbenchSnapshotPublishSet,
 };
-use lunco_workbench_widgets::{UiIcon, icon_button_sized, text_editor};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -78,10 +75,13 @@ mod interface_scale;
 mod keybindings;
 mod keybindings_panel;
 mod layout_render;
+mod menu_bar;
 mod navigation;
+mod network;
 mod recent_events;
 mod render;
 mod resource_preview;
+mod shell_menus;
 mod tab_menu;
 mod twin_settings;
 mod ui_refresh;
@@ -89,23 +89,17 @@ mod viewport;
 
 use lunco_workbench_layout::sanitize_dock_fractions;
 pub(crate) use lunco_workbench_layout::{WorkbenchLayout, WorkbenchLayoutStateProvider};
-pub use render::menu_popup_max_width;
+use render::render_workbench;
 pub(crate) use render::{
-    PanelTabViewer, TopMenuMode, dock_group_rects, measured_menu_row_width,
-    measured_titlebar_right_width, menu_item, needs_full_backdrop, new_document_menu_label,
-    perspective_help_anchor, perspective_switcher_tabs, render_custom_menus, render_edit_menu,
-    render_help_menu, render_network_menu, render_perspective_menu, render_settings_menu,
-    render_status_bar_inner, render_time_menu, run_menu_callback, scene_camera_is_exposed,
-    top_menu_mode, truncate_title_to_width, vacant_leaf_rect,
-};
-use render::{
-    render_workbench,
+    PanelTabViewer, dock_group_rects, needs_full_backdrop, render_status_bar_inner,
+    scene_camera_is_exposed, vacant_leaf_rect,
 };
 
 pub mod control_status;
 pub mod perspective_command;
 pub mod theme_command;
 pub use interface_scale::SetInterfaceScale;
+pub use menu_bar::{ChooseMenuEntry, InspectMenus};
 pub use recent_events::PostRecentEvent;
 pub use tab_menu::ChooseTabMenuItem;
 
@@ -252,9 +246,13 @@ enum TabRequest {
 #[derive(Clone)]
 enum LayoutRequest {
     Reset,
-    FocusPanel(PanelId),
     RemoveSingleton(PanelId),
     ActivatePerspective(String),
+    SetFloatingHud(
+        PerspectiveId,
+        lunco_workbench_core::PerspectiveFloatingPanel,
+        Option<bool>,
+    ),
 }
 
 #[derive(Resource, Default)]
@@ -334,9 +332,8 @@ fn drain_pending_layout_requests(
                     perspective_command::report_unknown_perspective(&mut commands, &id);
                 }
             }
-            LayoutRequest::FocusPanel(id) => {
-                focus_registered_panel(&mut layout, id.0);
-                record_explicit_perspective(&layout, workspace.as_deref(), choice.as_deref_mut());
+            LayoutRequest::SetFloatingHud(perspective, panel, visible) => {
+                layout.set_floating_hud_preference(perspective, panel, visible);
             }
             LayoutRequest::RemoveSingleton(id) => {
                 if layout
@@ -973,7 +970,12 @@ impl Plugin for WorkbenchPlugin {
             .init_resource::<OfflineRecordingPresentation>()
             .init_resource::<PendingTabRequests>()
             .init_resource::<PendingLayoutRequests>()
-            .add_plugins(tab_menu::install)
+            .add_plugins((
+                tab_menu::install,
+                menu_bar::install,
+                shell_menus::install,
+                network::install,
+            ))
             .init_resource::<PendingPanelFocus>()
             .init_resource::<authored_panels::AuthoredPanelHosts>()
             .init_resource::<HelpAnchors>()

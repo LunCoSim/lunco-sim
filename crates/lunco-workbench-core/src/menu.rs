@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use bevy::prelude::{Component, Entity, Resource, World};
-use egui::Ui;
+
+use crate::menu_entries::MenuRows;
 
 /// Events emitted while an egui pass owns the concrete workbench layout.
 ///
@@ -92,16 +93,6 @@ trait MenuIntent: Send {
     fn apply(self: Box<Self>, world: &mut World);
 }
 
-struct MenuAnchorIntent(String, egui::Rect);
-
-impl MenuIntent for MenuAnchorIntent {
-    fn apply(self: Box<Self>, world: &mut World) {
-        if let Some(mut anchors) = world.get_resource_mut::<crate::presentation::HelpAnchors>() {
-            anchors.set(self.0, self.1);
-        }
-    }
-}
-
 struct SetResourceIntent<T>(T);
 
 impl<T: Resource<Mutability = bevy::ecs::component::Mutable>> MenuIntent for SetResourceIntent<T> {
@@ -146,15 +137,16 @@ impl MenuIntents {
     }
 }
 
-/// Read-only state and typed intent available to a contributed menu row.
+/// Read-only state for the description of a menu, and typed intent for the choice
+/// of a row.
 pub struct MenuCtx<'w> {
-    world: &'w mut World,
+    world: &'w World,
     intents: Vec<Box<dyn MenuIntent>>,
 }
 
 impl<'w> MenuCtx<'w> {
-    /// Construct a menu context for one menu pass.
-    pub fn new(world: &'w mut World) -> Self {
+    /// Construct a context for one menu or one choice.
+    pub fn new(world: &'w World) -> Self {
         Self {
             world,
             intents: Vec::new(),
@@ -177,15 +169,10 @@ impl<'w> MenuCtx<'w> {
     }
 
     /// Check whether any entity has a component of the requested type.
-    pub fn has_component<T: Component>(&mut self) -> bool {
-        let mut query = self.world.query::<&T>();
-        query.iter(self.world).next().is_some()
-    }
-
-    /// Publish the measured bounds of a menu landmark after painting.
-    pub fn landmark(&mut self, key: impl Into<String>, rect: egui::Rect) {
-        self.intents
-            .push(Box::new(MenuAnchorIntent(key.into(), rect)));
+    pub fn has_component<T: Component>(&self) -> bool {
+        self.world
+            .try_query::<&T>()
+            .is_some_and(|mut query| query.iter(self.world).next().is_some())
     }
 
     /// Queue replacement of an existing resource after painting.
@@ -238,10 +225,10 @@ impl<'w> UndoProbeCtx<'w> {
     }
 }
 
-/// Callback accepted by a workbench menu contribution.
-pub type MenuCallback = Arc<dyn Fn(&mut Ui, &mut MenuCtx) + Send + Sync>;
-/// A contributed top-level menu and its callback.
-pub type CustomMenu = (String, MenuCallback);
+/// Describes the rows a contributor adds to a menu. It runs when the menu opens.
+pub type MenuContribution = Arc<dyn Fn(&mut MenuRows, &MenuCtx) + Send + Sync>;
+/// A contributed top-level menu and its rows.
+pub type CustomMenu = (String, MenuContribution);
 /// Callback that reports undo/redo availability for a domain.
 pub type UndoProbe = Arc<dyn Fn(&UndoProbeCtx) -> Option<(bool, bool)> + Send + Sync>;
 
@@ -259,62 +246,6 @@ impl HudVisibility {
     pub fn visible(self) -> bool {
         self.enabled && self.available
     }
-
-    /// Render one control for the owner's automatic/show/hide preference.
-    /// Availability is independent of the selected preference.
-    pub fn menu_row(
-        self,
-        ui: &mut Ui,
-        title: impl Into<egui::WidgetText>,
-        preference: Option<bool>,
-    ) -> HudMenuRow {
-        let mut row = HudMenuRow::default();
-        ui.horizontal(|ui| {
-            ui.label(title);
-            for (label, value) in [("Auto", None), ("Show", Some(true)), ("Hide", Some(false))] {
-                let response = ui.selectable_label(preference == value, label);
-                match value {
-                    None => row.automatic = response.rect,
-                    Some(true) => row.show = response.rect,
-                    Some(false) => row.hide = response.rect,
-                }
-                if response.clicked() {
-                    row.choice = Some(value);
-                }
-            }
-            ui.label(
-                egui::RichText::new(if !self.available {
-                    "Unavailable"
-                } else if self.visible() {
-                    "Visible"
-                } else {
-                    "Hidden"
-                })
-                .weak()
-                .small(),
-            );
-        });
-        row
-    }
-}
-
-/// Actual controls and a pending selection, for menu owners and UI diagnostics.
-pub struct HudMenuRow {
-    pub choice: Option<Option<bool>>,
-    pub automatic: egui::Rect,
-    pub show: egui::Rect,
-    pub hide: egui::Rect,
-}
-
-impl Default for HudMenuRow {
-    fn default() -> Self {
-        Self {
-            choice: None,
-            automatic: egui::Rect::NOTHING,
-            show: egui::Rect::NOTHING,
-            hide: egui::Rect::NOTHING,
-        }
-    }
 }
 
 /// User preference for all currently registered user-controlled HUDs.
@@ -331,20 +262,20 @@ pub enum HudMenuGroup {
 /// Registry of menu contributions owned by the workbench contract layer.
 #[derive(Resource, Default, Clone)]
 pub struct WorkbenchMenuRegistry {
-    /// HUD visibility rows under View → HUDs.
-    pub hud_menu: Vec<(HudMenuGroup, MenuCallback)>,
+    /// Rows of HUDs under View → HUDs.
+    pub hud_menu: Vec<(HudMenuGroup, MenuContribution)>,
     /// Rows under View → HUD controls that press buttons of visible HUDs.
-    pub hud_controls_menu: Vec<MenuCallback>,
-    /// Edit-menu callbacks.
-    pub edit_menu: Vec<MenuCallback>,
+    pub hud_controls_menu: Vec<MenuContribution>,
+    /// Edit-menu contributions.
+    pub edit_menu: Vec<MenuContribution>,
     /// Undo/redo availability probes.
     pub undo_probes: Vec<UndoProbe>,
-    /// Help-menu callbacks.
-    pub help_menu: Vec<MenuCallback>,
-    /// File-menu callbacks.
-    pub file_menu: Vec<MenuCallback>,
-    /// Time-menu callbacks.
-    pub time_menu: Vec<MenuCallback>,
+    /// Help-menu contributions.
+    pub help_menu: Vec<MenuContribution>,
+    /// File-menu contributions.
+    pub file_menu: Vec<MenuContribution>,
+    /// Time-menu contributions.
+    pub time_menu: Vec<MenuContribution>,
     /// Custom top-level menus.
     pub custom_menus: Vec<CustomMenu>,
     /// Script-authored top-level menus keyed by their source provider and Twin scope.
@@ -353,7 +284,7 @@ pub struct WorkbenchMenuRegistry {
     pub scripted_settings_submenus: Vec<ScriptedSettingsSubmenu>,
 }
 
-/// One callback owned by a replaceable script menu contribution.
+/// One replaceable top-level menu contributed by a script provider.
 #[derive(Clone)]
 pub struct ScriptedMenu {
     /// Stable provider key that owns this contribution.
@@ -362,12 +293,12 @@ pub struct ScriptedMenu {
     pub twin_id: Option<u64>,
     /// Policy-defined position among contributions sharing this top-level label.
     pub order: i64,
-    /// Draw a divider before this contribution when an earlier one is present.
+    /// Part this contribution from an earlier one.
     pub separator_before: bool,
     /// Top-level menu label.
     pub label: String,
-    /// Generic renderer callback for this menu's current tree.
-    pub callback: MenuCallback,
+    /// Describes the rows of the current tree.
+    pub describe: MenuContribution,
 }
 
 impl ScriptedMenu {
@@ -387,12 +318,12 @@ pub struct ScriptedSettingsSubmenu {
     pub twin_id: Option<u64>,
     /// Policy-defined position among contributions sharing this submenu label.
     pub order: i64,
-    /// Draw a divider before this contribution when an earlier one is present.
+    /// Part this contribution from an earlier one.
     pub separator_before: bool,
     /// Settings submenu label.
     pub label: String,
-    /// Generic renderer callback for this submenu's current tree.
-    pub callback: MenuCallback,
+    /// Describes the rows of the current tree.
+    pub describe: MenuContribution,
 }
 
 impl ScriptedSettingsSubmenu {
@@ -409,19 +340,19 @@ impl WorkbenchMenuRegistry {
         &mut self,
         provider: impl Into<String>,
         twin_id: Option<u64>,
-        menus: Vec<(i64, bool, String, MenuCallback)>,
+        menus: Vec<(i64, bool, String, MenuContribution)>,
     ) {
         let provider = provider.into();
         self.scripted_menus
             .retain(|existing| existing.provider != provider);
         self.scripted_menus.extend(menus.into_iter().map(
-            |(order, separator_before, label, callback)| ScriptedMenu {
+            |(order, separator_before, label, describe)| ScriptedMenu {
                 provider: provider.clone(),
                 twin_id,
                 order,
                 separator_before,
                 label,
-                callback,
+                describe,
             },
         ));
     }
@@ -439,7 +370,7 @@ impl WorkbenchMenuRegistry {
         &mut self,
         provider: impl Into<String>,
         twin_id: Option<u64>,
-        submenus: Vec<(i64, bool, String, MenuCallback)>,
+        submenus: Vec<(i64, bool, String, MenuContribution)>,
     ) {
         let provider = provider.into();
         self.scripted_settings_submenus
@@ -449,13 +380,13 @@ impl WorkbenchMenuRegistry {
                 submenus
                     .into_iter()
                     .map(
-                        |(order, separator_before, label, callback)| ScriptedSettingsSubmenu {
+                        |(order, separator_before, label, describe)| ScriptedSettingsSubmenu {
                             provider: provider.clone(),
                             twin_id,
                             order,
                             separator_before,
                             label,
-                            callback,
+                            describe,
                         },
                     ),
             );
@@ -473,29 +404,29 @@ impl WorkbenchMenuRegistry {
     }
 
     /// Register an independently owned HUD visibility menu contribution.
-    pub fn register_hud_menu<F>(&mut self, group: HudMenuGroup, callback: F)
+    pub fn register_hud_menu<F>(&mut self, group: HudMenuGroup, describe: F)
     where
-        F: Fn(&mut Ui, &mut MenuCtx) + Send + Sync + 'static,
+        F: Fn(&mut MenuRows, &MenuCtx) + Send + Sync + 'static,
     {
-        self.hud_menu.push((group, Arc::new(callback)));
+        self.hud_menu.push((group, Arc::new(describe)));
         self.hud_menu.sort_by_key(|(group, _)| *group);
     }
 
     /// Register a View → HUD controls contribution: an alternate way to press
     /// the buttons of the HUDs currently on screen.
-    pub fn register_hud_controls_menu<F>(&mut self, callback: F)
+    pub fn register_hud_controls_menu<F>(&mut self, describe: F)
     where
-        F: Fn(&mut Ui, &mut MenuCtx) + Send + Sync + 'static,
+        F: Fn(&mut MenuRows, &MenuCtx) + Send + Sync + 'static,
     {
-        self.hud_controls_menu.push(Arc::new(callback));
+        self.hud_controls_menu.push(Arc::new(describe));
     }
 
     /// Register an Edit-menu contribution.
-    pub fn register_edit_menu<F>(&mut self, callback: F)
+    pub fn register_edit_menu<F>(&mut self, describe: F)
     where
-        F: Fn(&mut Ui, &mut MenuCtx) + Send + Sync + 'static,
+        F: Fn(&mut MenuRows, &MenuCtx) + Send + Sync + 'static,
     {
-        self.edit_menu.push(Arc::new(callback));
+        self.edit_menu.push(Arc::new(describe));
     }
 
     /// Register an undo/redo availability probe.
@@ -507,35 +438,35 @@ impl WorkbenchMenuRegistry {
     }
 
     /// Register a Help-menu contribution.
-    pub fn register_help_menu<F>(&mut self, callback: F)
+    pub fn register_help_menu<F>(&mut self, describe: F)
     where
-        F: Fn(&mut Ui, &mut MenuCtx) + Send + Sync + 'static,
+        F: Fn(&mut MenuRows, &MenuCtx) + Send + Sync + 'static,
     {
-        self.help_menu.push(Arc::new(callback));
+        self.help_menu.push(Arc::new(describe));
     }
 
     /// Register a File-menu contribution.
-    pub fn register_file_menu<F>(&mut self, callback: F)
+    pub fn register_file_menu<F>(&mut self, describe: F)
     where
-        F: Fn(&mut Ui, &mut MenuCtx) + Send + Sync + 'static,
+        F: Fn(&mut MenuRows, &MenuCtx) + Send + Sync + 'static,
     {
-        self.file_menu.push(Arc::new(callback));
+        self.file_menu.push(Arc::new(describe));
     }
 
     /// Register a Time-menu contribution.
-    pub fn register_time_menu<F>(&mut self, callback: F)
+    pub fn register_time_menu<F>(&mut self, describe: F)
     where
-        F: Fn(&mut Ui, &mut MenuCtx) + Send + Sync + 'static,
+        F: Fn(&mut MenuRows, &MenuCtx) + Send + Sync + 'static,
     {
-        self.time_menu.push(Arc::new(callback));
+        self.time_menu.push(Arc::new(describe));
     }
 
     /// Register a custom top-level menu.
-    pub fn register_custom_menu<F>(&mut self, name: impl Into<String>, callback: F)
+    pub fn register_custom_menu<F>(&mut self, name: impl Into<String>, describe: F)
     where
-        F: Fn(&mut Ui, &mut MenuCtx) + Send + Sync + 'static,
+        F: Fn(&mut MenuRows, &MenuCtx) + Send + Sync + 'static,
     {
-        self.custom_menus.push((name.into(), Arc::new(callback)));
+        self.custom_menus.push((name.into(), Arc::new(describe)));
     }
 }
 

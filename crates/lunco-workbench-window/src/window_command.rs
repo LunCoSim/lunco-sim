@@ -1,6 +1,6 @@
 //! OS window commands — Minimize / Maximize / SetWindowSize / Close — and the
 //! `merged_titlebar_window()` helper that configures a `Window` so the
-//! host's egui menu bar doubles as the OS title bar (decorations off on
+//! host's menu bar doubles as the OS title bar (decorations off on
 //! Linux/Windows, transparent fullsize titlebar on
 //! macOS).
 //!
@@ -139,7 +139,7 @@ impl Plugin for WindowCommandPlugin {
     }
 }
 
-/// Configure a `Window` so the workbench's egui menu bar replaces the OS title
+/// Configure a `Window` so the workbench's menu bar replaces the OS title
 /// bar on Linux/Windows; macOS uses a transparent fullsize titlebar. Spread it
 /// into your `WindowPlugin`:
 ///

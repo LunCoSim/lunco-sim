@@ -3,7 +3,6 @@
 //! `camera_views`.
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
-use bevy_egui::egui;
 use lunco_capture::camera_feed::{
     CameraFeeds, CreateCameraFeed, MAX_CAMERA_FEEDS, RemoveCameraFeed, SetCameraFeed,
     SetCameraFeedResolution,
@@ -681,51 +680,47 @@ fn set_all_camera_hud_visibility(
     state.visibility_overrides = feeds.instances.keys().map(|id| (*id, event.0)).collect();
 }
 
-/// List existing camera HUDs without closing or reallocating their render feeds.
-pub(super) fn camera_hud_menu_ui(
-    ui: &mut egui::Ui,
-    ctx: &mut lunco_workbench_core::MenuCtx<'_>,
+/// The camera HUDs that are open. Hiding one keeps its render feed.
+pub(super) fn camera_hud_menu(
+    menu: &mut lunco_workbench_core::MenuRows,
+    ctx: &lunco_workbench_core::MenuCtx,
     available: bool,
 ) {
-    let Some(feeds) = ctx.resource::<CameraFeeds>() else {
-        return;
-    };
-    let Some(state) = ctx.resource::<CameraFeedUiState>() else {
+    let (Some(feeds), Some(state)) = (
+        ctx.resource::<CameraFeeds>(),
+        ctx.resource::<CameraFeedUiState>(),
+    ) else {
         return;
     };
     let layout = ctx.resource::<WorkbenchSnapshot>();
-    let rows: Vec<_> = feeds
-        .instances
-        .iter()
-        .map(|(id, feed)| {
-            let title = if feed.source.is_none() {
-                format!("Camera view {id}")
-            } else {
-                feed.label.clone()
-            };
-            (
-                *id,
-                title,
-                state.visibility_overrides.get(id).copied(),
-                state.shown_in(*id, layout),
-            )
-        })
-        .collect();
-    for (id, title, preference, in_perspective) in rows {
-        if let Some(enabled) = ui
-            .push_id(("camera_hud", id), |ui| {
-                lunco_workbench_core::HudVisibility {
-                    enabled: preference.unwrap_or(true),
-                    available: available && in_perspective,
-                }
-                .menu_row(ui, title, preference)
-                .choice
-            })
-            .inner
-        {
-            ctx.trigger(SetCameraHudVisibility { id, enabled });
-        }
+    for (id, feed) in &feeds.instances {
+        let id = *id;
+        let title = if feed.source.is_none() {
+            format!("Camera view {id}")
+        } else {
+            feed.label.clone()
+        };
+        let preference = state.visibility_overrides.get(&id).copied();
+        let visibility = lunco_workbench_core::HudVisibility {
+            enabled: preference.unwrap_or(true),
+            available: available && state.shown_in(id, layout),
+        };
+        menu.hud(
+            &format!("camera_{id}"),
+            title,
+            visibility,
+            preference,
+            move |ctx, enabled| ctx.trigger(SetCameraHudVisibility { id, enabled }),
+        );
     }
+    menu.item("new_camera", "New camera view", |ctx| {
+        ctx.trigger(AddCameraView {});
+    })
+    .hint("Open another independent camera view. Choose its camera from the view's toolbar.")
+    .enabled(
+        feeds.instances.len() < MAX_CAMERA_FEEDS,
+        "All camera views are in use. Close one before adding another.",
+    );
 }
 
 impl CameraFeedUiState {

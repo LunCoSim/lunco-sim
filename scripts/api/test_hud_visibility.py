@@ -60,9 +60,6 @@ def main() -> None:
                         "button": "Primary", "state": state, "x": x, "y": y}})
                     time.sleep(.08)
 
-            def control(name):
-                return wait_until(session, name, lambda: card().get("controls", {}).get(name), timeout=10)
-
             def press(state, act):
                 """Do what the card's HTML button does."""
                 key = wait_until(session, "card key", lambda: state().get("key"), timeout=10)
@@ -71,58 +68,16 @@ def main() -> None:
             def dock_act(state):
                 return "float" if state().get("docked") else "dock"
 
-            def stable_rect(read, description):
-                previous, repeated = None, 0
-                deadline = time.monotonic() + 10
-                while time.monotonic() < deadline:
-                    rect = read()
-                    if rect and rect[3] >= 17 and rect == previous:
-                        repeated += 1
-                        if repeated >= 3:
-                            return rect
-                    else:
-                        repeated = 0
-                    previous = rect
-                    time.sleep(.15)
-                raise RuntimeError(f"unsettled or clipped landmark: {description}")
+            def choose(entry):
+                command(session, "ChooseMenuEntry", entry=f"view.huds.{entry}")
 
-            def menu(name):
-                return wait_until(session, name, lambda: inspect().get("menus", {}).get(name), timeout=10)
-
-            def scroll_to_row(read, direction, description, group):
-                # egui retains submenu scroll position across openings. Scroll
-                # until the measured row is fully visible and stationary.
-                for _ in range(12):
-                    rect = read()
-                    if rect and rect[3] >= 17:
-                        return stable_rect(read, description)
-                    x, y, w, h = menu(f"menu.huds.{group}")
-                    command(session, "InjectWindowInput", event={"PointerMove": {
-                        "x": x + w + 80, "y": y + h + 80}})
-                    command(session, "InjectWindowInput", event={"Scroll": {
-                        "x": 0.0, "y": direction * 3.0}})
-                    time.sleep(.25)
-                raise RuntimeError(f"{description} never scrolled into view")
-
-            def close_huds():
-                if inspect().get("menus", {}).get("menu.huds"):
-                    click(menu("menu.view"))
-                    wait_until(session, "View menu closed",
-                               lambda: not inspect().get("menus", {}).get("menu.huds"), timeout=10)
-
-            def open_huds(group=None):
-                if not inspect().get("menus", {}).get("menu.huds.show_all"):
-                    if not inspect().get("menus", {}).get("menu.huds"):
-                        click(menu("menu.view"))
-                    x, y, width, height = menu("menu.huds")
-                    command(session, "InjectWindowInput", event={"PointerMove": {
-                        "x": x + width / 2, "y": y + height / 2}})
-                    menu("menu.huds.show_all")
-                if group:
-                    x, y, width, height = menu(f"menu.huds.{group}")
-                    command(session, "InjectWindowInput", event={"PointerMove": {
-                        "x": x + width / 2, "y": y + height / 2}})
-                    time.sleep(.35)
+            def hud_menu(group, title):
+                """The key, below `view.huds`, of a HUD's submenu."""
+                def find():
+                    rows = command(session, "InspectMenus", menu=f"view.huds.{group}")["entries"]
+                    return next((row["key"].removeprefix("view.huds.") for row in rows
+                                 if title in row["label"] or title in row["key"]), None)
+                return wait_until(session, f"menu of {title}", find, timeout=10)
 
             wait_until(session, "built-in camera listed before Twin open",
                        lambda: runtime_hud().get("group") == "builtin")
@@ -187,12 +142,9 @@ def main() -> None:
             press(card, "hide")
             expect("hidden by user", user_hidden=True, available=True, visible=False, hint=original)
             session.capture_screenshot(output / "hidden.png")
-            open_huds("twin")
-            rect = control("menu.show")
-            click(rect)
+            choose(hud_menu("twin", "Test instructions") + ".show")
             expect("restored through menu", user_hidden=False, available=True, visible=True, hint=original)
-            # Act on the menu's real native controls; showing cannot bypass authored scope.
-            close_huds()
+            # Showing cannot bypass authored scope.
             graph = command(session, "CreateGraphHud")["hud"]
 
             def graph_visible(expected):
@@ -201,16 +153,12 @@ def main() -> None:
 
             command(session, "ActivatePerspective", id="analysis")
             expect("unavailable in other perspective", available=False, user_hidden=False, visible=False)
-            open_huds()
-            click(menu("menu.huds.hide_all"))
+            choose("hide_all")
             expect("global hide", available=False, user_hidden=True, visible=False)
             wait_until(session, "native graph hidden", lambda: graph_visible(False), timeout=10)
-            close_huds()
-            open_huds()
-            click(menu("menu.huds.show_all"))
+            choose("show_all")
             expect("global show retains authored scope", available=False, user_hidden=False, visible=False)
             wait_until(session, "native graph restored", lambda: graph_visible(True), timeout=10)
-            close_huds()
             command(session, "RemoveGraphHud", hud=graph)
             command(session, "ActivatePerspective", id="sandbox_view")
             expect("available after perspective return", available=True, visible=True, user_hidden=False)
@@ -234,17 +182,12 @@ def main() -> None:
             expect_runtime("initial HTML HUD", title="Camera status", group="builtin", enabled=True,
                            available=True, rendered=True)
             session.capture_screenshot(output / "rover-lab-float.png")
-            open_huds("builtin")
-            click(scroll_to_row(lambda: runtime_hud().get("menu_hide"), -1,
-                                "camera status menu", "builtin"))
+            choose(hud_menu("builtin", "Camera status") + ".hide")
             expect_runtime("HTML HUD hidden", enabled=False, available=True, rendered=False)
             session.capture_screenshot(output / "html-hidden.png")
-            open_huds("builtin")
-            click(scroll_to_row(lambda: runtime_hud().get("menu_auto"), -1,
-                                "camera status restore row", "builtin"))
+            choose(hud_menu("builtin", "Camera status") + ".auto")
             expect_runtime("HTML HUD restored", enabled=True, available=True, rendered=True, override=None)
             session.capture_screenshot(output / "html-restored.png")
-            close_huds()
             # Dock the actual authored tutorial, not just the isolated probe.
             press(lab_card, "dock")
             wait_until(session, "rover guidance and scene visible side by side",
@@ -263,13 +206,10 @@ def main() -> None:
                        lambda: lab_card().get("available") and lab_card().get("user_hidden")
                        and not lab_card().get("visible"), timeout=10)
             command(session, "ActivatePerspective", id="sandbox_view")
-            open_huds("twin")
-            click(scroll_to_row(lambda: lab_card().get("controls", {}).get("menu.show"), 1,
-                                "rover lab menu row", "twin"))
+            choose(hud_menu("twin", lab_card()["title"]) + ".show")
             wait_until(session, "rover guidance restored without changing the lesson",
                        lambda: lab_card().get("visible") and not lab_card().get("user_hidden")
                        and lab_card().get("hint", "").startswith("1/6"), timeout=10)
-            close_huds()
 
             # Run the authored positive and negative layout/title verdict
             # alongside the lesson without replacing its own script.
@@ -293,20 +233,12 @@ def main() -> None:
             wait_until(session, "Crater Cup startup",
                        lambda: workbench().get("active_perspective") == "twin/instruments"
                        and runtime_hud().get("rendered") and grid_rendered(), timeout=180)
-            open_huds("builtin")
-            scroll_to_row(lambda: runtime_hud().get("menu_show"), -1, "built-in camera controls", "builtin")
-            session.capture_screenshot(output / "built-in-huds.png")
-            close_huds()
-            open_huds("twin")
-            scroll_to_row(lambda: floating().get("menu_show"), -1, "Twin floating grid controls", "twin")
-            session.capture_screenshot(output / "twin-huds.png")
+            hud_menu("builtin", "Camera status")
+            grid = hud_menu("twin", "twin_instruments")
             for mode, override, rendered in (("hide", False, False), ("show", True, True), ("auto", None, True)):
-                open_huds("twin")
-                click(scroll_to_row(lambda: floating().get(f"menu_{mode}"), -1,
-                                    f"floating grid {mode}", "twin"))
+                choose(f"{grid}.{mode}")
                 wait_until(session, f"floating grid {mode} effective",
                            lambda: floating().get("override") == override and grid_rendered() is rendered)
-            close_huds()
             # Native windows and image controls follow the same viewport gate
             # as the retained camera selector in the Twin's Instruments view.
             for view in command(session, "InspectCameraHudWindows")["views"]:

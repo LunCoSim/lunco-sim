@@ -48,7 +48,7 @@ pub mod view;
 pub mod viz;
 #[cfg(feature = "ui")]
 pub use ui::graph_hud::{
-    CreateGraphHud, GraphHudSnapshot, RemoveGraphHud, SetGraphHud, graph_hud_menu_ui,
+    CreateGraphHud, GraphHudSnapshot, RemoveGraphHud, SetGraphHud, graph_hud_menu,
     workspace_ids as graph_hud_workspace_ids, workspace_revision as graph_hud_workspace_revision,
     workspace_snapshots as graph_hud_workspace_snapshots,
 };

@@ -6,31 +6,91 @@
 //! Only drawn when the scene actually declared celestial bodies (§11e) — no sky, no
 //! sky clock.
 //!
-//! Two surfaces, ONE body of controls ([`sky_clock_ui`]):
-//!
-//! * the workbench **Time** menu, always available (`sky_clock_menu_ui`);
-//! * the floating pill, which is OFF by default and opted into via
-//!   [`OverlaySettings`](super::overlays::OverlaySettings).
-//!
-//! The overlay is a convenience, not the only way in — hiding it must not take the
-//! celestial clock with it.
+//! The clock is always at hand in the **Time** menu ([`sky_clock_menu`]) and on the
+//! Time page of the Settings panel ([`sky_clock_rows`]), where a date can be typed.
+//! The floating pill ([`draw_celestial_time`]) is off by default and opted into via
+//! [`OverlaySettings`](super::overlays::OverlaySettings).
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 
 use lunco_celestial::CelestialBody;
 use lunco_time::{CelestialTime, Clocks, SceneTimeState, SetCelestialClock, TimeDomain};
-use lunco_workbench_core::MenuCtx;
+use lunco_ui::property_panel::Rows;
+use lunco_ui::settings_panel::OpenSettings;
+use lunco_workbench_core::{MenuCtx, MenuRows, PanelCtx};
 
 fn sky_clock_state(clocks: Clocks, domain: Option<TimeDomain>) -> Option<f64> {
     let domain = domain?;
     (domain.parent == Some(clocks.sim)).then_some(domain.scale)
 }
 
-/// The sky-clock controls, drawn into whatever `Ui` is given.
-///
-/// Takes the state it needs rather than queries, so the same widget serves a
-/// system (which has `Res`/`Query`) and a menu callback.
+/// Why there is no sky clock to show, for the menu and the Settings page.
+struct NoSkyClock(&'static str);
+
+/// The epoch and rate of the sky clock. A scene without celestial bodies has none.
+fn sky_clock<'a>(
+    bodies: bool,
+    scene: Option<&SceneTimeState>,
+    clocks: Option<&Clocks>,
+    celestial: Option<&CelestialTime>,
+    domain: impl FnOnce(Entity) -> Option<&'a TimeDomain>,
+) -> Result<(f64, f64), NoSkyClock> {
+    if !bodies {
+        return Err(NoSkyClock("No sky in this scene"));
+    }
+    if !scene.is_some_and(|scene| scene.is_ready() && scene.transition_id.is_some()) {
+        return Err(NoSkyClock("Scene clock loading…"));
+    }
+    clocks
+        .zip(celestial)
+        .and_then(|(clocks, celestial)| {
+            let scale = sky_clock_state(*clocks, domain(clocks.celestial).copied())?;
+            Some((celestial.epoch_jd, scale))
+        })
+        .ok_or(NoSkyClock("Celestial clock unavailable"))
+}
+
+fn utc_label(epoch_jd: f64) -> String {
+    lunco_time::tdb_jd_to_utc_string(epoch_jd)
+        .unwrap_or_else(|error| format!("UTC unavailable: {error}"))
+}
+
+/// The rates offered for the sky, with their labels.
+fn sky_rates() -> impl Iterator<Item = (f64, String)> {
+    let rates = [
+        1.0_f64,
+        100.0,
+        1_000.0,
+        10_000.0,
+        lunco_time::MAX_CELESTIAL_TIME_RATE,
+    ];
+    rates.into_iter().map(|rate| {
+        let label = if rate >= 1000.0 {
+            format!("{}k×", rate / 1000.0)
+        } else {
+            format!("{rate}×")
+        };
+        (rate, label)
+    })
+}
+
+const RATE_HINT: &str = "Scale the shared celestial epoch relative to WorldTime. The default is 1×.\nModelica reads the latest sample at its ordinary fixed-step cadence; changing this rate does not add physics or Modelica steps.";
+
+fn seek_to_now() -> Result<SetCelestialClock, lunco_notifications_core::ShowNotification> {
+    lunco_time::utc_now_tdb_jd()
+        .map(|now| SetCelestialClock {
+            epoch_jd: Some(now),
+            ..default()
+        })
+        .map_err(|error| lunco_notifications_core::ShowNotification {
+            text: error.to_string(),
+            kind: "warn".into(),
+            secs: 0.0,
+        })
+}
+
+/// The controls of the floating pill.
 /// Returns the requested clock command or a conversion error. The caller owns
 /// command dispatch and warning notification in its UI context.
 fn sky_clock_ui(
@@ -61,11 +121,7 @@ fn sky_clock_ui(
 
     // ── Seek to a date ────────────────────────────────────────────────────
     //
-    // The buffer lives in egui memory keyed by the widget id, not in a `Local`:
-    // this body is drawn from BOTH the Time menu and the floating pill, and a
-    // per-caller `Local` would give the two surfaces different half-typed text.
-    // A replacement scene seeds a new draft from its installed clock. Edits
-    // remain shared across both surfaces within that scene.
+    // A replacement scene seeds a new draft from its installed clock.
     let buf_id = egui::Id::new("sky_clock_seek_buf");
     let mut buf = ui
         .data(|d| d.get_temp::<(lunco_core::SceneTransitionId, String)>(buf_id))
@@ -130,23 +186,10 @@ fn sky_clock_ui(
         );
         // The celestial epoch scales from WorldTime. Physics retains its fixed
         // timestep; models consume the shared celestial sample at that cadence.
-        for m in [
-            1.0_f64,
-            100.0,
-            1_000.0,
-            10_000.0,
-            lunco_time::MAX_CELESTIAL_TIME_RATE,
-        ] {
-            let label = if m >= 1000.0 {
-                format!("{}k×", m / 1000.0)
-            } else {
-                format!("{m}×")
-            };
+        for (m, label) in sky_rates() {
             if ui
                 .selectable_label((scale - m).abs() < f64::EPSILON, label)
-                .on_hover_text(
-                    "Scale the shared celestial epoch relative to WorldTime. The default is 1×.\nModelica reads the latest sample at its ordinary fixed-step cadence; changing this rate does not add physics or Modelica steps.",
-                )
+                .on_hover_text(RATE_HINT)
                 .clicked()
             {
                 request = Ok(Some(SetCelestialClock {
@@ -160,43 +203,93 @@ fn sky_clock_ui(
     request
 }
 
-/// The sky clock as a **Time menu** section. Draws nothing when the scene declared
-/// no celestial bodies — no sky, no sky clock, the same rule the overlay follows.
-pub(crate) fn sky_clock_menu_ui(ui: &mut egui::Ui, ctx: &mut MenuCtx) {
-    if !ctx.has_component::<CelestialBody>() {
-        ui.label(egui::RichText::new("No sky in this scene").weak());
-        return;
-    }
-    let Some(scene) = ctx
-        .resource::<SceneTimeState>()
-        .filter(|state| state.is_ready())
-        .and_then(|state| state.transition_id)
-    else {
-        ui.label(egui::RichText::new("Scene clock loading…").weak());
-        return;
+/// The sky clock's rows in the Time menu.
+pub(crate) fn sky_clock_menu(menu: &mut MenuRows, ctx: &MenuCtx) {
+    let clock = sky_clock(
+        ctx.has_component::<CelestialBody>(),
+        ctx.resource(),
+        ctx.resource(),
+        ctx.resource(),
+        |clock| ctx.get(clock),
+    );
+    let (epoch_jd, scale) = match clock {
+        Ok(clock) => clock,
+        Err(NoSkyClock(why)) => {
+            menu.note(why);
+            return;
+        }
     };
-    let (Some(clocks), Some(celestial)) = (
-        ctx.resource::<Clocks>().copied(),
-        ctx.resource::<CelestialTime>().copied(),
-    ) else {
-        return;
-    };
-    let state = sky_clock_state(clocks, ctx.get::<TimeDomain>(clocks.celestial).copied());
-    let Some(scale) = state else {
-        ui.label(egui::RichText::new("Celestial clock unavailable").weak());
-        return;
-    };
+    menu.note(format!("Sky: {}", utc_label(epoch_jd)));
+    menu.menu("sky_rate", "Sky rate", |menu| {
+        for (rate, label) in sky_rates() {
+            menu.item(&format!("x{rate}"), label, move |ctx| {
+                ctx.trigger(SetCelestialClock {
+                    scale: Some(rate),
+                    ..default()
+                });
+            })
+            .radio((scale - rate).abs() < f64::EPSILON);
+        }
+    })
+    .hint(RATE_HINT);
+    menu.item("sky_now", "Set the sky to now", |ctx| match seek_to_now() {
+        Ok(seek) => ctx.trigger(seek),
+        Err(problem) => ctx.trigger(problem),
+    })
+    .hint("Seek the shared celestial clock to the current UTC date");
+    menu.item("sky_date", "Set the sky to a date…", |ctx| {
+        ctx.trigger(OpenSettings {
+            page: "time".to_owned(),
+        });
+    });
+}
 
-    let utc = lunco_time::tdb_jd_to_utc_string(celestial.epoch_jd);
-    match sky_clock_ui(ui, &utc, celestial.epoch_jd, scale, scene) {
-        Ok(Some(req)) => ctx.trigger(req),
-        Ok(None) => {}
-        Err(text) => ctx.trigger(lunco_notifications_core::ShowNotification {
-            text,
-            kind: "warn".into(),
-            secs: 0.0,
-        }),
-    }
+/// The Time page of the Settings panel.
+pub(crate) fn sky_clock_rows(rows: &mut Rows, ctx: &mut PanelCtx) {
+    let clock = sky_clock(
+        ctx.has_component::<CelestialBody>(),
+        ctx.resource(),
+        ctx.resource(),
+        ctx.resource(),
+        |clock| ctx.get(clock),
+    );
+    let (epoch_jd, scale) = match clock {
+        Ok(clock) => clock,
+        Err(NoSkyClock(why)) => {
+            rows.note(why);
+            return;
+        }
+    };
+    rows.hint("Complete UTC datetime: YYYY-MM-DDTHH:MM:SS.sssZ. Leap seconds are checked. All celestial consumers read this same epoch.")
+        .checked_text(
+            "date",
+            "Sky (UTC)",
+            &utc_label(epoch_jd),
+            |text| {
+                lunco_time::utc_string_to_tdb_jd(text)
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            },
+            |ctx, text| {
+                if let Ok(epoch) = lunco_time::utc_string_to_tdb_jd(text) {
+                    ctx.trigger(SetCelestialClock {
+                        epoch_jd: Some(epoch),
+                        ..default()
+                    });
+                }
+            },
+        );
+    rows.action("now", "Set the sky to now", |ctx| match seek_to_now() {
+        Ok(seek) => ctx.trigger(seek),
+        Err(problem) => ctx.trigger(problem),
+    });
+    rows.hint(RATE_HINT)
+        .pick("rate", "Sky rate", &scale, sky_rates(), |ctx, rate| {
+            ctx.trigger(SetCelestialClock {
+                scale: Some(rate),
+                ..default()
+            });
+        });
 }
 
 /// Paint the sky-clock pill (top-left, under the view switcher) and dispatch

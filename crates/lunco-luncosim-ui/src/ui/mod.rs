@@ -646,10 +646,7 @@ impl Plugin for LunCoSimUiPlugin {
             })
             .add_systems(
                 Startup,
-                (
-                    scripted_menus::register_navigation,
-                    register_camera_menu,
-                ),
+                (scripted_menus::register_navigation, register_camera_menu),
             )
             .add_observer(
                 |_t: On<lunco_core::SceneTransitionStarted>,
@@ -1085,72 +1082,76 @@ fn reset_runtime_ui_dropdowns_on_twin_closed(
     }
 }
 
-/// Labels for the native Camera menu remain authored camera-domain commands.
-/// The in-scene dropdown below is generic and reads its option records from the
-/// runtime exposure snapshot.
+/// One authored option of a dropdown: its row key, label and group, and what
+/// choosing it runs.
+struct DropdownOption {
+    key: String,
+    label: String,
+    group: Option<String>,
+    action: (String, lunco_hooks::HookValue),
+}
+
+/// The options a dropdown offers now, or `None` while its source is not published.
 fn runtime_ui_dropdown_options(
+    exposure: &lunco_exposure_core::ExposureSurface,
+    definition: &runtime_ui::RuntimeUiDropdownDefinition,
+) -> Option<Vec<DropdownOption>> {
+    let Some(lunco_exposure_core::ExposureValue::Array(values)) =
+        exposure.properties.get(&definition.source)
+    else {
+        return None;
+    };
+    let options = values.iter().filter_map(|value| {
+        let fields = runtime_ui::collection_item_fields(value, &definition.key)?;
+        let field = |wanted: &str| {
+            let field = fields.iter().find(|(name, _)| name == wanted);
+            field.map(|(_, value)| value.clone())
+        };
+        Some(DropdownOption {
+            key: field(&definition.key)?,
+            label: field(&definition.label)?,
+            group: definition.group.as_deref().and_then(field),
+            action: runtime_ui_dropdown_action(&fields, definition)?,
+        })
+    });
+    Some(options.collect())
+}
+
+/// Draw the options of an in-scene dropdown that match `search`. Returns the
+/// action of the one that was chosen.
+fn show_dropdown_options(
     ui: &mut egui::Ui,
     exposure: &lunco_exposure_core::ExposureSurface,
     definition: &runtime_ui::RuntimeUiDropdownDefinition,
     selected_key: Option<&str>,
     search: &str,
 ) -> Option<(String, lunco_hooks::HookValue)> {
-    let Some(lunco_exposure_core::ExposureValue::Array(values)) =
-        exposure.properties.get(&definition.source)
-    else {
+    let Some(options) = runtime_ui_dropdown_options(exposure, definition) else {
         ui.label("No authored options are available.");
         return None;
     };
-
     let mut selected = None;
     let mut previous_group = None;
     let mut shown = 0;
-    for value in values {
-        let Some(fields) = runtime_ui::collection_item_fields(value, &definition.key) else {
-            continue;
-        };
-        let Some(key) = fields
-            .iter()
-            .find(|(name, _)| name == &definition.key)
-            .map(|(_, value)| value.as_str())
-        else {
-            continue;
-        };
-        let Some(label) = fields
-            .iter()
-            .find(|(name, _)| name == &definition.label)
-            .map(|(_, value)| value.as_str())
-        else {
-            continue;
-        };
-        let Some(option_action) = runtime_ui_dropdown_action(&fields, definition) else {
-            continue;
-        };
-        let group = definition.group.as_ref().and_then(|field| {
-            fields
-                .iter()
-                .find(|(name, _)| name == field)
-                .map(|(_, value)| value.as_str())
-        });
-        if !runtime_ui_dropdown_matches(&search, key, label, group) {
+    for option in options {
+        let group = option.group.as_deref();
+        if !runtime_ui_dropdown_matches(search, &option.key, &option.label, group) {
             continue;
         }
-        if let Some(group) = group {
-            if previous_group.as_deref() != Some(group) {
-                if shown > 0 {
-                    ui.separator();
-                }
-                ui.strong(group);
-                previous_group = Some(group.to_owned());
+        if option.group.is_some() && previous_group != option.group {
+            if shown > 0 {
+                ui.separator();
             }
+            ui.strong(option.group.as_deref().unwrap_or_default());
+            previous_group = option.group;
         }
         shown += 1;
         if ui
-            .selectable_label(selected_key == Some(key), label)
-            .on_hover_text(key)
+            .selectable_label(selected_key == Some(option.key.as_str()), &option.label)
+            .on_hover_text(&option.key)
             .clicked()
         {
-            selected = Some(option_action);
+            selected = Some(option.action);
         }
     }
     if shown == 0 {
@@ -1358,7 +1359,7 @@ fn draw_runtime_ui_dropdowns(
         egui::ScrollArea::vertical()
             .max_height(max_height)
             .show(ui, |ui| {
-                selected_action = runtime_ui_dropdown_options(
+                selected_action = show_dropdown_options(
                     ui,
                     exposure,
                     definition,
@@ -1398,74 +1399,91 @@ fn draw_runtime_ui_dropdowns(
     }
 }
 
-/// Register an egui-hosted, keyboard-accessible route to the same semantic
-/// camera actions used by the retained 3D overlay. HUI remains the compact
-/// in-viewport presentation; it is not the sole way to operate an essential
-/// camera mode because retained HTML currently exposes no accessibility tree.
+/// Run an authored camera action for the open Twin and scene.
+fn run_camera_action(
+    ctx: &mut lunco_workbench_core::MenuCtx,
+    action: String,
+    parameters: lunco_hooks::HookValue,
+) {
+    let scope = runtime_ui::RuntimeUiActionScope::capture(
+        ctx.resource::<lunco_workspace::WorkspaceResource>(),
+        ctx.resource::<lunco_core::SceneTransitionCoordinator>(),
+    );
+    ctx.trigger(runtime_ui::RuntimeUiAction {
+        scope,
+        action,
+        source: Entity::PLACEHOLDER,
+        parameters,
+    });
+}
+
+/// The Camera menu runs the same semantic camera actions as the overlay in the
+/// scene, so a camera can be chosen while that overlay is hidden.
 fn register_camera_menu(world: &mut World) {
     let Some(mut menus) = world.get_resource_mut::<WorkbenchMenuRegistry>() else {
         return;
     };
-    menus.register_custom_menu("Camera", |ui, ctx| {
-        let state = ctx.resource::<CameraSelectionStatus>().cloned();
-        if state.is_some() {
-            let dropdown = ctx
-                .resource::<runtime_ui::RuntimeUiManifestState>()
-                .and_then(|state| state.manifest())
-                .and_then(|manifest| {
-                    manifest
-                        .surfaces
-                        .iter()
-                        .find(|surface| surface.namespace == "camera-status")
-                        .and_then(|surface| surface.dropdowns.first())
-                });
-            let exposure = ctx
-                .resource::<lunco_exposure_core::EngineExposures>()
-                .and_then(|exposures| exposures.surfaces.get("camera-status"));
-            if let (Some(dropdown), Some(exposure)) = (dropdown, exposure) {
-                let selected_key = dropdown
+    menus.register_custom_menu("Camera", |menu, ctx| {
+        let dropdown = ctx
+            .resource::<runtime_ui::RuntimeUiManifestState>()
+            .and_then(|state| state.manifest())
+            .and_then(|manifest| {
+                let mut surfaces = manifest.surfaces.iter();
+                surfaces.find(|surface| surface.namespace == "camera-status")
+            })
+            .and_then(|surface| surface.dropdowns.first());
+        let exposure = ctx
+            .resource::<lunco_exposure_core::EngineExposures>()
+            .and_then(|exposures| exposures.surfaces.get("camera-status"));
+        let ready = ctx.resource::<CameraSelectionStatus>().is_some();
+        let options = dropdown
+            .zip(exposure)
+            .filter(|_| ready)
+            .and_then(|(dropdown, exposure)| {
+                let options = runtime_ui_dropdown_options(exposure, dropdown)?;
+                let chosen = dropdown
                     .selected_source
                     .as_deref()
                     .and_then(|source| exposure.properties.get(source))
                     .and_then(lunco_exposure_core::ExposureValue::scalar_render);
-                if let Some((action, parameters)) =
-                    runtime_ui_dropdown_options(ui, exposure, dropdown, selected_key.as_deref(), "")
-                {
-                    let scope = runtime_ui::RuntimeUiActionScope::capture(
-                        ctx.resource::<lunco_workspace::WorkspaceResource>(),
-                        ctx.resource::<lunco_core::SceneTransitionCoordinator>(),
-                    );
-                    ctx.trigger(runtime_ui::RuntimeUiAction {
-                        scope,
-                        action,
-                        source: Entity::PLACEHOLDER,
-                        parameters,
-                    });
-                    ui.close();
+                Some((options, chosen))
+            });
+        match options {
+            Some((options, chosen)) => {
+                let mut group = None;
+                for option in options {
+                    if option.group.is_some() && group != option.group {
+                        menu.separator();
+                        menu.note(option.group.as_deref().unwrap_or_default());
+                        group = option.group;
+                    }
+                    let (action, parameters) = option.action;
+                    menu.item(
+                        &lunco_workbench_core::menu_id(&option.key),
+                        option.label,
+                        move |ctx| run_camera_action(ctx, action.clone(), parameters.clone()),
+                    )
+                    .radio(chosen.as_deref() == Some(option.key.as_str()))
+                    .hint(option.key);
                 }
             }
-        } else {
-            ui.label("Camera state is not ready.");
-        }
-        let actions = [
-            ("Surface view", "view.surface"),
-            ("Orbit Moon", "view.body.moon"),
-            ("Orbit Earth", "view.body.earth"),
-        ];
-        for (label, action) in actions {
-            if ui.button(label).clicked() {
-                let scope = runtime_ui::RuntimeUiActionScope::capture(
-                    ctx.resource::<lunco_workspace::WorkspaceResource>(),
-                    ctx.resource::<lunco_core::SceneTransitionCoordinator>(),
-                );
-                ctx.trigger(runtime_ui::RuntimeUiAction {
-                    scope,
-                    action: action.to_owned(),
-                    source: Entity::PLACEHOLDER,
-                    parameters: lunco_hooks::HookValue::Map(Vec::new()),
-                });
-                ui.close();
+            None => {
+                menu.note("Camera state is not ready.");
             }
+        }
+        menu.separator();
+        for (id, label, action) in [
+            ("surface", "Surface view", "view.surface"),
+            ("orbit_moon", "Orbit Moon", "view.body.moon"),
+            ("orbit_earth", "Orbit Earth", "view.body.earth"),
+        ] {
+            menu.item(id, label, move |ctx| {
+                run_camera_action(
+                    ctx,
+                    action.to_owned(),
+                    lunco_hooks::HookValue::Map(Vec::new()),
+                );
+            });
         }
     });
 }
