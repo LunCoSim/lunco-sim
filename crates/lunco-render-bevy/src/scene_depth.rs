@@ -3,8 +3,10 @@
 //! Look/material/camera topology invalidates this owner. A drawn volume
 //! enables Bevy's existing prepass on 3D views, including previews.
 //! Only automatically supplied components are retired with the last consumer.
+//! WebGL cannot copy the depth that a prepass draws, so in a page a volume does
+//! without it (`shaders/volume_resolution.wesl`).
 
-use bevy::core_pipeline::prepass::DepthPrepass;
+use bevy::core_pipeline::{core_3d::DEPTH_PREPASS_TEXTURE_SUPPORTED, prepass::DepthPrepass};
 use bevy::pbr::MeshMaterial3d;
 use bevy::prelude::*;
 use lunco_materials::ShaderLook;
@@ -64,7 +66,7 @@ fn reconcile(
     retired_cameras: Query<Entity, (With<AutomaticSceneDepth>, Without<Camera3d>)>,
     mut commands: Commands,
 ) {
-    let required = consumers.iter().any(|look| look.medium);
+    let required = DEPTH_PREPASS_TEXTURE_SUPPORTED && consumers.iter().any(|look| look.medium);
     for (camera, has_depth, automatic, effect) in &cameras {
         let needed = required || effect.is_some_and(|effect| effect.enabled());
         if needed && !has_depth {

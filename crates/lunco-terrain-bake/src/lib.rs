@@ -208,6 +208,9 @@ pub const GRID_CACHE_VERSION: u64 = 3;
 /// OPFS namespace for full-resolution worker-baked DEM grids.
 pub const DEM_GRID_CACHE_NAMESPACE: &str = "terrain/dem-grid";
 
+/// Cache namespace of regolith detail bakes.
+pub const REGOLITH_CACHE_NAMESPACE: &str = "terrain/regolith";
+
 /// Cache key for a Full-stage DEM bake: FNV-1a over the format version, the raw
 /// the site id, the raw GeoTIFF bytes, and the bincoded [`DemBakeJob`]
 /// (crop/res/stamp params). Content-exact — hashing the ~40 MB tif costs ~tens

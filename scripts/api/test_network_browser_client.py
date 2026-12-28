@@ -11,6 +11,8 @@ The gate checks that:
 - the page takes the Twin's files from the host and shows the host's scene;
 - a user at the page drives a rover, and the host and the desktop client see it;
 - a user at the desktop client drives another rover, and the page sees it;
+- the page's thread is never held for long, and WebGL accepts every call;
+- a page that loses its graphics says so and offers to start again;
 - closing the page gives its rover back.
 
 Build first: `cargo build -p lunco-luncosim-server` and
@@ -46,6 +48,12 @@ DESKTOP_ROVER = "Comet"
 MOVED_M = 1.0
 # Both peers draw a rover that another peer drives a little behind the host.
 SAME_PLACE_M = 0.25
+# Chrome calls a page unresponsive after some seconds. A busy computer runs this
+# gate too, so the limit only refuses work that belongs in a worker.
+LONGEST_TASK_MS = 10_000
+LONG_TASKS = """window.longestTask = 0; new PerformanceObserver((list) => {
+  for (const task of list.getEntries()) window.longestTask = Math.max(window.longestTask, task.duration);
+}).observe({ entryTypes: ['longtask'] });"""
 
 
 class Page(http.server.SimpleHTTPRequestHandler):
@@ -106,7 +114,7 @@ class Browser:
         for domain in ("Runtime", "Log", "Page"):
             self.call(f"{domain}.enable")
         # A panic's caller is deeper than the ten frames Chrome keeps.
-        self.call("Page.addScriptToEvaluateOnNewDocument", source="Error.stackTraceLimit = 60")
+        self.call("Page.addScriptToEvaluateOnNewDocument", source=f"Error.stackTraceLimit = 60; {LONG_TASKS}")
         self.call("Page.navigate", url=self.url)
         return self
 
@@ -280,6 +288,18 @@ def share_session(host: ProductionSession, desktop: ProductionSession, page: Bro
 
     drive("desktop client", host, desktop, (page,), desktop_rover, lambda: throttle(0.6), lambda: throttle(0.0))
     page.picture(WORK / "watching.png")
+
+    longest = page.evaluate("window.longestTask")
+    if longest > LONGEST_TASK_MS:
+        raise RuntimeError(f"one task held the page for {longest / 1000:.1f} s")
+    refused = [line for line in page.console if "GL_INVALID" in line]
+    if refused:
+        raise RuntimeError(f"WebGL refused {len(refused)} calls, first: {refused[0]}")
+    print(f"  the longest task of the page took {longest / 1000:.1f} s; WebGL refused no call")
+    page.evaluate("document.querySelector('#bevy').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()")
+    wait_until("the page to say that its graphics stopped",
+               lambda: page.evaluate("!!document.querySelector('#lc-loading.error:not(.hidden) button')"), 15, 0.5)
+    print("  a page that loses its graphics says so and offers to reload")
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@ pub const LUNAR_REGOLITH_TILE_M: f64 = 8.0;
 const HORIZON_REACH_M: f64 = 1.0;
 
 /// Parameters of one regolith detail bake. All lengths are terrain-local metres.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RegolithDetailSpec {
     /// Texels per side. Must be a power of two of at least 64.
     pub res: usize,
@@ -149,6 +149,36 @@ pub struct RegolithDetailMaps {
     pub surface: Vec<u8>,
     /// Mean linear luminance of `albedo_srgb` after quantization.
     pub albedo_mean_linear: f32,
+}
+
+impl RegolithDetailMaps {
+    /// The three rasters and the mean, one after the other: how a web worker
+    /// sends a bake and how the browser stores it.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(self.albedo_srgb.len() * 3 + 4);
+        bytes.extend_from_slice(&self.albedo_srgb);
+        bytes.extend_from_slice(&self.normal);
+        bytes.extend_from_slice(&self.surface);
+        bytes.extend_from_slice(&self.albedo_mean_linear.to_le_bytes());
+        bytes
+    }
+
+    /// Read [`Self::to_bytes`] of a bake at `res`; `None` for any other content.
+    pub fn from_bytes(res: usize, bytes: &[u8]) -> Option<Self> {
+        let raster = res.checked_mul(res)?.checked_mul(4)?;
+        let (rasters, mean) = bytes.split_at_checked(raster.checked_mul(3)?)?;
+        let albedo_mean_linear = f32::from_le_bytes(mean.try_into().ok()?);
+        if !(albedo_mean_linear.is_finite() && albedo_mean_linear > 0.0) {
+            return None;
+        }
+        Some(Self {
+            res,
+            albedo_srgb: rasters[..raster].to_vec(),
+            normal: rasters[raster..2 * raster].to_vec(),
+            surface: rasters[2 * raster..].to_vec(),
+            albedo_mean_linear,
+        })
+    }
 }
 
 /// Synthesize the regolith detail rasters for `spec`.
@@ -694,6 +724,19 @@ mod tests {
         for raster in [&a.albedo_srgb, &a.normal, &a.surface] {
             assert_eq!(raster.len(), 128 * 128 * 4);
         }
+    }
+
+    #[test]
+    fn maps_round_trip_through_bytes_and_refuse_other_content() {
+        let maps = bake_regolith_detail(&small_spec());
+        let bytes = maps.to_bytes();
+        assert_eq!(RegolithDetailMaps::from_bytes(128, &bytes), Some(maps));
+        assert_eq!(RegolithDetailMaps::from_bytes(64, &bytes), None);
+        assert_eq!(
+            RegolithDetailMaps::from_bytes(128, &bytes[..bytes.len() - 1]),
+            None
+        );
+        assert_eq!(RegolithDetailMaps::from_bytes(128, &[]), None);
     }
 
     #[test]

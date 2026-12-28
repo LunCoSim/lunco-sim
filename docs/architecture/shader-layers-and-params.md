@@ -451,7 +451,8 @@ WebGL gives one draw sixteen sampled textures, and Bevy's view uses up to six of
 column of `material_textures!` in `shader_material.rs` marks the maps that a page leaves out: `Mineral`,
 `ContinuationAlbedo`, `ContinuationSurface`, `RegionalAlbedo` and `TerrainRelief`. A shader declares such a binding, and the code that reads
 it, under `@if(!WEBGL2)`; Bevy defines `WEBGL2` in a page. A page also draws with one sample for each
-pixel and without the area light table. `scripts/api/test_network_browser_client.py` opens a real page
+pixel and without the area light table. WebGL cannot copy the depth of the scene either, so
+a page has no depth prepass: the near side of a volume draws it and the depth test hides a covered one. `scripts/api/test_network_browser_client.py` opens a real page
 and fails on a shader that WebGL refuses.
 
 ---

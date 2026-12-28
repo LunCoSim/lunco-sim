@@ -163,6 +163,20 @@ export async function boot({ init, wasmUrl, wasmSize = 0, title = 'LunCoSim', ac
     // Called by the wasm side when it cannot start.
     window.__lc_app_failed = setError;
 
+    // The browser takes the graphics away when its graphics process or the
+    // driver restarts. The simulator cannot rebuild what it had on the card,
+    // so the page says so and starts again when the user asks.
+    document.getElementById('bevy').addEventListener('webglcontextlost', () => {
+        console.error('[boot] the browser lost the graphics context');
+        root.classList.remove('hidden');
+        setError('The graphics driver restarted and the picture is lost.');
+        setPhase('Graphics stopped');
+        const reload = document.createElement('button');
+        reload.textContent = 'Reload';
+        reload.addEventListener('click', () => location.reload());
+        card.appendChild(reload);
+    }, { once: true });
+
     // NOTE: no JS canvas-resize handler. Bevy's `fit_canvas_to_parent`
     // owns the canvas drawing-buffer size and writes it every frame; a JS
     // handler setting `canvas.width/height` fights the engine on every

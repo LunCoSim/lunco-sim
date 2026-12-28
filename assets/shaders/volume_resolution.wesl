@@ -1,7 +1,7 @@
 import bevy_pbr::render::mesh_view_bindings::view;
 @if((DEPTH_PREPASS && !WEBGL2))
 import bevy_pbr::prepass::utils::prepass_depth;
-@if((DEPTH_PREPASS && VOLUME_BLOCK))
+@if((DEPTH_PREPASS && VOLUME_BLOCK && !WEBGL2))
 import super::volume_block::{volume_block_corner, volume_block_depth};
 
 //! What a marched volume needs to be drawn at a lower resolution than the picture.
@@ -28,7 +28,7 @@ fn volume_reduced_size() -> vec2<f32> {
 
 /// Depth of the opaque scene at the fragment; zero is clear sky. WebGL cannot load it:
 /// there every volume has a clear sky behind it, and the depth test hides a covered one.
-@if((DEPTH_PREPASS && WEBGL2))
+@if(WEBGL2)
 fn volume_scene_depth(position: vec4<f32>, sample_index: u32) -> f32 { return 0.0; }
 @if((DEPTH_PREPASS && !VOLUME_BLOCK && !WEBGL2))
 fn volume_scene_depth(position: vec4<f32>, sample_index: u32) -> f32 {

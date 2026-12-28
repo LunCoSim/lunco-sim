@@ -9,17 +9,20 @@
 //!
 //! Single-threaded page → `thread_local!` state (same pattern as the Modelica
 //! transport). Only ONE DEM worker: bakes are rare (scene load / regenerate) and
-//! a second instance would just double memory.
+//! a second instance would just double memory. [`bake_regolith_detail`] runs the
+//! same bundle once in a worker of its own.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
-use js_sys::{Array, Float64Array, Object, Reflect, Uint8Array};
+use js_sys::{Array, Float64Array, Object, Promise, Reflect, Uint8Array};
 use lunco_obstacle_field::field::HeightGrid;
+use lunco_terrain_core::{RegolithDetailMaps, RegolithDetailSpec};
 use lunco_worker_transport::{Callbacks, WorkerPool};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
 
 use crate::{BakeReplyHeader, BakeStage, DemBakeJob};
 
@@ -267,6 +270,65 @@ pub fn dispatch(id: u32, job: &DemBakeJob, site_id: &str, tif: &[u8]) -> Result<
     })?;
     INFLIGHT.with(|f| f.borrow_mut().insert(id));
     Ok(())
+}
+
+/// Bake regolith detail in a worker of its own, or take it from the browser's
+/// storage, where the worker keeps it under `key_hex`.
+///
+/// Its own worker, because the bake takes many seconds and a terrain that
+/// loads meanwhile needs the DEM worker. The worker ends with the returned
+/// future, also when that is dropped, and its memory goes with it.
+pub async fn bake_regolith_detail(
+    spec: &RegolithDetailSpec,
+    key_hex: &str,
+) -> Result<RegolithDetailMaps, String> {
+    let describe = |error: JsValue| {
+        error
+            .as_string()
+            .unwrap_or_else(|| format!("the regolith worker failed: {error:?}"))
+    };
+    let url = WORKER_URL
+        .with(|u| u.borrow().clone())
+        .ok_or("the web build has no terrain worker")?;
+    let spec_bytes = bincode::serde::encode_to_vec(spec, bincode::config::standard())
+        .map_err(|error| error.to_string())?;
+
+    let mut settle = None;
+    let reply = Promise::new(&mut |resolve, reject| settle = Some((resolve, reject)));
+    let (resolve, reject) = settle.expect("a promise runs its executor at once");
+    let mut worker = WorkerPool::new(
+        url,
+        None,
+        "DEM_WIRE:",
+        Callbacks {
+            on_message: Rc::new(move |_, data| {
+                let _ = resolve.call1(&JsValue::NULL, &data);
+            }),
+            on_ready: Callbacks::noop(),
+            on_error: Rc::new(move |_| {
+                let reason = JsValue::from_str("the regolith worker stopped");
+                let _ = reject.call1(&JsValue::NULL, &reason);
+            }),
+            on_wire_mismatch: Rc::new(|_, _| {}),
+        },
+    );
+    worker.ensure(1).map_err(describe)?;
+    let request = Object::new();
+    let spec_array = Uint8Array::from(spec_bytes.as_slice());
+    Reflect::set(&request, &"regolith".into(), &spec_array).map_err(describe)?;
+    Reflect::set(&request, &"key".into(), &key_hex.into()).map_err(describe)?;
+    worker
+        .post_transfer(0, &request, &Array::new())
+        .map_err(describe)?;
+
+    let reply = JsFuture::from(reply).await.map_err(describe)?;
+    let maps = Reflect::get(&reply, &"maps".into()).map_err(describe)?;
+    if maps.is_undefined() {
+        let error = Reflect::get(&reply, &"error".into()).map_err(describe)?;
+        return Err(describe(error));
+    }
+    RegolithDetailMaps::from_bytes(spec.res, &Uint8Array::new(&maps).to_vec())
+        .ok_or_else(|| "the regolith worker sent an incomplete bake".to_owned())
 }
 
 /// Take all worker replies received since the last call (drains the queue).
