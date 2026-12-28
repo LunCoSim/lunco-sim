@@ -50,9 +50,9 @@ pub const FNV1A_PRIME: u64 = 0x0000_0100_0000_01b3;
 /// - [`write_bytes`](Self::write_bytes) — canonical byte-wise FNV-1a. This is the
 ///   variant network identity is **byte-locked** to (`lunco-core`'s `identity`
 ///   + the `lunco-networking` proto-tests). Do not alter it.
-/// - [`write_u64`](Self::write_u64) — fold a whole 64-bit word in one xor-multiply
-///   step. Cheaper and endianness-independent for numeric cache keys where you
-///   control both ends (NOT a wire-stable byte framing).
+/// - [`write_u64`](Self::write_u64) — fold a whole 64-bit word in one
+///   xor-multiply-shift step. Cheaper and endianness-independent for numeric cache
+///   keys where you control both ends (NOT a wire-stable byte framing).
 #[derive(Clone, Copy, Debug)]
 pub struct Fnv1a {
     state: u64,
@@ -81,9 +81,13 @@ impl Fnv1a {
     // This is intentionally a word-wise cache-key operation, not a byte-framed
     // wire identity. Callers that cross a process or peer boundary use
     // `write_bytes` with an explicit canonical encoding.
+    //
+    // A multiply carries a difference only towards the high bits. Round `f64`
+    // values differ only in their high bits, so the shift must bring those back
+    // down before the next word, or two such words cancel each other.
     pub fn write_u64(&mut self, x: u64) -> &mut Self {
-        self.state ^= x;
-        self.state = self.state.wrapping_mul(FNV1A_PRIME);
+        self.state = (self.state ^ x).wrapping_mul(FNV1A_PRIME);
+        self.state ^= self.state >> 32;
         self
     }
 
@@ -185,16 +189,26 @@ mod tests {
         assert_eq!(h.finish(), fnv1a64(b"lunco"));
     }
 
+    /// Terrain chunks are keyed by the metre coordinates of their centres: `f64`
+    /// values whose low bits are all zero.
     #[test]
-    fn write_u64_is_xor_multiply_fold() {
-        // The word-wise fold terrain's `cache_key` relies on: xor the whole word,
-        // then multiply. Distinct from `write_bytes(&x.to_ne_bytes())`.
-        let mut h = Fnv1a::new();
-        h.write_u64(42);
-        assert_eq!(
-            h.finish(),
-            (FNV1A_OFFSET_BASIS ^ 42).wrapping_mul(FNV1A_PRIME)
-        );
+    fn write_u64_separates_a_grid_of_round_coordinates() {
+        extern crate std;
+        let mut keys = std::collections::HashSet::new();
+        let mut chunks = 0;
+        for span in [8.0_f64, 32.0, 128.0] {
+            for x in -40..40 {
+                for z in -40..40 {
+                    let mut h = Fnv1a::new();
+                    h.write_u64(((f64::from(x) + 0.5) * span).to_bits())
+                        .write_u64(((f64::from(z) + 0.5) * span).to_bits())
+                        .write_u64((span * 0.5).to_bits());
+                    keys.insert(h.finish());
+                    chunks += 1;
+                }
+            }
+        }
+        assert_eq!(keys.len(), chunks);
     }
 
     #[cfg(feature = "cid")]

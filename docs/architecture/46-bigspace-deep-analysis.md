@@ -54,6 +54,11 @@ first admission and an active-frame handoff traverse all bodies to transport
 initial pose or frame state. The exact BigSpace re-split comparison remains
 the authority for distinguishing representation maintenance from semantic motion.
 
+Between ticks an eased entity's `Transform` is a presentation sample, and its
+easing endpoints are cell-local. `EasedRecenterPlugin` splits such an entity
+before BigSpace does and moves the endpoints into the new cell with the sample.
+The next tick then restores the solved pose, and a crossing costs no motion.
+
 The application admits BigSpace's propagation schedule sets from spatial input
 changes rather than running the full hierarchy pass on every stable frame.
 `LocalFloatingOrigin::is_local_origin_unchanged` describes the result of its

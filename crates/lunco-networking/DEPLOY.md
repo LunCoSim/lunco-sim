@@ -110,7 +110,7 @@ crates/workspace-hack/shipping_cargo.sh build --release --bin luncosim-server -p
 
 ```bash
 sudo useradd --system --home /opt/lunco --shell /usr/sbin/nologin lunco
-sudo install -d -o lunco -g lunco /opt/lunco /opt/lunco/certs /opt/lunco/.cache/lunco /opt/lunco/web
+sudo install -d -o lunco -g lunco /opt/lunco /opt/lunco/certs /opt/lunco/.cache/lunco /opt/lunco/.config/lunco /opt/lunco/web
 ```
 
 Target layout on the box:
@@ -121,6 +121,7 @@ Target layout on the box:
 ├── assets/                 # asset tree (scenes/, shaders/, models cache, …)
 ├── certs/                  # deploy-hook-copied fullchain.pem + privkey.pem
 ├── .cache/lunco/           # shared engine and Modelica asset cache (service-writable)
+├── .config/lunco/          # settings (service-writable)
 ├── lunco-server.env        # config (TLS paths, RUST_LOG)
 └── web/luncosim/           # the wasm bundle nginx serves
 ```
@@ -279,6 +280,7 @@ the proxy leaves `LUNCO_ASSET_BASE_URL` and `LUNCO_ASSET_BIND` unset, advertises
 
 Open `https://sandbox.lunco.space/`. The page joins the server by itself: its
 `scenes.json` has `"connect": ":5888"`, a port on the host that serves the page.
+The page tries to join up to six times, because a poor connection can lose an attempt.
 The scene and its files come from the server through `/scenario-assets/`. The
 journal should log `New connection on netcode … sent N-entity state baseline …
 client connected`, and the replicated scene appears.

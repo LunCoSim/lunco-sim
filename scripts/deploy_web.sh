@@ -176,7 +176,9 @@ if [ "$TYPE" != "server" ]; then
 
         # -k keeps original, -f overwrites existing .gz, -n drops mtime
         # for reproducible output, -9 = max compression.
-        gzip -kfn -9 "$f"
+        # gzip and brotli give the copy the time of its source.
+        current() { [ -f "$1" ] && [ ! "$f" -nt "$1" ] && [ ! "$1" -nt "$f" ]; }
+        current "$f.gz" || gzip -kfn -9 "$f"
         gz_size=$(stat -c '%s' "$f.gz" 2>/dev/null || stat -f '%z' "$f.gz")
         total_gz=$((total_gz + gz_size))
 
@@ -185,7 +187,7 @@ if [ "$TYPE" != "server" ]; then
         # for the 20+ MB wasm blob. Some old decoders cap at window=22, but
         # every browser brotli decoder accepts up to 24.
         if [ $HAVE_BROTLI -eq 1 ]; then
-            brotli -f -k -q 11 --large_window=24 -o "$f.br" "$f"
+            current "$f.br" || brotli -f -k -q 11 --large_window=24 -o "$f.br" "$f"
             br_size=$(stat -c '%s' "$f.br" 2>/dev/null || stat -f '%z' "$f.br")
             total_br=$((total_br + br_size))
         fi

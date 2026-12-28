@@ -85,6 +85,7 @@ fn make_app() -> App {
         );
     app.add_plugins((
         big_space::plugin::BigSpaceMinimalPlugins,
+        crate::eased_recenter::EasedRecenterPlugin,
         crate::luncosim_physics_plugins(),
         BigSpacePhysicsBridgePlugin,
     ));
@@ -152,6 +153,97 @@ fn interpolation_does_not_drag_the_solved_position() {
         "solved Position advance is not uniform — the render easing is being read \
          back as physics truth. {backwards} backward steps; worst deviation from \
          {tick:.4} m/tick = {worst:.4} m; steps = {steps:?}"
+    );
+}
+
+/// BigSpace changes a body's cell between ticks, while its `Transform` is a
+/// presentation sample. Two bodies that keep formation cross at different
+/// ticks: a crossing that costs either one part of a step separates them.
+#[test]
+fn a_cell_crossing_does_not_cost_a_body_part_of_a_step() {
+    let mut app = make_app();
+    let grid = shell(&mut app);
+    let speed = 78.0;
+    let spin = 0.5;
+    let mut spawn = |x: f32| {
+        app.world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Collider::sphere(0.5),
+                LinearVelocity(Vec3::new(speed, 0.0, 0.0)),
+                AngularVelocity(Vec3::new(0.0, spin, 0.0)),
+                CellCoord::ZERO,
+                Transform::from_xyz(x, 0.0, 0.0),
+                GlobalTransform::default(),
+                ChildOf(grid),
+            ))
+            .id()
+    };
+    let bodies = [spawn(1060.0), spawn(1050.0)];
+
+    let tick = f64::from(speed) / 64.0;
+    let mut last = [None::<f64>; 2];
+    for _ in 0..150 {
+        app.update();
+        for (body, last) in bodies.iter().zip(&mut last) {
+            let x = app.world().get::<Position>(*body).unwrap().x;
+            if let Some(before) = last.replace(x) {
+                let advance = x - before;
+                assert!(
+                    advance.abs() < 1e-9 || (advance - tick).abs() < 1e-3,
+                    "body advanced {advance} m in a tick of {tick} m at x = {x}"
+                );
+            }
+        }
+    }
+    for body in bodies {
+        assert_eq!(
+            *app.world().get::<CellCoord>(body).unwrap(),
+            CellCoord::new(1, 0, 0),
+            "the body never crossed a cell"
+        );
+    }
+    let separation = last[0].unwrap() - last[1].unwrap();
+    assert!(
+        (separation - 10.0).abs() < 1e-3,
+        "separation {separation} m"
+    );
+    let turned = |body| app.world().get::<Rotation>(body).unwrap().0;
+    assert!(turned(bodies[0]).angle_between(turned(bodies[1])) < 1e-3);
+}
+
+/// The split keeps the change tick, so a pose written outside the fixed step
+/// still replaces the easing endpoints when it lands beyond the cell.
+#[test]
+fn a_teleport_beyond_the_cell_is_not_undone_by_easing() {
+    let mut app = make_app();
+    let grid = shell(&mut app);
+    let body = app
+        .world_mut()
+        .spawn((
+            RigidBody::Dynamic,
+            LinearVelocity(Vec3::X),
+            CellCoord::ZERO,
+            Transform::default(),
+            GlobalTransform::default(),
+            ChildOf(grid),
+        ))
+        .id();
+    for _ in 0..20 {
+        app.update();
+    }
+    app.world_mut()
+        .get_mut::<Transform>(body)
+        .unwrap()
+        .translation
+        .x = 1_500.0;
+    for _ in 0..20 {
+        app.update();
+    }
+    let x = app.world().get::<Position>(body).unwrap().x;
+    assert!(
+        (1_500.0..1_501.0).contains(&x),
+        "teleported body is at {x} m"
     );
 }
 

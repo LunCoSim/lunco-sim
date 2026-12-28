@@ -32,6 +32,7 @@ use lunco_usd_avian_filters::filtered_pairs::UsdCollisionFilter;
 use lunco_usd_bevy_runtime::UsdPlugins;
 use std::collections::BTreeSet;
 
+mod eased_recenter;
 mod input_profiles;
 
 /// The luncosim's one physics configuration.
@@ -1431,10 +1432,11 @@ fn low_precision_propagation_due(
         || removed_global_transforms.read().next().is_some()
 }
 
-/// Install BigSpace's plugins, with the debug hierarchy validator gated on
-/// topology changes. Every World that carries the spatial hierarchy uses this.
+/// Install BigSpace's plugins, with cell changes that keep eased poses whole
+/// and the debug hierarchy validator gated on topology changes. Every World
+/// that carries the spatial hierarchy uses this.
 pub fn add_big_space_plugins(app: &mut App) {
-    app.add_plugins(BigSpaceDefaultPlugins);
+    app.add_plugins((BigSpaceDefaultPlugins, eased_recenter::EasedRecenterPlugin));
     #[cfg(debug_assertions)]
     gate_big_space_hierarchy_validation(app);
 }
