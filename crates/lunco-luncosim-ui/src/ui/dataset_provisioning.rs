@@ -77,20 +77,6 @@ pub(super) struct ProvisioningRow {
     pub(super) rebuild_label: String,
 }
 
-impl ProvisioningRow {
-    pub(super) fn egui_status_color(&self, theme: &lunco_theme::Theme) -> bevy_egui::egui::Color32 {
-        if self.ready {
-            theme.tokens.success
-        } else if !self.detail.is_empty() {
-            theme.tokens.error
-        } else if self.action == "cancel" {
-            theme.tokens.accent
-        } else {
-            theme.tokens.text_subdued
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub(super) struct DatasetSettingsGroup {
     pub(super) owner: String,

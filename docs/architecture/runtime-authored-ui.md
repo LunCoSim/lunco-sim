@@ -1091,6 +1091,17 @@ edit it makes. `EditPropertyRow` carries an answer back by the panel and the row
 key and refuses an
 unknown row, text the row cannot hold and a number outside its limits. A pressed
 section title closes or opens the section; a closed one publishes no rows.
+`Rows::number` takes any number type and refuses what the type cannot hold,
+`Rows::pick` offers typed values, `Rows::task` puts a button beside a value, and
+`property_panel::change` makes the edit of one field of a resource.
+
+The Settings panel (`settings`) is a property panel with one page for each area. A
+crate adds rows with `lunco_ui::settings_panel::register_settings_page(app, id,
+title, describe)`; pages with the same id are one page. An area with a panel of its
+own, such as Modelica, is listed by `register_settings_link`. The Settings menu and
+the page chooser show the same list, `OpenSettings { page }` opens a page and refuses
+an unknown one with the ids there are, and `EditPropertyRow` on the panel
+`settings` changes a row.
 
 A dock panel with an HTML body cannot be dragged out into its own window: the
 body lies behind egui, and the fill of a dock window would hide it.

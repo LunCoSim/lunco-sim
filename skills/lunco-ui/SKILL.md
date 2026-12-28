@@ -1166,6 +1166,13 @@ input and screenshots of a populated Twin browser, preview and search.
 
 ### Configurable command shortcuts
 
+Preferences belong to the Settings panel, not to a menu. Add rows with
+`lunco_ui::settings_panel::register_settings_page(app, id, title, describe)`, where
+`describe` calls `Rows` methods and `property_panel::change` edits one field of the
+settings resource. Open a page with `OpenSettings { page }`, change a row with
+`EditPropertyRow { panel: "settings", row, value }`, and cover it in
+`scenarios/tests/engine_panels.rhai`.
+
 Settings → Keybindings uses the `input_settings` Rhai perspective. Register an
 existing typed command, then author its shortcut in the input-bindings document;
 do not add per-panel hardcoded command-key handlers. `lunco-input-core` owns

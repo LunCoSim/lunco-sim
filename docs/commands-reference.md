@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**479 commands** across **65** crates. All documented.
+**480 commands** across **65** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -51,7 +51,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Workbench UI & panels**
 
-- [`lunco-ui`](#lunco-ui) (26 commands)
+- [`lunco-ui`](#lunco-ui) (27 commands)
 - [`lunco-workbench`](#lunco-workbench) (15 commands)
 
 **Scripting & scenarios**
@@ -1774,6 +1774,17 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `namespace` | `String` |   |
+
+#### `OpenSettings`
+
+ Open the settings of one area, such as `graphics`. An unknown page is refused
+ with the ids there are.
+
+- *defined in:* `crates/lunco-ui/src/settings_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `page` | `String` |  Id of the page; empty for the page shown last. |
 
 #### `PressRuntimeUiNode`
 

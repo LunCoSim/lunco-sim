@@ -32,12 +32,14 @@ use bevy_egui::{
     EguiContext, EguiContextSettings, EguiFullOutput, EguiInput, EguiPostUpdateSet,
     EguiPrimaryContextPass, EguiRenderOutput, PrimaryEguiContext, egui,
 };
+use lunco_ui::property_panel::{Rows, change};
+use lunco_workbench_core::PanelCtx;
 use serde::{Deserialize, Serialize};
 
 /// Lowest and highest accepted live-content refresh rates.
 pub const LIVE_REFRESH_HZ_RANGE: std::ops::RangeInclusive<u16> = 1..=240;
 
-/// Live-content refresh rates offered in the Settings menu.
+/// Live-content refresh rates offered in the Settings panel.
 pub const LIVE_REFRESH_HZ_CHOICES: [u16; 4] = [10, 30, 60, 120];
 
 /// How the workbench schedules its interface passes.
@@ -287,6 +289,7 @@ impl UiPassState {
 
 /// Install demand-driven scheduling for the primary interface pass.
 pub(crate) fn install(app: &mut App) {
+    lunco_ui::settings_panel::register_settings_page(app, "interface", "Interface", refresh_rows);
     use lunco_settings::AppSettingsExt;
     app.register_settings_section::<InterfaceRefreshSettings>();
     app.init_resource::<UiRepaint>()
@@ -461,59 +464,47 @@ fn offline_recording_active(_world: &World) -> bool {
     false
 }
 
-/// Settings > Interface: the refresh policy and its measured pass rate.
-pub(crate) fn register_settings_submenu(world: &mut World) {
-    let Some(mut menus) = world.get_resource_mut::<lunco_workbench_core::WorkbenchMenuRegistry>()
-    else {
+/// The refresh policy and its measured rate, on the Interface page of the
+/// Settings panel.
+fn refresh_rows(rows: &mut Rows, ctx: &mut PanelCtx) {
+    let Some(settings) = ctx.resource::<InterfaceRefreshSettings>() else {
         return;
     };
-    menus.register_settings_submenu("Interface", |ui, ctx| {
-        let Some(current) = ctx.resource::<InterfaceRefreshSettings>().copied() else {
-            return;
-        };
-        ui.label(
-            egui::RichText::new("Interface refresh")
-                .text_style(lunco_theme::TypographyRole::Label.text_style())
-                .weak(),
+    rows.hint("Adaptive redraws the interface on input, animation and requests, and refreshes live values at the rate below. The 3D view keeps its full frame rate.")
+        .pick(
+            "mode",
+            "Interface refresh",
+            &settings.mode,
+            [
+                (InterfaceRefreshMode::Adaptive, "Adaptive".to_owned()),
+                (InterfaceRefreshMode::EveryFrame, "Every frame".to_owned()),
+            ],
+            change(|settings: &mut InterfaceRefreshSettings, mode| settings.mode = mode),
         );
-        let mut next = current;
-        ui.radio_value(&mut next.mode, InterfaceRefreshMode::Adaptive, "Adaptive")
-            .on_hover_text(
-                "Redraw the interface on input, animation and requests, and refresh live \
-                 values at the rate below. The 3D view keeps its full frame rate.",
-            );
-        ui.radio_value(
-            &mut next.mode,
-            InterfaceRefreshMode::EveryFrame,
-            "Every frame",
-        )
-        .on_hover_text("Redraw the whole interface on every rendered frame.");
-        ui.add_enabled_ui(next.mode == InterfaceRefreshMode::Adaptive, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Live values");
-                for hz in LIVE_REFRESH_HZ_CHOICES {
-                    ui.selectable_value(&mut next.live_refresh_hz, hz, format!("{hz} Hz"));
-                }
-            });
+    if settings.mode == InterfaceRefreshMode::Adaptive {
+        let mut rates = LIVE_REFRESH_HZ_CHOICES.to_vec();
+        if !rates.contains(&settings.live_refresh_hz) {
+            rates.push(settings.live_refresh_hz);
+        }
+        rows.pick(
+            "live_refresh_hz",
+            "Live values",
+            &settings.live_refresh_hz,
+            rates.into_iter().map(|hz| (hz, format!("{hz} Hz"))),
+            change(|settings: &mut InterfaceRefreshSettings, hz| settings.live_refresh_hz = hz),
+        );
+    }
+    if let Some(stats) = ctx.resource::<UiPassStats>()
+        && stats.frames_per_second > 0.0
+    {
+        let reason = stats.last_reason.map_or(String::new(), |reason| {
+            format!(" · last: {}", reason.label())
         });
-        if let Some(stats) = ctx.resource::<UiPassStats>()
-            && stats.frames_per_second > 0.0
-        {
-            let reason = stats.last_reason.map_or(String::new(), |reason| {
-                format!(" · last: {}", reason.label())
-            });
-            ui.label(
-                egui::RichText::new(format!(
-                    "{:.0} interface passes/s at {:.0} frames/s{reason}",
-                    stats.passes_per_second, stats.frames_per_second
-                ))
-                .weak(),
-            );
-        }
-        if next != current {
-            ctx.set_resource(next);
-        }
-    });
+        rows.note(format!(
+            "{:.0} interface passes/s at {:.0} frames/s{reason}",
+            stats.passes_per_second, stats.frames_per_second
+        ));
+    }
 }
 
 #[cfg(test)]

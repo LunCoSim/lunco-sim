@@ -718,7 +718,12 @@ impl Plugin for SceneEditUiPlugin {
         lunco_settings::AppSettingsExt::register_settings_section::<entity_list::EntityListSettings>(
             app,
         );
-        app.add_systems(Startup, entity_list::register_settings_submenu);
+        lunco_ui::settings_panel::register_settings_page(
+            app,
+            "entity_list",
+            "Entity list",
+            entity_list::settings_rows,
+        );
 
         // Rhai reads this persisted preference when it composes scene and asset
         // listings; its typed command updates the same settings owner.
@@ -796,8 +801,12 @@ impl Plugin for SceneEditUiPlugin {
         // gate ignores repeated writes that leave diagnostic facts unchanged.
         authoring_review::install(app);
 
-        // Debug-viz settings menu rows (joint + wheel-force gizmos).
-        app.add_systems(Startup, register_debug_viz_settings);
+        lunco_ui::settings_panel::register_settings_page(
+            app,
+            "debug_visualization",
+            "Debug visualization",
+            debug_visual_rows,
+        );
 
         // Keep authored labels in the egui pass. Scene tools themselves are
         // discovered and dispatched by `script_tools`, so no product-specific
@@ -840,81 +849,57 @@ impl Plugin for SceneEditUiPlugin {
     }
 }
 
-/// Register checkbox rows in the workbench Settings menu for the temporary
-/// diagnostics. All rows update the shared lease store; the resource is not
-/// persisted and is cleared at scene teardown.
-fn register_debug_viz_settings(world: &mut World) {
-    use bevy_egui::egui;
-    let Some(mut menus) = world.get_resource_mut::<lunco_workbench_core::WorkbenchMenuRegistry>()
-    else {
+/// The Debug visualization page of the Settings panel. Its rows change the shared
+/// lease store, which is not saved and is cleared at scene teardown.
+fn debug_visual_rows(
+    rows: &mut lunco_ui::property_panel::Rows,
+    ctx: &mut lunco_workbench_core::PanelCtx,
+) {
+    use crate::diagnostic_visuals::{DiagnosticVisualKind as Kind, DiagnosticVisualStore};
+    let Some(store) = ctx.resource::<DiagnosticVisualStore>().cloned() else {
         return;
     };
-    menus.register_settings_submenu("Debug visualization", |ui, ctx| {
-        ui.label(
-            egui::RichText::new("Debug Visualization")
-                .text_style(lunco_theme::TypographyRole::Label.text_style())
-                .weak(),
-        );
-        let Some(mut store) = ctx
-            .resource::<crate::diagnostic_visuals::DiagnosticVisualStore>()
-            .cloned()
-        else {
-            return;
-        };
-        let root = ctx
-            .resource::<SceneMountState>()
-            .and_then(SceneMountState::active_root);
-        let mut show_joints =
-            store.builtin_enabled(crate::diagnostic_visuals::DiagnosticVisualKind::Joints);
-        let mut show_wheel_forces =
-            store.builtin_enabled(crate::diagnostic_visuals::DiagnosticVisualKind::WheelForces);
-        let mut show_mass =
-            store.builtin_enabled(crate::diagnostic_visuals::DiagnosticVisualKind::PhysicsMass);
-        let mut show_forces =
-            store.builtin_enabled(crate::diagnostic_visuals::DiagnosticVisualKind::PhysicsForces);
-        let mut show_frames =
-            store.builtin_enabled(crate::diagnostic_visuals::DiagnosticVisualKind::PhysicsFrames);
-        let original = (
-            show_joints,
-            show_wheel_forces,
-            show_mass,
-            show_forces,
-            show_frames,
-        );
-        ui.checkbox(&mut show_joints, "Show joints")
-            .on_hover_text("Draw anchor dots + axis lines for every Avian joint");
-        ui.checkbox(&mut show_wheel_forces, "Show wheel forces")
-            .on_hover_text("Draw a force box + arrow at every wheel");
-        ui.checkbox(&mut show_mass, "Selected-body mass")
-            .on_hover_text(
-                "CoM marker + inertia ellipsoid/axes for the selected \
-                 vessel and its rigid-body parts",
-            );
-        ui.checkbox(&mut show_forces, "Selected-body forces")
-            .on_hover_text(
-                "Tire, normal-load, gravity and net-force arrows for the \
-                 selected vessel and its rigid-body parts",
-            );
-        ui.checkbox(&mut show_frames, "Selected-body frames")
-            .on_hover_text(
-                "XYZ frame triads (RGB = XYZ) + revolute anchors for the \
-                 selected vessel's rigid-body parts",
-            );
-        let current = (
-            show_joints,
-            show_wheel_forces,
-            show_mass,
-            show_forces,
-            show_frames,
-        );
-        if current != original {
-            use crate::diagnostic_visuals::DiagnosticVisualKind as Kind;
-            store.set_builtin(Kind::Joints, show_joints, root);
-            store.set_builtin(Kind::WheelForces, show_wheel_forces, root);
-            store.set_builtin(Kind::PhysicsMass, show_mass, root);
-            store.set_builtin(Kind::PhysicsForces, show_forces, root);
-            store.set_builtin(Kind::PhysicsFrames, show_frames, root);
-            ctx.set_resource(store);
-        }
-    });
+    for (name, label, hint, kind) in [
+        (
+            "joints",
+            "Show joints",
+            "Draw anchor dots and axis lines for every joint.",
+            Kind::Joints,
+        ),
+        (
+            "wheel_forces",
+            "Show wheel forces",
+            "Draw a force box and an arrow at every wheel.",
+            Kind::WheelForces,
+        ),
+        (
+            "mass",
+            "Selected-body mass",
+            "Centre of mass and inertia ellipsoid of the selected vessel and its rigid-body parts.",
+            Kind::PhysicsMass,
+        ),
+        (
+            "forces",
+            "Selected-body forces",
+            "Tire, normal-load, gravity and net-force arrows of the selected vessel and its rigid-body parts.",
+            Kind::PhysicsForces,
+        ),
+        (
+            "frames",
+            "Selected-body frames",
+            "Axes (red X, green Y, blue Z) and revolute anchors of the selected vessel's rigid-body parts.",
+            Kind::PhysicsFrames,
+        ),
+    ] {
+        rows.hint(hint)
+            .flag(name, label, store.builtin_enabled(kind), move |ctx, on| {
+                let root = ctx
+                    .resource::<SceneMountState>()
+                    .and_then(SceneMountState::active_root);
+                if let Some(mut store) = ctx.resource::<DiagnosticVisualStore>().cloned() {
+                    store.set_builtin(kind, on, root);
+                    ctx.set_resource(store);
+                }
+            });
+    }
 }

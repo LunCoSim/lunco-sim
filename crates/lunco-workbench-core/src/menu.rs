@@ -240,8 +240,6 @@ impl<'w> UndoProbeCtx<'w> {
 
 /// Callback accepted by a workbench menu contribution.
 pub type MenuCallback = Arc<dyn Fn(&mut Ui, &mut MenuCtx) + Send + Sync>;
-/// Grouped settings-menu contributions.
-pub type SettingsSubmenu = (String, Vec<MenuCallback>);
 /// A contributed top-level menu and its callback.
 pub type CustomMenu = (String, MenuCallback);
 /// Callback that reports undo/redo availability for a domain.
@@ -333,8 +331,6 @@ pub enum HudMenuGroup {
 /// Registry of menu contributions owned by the workbench contract layer.
 #[derive(Resource, Default, Clone)]
 pub struct WorkbenchMenuRegistry {
-    /// Settings submenus grouped by their label.
-    pub settings_submenus: Vec<SettingsSubmenu>,
     /// HUD visibility rows under View → HUDs.
     pub hud_menu: Vec<(HudMenuGroup, MenuCallback)>,
     /// Rows under View → HUD controls that press buttons of visible HUDs.
@@ -474,24 +470,6 @@ impl WorkbenchMenuRegistry {
             .iter()
             .filter(move |menu| menu.is_visible_for_active_twin(active_twin_id))
             .map(|menu| menu.label.as_str())
-    }
-
-    /// Register a settings submenu.
-    pub fn register_settings_submenu<F>(&mut self, label: impl Into<String>, callback: F)
-    where
-        F: Fn(&mut Ui, &mut MenuCtx) + Send + Sync + 'static,
-    {
-        let label = label.into();
-        if let Some((_, callbacks)) = self
-            .settings_submenus
-            .iter_mut()
-            .find(|(existing, _)| existing == &label)
-        {
-            callbacks.push(Arc::new(callback));
-        } else {
-            self.settings_submenus
-                .push((label, vec![Arc::new(callback)]));
-        }
     }
 
     /// Register an independently owned HUD visibility menu contribution.

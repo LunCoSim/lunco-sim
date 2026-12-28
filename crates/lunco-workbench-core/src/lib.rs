@@ -29,7 +29,7 @@ pub use authored_panel::{AuthoredPanel, AuthoredPanelBody, AuthoredPanels, DockB
 pub use default_interface::DefaultInterface;
 pub use menu::{
     CustomMenu, DeferredWorldTriggers, HudMenuGroup, HudMenuRow, HudVisibility, MenuCallback,
-    MenuCtx, MenuIntents, ScriptedMenu, SetAllHudVisibility, SettingsSubmenu, UndoProbe,
+    MenuCtx, MenuIntents, ScriptedMenu, SetAllHudVisibility, UndoProbe,
     UndoProbeCtx, WorkbenchMenuRegistry, trigger_command_with_origin, trigger_or_defer,
 };
 pub use panel::{

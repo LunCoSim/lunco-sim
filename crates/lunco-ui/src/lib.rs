@@ -69,6 +69,7 @@ mod popup;
 pub mod property_panel;
 mod rich_text;
 mod rows;
+pub mod settings_panel;
 mod scroll;
 mod select;
 mod shortcut;
@@ -279,6 +280,7 @@ impl Plugin for RuntimeUiPlugin {
         ui_probe::install(app);
         values::install(app);
         property_panel::install(app);
+        settings_panel::install(app);
         rich_text::install(app);
         images::install(app);
         chart::install(app);

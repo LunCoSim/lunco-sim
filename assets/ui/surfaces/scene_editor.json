@@ -88,7 +88,8 @@
             "choice": "ui/property_choice.html",
             "text": "ui/property_text.html",
             "search": "ui/property_search.html",
-            "action": "ui/property_action.html"
+            "action": "ui/property_action.html",
+            "task": "ui/property_task.html"
           },
           "css": ["mark"]
         }
@@ -127,7 +128,8 @@
             "choice": "ui/property_choice.html",
             "text": "ui/property_text.html",
             "search": "ui/property_search.html",
-            "action": "ui/property_action.html"
+            "action": "ui/property_action.html",
+            "task": "ui/property_task.html"
           },
           "css": ["mark"]
         }
@@ -166,7 +168,8 @@
             "choice": "ui/property_choice.html",
             "text": "ui/property_text.html",
             "search": "ui/property_search.html",
-            "action": "ui/property_action.html"
+            "action": "ui/property_action.html",
+            "task": "ui/property_task.html"
           },
           "css": ["mark"]
         }
@@ -275,7 +278,8 @@
             "choice": "ui/property_choice.html",
             "text": "ui/property_text.html",
             "search": "ui/property_search.html",
-            "action": "ui/property_action.html"
+            "action": "ui/property_action.html",
+            "task": "ui/property_task.html"
           },
           "css": ["mark"]
         }
@@ -416,7 +420,8 @@
             "choice": "ui/property_choice.html",
             "text": "ui/property_text.html",
             "search": "ui/property_search.html",
-            "action": "ui/property_action.html"
+            "action": "ui/property_action.html",
+            "task": "ui/property_task.html"
           },
           "css": ["mark"]
         }

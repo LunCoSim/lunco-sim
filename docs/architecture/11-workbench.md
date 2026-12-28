@@ -1382,10 +1382,11 @@ Named guidance and HTML surfaces may supply human-readable titles separately
 from their stable identities. Native interaction acceptance uses measured
 landmarks in `InspectGuidedHud` and `scripts/api/test_hud_visibility.py`.
 
-Settings submenus are content-sized in both axes, capped at 640 logical px in
-width and 24 interaction rows in height. They become vertically scrollable
-only when their registered controls exceed that height; the submenu itself
-does not reserve unused popup space. A bounded Rhai-contributed menu uses the
+The Settings menu holds the themes, one entry for each page of the
+[Settings panel](runtime-authored-ui.md#property-panels) and the submenus that Rhai
+contributes. A native crate adds a page of rows, never a menu. Contributed submenus
+are content-sized in both axes, capped at 640 logical px in width and 24 interaction
+rows in height, and scroll beyond that. A bounded Rhai-contributed menu uses the
 shared `lunco_workbench::menu_popup_max_width` helper with the egui content viewport,
 then fixes the popup width before laying out wrapped rows; this prevents long
 labels from replacing the viewport-safe width with an intrinsic content width.

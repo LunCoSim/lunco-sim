@@ -1,14 +1,14 @@
-//! The Updates menu, and the notice that offers a new release.
+//! The Updates page of the Settings panel, and the notice that offers a new release.
 //!
 //! The notice belongs to the system layer. Installing replaces the program and
 //! restarts it, so its buttons work only from there and no command does the same.
 
 use bevy::prelude::*;
-use bevy_egui::egui;
 use lunco_exposure_core::EngineExposures;
 use lunco_ui::SystemLayerAction;
+use lunco_ui::property_panel::{Rows, change};
 use lunco_updater::{UpdateActions, UpdateSettings, UpdateState, UpdateStatus};
-use lunco_workbench_core::WorkbenchMenuRegistry;
+use lunco_workbench_core::PanelCtx;
 
 const NOTICE: &str = "update-notice";
 
@@ -24,11 +24,11 @@ pub(super) fn install(app: &mut App) {
     app.add_plugins(lunco_updater::UpdatePlugin)
         .init_resource::<UpdateNotice>()
         .add_observer(on_notice_action)
-        .add_systems(Startup, register_update_settings_menu)
         .add_systems(
             Update,
             publish_notice.before(lunco_ui::mount_runtime_ui_surfaces),
         );
+    lunco_ui::settings_panel::register_settings_page(app, "updates", "Updates", update_rows);
     app.world_mut()
         .resource_mut::<EngineExposures>()
         .retain_across_scenes(NOTICE);
@@ -121,180 +121,89 @@ fn on_notice_action(
     }
 }
 
-fn register_update_settings_menu(world: &mut World) {
-    let Some(mut menus) = world.get_resource_mut::<WorkbenchMenuRegistry>() else {
+fn update_rows(rows: &mut Rows, ctx: &mut PanelCtx) {
+    let version = ctx
+        .resource::<lunco_core::BuildIdentity>()
+        .map(|identity| identity.version.as_str());
+    rows.value("version", "Version", version.unwrap_or("Unavailable"));
+    rows.value("build", "GitHub Actions build", github_build_label(version));
+    rows.value("channel", "Update channel", lunco_updater::UPDATE_CHANNEL);
+    if let Some(settings) = ctx.resource::<UpdateSettings>() {
+        rows.flag(
+            "auto_check",
+            "Check for updates at startup",
+            settings.auto_check,
+            change(|settings: &mut UpdateSettings, on| settings.auto_check = on),
+        );
+    }
+    let Some(state) = ctx.resource::<UpdateState>() else {
         return;
     };
-    menus.register_settings_submenu("Updates", |ui, ctx| {
-        ui.label(
-            egui::RichText::new("Velopack updates")
-                .text_style(lunco_theme::TypographyRole::Label.text_style())
-                .weak(),
+    let status = state.status();
+    let text = match status {
+        UpdateStatus::Idle => "No update is available.".to_owned(),
+        UpdateStatus::Checking => "Checking GitHub for a newer release…".to_owned(),
+        UpdateStatus::Available => format!(
+            "Update available: {}",
+            state.version().unwrap_or("a new release")
+        ),
+        UpdateStatus::Downloading => format!(
+            "Downloading update… {}%. You can keep working.",
+            state.progress().unwrap_or_default()
+        ),
+        UpdateStatus::ReadyToRestart => "Update downloaded and ready to install.".to_owned(),
+        UpdateStatus::NotInstalled => {
+            "This build is not running from an update-managed Velopack package.".to_owned()
+        }
+        UpdateStatus::Error => "The last update step failed.".to_owned(),
+    };
+    rows.value("status", "Status", text);
+    rows.note(state.seconds_since_check().map_or(
+        "No update check has run in this process.".to_owned(),
+        format_last_check,
+    ));
+    if let Some(error) = state.error() {
+        rows.problem(error);
+    }
+    if state.is_downloaded() {
+        rows.action(
+            "install",
+            "Restart to install",
+            request(|actions| actions.apply_requested = true),
         );
-        let identity = ctx.resource::<lunco_core::BuildIdentity>();
-        egui::Grid::new("updates_build_identity")
-            .num_columns(2)
-            .spacing([8.0, 4.0])
-            .show(ui, |ui| {
-                ui.label("Version");
-                ui.monospace(
-                    identity
-                        .map(|identity| identity.version.as_str())
-                        .unwrap_or("Unavailable"),
-                );
-                ui.end_row();
-
-                ui.label("GitHub Actions build");
-                ui.monospace(github_build_label(
-                    identity.map(|identity| identity.version.as_str()),
-                ));
-                ui.end_row();
-
-                ui.label("Update channel");
-                ui.monospace(lunco_updater::UPDATE_CHANNEL);
-                ui.end_row();
-            });
-        egui::CollapsingHeader::new("How updates work")
-            .default_open(false)
-            .show(ui, |ui| {
-                ui.add(
-                    egui::Label::new(
-                        "LunCoSim checks once at startup. When it finds a release, click Download update in the status bar or here. Nothing restarts until you approve installation.",
-                    )
-                    .wrap(),
-                );
-                ui.add(egui::Label::new(lunco_updater::UPDATE_PACKAGE_GUIDANCE).wrap());
-                ui.add(
-                    egui::Label::new(
-                        "Source builds, target/debug binaries, and ordinary archives are not update-managed.",
-                    )
-                    .wrap(),
-                );
-            });
-        ui.add_space(6.0);
-
-        let Some(mut settings) = ctx.resource::<UpdateSettings>().cloned() else {
-            return;
-        };
-        let original_settings = settings.clone();
-        ui.checkbox(&mut settings.auto_check, "Check for updates at startup");
-        if settings != original_settings {
-            ctx.set_resource(settings.clone());
-        }
-
-        let Some(state) = ctx.resource::<UpdateState>().cloned() else {
-            return;
-        };
-        if let Some(elapsed) = state.seconds_since_check() {
-            ui.label(format_last_check(elapsed));
+    } else if status == UpdateStatus::Available {
+        let label = if state.error().is_some() {
+            "Retry download"
         } else {
-            ui.label("No update check has run in this process.");
-        }
-        match state.status() {
-            UpdateStatus::Idle => {
-                ui.label("No update is available.");
-            }
-            UpdateStatus::Checking => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("Checking GitHub for a newer release…");
-                });
-            }
-            UpdateStatus::Available => {
-                if let Some(version) = state.version() {
-                    ui.label(format!("Update available: {version}"));
-                    if state.error().is_some() {
-                        ui.label("The download failed. Retry it below.");
-                    } else {
-                        ui.label("Click Download update to start.");
-                    }
-                }
-            }
-            UpdateStatus::Downloading => {
-                let progress = state.progress().unwrap_or_default();
-                ui.label(format!("Downloading update… {progress}%"));
-                ui.add_sized(
-                    [ui.available_width(), 24.0],
-                    egui::ProgressBar::new(f32::from(progress) / 100.0).show_percentage(),
-                );
-                ui.label("You can keep working while the download completes.");
-            }
-            UpdateStatus::ReadyToRestart => {
-                ui.label("Update downloaded and ready to install.");
-            }
-            UpdateStatus::NotInstalled => {
-                ui.label("This build is not running from an update-managed Velopack package.");
-                ui.label(lunco_updater::UPDATE_PACKAGE_GUIDANCE);
-            }
-            UpdateStatus::Error => {
-                if let Some(error) = state.error() {
-                    if let Some(theme) = ctx.resource::<lunco_theme::Theme>() {
-                        ui.label(egui::RichText::new(error).color(theme.tokens.error));
-                    } else {
-                        ui.label(error);
-                    }
-                }
-                if state.is_downloaded() {
-                    ui.label("The downloaded update is still ready to install.");
-                }
-            }
-        }
+            "Download update"
+        };
+        rows.action(
+            "download",
+            label,
+            request(|actions| actions.download_requested = true),
+        );
+    } else if matches!(
+        status,
+        UpdateStatus::Idle | UpdateStatus::NotInstalled | UpdateStatus::Error
+    ) {
+        rows.action(
+            "check",
+            "Check now",
+            request(|actions| actions.check_requested = true),
+        );
+    }
+    if rows.section("how", "How updates work", false) {
+        rows.note("LunCoSim checks once at startup. When it finds a release, click Download update in the status bar or here. Nothing restarts until you approve installation.");
+        rows.note(lunco_updater::UPDATE_PACKAGE_GUIDANCE);
+        rows.note(
+            "Source builds, target/debug binaries, and ordinary archives are not update-managed.",
+        );
+    }
+}
 
-        let mut actions = ctx.resource::<UpdateActions>().copied().unwrap_or_default();
-        let original_actions = actions;
-        let can_check = matches!(
-            state.status(),
-            UpdateStatus::Idle | UpdateStatus::NotInstalled | UpdateStatus::Error
-        ) && !state.is_downloaded();
-        ui.horizontal(|ui| {
-            if can_check
-                && lunco_workbench_widgets::icon_text_button(
-                    ui,
-                    lunco_workbench_widgets::UiIcon::Refresh,
-                    "Check now",
-                    "Check GitHub for a newer LunCoSim release",
-                )
-                .clicked()
-            {
-                actions.check_requested = true;
-            }
-            let download_label = if state.error().is_some() {
-                "Retry download"
-            } else {
-                "Download update"
-            };
-            let download_icon = if state.error().is_some() {
-                lunco_workbench_widgets::UiIcon::Refresh
-            } else {
-                lunco_workbench_widgets::UiIcon::Download
-            };
-            if state.status() == UpdateStatus::Available
-                && lunco_workbench_widgets::icon_text_button(
-                    ui,
-                    download_icon,
-                    download_label,
-                    "Download the selected LunCoSim update",
-                )
-                .clicked()
-            {
-                actions.download_requested = true;
-            }
-            if state.is_downloaded()
-                && lunco_workbench_widgets::icon_text_button(
-                    ui,
-                    lunco_workbench_widgets::UiIcon::Play,
-                    "Restart to install",
-                    "Install the downloaded LunCoSim update",
-                )
-                .clicked()
-            {
-                actions.apply_requested = true;
-            }
-        });
-        if actions != original_actions {
-            ctx.set_resource(actions);
-        }
-    });
+fn request(ask: fn(&mut UpdateActions)) -> impl Fn(&mut PanelCtx) + Send + Sync {
+    let edit = change(move |actions: &mut UpdateActions, ()| ask(actions));
+    move |ctx| edit(ctx, ())
 }
 
 fn format_last_check(elapsed: u64) -> String {

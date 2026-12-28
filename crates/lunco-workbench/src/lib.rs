@@ -67,11 +67,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod accessibility;
+mod appearance_settings;
 mod authored_panels;
 mod authored_perspectives;
 mod connect_link;
 #[cfg(not(target_arch = "wasm32"))]
 mod frame_pacing;
+mod graphics_settings;
 mod interface_scale;
 mod keybindings;
 mod keybindings_panel;
@@ -97,7 +99,7 @@ pub(crate) use render::{
     top_menu_mode, truncate_title_to_width, vacant_leaf_rect,
 };
 use render::{
-    register_graphics_settings_menu, register_workbench_appearance_settings_menu, render_workbench,
+    render_workbench,
 };
 
 pub mod control_status;
@@ -806,16 +808,12 @@ impl Plugin for WorkbenchPlugin {
         accessibility::install(app);
         // The workbench owns the primary egui pass and runs it on demand.
         ui_refresh::install(app);
-        app.add_systems(Startup, ui_refresh::register_settings_submenu);
+        appearance_settings::install(app);
+        graphics_settings::install(app);
         // A page draws when its browser asks for a frame.
         #[cfg(not(target_arch = "wasm32"))]
         {
             frame_pacing::install(app);
-            app.add_systems(
-                Startup,
-                frame_pacing::register_settings_submenu
-                    .before(ui_refresh::register_settings_submenu),
-            );
         }
         if !app.is_plugin_added::<bevy_egui::EguiPlugin>() {
             app.add_plugins(bevy_egui::EguiPlugin {
@@ -1024,13 +1022,6 @@ impl Plugin for WorkbenchPlugin {
         .add_systems(
             bevy::prelude::Update,
             (maintain_dock_widths, drain_pending_panel_focus),
-        )
-        .add_systems(
-            Startup,
-            (
-                register_graphics_settings_menu,
-                register_workbench_appearance_settings_menu,
-            ),
         );
     }
 }
