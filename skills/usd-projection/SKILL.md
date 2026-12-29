@@ -63,7 +63,7 @@ owner. These operations leave document generation unchanged.
 For moving interactive elements, use `TransformEntity` with
 live intent (the default) for discrete live poses, declared joint inputs for
 continuous physical motion, `SetColliderEnabled` for a prepared collider,
-`SetSceneParticipation` to apply complete independent live poses, admitted bodies, contact shapes, radio occluders and presentation writes in one validated transition,
+`SetSceneParticipation` to apply complete independent live poses, admitted bodies (all movable bodies of a jointed group in one request), contact shapes, radio occluders and presentation writes in one validated transition,
 and `SetSceneView` with `property: "visibility"` and a `Bool` value for
 already admitted presentation geometry. Target the namespace root for a
 subtree toggle; the runtime visibility owner preserves authored descendant and

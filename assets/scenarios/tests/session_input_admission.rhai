@@ -57,15 +57,11 @@ fn on_tick(me, params) {
             }
         }
         let ports = query("ReadPorts", #{ api_id: this.target_gid,
-            port_names: ["throttle"] });
+            port_names: ["throttle"], direction: "in" });
         let live_port_value = ();
         if ports != () && ports["ports"] != () {
             for port in ports["ports"] {
-                if port["direction"] == "in" {
-                    if port["name"] == "throttle" {
-                        live_port_value = port["value"];
-                    }
-                }
+                live_port_value = port["value"];
             }
         }
 

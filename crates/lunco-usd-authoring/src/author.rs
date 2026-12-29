@@ -729,6 +729,33 @@ pub fn reference_list_value(
     Ok(Value::ReferenceListOp(op))
 }
 
+/// Write one transform channel of a prim in the type the prim declares for it.
+///
+/// USD offers every channel in single and in double precision, and an override
+/// keeps the declared one: `UsdGeomXformCommonAPI`, and so most authoring tools,
+/// declare rotation and scale as `float3`. That declaration is where the value is
+/// rounded to f32. A channel that nothing declares yet becomes a `double3`.
+pub fn author_xform_channel(
+    stage: &Stage,
+    path: &str,
+    op_name: &str,
+    value: [f64; 3],
+) -> Result<()> {
+    let attribute = stage.create_attribute(format!("{path}.{op_name}"), "double3")?;
+    if attribute.type_name()? != Some(sdf::ValueTypeName::from("float3")) {
+        attribute.set(value)?;
+        return Ok(());
+    }
+    let single = value.map(|component| component as f32);
+    if single.iter().any(|component| !component.is_finite()) {
+        return Err(anyhow!(
+            "`{path}.{op_name}` is a float3 and cannot hold {value:?}"
+        ));
+    }
+    attribute.set(single)?;
+    Ok(())
+}
+
 /// Remove the time sample at `time` from the attribute at `attr_path`, the
 /// symmetric counterpart of authoring one via openusd's `Attribute::set_at`.
 /// Returns the removed [`Value`] (so the op layer can build a typed inverse) or

@@ -6,7 +6,7 @@ Surface mobility and traction physics for LunCoSim planetary rovers.
 
 This crate implements high-performance physics models for surface vehicles, focusing on stability and realistic ground interaction.
 
-- **Raycast-Based Wheel Model** — Uses emulated suspension rays instead of complex mesh-to-mesh collision for high performance on irregular terrain. Traction is decomposed in the **actual contact plane** (the ray-hit normal), so leaning single-track vehicles (bikes/motorcycles) get correct lateral grip; the wheel heading axis is configurable (`lunco:wheel:headingAxis`) for raked motorcycle forks.
+- **Raycast wheel model** — Finds the ground by sweeping the tire's outline along the suspension, with one query per wheel and no wheel body. Traction is decomposed in the **actual contact plane** (the normal at the contact), so leaning single-track vehicles (bikes/motorcycles) get correct lateral grip; the wheel heading axis is configurable (`lunco:wheel:headingAxis`) for raked motorcycle forks.
 - **Suspension Physics** — Spring-damper system (Hooke's Law) for realistic vehicle dynamics and oscillation suppression.
 - **Traction & Friction** — Coulomb friction model for longitudinal drive and lateral skid/slip behaviors.
 - **Authored motion realization** — Modelica/Rhai controllers publish final motor
@@ -28,15 +28,27 @@ lunco-mobility/
   ├── Suspension           — Spring-damper configuration for joints
   ├── generic ports        — authored controller outputs and physical joint inputs
   ├── DifferentialCoupling — Per-substep rocker-bogie gear constraint
-  └── systems.rs           — Ray-world intersection and force application logic
+  └── systems.rs           — Ground contact query and force application logic
 ```
 
-### The Raycast Advantage
+### Ground contact of a raycast wheel
 
-By using a single ray per wheel:
-1. We eliminate wheel "snagging" on terrain geometry.
-2. We ensure numeric stability during high-speed travel.
-3. We provide a clean interface for visual wheel mesh positioning.
+A raycast wheel has no rigid body and no collider. Once per fixed step,
+`sweep_wheel_ground_contacts` moves the outline of the tire, a cylinder with the
+wheel's radius and full width, down the suspension from the strut top and takes
+the first surface it touches. The wheel therefore climbs a step and crosses a gap
+over the arc of its tire, as a circle rolls; a ray through the hub alone would
+lift the whole wheel within one step when the hub passes the edge.
+
+The result is one `RayHits` entry. Its distance is measured along the suspension
+to the tire's lowest point, so on a flat surface it equals the distance of a ray,
+and `WheelRaycast::contact_point` gives the point where the tire touches. The
+force, the traction and the wheel's presentation all use that point and the
+normal there.
+
+A surface that the tire touches above its hub is a wall, not support: the wheel
+then takes the ray through the hub, and the vehicle's own colliders stop it at
+the wall.
 
 ### Drivetrain ownership
 

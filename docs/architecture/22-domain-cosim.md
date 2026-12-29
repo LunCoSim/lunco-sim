@@ -268,6 +268,12 @@ At complete fixed-cycle boundaries the runner admits ready receipts for both
 the native coupling barrier and owner-neutral progress holds, so another frame
 is unnecessary when a ready worker can release the next tick.
 
+A connection lives as long as both of its endpoints. When an endpoint's entity
+is removed, for example by `DetachJoint`, `retire_orphaned_connections` removes
+its connections before the next binding pass. An input that loses its source
+keeps the last value it received. An endpoint that is alive but does not declare
+the named port is a contract fault.
+
 Connection arithmetic belongs to `SimConnection::resolved_transform`. It reads
 the precedence-winning input/output metadata, checks the declared contracts,
 converts compatible resolved base units, then composes the authored SSP gain and

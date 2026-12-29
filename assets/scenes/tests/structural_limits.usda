@@ -6,7 +6,7 @@
 )
 
 def Xform "World" (
-    documentation = "Bodies move into walls with no gravity. Faster than the crash speed, or beyond an authored structural limit, they crash; slower ones land. One lane caps contact impulses, one reports contact force, and one breaks a joint: the first hammer overloads it, and a second one, arriving after the break, knocks the freed body away."
+    documentation = "Bodies move into walls with no gravity. Faster than the crash speed, or beyond an authored structural limit, they crash; slower ones land. One lane caps contact impulses, one reports contact force, and one breaks a joint: the first hammer overloads it, and a second one, arriving after the break, knocks the freed body away. In the last lane two small flaps on the rails of a flying craft hit each other: the craft flies on."
     prepend apiSchemas = ["LunCoEpochAPI"]
 )
 {
@@ -194,5 +194,51 @@ def Xform "World" (
     }
     def DistantLight "Sun"
     {
+    }
+    def Cube "Craft" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        double size = 1.0
+        float physics:mass = 100.0
+        vector3f physics:velocity = (20.0, 0.0, 0.0)
+        double3 xformOp:translate = (0.0, 80.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Sphere "FlapA" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        double radius = 0.1
+        float physics:mass = 0.5
+        vector3f physics:velocity = (34.0, 0.0, 0.0)
+        double3 xformOp:translate = (-1.0, 81.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Sphere "FlapB" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        double radius = 0.1
+        float physics:mass = 0.5
+        vector3f physics:velocity = (6.0, 0.0, 0.0)
+        double3 xformOp:translate = (1.0, 81.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def PhysicsPrismaticJoint "FlapARail"
+    {
+        rel physics:body0 = </World/Craft>
+        rel physics:body1 = </World/FlapA>
+        uniform token physics:axis = "X"
+        point3f physics:localPos0 = (-1.0, 1.0, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+    }
+    def PhysicsPrismaticJoint "FlapBRail"
+    {
+        rel physics:body0 = </World/Craft>
+        rel physics:body1 = </World/FlapB>
+        uniform token physics:axis = "X"
+        point3f physics:localPos0 = (1.0, 1.0, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
     }
 }

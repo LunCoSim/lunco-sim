@@ -15,9 +15,7 @@ use lunco_mobility::support_contacts::{
     WheelSupportContacts, WheelSupportSample, WheelSupportTick,
 };
 use lunco_mobility::wheel_kinematics::wheel_hub_pose;
-use lunco_mobility::{
-    Suspension, WheelBodyMount, WheelRaycast, WheelRaycastResultsSet, raycast_contact_point,
-};
+use lunco_mobility::{Suspension, WheelBodyMount, WheelRaycast, WheelRaycastResultsSet};
 use lunco_spatial::coords::{GridPos, GridRot};
 use lunco_terrain_surface::{ColliderTileOf, DemHeightField};
 use lunco_usd_sim_core::PhysicalWheel;
@@ -122,13 +120,7 @@ fn raycast_contact(
     if (heading.0 * DVec3::Y).dot(normal) <= MIN_SUPPORT_NORMAL_Y {
         return None;
     }
-    let point = raycast_contact_point(
-        hub.0,
-        heading.0,
-        suspension.rest_length,
-        wheel.wheel_radius,
-        f64::from(hit.distance),
-    );
+    let point = wheel.contact_point(hub.0, heading.0, suspension.rest_length, &hit);
     let (support, terrain) = support_owner(hit.entity, support_body, tiles, terrains);
     point.is_finite().then_some(Contact {
         point,

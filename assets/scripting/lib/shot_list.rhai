@@ -79,7 +79,7 @@ fn body_pose(path) {
     if id == () || id <= 0 { return (); }
     let record = read_ports(id, ["position_x", "position_y", "position_z", "quat_x", "quat_y", "quat_z", "quat_w"]);
     let v = #{};
-    if record.ports != () { for p in record.ports { if !(p.name in v) { v[p.name] = p.value; } } }
+    if record.ports != () { for p in record.ports { v[p.name] = p.value; } }
     if v.quat_w == () || v.position_x == () { return (); }
     #{ at: [v.position_x, v.position_y, v.position_z], turn: [v.quat_x, v.quat_y, v.quat_z, v.quat_w] }
 }

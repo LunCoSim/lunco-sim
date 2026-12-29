@@ -11,12 +11,9 @@ fn simulation_dependencies(me, ctx) {
 }
 
 fn port_value(target, name, direction) {
-    let record = query("ReadPorts", #{ api_id: target, port_names: [name] });
+    let record = query("ReadPorts", #{ api_id: target, port_names: [name], direction: direction });
     if record == () || record.ports == () { return (); }
-    for port in record.ports {
-        if port.name == name && port.direction == direction { return port.value; }
-    }
-    ()
+    record.ports[0].value
 }
 
 fn on_start(me, ctx) {

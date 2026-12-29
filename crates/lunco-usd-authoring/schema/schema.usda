@@ -176,14 +176,14 @@ class "LunCoStructuralLimitAPI" (
     customData = {
     token apiSchemaType = "singleApply"
 }
-    doc = "The impact the bodies at and below this prim survive. The nearest authored ancestor applies. An impact beyond either limit is a crash: the body and every body jointed to it are arrested at the contact, their kinetic energy is reported as dissipated, and their object is paused while the rest of the scene runs. Joint loads use the standard physics:breakForce and physics:breakTorque; contact impulses use physxRigidBody:maxContactImpulse."
+    doc = "The impact the bodies at and below this prim survive. The nearest authored ancestor applies. An impact beyond either limit is a crash: the body and every body jointed to it are arrested at the contact, the energy that the contact takes is reported, and their object is paused while the rest of the scene runs. A hit between two bodies of one jointed group counts with the masses of these two bodies only. Joint loads use the standard physics:breakForce and physics:breakTorque; contact impulses use physxRigidBody:maxContactImpulse."
 )
 {
     double lunco:structure:maxImpactSpeed (
         doc = "Fastest survivable closing speed at a contact, in stage units per second. Positive and finite."
     )
     double lunco:structure:maxImpactEnergy (
-        doc = "Largest survivable impact energy in joules (kilograms times stage units squared per second squared): the relative kinetic energy of the jointed body and what it hits, along the contact normal. Positive and finite."
+        doc = "Largest survivable impact energy in joules (kilograms times stage units squared per second squared): half the effective mass at the contact point times the square of the closing speed along the contact normal. The effective mass is that of the jointed group and of what it hits, and is smaller for an eccentric contact, which also turns the group. Positive and finite."
     )
 }
 

@@ -434,7 +434,7 @@ def drive_on_slow_host(host: ProductionSession, client: ProductionSession, rover
 
 def command_inputs(session: ProductionSession, rover: int) -> dict[str, float]:
     """The command inputs of a rover, without the ports of its controller."""
-    ports = execute(session, "ReadPorts", api_id=rover, port_names=["throttle", "brake"])["ports"]
+    ports = execute(session, "ReadPorts", api_id=rover, port_names=["throttle", "brake"], direction="in")["ports"]
     return {port["name"]: port["value"] for port in ports if port["metadata"]["source"] == "input surface"}
 
 

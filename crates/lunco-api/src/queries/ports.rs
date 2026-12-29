@@ -22,9 +22,10 @@ impl ApiQueryProvider for ReadPortsBatchProvider {
             "Read explicitly selected ports across stable entity identities at one simulation tick.",
             vec![required_parameter(
                 "targets",
-                "{ api_id: u64, port_names: string[] }[]",
+                "{ api_id: u64, port_names: string[], direction?: \"in\" | \"out\" }[]",
                 &format!(
-                    "Unique entity targets with selected port names, between 1 and {target_limit} entries."
+                    "Unique entity targets with selected port names, between 1 and {target_limit} entries. `direction`: {}",
+                    super::PORT_READ_DIRECTION
                 ),
             )],
             format!(
@@ -89,7 +90,8 @@ impl ApiQueryProvider for ReadPortsBatchProvider {
                     format!("ReadPortsBatch target {api_id}: {}", error.message),
                 )
             })?;
-            targets.push((api_id, port_names));
+            let side = super::parse_port_side(target, self.name())?;
+            targets.push((api_id, port_names, side));
         }
 
         let sim_tick = world
@@ -120,7 +122,7 @@ impl ApiQueryProvider for ReadPortsBatchProvider {
         let mut total_rows = 0usize;
         let rows = targets
             .into_iter()
-            .map(|(api_id, port_names)| {
+            .map(|(api_id, port_names, side)| {
                 let gid = lunco_core::GlobalEntityId::from_raw(api_id);
                 let entity = entities.resolve(&gid).ok_or_else(|| {
                     ApiQueryError::new(
@@ -128,13 +130,13 @@ impl ApiQueryProvider for ReadPortsBatchProvider {
                         format!("ReadPortsBatch: no entity for api_id {api_id}"),
                     )
                 })?;
-                let ports = super::read_entity_ports(world, &registry, entity, &port_names)
+                let ports = super::read_entity_ports(world, &registry, entity, &port_names, side)
                     .map_err(|message| {
-                        ApiQueryError::new(
-                            ApiErrorCode::DeserializationError,
-                            format!("ReadPortsBatch target {api_id}: {message}"),
-                        )
-                    })?;
+                    ApiQueryError::new(
+                        ApiErrorCode::DeserializationError,
+                        format!("ReadPortsBatch target {api_id}: {message}"),
+                    )
+                })?;
                 total_rows += ports.len();
                 if total_rows > super::MAX_PORT_READ_ROWS {
                     return Err(ApiQueryError::new(
@@ -702,6 +704,64 @@ mod tests {
             )
             .expect_err("unknown port names are rejected");
         assert!(missing.message.contains("missing"));
+    }
+
+    /// A joint-like owner: `angle` is a target one can write and a measurement.
+    const TWO_SIDED_BACKEND: PortBackend = PortBackend {
+        declare_ports: |world, entity, out| {
+            if world.get::<TestActuator>(entity).is_some() {
+                out.declare("angle", PortDirection::In, Some(0));
+                out.declare("angle", PortDirection::Out, Some(1));
+            }
+        },
+        metadata: |_world, _entity, _name, direction, _slot| {
+            let writable = direction == PortDirection::In;
+            PortMetadata::scalar(
+                direction,
+                None,
+                None,
+                None,
+                "test joint",
+                "solver",
+                writable,
+                None,
+            )
+        },
+        ..TEST_BACKEND
+    };
+
+    #[test]
+    fn a_name_on_both_sides_is_read_by_direction() {
+        let mut world = World::new();
+        world.insert_resource(ApiEntityRegistry::default());
+        let mut registry = PortRegistry::default();
+        registry.register(TWO_SIDED_BACKEND);
+        world.insert_resource(registry);
+        install_actuator(&mut world, 42);
+
+        let read = |direction: Option<&str>| {
+            let mut params = vec![
+                ("api_id", api_value_from_u64(42)),
+                ("port_names", ApiValue::Array(vec![ApiValue::str("angle")])),
+            ];
+            params.extend(direction.map(|side| ("direction", ApiValue::str(side))));
+            ReadPortsProvider.execute(&world, &ApiValue::map(params))
+        };
+        let values = |direction| {
+            let result = read(direction).unwrap().unwrap();
+            let Some(ApiValue::Array(ports)) = result.get("ports") else {
+                panic!("the response has a port array");
+            };
+            ports
+                .iter()
+                .map(|port| port.get("value").cloned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(values(Some("in")), [Some(ApiValue::Float(100.0))]);
+        assert_eq!(values(Some("out")), [Some(ApiValue::Float(0.995))]);
+        // Without a direction the measurement answers.
+        assert_eq!(values(None), [Some(ApiValue::Float(0.995))]);
+        assert!(read(Some("sideways")).is_err());
     }
 
     #[test]

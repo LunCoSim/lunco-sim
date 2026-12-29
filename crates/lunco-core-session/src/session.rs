@@ -1101,6 +1101,42 @@ pub enum SessionInputPayload {
     },
 }
 
+impl SessionInputPayload {
+    /// Whether committing this payload right after `earlier`, at the same tick
+    /// and for the same target, leaves nothing of `earlier`: it sets every input
+    /// that `earlier` sets.
+    fn replaces(&self, earlier: &Self) -> bool {
+        let covers = |writes: &[(String, f64)], earlier: &[(String, f64)]| {
+            earlier
+                .iter()
+                .all(|(name, _)| writes.iter().any(|(written, _)| written == name))
+        };
+        match (self, earlier) {
+            (
+                Self::ModelicaInputChange { name, .. },
+                Self::ModelicaInputChange { name: earlier, .. },
+            ) => name == earlier,
+            (
+                Self::PortInputWrites { writes, .. },
+                Self::PortInputWrites {
+                    writes: earlier, ..
+                },
+            ) => covers(writes, earlier),
+            (
+                Self::PortInputTransaction { batches, .. },
+                Self::PortInputTransaction {
+                    batches: earlier, ..
+                },
+            ) => earlier.iter().all(|earlier| {
+                batches.iter().any(|batch| {
+                    batch.target == earlier.target && covers(&batch.writes, &earlier.writes)
+                })
+            }),
+            _ => false,
+        }
+    }
+}
+
 /// Whether every number in `value` is finite, so that a record compares equal
 /// to its own replay.
 fn is_finite_value(value: &TelemetryValue) -> bool {
@@ -1550,6 +1586,10 @@ impl PendingSessionInputs {
 
     /// Admit one input with a stable target, generation, producer, and future
     /// fixed tick. Queue capacity is checked before consuming a sequence.
+    ///
+    /// A producer that writes the same inputs again before their tick has run
+    /// replaces its earlier write. While the clock is held, a script that writes
+    /// in every pass therefore keeps one waiting record, not one for each pass.
     #[allow(clippy::too_many_arguments)]
     pub fn admit(
         &mut self,
@@ -1561,12 +1601,20 @@ impl PendingSessionInputs {
         payload: SessionInputPayload,
         origin: Option<lunco_core::CommandOrigin>,
     ) -> Result<lunco_control_core::SimulationInputOrder, String> {
-        if self.pending.len() >= MAX_PENDING_SESSION_INPUTS {
+        validate_session_input(producer, target, scene_generation, &payload, false)?;
+        let replaced = self.pending.iter().position(|input| {
+            let earlier = &input.record;
+            earlier.effective_tick == effective_tick
+                && earlier.producer == producer
+                && earlier.target == target
+                && earlier.scene_generation == scene_generation
+                && payload.replaces(&earlier.payload)
+        });
+        if replaced.is_none() && self.pending.len() >= MAX_PENDING_SESSION_INPUTS {
             return Err(format!(
                 "session input admission queue is full ({MAX_PENDING_SESSION_INPUTS} records)"
             ));
         }
-        validate_session_input(producer, target, scene_generation, &payload, false)?;
 
         let runtime_spawn_root = match &payload {
             SessionInputPayload::RuntimeSpawn { spawned_root, .. } => Some(*spawned_root),
@@ -1581,6 +1629,9 @@ impl PendingSessionInputs {
         }
 
         let admission = order.assign_order(scene_generation, effective_tick)?;
+        if let Some(index) = replaced {
+            self.pending.remove(index);
+        }
         if let Some(root) = runtime_spawn_root {
             self.runtime_spawn_roots.insert(root);
         }
@@ -4249,6 +4300,57 @@ mod session_input_stream_tests {
         assert_eq!(pending.len(), 1);
         assert_eq!(pending.take_due(11)[0].record().sequence, second.sequence);
         assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn a_held_clock_keeps_one_write_of_each_input() {
+        let mut pending = PendingSessionInputs::default();
+        let mut order = lunco_control_core::SimulationInputOrderAllocator::default();
+        let target = lunco_core::GlobalEntityId::from_raw(41);
+        let mut write = |tick: u64, producer: u64, ports: &[(&str, f64)]| {
+            pending
+                .admit(
+                    &mut order,
+                    SessionInputProducer::DirectCommand {
+                        producer_id: producer,
+                    },
+                    target,
+                    7,
+                    tick,
+                    SessionInputPayload::PortInputWrites {
+                        writes: ports
+                            .iter()
+                            .map(|(name, value)| ((*name).to_owned(), *value))
+                            .collect(),
+                        correlation_id: 1,
+                    },
+                    None,
+                )
+                .expect("a write is admitted however long its tick takes to come");
+            pending.len()
+        };
+        assert_eq!(write(5, 1, &[("arm", 1.0)]), 1);
+        for pass in 0..2 * super::MAX_PENDING_SESSION_INPUTS {
+            assert_eq!(write(5, 1, &[("throttle", pass as f64)]), 2);
+        }
+        // Another producer, another tick and a write that covers only a part of
+        // the earlier one are separate inputs.
+        assert_eq!(write(5, 2, &[("throttle", 0.0)]), 3);
+        assert_eq!(write(5, 1, &[("throttle", 0.5), ("steer", 0.5)]), 3);
+        assert_eq!(write(5, 1, &[("steer", 0.25)]), 4);
+        assert_eq!(write(6, 1, &[("steer", 0.0)]), 5);
+
+        let due: Vec<_> = pending
+            .take_due(5)
+            .into_iter()
+            .map(|input| match input.record.payload {
+                SessionInputPayload::PortInputWrites { writes, .. } => writes,
+                other => panic!("unexpected input {other:?}"),
+            })
+            .collect();
+        assert_eq!(due[0], [("arm".to_owned(), 1.0)]);
+        assert_eq!(due.last().unwrap(), &[("steer".to_owned(), 0.25)]);
+        assert_eq!(due.len(), 4);
     }
 
     #[test]

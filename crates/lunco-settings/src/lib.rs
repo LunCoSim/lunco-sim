@@ -915,6 +915,56 @@ impl SettingsSection for AssetProcessingSettings {
     }
 }
 
+/// Persistent limits of the shared user cache.
+#[derive(Resource, Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct CacheSettings {
+    /// Most disk space, in MiB, that computed terrain may occupy. The least
+    /// recently used entries are removed when it is passed.
+    pub computed_terrain_max_mib: u64,
+}
+
+impl CacheSettings {
+    pub const DEFAULT_COMPUTED_TERRAIN_MAX_MIB: u64 = 4096;
+    /// The lower end still holds the tiles and maps of one detailed scene.
+    pub const COMPUTED_TERRAIN_MAX_MIB_RANGE: std::ops::RangeInclusive<u64> = 512..=1_048_576;
+}
+
+impl Default for CacheSettings {
+    fn default() -> Self {
+        Self {
+            computed_terrain_max_mib: Self::DEFAULT_COMPUTED_TERRAIN_MAX_MIB,
+        }
+    }
+}
+
+impl SettingsSection for CacheSettings {
+    const KEY: &'static str = "cache";
+
+    fn validate_section(&self) -> Result<(), String> {
+        if !Self::COMPUTED_TERRAIN_MAX_MIB_RANGE.contains(&self.computed_terrain_max_mib) {
+            return Err("computed_terrain_max_mib must be between 512 and 1048576".into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod cache_settings_tests {
+    use super::{CacheSettings, SettingsSection};
+
+    #[test]
+    fn a_limit_outside_the_range_is_rejected() {
+        assert!(CacheSettings::default().validate_section().is_ok());
+        for computed_terrain_max_mib in [0, 511, 1_048_577] {
+            let settings = CacheSettings {
+                computed_terrain_max_mib,
+            };
+            assert!(settings.validate_section().is_err());
+        }
+    }
+}
+
 /// Persistent settings for asset downloading.
 #[derive(Resource, Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]

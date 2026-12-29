@@ -956,9 +956,12 @@ struct DerivedBake<'a> {
     profile: lunco_render::RenderQualityProfile,
 }
 
+/// The cache subdirectory of this bake; `limit_computed_cache` bounds its size.
+pub(crate) const CACHE_NAMESPACE: &str = "terrain/derived";
+
 impl lunco_precompute::Bake for DerivedBake<'_> {
     type Output = DerivedMaps;
-    const NAMESPACE: &'static str = "terrain/derived";
+    const NAMESPACE: &'static str = CACHE_NAMESPACE;
 
     /// The maps sample only the local footprint, so changing an exterior
     /// regional tier does not invalidate this bake. The oracle retains the

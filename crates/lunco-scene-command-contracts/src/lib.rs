@@ -138,7 +138,7 @@ pub struct SetSceneParticipation {
     #[serde(default)]
     #[reflect(default)]
     pub poses: Vec<RuntimePose>,
-    /// Independent bodies and all their attached contact shapes.
+    /// Bodies with all their attached contact shapes. Bodies that joints tie together are named together, and their joints follow.
     #[serde(default)]
     #[reflect(default)]
     pub bodies: Vec<BodyParticipation>,

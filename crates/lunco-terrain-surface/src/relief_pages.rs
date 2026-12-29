@@ -229,9 +229,12 @@ impl PageBake<'_> {
     }
 }
 
+/// The cache subdirectory of this bake; `limit_computed_cache` bounds its size.
+pub(crate) const CACHE_NAMESPACE: &str = "terrain/relief-chunks";
+
 impl lunco_precompute::Bake for PageBake<'_> {
     type Output = Option<Vec<u8>>;
-    const NAMESPACE: &'static str = "terrain/relief-chunks";
+    const NAMESPACE: &'static str = CACHE_NAMESPACE;
     fn key(&self) -> u64 {
         self.spec.key()
     }

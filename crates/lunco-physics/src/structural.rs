@@ -9,11 +9,16 @@
 //! - **Crash.** After the narrow phase, a contact that closes within this step
 //!   faster than a body's allowed impact speed, or with more energy than it may
 //!   absorb, arrests that body and every body jointed to it at the moment of
-//!   contact. Their kinetic energy is reported as dissipated by the crash, the
-//!   contact is kept from bouncing, and [`StructuralCrash`] is triggered so the
-//!   co-simulation pauses the object while the rest of the scene runs. Limits come
-//!   from `LunCoStructuralLimitAPI` on the body or its nearest authored ancestor,
-//!   and otherwise from the scene's crash speed (`lunco:physics:crashSpeed`).
+//!   contact. The energy lost in the contact is reported, the contact is kept from
+//!   bouncing, and [`StructuralCrash`] is triggered so the co-simulation pauses the
+//!   object while the rest of the scene runs. Limits come from
+//!   `LunCoStructuralLimitAPI` on the body or its nearest authored ancestor, and
+//!   otherwise from the scene's crash speed (`lunco:physics:crashSpeed`).
+//! - **Internal impact.** The same limits judge two parts of one jointed object
+//!   that hit each other, by the masses of those two parts. Such a contact cannot
+//!   change the motion the parts share, so nothing is arrested or paused: the
+//!   solver stops the parts against each other without a bounce, which conserves
+//!   the object's momentum, and `physics.internal-impact` reports the contact once.
 //! - **Contact impulse cap.** `physxRigidBody:maxContactImpulse` bounds the impulse
 //!   of each contact point per step, as in PhysX.
 //! - **Joint break.** `physics:breakForce` and `physics:breakTorque` disable a
@@ -25,6 +30,8 @@ use avian3d::dynamics::solver::ContactConstraints;
 use avian3d::dynamics::solver::constraint_graph::ConstraintGraph;
 use avian3d::prelude::*;
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
+use bevy::math::{DMat3, DVec3};
+use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use lunco_core::{AppSceneExt, GlobalEntityId, SceneResource};
 use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue};
@@ -82,8 +89,8 @@ impl Default for JudgesStructure {
 pub struct StructuralLimits {
     /// Fastest survivable closing speed at a contact, m/s.
     pub max_impact_speed_mps: Option<f32>,
-    /// Largest survivable impact energy, J: the relative kinetic energy of the
-    /// jointed body and what it hits, along the contact normal.
+    /// Largest survivable impact energy, J: the kinetic energy that a contact
+    /// without a bounce takes from the relative motion along its normal.
     pub max_impact_energy_j: Option<f32>,
 }
 
@@ -122,7 +129,7 @@ pub struct JointBroken;
 pub struct Crashed {
     /// The body whose contact crashed; the co-simulation pauses its object.
     pub origin: Entity,
-    /// Explanation with the measured speed, the limit and the dissipated energy.
+    /// Explanation with the measured speed, the limit and the energy lost.
     pub detail: String,
 }
 
@@ -135,7 +142,7 @@ pub struct StructuralCrash {
     pub members: Vec<Entity>,
     /// Closing speed along the contact normal, m/s.
     pub closing_speed_mps: f32,
-    /// Kinetic energy of the arrested bodies, J.
+    /// Energy lost in the contact along its normal, J.
     pub dissipated_energy_j: f32,
     /// Explanation for Recent Events.
     pub detail: String,
@@ -154,12 +161,17 @@ pub enum CrashCause {
     Energy { measured: f32, limit: f32 },
 }
 
-/// Judge one impact. `reduced_mass_kg` is the effective mass of the collision
-/// along the normal: the jointed body's mass, or less when it hits something
-/// that moves.
+/// Kinetic energy that a contact without a bounce takes from the relative motion
+/// along its normal, J.
+pub fn contact_energy_j(closing_speed_mps: f32, effective_mass_kg: f32) -> f32 {
+    0.5 * effective_mass_kg * closing_speed_mps * closing_speed_mps
+}
+
+/// Judge one impact. `effective_mass_kg` is the mass the contact feels along its
+/// normal: the inverse of the summed [`RigidGroup::inverse_mass_at`] of its sides.
 pub fn judge_impact(
     closing_speed_mps: f32,
-    reduced_mass_kg: f32,
+    effective_mass_kg: f32,
     limits: Option<StructuralLimits>,
     settings: &CrashSettings,
 ) -> Option<CrashCause> {
@@ -175,13 +187,63 @@ pub fn judge_impact(
             authored: authored.is_some(),
         });
     }
-    let energy = 0.5 * reduced_mass_kg * closing_speed_mps * closing_speed_mps;
+    let energy = contact_energy_j(closing_speed_mps, effective_mass_kg);
     match limits.and_then(|limits| limits.max_impact_energy_j) {
         Some(limit) if energy > limit => Some(CrashCause::Energy {
             measured: energy,
             limit,
         }),
         _ => None,
+    }
+}
+
+/// Mass properties of bodies that move as one rigid body, in world axes.
+#[derive(Clone, Copy, Debug)]
+pub struct RigidGroup {
+    mass: f64,
+    center: DVec3,
+    inertia: DMat3,
+}
+
+impl RigidGroup {
+    /// Combine bodies given as mass, world centre of mass and world inertia
+    /// about that centre. `None` without a body of positive mass.
+    pub fn new(bodies: impl IntoIterator<Item = (f64, DVec3, DMat3)>) -> Option<Self> {
+        let bodies: Vec<_> = bodies.into_iter().filter(|body| body.0 > 0.0).collect();
+        let mass: f64 = bodies.iter().map(|body| body.0).sum();
+        // Offsets from one member keep the sums exact far from the frame origin.
+        let origin = bodies.first()?.1;
+        let offset = bodies
+            .iter()
+            .map(|(mass, center, _)| (*center - origin) * *mass)
+            .sum::<DVec3>()
+            / mass;
+        let mut inertia = DMat3::ZERO;
+        for (mass, center, own) in &bodies {
+            let arm = *center - origin - offset;
+            let outer = DMat3::from_cols(arm * arm.x, arm * arm.y, arm * arm.z);
+            inertia +=
+                *own + (DMat3::from_diagonal(DVec3::splat(arm.length_squared())) - outer) * *mass;
+        }
+        Some(Self {
+            mass,
+            center: origin + offset,
+            inertia,
+        })
+    }
+
+    /// How much an impulse along `normal` at `point` changes the group's speed
+    /// there, 1/kg. An eccentric contact also turns the group, so it feels
+    /// lighter than its mass.
+    pub fn inverse_mass_at(&self, point: DVec3, normal: DVec3) -> f64 {
+        let lever = (point - self.center).cross(normal);
+        let spin = if self.inertia.determinant().abs() > f64::MIN_POSITIVE {
+            lever.dot(self.inertia.inverse() * lever).max(0.0)
+        } else {
+            // A point mass or a rod: the contact cannot be resolved into a turn.
+            0.0
+        };
+        self.mass.recip() + spin
     }
 }
 
@@ -237,6 +299,8 @@ struct Impact {
     normal: Vec3,
     /// Gap still open before contact, m; negative when already overlapping.
     gap: f32,
+    /// World-space contact point.
+    point: DVec3,
 }
 
 type BodyItem<'a> = (
@@ -247,12 +311,84 @@ type BodyItem<'a> = (
     &'a Rotation,
     &'a ComputedMass,
     &'a ComputedAngularInertia,
+    &'a ComputedCenterOfMass,
     Has<Crashed>,
 );
 
-/// Bodies arrested by a crash in the current step.
+/// What the crash rule decided for the solver in the current step.
 #[derive(Resource, Default)]
-struct ArrestedThisStep(EntityHashSet);
+struct CrashedThisStep {
+    /// Bodies arrested by a crash.
+    arrested: EntityHashSet,
+    /// Body pairs of one jointed object that hit each other beyond a limit.
+    internal: HashSet<(Entity, Entity)>,
+}
+
+/// The pair in an order that does not depend on the contact's own.
+fn unordered(a: Entity, b: Entity) -> (Entity, Entity) {
+    if a <= b { (a, b) } else { (b, a) }
+}
+
+/// The rigid group of `members`, for the dynamic bodies among them.
+fn rigid_group(
+    members: impl IntoIterator<Item = Entity>,
+    bodies: &Query<BodyItem>,
+) -> Option<RigidGroup> {
+    RigidGroup::new(members.into_iter().filter_map(|member| {
+        let (mode, position, _, _, rotation, mass, inertia, center, _) = bodies.get(member).ok()?;
+        (*mode == RigidBody::Dynamic).then(|| {
+            let turn = DMat3::from_quat(rotation.0.as_dquat());
+            (
+                f64::from(mass.value()),
+                position.0 + (rotation.0 * center.0).as_dvec3(),
+                turn * inertia.tensor().to_mat3().as_dmat3() * turn.transpose(),
+            )
+        })
+    }))
+}
+
+/// `body` and every dynamic body jointed to it.
+fn jointed_members(
+    body: Entity,
+    jointed: &EntityHashMap<Vec<Entity>>,
+    bodies: &Query<BodyItem>,
+) -> (Vec<Entity>, EntityHashSet) {
+    let mut members = vec![body];
+    let mut seen = EntityHashSet::from_iter([body]);
+    let mut index = 0;
+    while index < members.len() {
+        for next in jointed.get(&members[index]).into_iter().flatten() {
+            if bodies
+                .get(*next)
+                .is_ok_and(|item| *item.0 == RigidBody::Dynamic)
+                && seen.insert(*next)
+            {
+                members.push(*next);
+            }
+        }
+        index += 1;
+    }
+    (members, seen)
+}
+
+/// The broken rule in words.
+fn describe(cause: CrashCause) -> String {
+    match cause {
+        CrashCause::Speed {
+            measured,
+            limit,
+            authored,
+        } => format!(
+            "closing at {measured:.1} m/s beyond the {} impact speed of {limit:.1} m/s",
+            if authored { "authored" } else { "scene's" }
+        ),
+        CrashCause::Energy { measured, limit } => format!(
+            "an impact of {} beyond the {} the structure absorbs",
+            joules(measured),
+            joules(limit)
+        ),
+    }
+}
 
 /// Hold crashed bodies at rest and arrest bodies whose contact crashes this step.
 ///
@@ -261,7 +397,8 @@ struct ArrestedThisStep(EntityHashSet);
 #[allow(clippy::too_many_arguments)]
 fn arrest_crashes(
     graph: Res<ContactGraph>,
-    mut arrested_now: ResMut<ArrestedThisStep>,
+    mut decided: ResMut<CrashedThisStep>,
+    mut touching_inside: Local<HashSet<(Entity, Entity)>>,
     settings: Res<CrashSettings>,
     time: Res<Time>,
     limits: Query<&StructuralLimits>,
@@ -271,13 +408,22 @@ fn arrest_crashes(
     mut bodies: Query<BodyItem>,
     mut commands: Commands,
 ) {
-    for (_, _, mut velocity, mut spin, _, _, _, crashed) in &mut bodies {
+    for (_, _, mut velocity, mut spin, _, _, _, _, crashed) in &mut bodies {
         if crashed {
             velocity.0 = Vec3::ZERO;
             spin.0 = Vec3::ZERO;
         }
     }
-    arrested_now.0.clear();
+    decided.arrested.clear();
+    decided.internal.clear();
+    // A reported internal pair is reported again only after it has separated.
+    if !touching_inside.is_empty() {
+        let still: HashSet<_> = graph
+            .iter_active_touching()
+            .filter_map(|pair| Some(unordered(pair.body1?, pair.body2?)))
+            .collect();
+        touching_inside.retain(|pair| still.contains(pair));
+    }
     let dt = time.delta_secs();
     if dt <= 0.0 {
         return;
@@ -311,6 +457,7 @@ fn arrest_crashes(
                             manifold.normal.z as f32,
                         ),
                         gap,
+                        point: point.point,
                     });
                 }
             }
@@ -325,6 +472,84 @@ fn arrest_crashes(
     let mut arrested = EntityHashSet::default();
     impacts.sort_by(|a, b| b.closing_speed.total_cmp(&a.closing_speed));
     for impact in impacts {
+        let jointed = joined.get_or_insert_with(|| {
+            let mut graph = EntityHashMap::<Vec<Entity>>::default();
+            for link in &links {
+                graph.entry(link.body0).or_default().push(link.body1);
+                graph.entry(link.body1).or_default().push(link.body0);
+            }
+            graph
+        });
+        let normal = impact.normal.as_dvec3();
+        let effective_mass = |sides: [Option<RigidGroup>; 2]| {
+            let inverse: f64 = sides
+                .iter()
+                .flatten()
+                .map(|side| side.inverse_mass_at(impact.point, normal))
+                .sum();
+            // A side that is static, kinematic or absent is immovable.
+            if inverse > 0.0 {
+                inverse.recip() as f32
+            } else {
+                0.0
+            }
+        };
+
+        if let (Some(first), Some(second)) = impact.pair
+            && !arrested.contains(&first)
+            && !arrested.contains(&second)
+            && bodies
+                .get(first)
+                .is_ok_and(|item| *item.0 == RigidBody::Dynamic && !item.8)
+            && jointed_members(first, jointed, &bodies).1.contains(&second)
+        {
+            // Two parts of one jointed object: only their relative motion can be
+            // lost, and only these two parts feel the blow.
+            let mass = effective_mass([
+                rigid_group([first], &bodies),
+                rigid_group([second], &bodies),
+            ]);
+            let cause = [first, second].into_iter().find_map(|part| {
+                let limit = nearest(part, &limits, &parents);
+                judge_impact(impact.closing_speed, mass, limit, &settings)
+            });
+            if let Some(cause) = cause {
+                let pair = unordered(first, second);
+                decided.internal.insert(pair);
+                if touching_inside.insert(pair) {
+                    let detail = format!(
+                        "{} hit {} of the same object: {}; {} lost in the contact",
+                        label(Some(first), &names),
+                        label(Some(second), &names),
+                        describe(cause),
+                        joules(contact_energy_j(impact.closing_speed, mass)),
+                    );
+                    warn!("[physics] {detail}");
+                    commands.trigger(TelemetryEvent {
+                        name: "physics.internal-impact".to_owned(),
+                        source: source_of(first, &names),
+                        severity: Severity::Warning,
+                        data: TelemetryValue::String(detail),
+                        timestamp: 0.0,
+                        sim_secs: 0.0,
+                        sim_tick: 0,
+                    });
+                }
+            }
+            continue;
+        }
+
+        // Both sides feel the same blow, judged before either is arrested.
+        let group_of = |body: Option<Entity>| {
+            let body = body.filter(|body| {
+                bodies
+                    .get(*body)
+                    .is_ok_and(|item| *item.0 == RigidBody::Dynamic)
+            })?;
+            rigid_group(jointed_members(body, jointed, &bodies).0, &bodies)
+        };
+        let mass = effective_mass([group_of(impact.pair.0), group_of(impact.pair.1)]);
+        let energy = contact_energy_j(impact.closing_speed, mass);
         for (side, body, other) in [
             (-1.0_f32, impact.pair.0, impact.pair.1),
             (1.0_f32, impact.pair.1, impact.pair.0),
@@ -333,105 +558,43 @@ fn arrest_crashes(
             if arrested.contains(&body) {
                 continue;
             }
-            let Ok((mode, _, _, _, _, _, _, crashed)) = bodies.get(body) else {
+            let Ok((mode, _, _, _, _, _, _, _, crashed)) = bodies.get(body) else {
                 continue;
             };
             if *mode != RigidBody::Dynamic || crashed {
                 continue;
             }
-            let jointed = joined.get_or_insert_with(|| {
-                let mut graph = EntityHashMap::<Vec<Entity>>::default();
-                for link in &links {
-                    graph.entry(link.body0).or_default().push(link.body1);
-                    graph.entry(link.body1).or_default().push(link.body0);
-                }
-                graph
-            });
-            let mut members = vec![body];
-            let mut seen = EntityHashSet::from_iter([body]);
-            let mut index = 0;
-            while index < members.len() {
-                for next in jointed.get(&members[index]).into_iter().flatten() {
-                    if bodies
-                        .get(*next)
-                        .is_ok_and(|item| *item.0 == RigidBody::Dynamic)
-                        && seen.insert(*next)
-                    {
-                        members.push(*next);
-                    }
-                }
-                index += 1;
-            }
-            // A body moving with what it hits shares the impact; one that is
-            // static, kinematic or absent is immovable.
-            let group_mass: f32 = members
-                .iter()
-                .filter_map(|member| bodies.get(*member).ok().map(|item| item.5.value()))
-                .sum();
-            let other_mass = other
-                .filter(|other| !seen.contains(other))
-                .and_then(|other| bodies.get(other).ok())
-                .filter(|item| *item.0 == RigidBody::Dynamic)
-                .map(|item| item.5.value());
-            let reduced_mass = match other_mass {
-                Some(mass) if mass > 0.0 => group_mass * mass / (group_mass + mass),
-                _ => group_mass,
-            };
+            let (members, _) = jointed_members(body, jointed, &bodies);
             let limit = nearest(body, &limits, &parents);
-            let Some(cause) = judge_impact(impact.closing_speed, reduced_mass, limit, &settings)
-            else {
+            let Some(cause) = judge_impact(impact.closing_speed, mass, limit, &settings) else {
                 continue;
             };
 
             // Arrest at the moment of contact: carry each member to the touch
             // point, take it out of any overlap along the normal, and stop it.
-            // Two parts of one jointed object move as one arrested group, so a
-            // common back-out cannot separate them; their overlap stays and the
-            // arrested contact keeps it from being pushed apart.
-            let internal = other.is_some_and(|other| seen.contains(&other));
             let advance = impact.gap.max(0.0) / impact.closing_speed;
-            let backout = if internal {
-                Vec3::ZERO
-            } else {
-                impact.normal * side * (-impact.gap).max(0.0)
-            };
-            let mut energy = 0.0_f32;
+            let backout = impact.normal * side * (-impact.gap).max(0.0);
             for member in &members {
-                let Ok((_, mut position, mut velocity, mut spin, rotation, mass, inertia, _)) =
-                    bodies.get_mut(*member)
+                let Ok((_, mut position, mut velocity, mut spin, ..)) = bodies.get_mut(*member)
                 else {
                     continue;
                 };
-                let local_spin = rotation.0.inverse() * spin.0;
-                energy += 0.5 * mass.value() * velocity.0.length_squared()
-                    + 0.5 * local_spin.dot(inertia.tensor() * local_spin);
                 let shift = velocity.0 * advance + backout;
                 position.0 += shift.as_dvec3();
                 velocity.0 = Vec3::ZERO;
                 spin.0 = Vec3::ZERO;
             }
 
-            let rule = match cause {
-                CrashCause::Speed {
-                    measured,
-                    limit,
-                    authored,
-                } => format!(
-                    "closing at {measured:.1} m/s beyond the {} impact speed of {limit:.1} m/s",
-                    if authored { "authored" } else { "scene's" }
-                ),
-                CrashCause::Energy { measured, limit } => format!(
-                    "an impact of {} beyond the {} the structure absorbs",
-                    joules(measured),
-                    joules(limit)
-                ),
-            };
             let detail = format!(
-                "{} crashed into {}: {rule}; {} of motion dissipated across {} bodies",
+                "{} crashed into {}: {}; {} lost in the contact, {} stopped",
                 label(Some(body), &names),
                 label(other, &names),
+                describe(cause),
                 joules(energy),
-                members.len(),
+                match members.len() {
+                    1 => "1 body".to_owned(),
+                    count => format!("{count} bodies"),
+                },
             );
             for member in &members {
                 arrested.insert(*member);
@@ -459,20 +622,21 @@ fn arrest_crashes(
             });
         }
     }
-    arrested_now.0 = arrested;
+    decided.arrested = arrested;
 }
 
 /// Shape the solver's contacts: bound each point by the stricter
-/// `maxContactImpulse` of its bodies, and keep the contacts of bodies arrested by
-/// a crash from bouncing or pushing them out of an overlap they no longer have.
+/// `maxContactImpulse` of its bodies, keep the contacts of bodies arrested by a
+/// crash from bouncing or pushing them out of an overlap they no longer have, and
+/// keep an internal impact from bouncing.
 fn shape_contact_constraints(
     mut graph_constraints: ResMut<ConstraintGraph>,
     mut overflow: ResMut<ContactConstraints>,
     graph: Res<ContactGraph>,
     caps: Query<&MaxContactImpulse>,
-    arrested: Res<ArrestedThisStep>,
+    decided: Res<CrashedThisStep>,
 ) {
-    if caps.is_empty() && arrested.0.is_empty() {
+    if caps.is_empty() && decided.arrested.is_empty() && decided.internal.is_empty() {
         return;
     }
     // The solver keeps its contacts per graph color, plus an overflow list.
@@ -490,7 +654,7 @@ fn shape_contact_constraints(
         if bodies
             .into_iter()
             .flatten()
-            .any(|body| arrested.0.contains(&body))
+            .any(|body| decided.arrested.contains(&body))
         {
             for point in &mut constraint.points {
                 point.normal_speed = 0.0;
@@ -499,6 +663,12 @@ fn shape_contact_constraints(
                 if let Some(tangent) = &mut point.tangent_part {
                     tangent.impulse = Default::default();
                 }
+            }
+        } else if let [Some(first), Some(second)] = bodies
+            && decided.internal.contains(&unordered(first, second))
+        {
+            for point in &mut constraint.points {
+                point.normal_speed = 0.0;
             }
         }
         let cap = bodies
@@ -576,7 +746,7 @@ fn report_contact_forces(
     time: Res<Time>,
     thresholds: Query<&ContactReportThreshold>,
     names: Query<(Option<&Name>, Option<&GlobalEntityId>)>,
-    mut reported: Local<bevy::platform::collections::HashSet<(Entity, Entity)>>,
+    mut reported: Local<HashSet<(Entity, Entity)>>,
     mut commands: Commands,
 ) {
     if thresholds.is_empty() {
@@ -587,7 +757,7 @@ fn report_contact_forces(
     if dt <= 0.0 {
         return;
     }
-    let mut still = bevy::platform::collections::HashSet::new();
+    let mut still = HashSet::new();
     for pair in graph.iter_active_touching() {
         let threshold = [pair.body1, pair.body2]
             .into_iter()
@@ -641,7 +811,7 @@ pub struct StructuralLimitsPlugin;
 impl Plugin for StructuralLimitsPlugin {
     fn build(&self, app: &mut App) {
         app.init_scene_resource::<CrashSettings>()
-            .init_resource::<ArrestedThisStep>()
+            .init_resource::<CrashedThisStep>()
             .init_resource::<JudgesStructure>()
             .register_type::<CrashSettings>()
             .register_type::<StructuralLimits>()
@@ -723,5 +893,28 @@ mod tests {
             crash_speed_mps: f32::INFINITY,
         };
         assert_eq!(judge_impact(299.0, 4720.0, None, &off), None);
+    }
+
+    #[test]
+    fn a_contact_feels_the_mass_behind_its_normal() {
+        let cube = |mass: f64, side: f64, at: DVec3| {
+            let inertia = mass * side * side / 6.0;
+            (mass, at, DMat3::from_diagonal(DVec3::splat(inertia)))
+        };
+        let far = DVec3::new(4.0e8, -2.0e8, 1.0e8);
+        // Two cubes side by side weigh together along the line through both.
+        let pair =
+            RigidGroup::new([cube(3.0, 1.0, far), cube(1.0, 1.0, far + DVec3::X * 4.0)]).unwrap();
+        let head_on = pair.inverse_mass_at(far - DVec3::X, DVec3::X);
+        assert!((head_on - 0.25).abs() < 1e-9, "{head_on}");
+        // An eccentric blow also turns the pair: the centre lies 1 m along X,
+        // I = 3·1² + 1·3² + 4/6, and the lever arm is 1 m.
+        let eccentric = pair.inverse_mass_at(far, DVec3::Y);
+        let expected = 0.25 + 1.0 / (12.0 + 4.0 / 6.0);
+        assert!(
+            (eccentric - expected).abs() < 1e-9,
+            "{eccentric} {expected}"
+        );
+        assert!(RigidGroup::new([]).is_none());
     }
 }

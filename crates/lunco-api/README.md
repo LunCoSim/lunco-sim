@@ -144,7 +144,9 @@ Returns all available commands with their field types:
 ```
 
 `ReadPorts` and `ReadPortsBatch` require explicit `port_names`. Use `ListPorts`
-to discover names, then request only the values needed. Batch targets each carry
+to discover names, then request only the values needed. Each name answers with
+one row: the output of that name, or the input when no output has it. An optional
+`direction` (`"in"` or `"out"`) selects one side. Batch targets each carry
 an `api_id` and `port_names`; the response preserves target order and returns
 all selected rows with one shared `sim_tick`. A batch is limited to 16 entities
 and 128 returned port rows. `ReadActuatorStatus` compares explicitly named writable input,

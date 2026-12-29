@@ -2089,6 +2089,19 @@ fn build_world_engine_base(
         },
     );
 
+    // input_port(id, "name") -> f64 | (). The input of a name that is also an
+    // output, such as a joint's commanded `angle`.
+    engine.register_fn(
+        "input_port",
+        |id: i64, name: ImmutableString| -> Result<Dynamic, Box<EvalAltResult>> {
+            bridge_core::validate_simulation_port_read_access(id as u64, name.as_str())
+                .map_err(script_runtime_error)?;
+            Ok(bridge_core::read_input_port(id as u64, name.as_str())
+                .map(Dynamic::from_float)
+                .unwrap_or(Dynamic::UNIT))
+        },
+    );
+
     // physics_substeps() / set_physics_substeps(n) — live diagnostic access to
     // Avian's actual solver resource. This is intentionally not a persisted
     // setting or a hidden production fallback: a script must opt into the

@@ -242,6 +242,11 @@ obey it like every other part of the vehicle.
 
 ## Live joint detachment is one lifecycle
 
+The connections of a joint go with it. A model that drives the joint keeps
+running with its output unwired, an input that the joint fed keeps its last
+value, and the joint's own ports read as absent. Detaching a driven joint needs
+no unwiring first.
+
 `DetachJoint` requires a live joint carrying `PhysicsJointLink`. Interactive
 detachment records its endpoint invalidation and requests solver-safe release.
 Persistent detachment submits the removal to the joint's USD document. The `lunco-usd-avian-joints::JointAttachPlugin` consumes that marker

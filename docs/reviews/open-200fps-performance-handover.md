@@ -989,7 +989,7 @@ output are preserved. `WheelRaycastResultsSet` is the reader-ordering boundary
 for fixed-post-update consumers.
 
 An initial 20.28 s trace using fixed batches of four attributed 3.36 ms mean
-(10.02 ms maximum) to `cast_wheel_ray_hits_parallel`. Replacing that arbitrary
+(10.02 ms maximum) to the ray casts of the wheels. Replacing that arbitrary
 batch size with Bevy's default automatic batching produced a second 20.36 s
 trace: 1.86 ms mean and 4.33 ms maximum over 497 calls. The second trace
 contained 622 rendered frames and 3.63 million zones. These are diagnostic

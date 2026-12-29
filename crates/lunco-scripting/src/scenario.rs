@@ -3605,6 +3605,9 @@ pub struct ScriptEventInbox {
     next_sequence: u64,
     causal_tick: Option<u64>,
     next_causal_ordinal: u64,
+    /// The frame of the latest events, and the sequence of its first one.
+    frame: Option<u32>,
+    frame_start_sequence: u64,
     /// Whether the fixed-capacity boundary has been crossed.
     pub overflowed: bool,
     /// Number of events refused after the boundary was crossed.
@@ -3623,6 +3626,8 @@ impl Default for ScriptEventInbox {
             next_sequence: 0,
             causal_tick: None,
             next_causal_ordinal: 0,
+            frame: None,
+            frame_start_sequence: 0,
             overflowed: false,
             dropped: 0,
             faulted: false,
@@ -3658,6 +3663,26 @@ impl ScriptEventInbox {
             true,
             lunco_telemetry_core::EventOrdering::Simulation,
         )
+    }
+
+    /// Note the frame of the events that follow.
+    fn enter_frame(&mut self, frame: u32) {
+        if self.frame != Some(frame) {
+            self.frame = Some(frame);
+            self.frame_start_sequence = self.next_sequence;
+        }
+    }
+
+    /// Whether the simulation consumers already wait for an equal event of the same
+    /// tick that an earlier frame raised.
+    fn waits_since_an_earlier_frame(&self, event: &TelemetryEvent) -> bool {
+        self.pending.iter().any(|queued| {
+            !event_after_start(queued.sequence, self.frame_start_sequence)
+                && queued.event.sim_tick == event.sim_tick
+                && queued.event.source == event.source
+                && queued.event.name == event.name
+                && queued.event.data == event.data
+        })
     }
 
     fn enqueue_borrowed(
@@ -3834,9 +3859,16 @@ fn compare_telemetry_values(
 /// replaced. Client-targeted scenarios (`// @peer client`) therefore see events
 /// fired on the client; host-authoritative events reach them only when explicitly
 /// replicated.
+///
+/// While a recorder holds the clock, simulation consumers wait for the next grant,
+/// however many frames the picture takes. A command that is given again in every
+/// frame, such as a script's write of a port, therefore leaves them the notices
+/// (`cmd:<name>`) of its first frame, as a picture of one frame would.
 pub fn collect_script_events(
     trigger: On<lunco_telemetry_core::StampedTelemetryEvent>,
     gate: Res<ScenarioExecutionGate>,
+    recording: Option<Res<lunco_time::RecordingClock>>,
+    frame: Option<Res<bevy::diagnostic::FrameCount>>,
     mut inbox: ResMut<ScriptEventInbox>,
     diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
 ) {
@@ -3845,7 +3877,18 @@ pub fn collect_script_events(
     if !gate.enabled && inbox.presentation_languages.is_empty() {
         return;
     }
-    if inbox.enqueue_borrowed(trigger.event(), gate.enabled) {
+    let mut simulation = gate.enabled;
+    if let Some(frame) = frame
+        && recording.is_some_and(|clock| clock.held())
+    {
+        inbox.enter_frame(frame.0);
+        simulation &= !(trigger.event().name.starts_with("cmd:")
+            && inbox.waits_since_an_earlier_frame(trigger.event()));
+    }
+    if !simulation && inbox.presentation_languages.is_empty() {
+        return;
+    }
+    if inbox.enqueue_borrowed(trigger.event(), simulation) {
         return;
     }
     // Surface the terminal signal only once. The first rejected event is enough
@@ -4031,6 +4074,33 @@ mod tests {
         assert!(inbox.overflowed);
         assert_eq!(inbox.dropped, 1);
         assert_eq!(inbox.pending[0].event.name, "event:0");
+    }
+
+    #[test]
+    fn a_command_repeated_in_each_frame_of_a_held_instant_waits_once() {
+        let command = |name: &str, sim_tick| TelemetryEvent {
+            name: format!("cmd:{name}"),
+            sim_tick,
+            ..event(0)
+        };
+        let mut inbox = ScriptEventInbox::default();
+        let mut raise = |frame: u32, event: TelemetryEvent| {
+            inbox.enter_frame(frame);
+            let repeated = inbox.waits_since_an_earlier_frame(&event);
+            if !repeated {
+                assert!(inbox.enqueue(event));
+            }
+            repeated
+        };
+        // The commands of one frame are all heard.
+        assert!(!raise(1, command("SetPorts", 5)));
+        assert!(!raise(1, command("SetPorts", 5)));
+        // The next frame of the same instant repeats them.
+        assert!(raise(2, command("SetPorts", 5)));
+        assert!(!raise(2, command("OpenDoor", 5)));
+        assert!(raise(3, command("OpenDoor", 5)));
+        // Another tick is another instant.
+        assert!(!raise(3, command("SetPorts", 6)));
     }
 
     #[test]

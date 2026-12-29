@@ -77,7 +77,7 @@ the result does not depend on the order, the sort may stay.
 |---|---|---|---|---|
 | B1 | Avian `src/collision/broad_phase/bvh_broad_phase.rs:71`, `src/dynamics/solver/constraint_graph.rs:234-265` | contacts enter the constraint graph in the order found, which follows the bounding tree and so the spawn order; graph colour and solve order follow it | `LunCoSim/avian` | contact constraints are coloured in the order of the authored identity of the pair |
 | B2 | Avian `src/spatial_query/ray_caster.rs:358`, `src/spatial_query/shape_caster.rs:494` | hits are sorted by distance only. Two hits at the same distance keep the tree order | `LunCoSim/avian` | equal distances are ordered by a stable key of the collider |
-| B3 | `crates/lunco-mobility/src/raycast_travel.rs:246`, `crates/lunco-mobility/src/wheel_axle.rs:23`, `crates/lunco-mobility/src/wheel_spin.rs:108` | a wheel takes the first admissible hit, so B2 chooses its ground where two colliders meet | `lunco-mobility` | the wheel's choice between equal hits is stated and does not depend on spawn order |
+| B3 | `crates/lunco-mobility/src/raycast_travel.rs:246`, `crates/lunco-mobility/src/wheel_axle.rs:23`, `crates/lunco-mobility/src/wheel_spin.rs:108` | a wheel takes the first contact of its sweep, or of its ray where the sweep finds no ground, so the order of the collider tree chooses its ground where two colliders meet | `lunco-mobility` | the wheel's choice between equal hits is stated and does not depend on spawn order |
 | B4 | `crates/lunco-physics/src/structural.rs:314` | impacts sorted by closing speed only; equal ones keep the contact graph order | `lunco-physics` | equal speeds are ordered by `PhysicsOrderKey` |
 | B5 | `crates/lunco-luncosim-simulation/src/lib.rs:303-315` | the fixed schedules run on one thread, but two systems that touch the same data with no declared order run in the order Bevy builds. No ambiguity check is switched on | `lunco-luncosim-simulation` | the fixed schedules report ambiguities, and each reported pair is ordered or marked as independent |
 
@@ -147,7 +147,7 @@ In the order of value for the open difference:
 4. **Reload in one process**: the second load gives the trace of the first.
 5. **Injected disorder**: a test-only shuffle of one ordered list must make the
    gate fail. Without it, a pass does not show that the gate can see disorder.
-6. **Equal-distance ray hits**: a wheel on the seam of two colliders, spawned in
+6. **Equal-distance ground hits**: a wheel on the seam of two colliders, spawned in
    both orders (B2, B3).
 7. **Another mathematics library or processor**: the result of the functions in
    C1 for a fixed list of inputs, compared between machines. It is

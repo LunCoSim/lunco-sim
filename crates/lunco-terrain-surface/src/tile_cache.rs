@@ -9,22 +9,26 @@
 //! layer edit changes the surface key, so stale entries are simply never matched
 //! (content-addressed → no invalidation).
 //!
-//! The on-disk format is a single raw little-endian blob (no serde): counts
-//! header + the five vertex/index arrays. Bump [`CACHE_FORMAT_VERSION`] on any
-//! bake-math or layout change.
+//! The blob is a counts header and the mesh arrays as little-endian words. An
+//! index count of zero states a regular grid, whose triangles and edge masks
+//! follow from its resolution; only a tile stitched to the DEM boundary stores
+//! its own. The words are split into byte planes, because the bytes of equal
+//! significance in neighbouring vertices are alike and compress well. Bump
+//! [`CACHE_FORMAT_VERSION`] on any bake-math or layout change.
 
 use std::path::Path;
 
+use lunco_obstacle_field::field::grid_indices;
 use lunco_terrain_core::{HeightSource, QuadCoord, Square};
 
 use crate::band::SurfaceBand;
 use crate::oracle::SurfaceOracle;
-use crate::tile_mesh::{TileMesh, bake_tile_mesh_with_boundary};
+use crate::tile_mesh::{TileMesh, bake_tile_mesh_with_boundary, grid_edge_masks};
 
 /// Current geometry/layout contract for persisted visual tile bakes. Bump on
 /// changes to sampling math, boundary topology, normals, morphs, or blob layout.
 /// The revision is part of the content key; incompatible bakes cannot be read.
-const CACHE_FORMAT_VERSION: u64 = 19;
+const CACHE_FORMAT_VERSION: u64 = 20;
 
 /// One tile bake as a [`lunco_precompute::Bake`] entry.
 struct TileBake<'a> {
@@ -34,9 +38,15 @@ struct TileBake<'a> {
     res: usize,
 }
 
+/// The cache subdirectory of this bake; `limit_computed_cache` bounds its size.
+pub(crate) const CACHE_NAMESPACE: &str = "terrain/tiles";
+
 impl lunco_precompute::Bake for TileBake<'_> {
     type Output = TileMesh;
-    const NAMESPACE: &'static str = "terrain/tiles";
+    const NAMESPACE: &'static str = CACHE_NAMESPACE;
+    /// A tile loads in under 1 ms. Plain and cratered ground bakes in 1 to 2 ms;
+    /// synthesized detail and regional terrain take 6 to 18 ms.
+    const WORTH_STORING: std::time::Duration = std::time::Duration::from_millis(4);
 
     fn key(&self) -> u64 {
         let mut h = lunco_precompute::Fnv1a::new();
@@ -167,117 +177,91 @@ pub async fn bake_tile_mesh_cached_async(
     mesh
 }
 
+/// Words per vertex: positions, morph targets, morph normals, normals, UVs.
+const VERTEX_WORDS: usize = 3 + 3 + 3 + 3 + 2;
+const EDGE_MASK_WORDS: usize = 4;
+const HEADER_BYTES: usize = 16;
+
+/// Whether the triangles and edge masks are those of the regular grid that a
+/// tile with this many vertices has.
+fn is_regular_grid(m: &TileMesh) -> bool {
+    let res = m.positions.len().isqrt();
+    res >= 2
+        && res * res == m.positions.len()
+        && m.edge_masks == grid_edge_masks(res)
+        && m.indices == grid_indices(res)
+}
+
 fn tile_mesh_to_bytes(m: &TileMesh) -> Vec<u8> {
-    let verts = m.positions.len();
-    let mut out =
-        Vec::with_capacity(16 + verts * (3 + 3 + 3 + 3 + 4 + 2) * 4 + m.indices.len() * 4);
-    out.extend_from_slice(&(verts as u64).to_le_bytes());
-    out.extend_from_slice(&(m.indices.len() as u64).to_le_bytes());
-    let push3 = |v: &[[f32; 3]], out: &mut Vec<u8>| {
-        for p in v {
-            for c in p {
-                out.extend_from_slice(&c.to_le_bytes());
-            }
-        }
+    let (edge_masks, indices): (&[[f32; 4]], &[u32]) = if is_regular_grid(m) {
+        (&[], &[])
+    } else {
+        (&m.edge_masks, &m.indices)
     };
-    push3(&m.positions, &mut out);
-    push3(&m.morph_targets, &mut out);
-    push3(&m.morph_normals, &mut out);
-    push3(&m.normals, &mut out);
-    for edge in &m.edge_masks {
-        for c in edge {
-            out.extend_from_slice(&c.to_le_bytes());
-        }
-    }
-    for p in &m.uvs {
-        for c in p {
-            out.extend_from_slice(&c.to_le_bytes());
-        }
-    }
-    for i in &m.indices {
-        out.extend_from_slice(&i.to_le_bytes());
+    let words: Vec<u32> = [
+        m.positions.as_flattened(),
+        m.morph_targets.as_flattened(),
+        m.morph_normals.as_flattened(),
+        m.normals.as_flattened(),
+        m.uvs.as_flattened(),
+        edge_masks.as_flattened(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|value| value.to_bits())
+    .chain(indices.iter().copied())
+    .collect();
+    let mut out = Vec::with_capacity(HEADER_BYTES + words.len() * 4);
+    out.extend_from_slice(&(m.positions.len() as u64).to_le_bytes());
+    out.extend_from_slice(&(indices.len() as u64).to_le_bytes());
+    for plane in 0..4 {
+        out.extend(words.iter().map(|word| word.to_le_bytes()[plane]));
     }
     out
 }
 
 fn tile_mesh_from_bytes(b: &[u8], resolution: usize) -> Option<TileMesh> {
-    let mut off = 0usize;
-    let take = |off: &mut usize, n: usize| -> Option<&[u8]> {
-        let end = off.checked_add(n)?;
-        let s = b.get(*off..end)?;
-        *off = end;
-        Some(s)
-    };
-    let verts = usize::try_from(u64::from_le_bytes(take(&mut off, 8)?.try_into().ok()?)).ok()?;
-    let idx_count =
-        usize::try_from(u64::from_le_bytes(take(&mut off, 8)?.try_into().ok()?)).ok()?;
-    if verts < resolution.max(2).checked_pow(2)? || idx_count == 0 || idx_count % 3 != 0 {
+    let (header, planes) = b.split_at_checked(HEADER_BYTES)?;
+    let count = |bytes: &[u8]| usize::try_from(u64::from_le_bytes(bytes.try_into().ok()?)).ok();
+    let verts = count(&header[..8])?;
+    let idx_count = count(&header[8..])?;
+    let regular = idx_count == 0;
+    let grid = resolution.max(2).checked_pow(2)?;
+    if verts < grid || (regular && verts != grid) || idx_count % 3 != 0 {
         return None;
     }
-    // Sanity: total size must match exactly (corrupt / truncated → rebake).
-    let expect = 16_usize
-        .checked_add(verts.checked_mul((3 + 3 + 3 + 3 + 4 + 2) * 4)?)?
-        .checked_add(idx_count.checked_mul(4)?)?;
-    if b.len() != expect {
+    // The size must match exactly (truncated or foreign → rebake).
+    let vertex_words = VERTEX_WORDS + if regular { 0 } else { EDGE_MASK_WORDS };
+    let word_count = verts.checked_mul(vertex_words)?.checked_add(idx_count)?;
+    if planes.len() != word_count.checked_mul(4)? {
         return None;
     }
-    let read3 = |off: &mut usize| -> Option<Vec<[f32; 3]>> {
-        let mut v = Vec::with_capacity(verts);
-        for _ in 0..verts {
-            let s = take(off, 12)?;
-            v.push([
-                f32::from_le_bytes(s[0..4].try_into().ok()?),
-                f32::from_le_bytes(s[4..8].try_into().ok()?),
-                f32::from_le_bytes(s[8..12].try_into().ok()?),
-            ]);
-        }
-        Some(v)
-    };
-    let positions = read3(&mut off)?;
-    let morph_targets = read3(&mut off)?;
-    let morph_normals = read3(&mut off)?;
-    let normals = read3(&mut off)?;
-    let mut edge_masks = Vec::with_capacity(verts);
-    for _ in 0..verts {
-        let s = take(&mut off, 16)?;
-        edge_masks.push([
-            f32::from_le_bytes(s[0..4].try_into().ok()?),
-            f32::from_le_bytes(s[4..8].try_into().ok()?),
-            f32::from_le_bytes(s[8..12].try_into().ok()?),
-            f32::from_le_bytes(s[12..16].try_into().ok()?),
-        ]);
-    }
-    let mut uvs = Vec::with_capacity(verts);
-    for _ in 0..verts {
-        let s = take(&mut off, 8)?;
-        uvs.push([
-            f32::from_le_bytes(s[0..4].try_into().ok()?),
-            f32::from_le_bytes(s[4..8].try_into().ok()?),
-        ]);
-    }
-    let mut indices = Vec::with_capacity(idx_count);
-    for _ in 0..idx_count {
-        let index = u32::from_le_bytes(take(&mut off, 4)?.try_into().ok()?);
-        if index as usize >= verts {
+    let (low, high) = planes.split_at(word_count * 2);
+    let ((b0, b1), (b2, b3)) = (low.split_at(word_count), high.split_at(word_count));
+    let words: Vec<u32> = b0
+        .iter()
+        .zip(b1)
+        .zip(b2.iter().zip(b3))
+        .map(|((b0, b1), (b2, b3))| u32::from_le_bytes([*b0, *b1, *b2, *b3]))
+        .collect();
+    let (vertices, indices) = words.split_at(verts * vertex_words);
+    let mut rest = vertices;
+    let positions = take_vectors(&mut rest, verts)?;
+    let morph_targets = take_vectors(&mut rest, verts)?;
+    let morph_normals = take_vectors(&mut rest, verts)?;
+    let normals = take_vectors(&mut rest, verts)?;
+    let uvs = take_vectors(&mut rest, verts)?;
+    let (edge_masks, indices) = if regular {
+        (
+            grid_edge_masks(resolution.max(2)),
+            grid_indices(resolution.max(2)),
+        )
+    } else {
+        if indices.iter().any(|&index| index as usize >= verts) {
             return None;
         }
-        indices.push(index);
-    }
-    if positions
-        .iter()
-        .chain(&morph_targets)
-        .chain(&morph_normals)
-        .chain(&normals)
-        .flatten()
-        .any(|v| !v.is_finite())
-        || edge_masks
-            .iter()
-            .flatten()
-            .chain(uvs.iter().flatten())
-            .any(|v| !v.is_finite())
-    {
-        return None;
-    }
+        (take_vectors(&mut rest, verts)?, indices.to_vec())
+    };
     Some(TileMesh {
         positions,
         morph_targets,
@@ -287,6 +271,24 @@ fn tile_mesh_from_bytes(b: &[u8], resolution: usize) -> Option<TileMesh> {
         uvs,
         indices,
     })
+}
+
+/// Take `count` vectors off the front of `words`. A value that is not finite
+/// makes the blob invalid.
+fn take_vectors<const N: usize>(words: &mut &[u32], count: usize) -> Option<Vec<[f32; N]>> {
+    let (taken, rest) = words.split_at_checked(count.checked_mul(N)?)?;
+    *words = rest;
+    let (vectors, _) = taken.as_chunks::<N>();
+    vectors
+        .iter()
+        .map(|vector| {
+            let vector = vector.map(f32::from_bits);
+            vector
+                .iter()
+                .all(|value| value.is_finite())
+                .then_some(vector)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -355,6 +357,42 @@ mod tests {
         assert_eq!(remapped.uvs, vec![[0.0, 1.0], [-1.5, 2.5]]);
     }
 
+    /// Baked tiles come back bit for bit, whether their triangles are stored
+    /// (at the DEM boundary) or follow from the resolution (everywhere else).
+    #[test]
+    fn baked_tiles_roundtrip_exactly() {
+        use lunco_obstacle_field::field::HeightGrid;
+        use lunco_precompute::Bake;
+        use std::sync::Arc;
+
+        let mut grid = HeightGrid::new_flat(33, 64.0);
+        for (i, height) in grid.heights.iter_mut().enumerate() {
+            *height = (i as f64 * 0.37).sin() * 3.0;
+        }
+        let oracle = SurfaceOracle::bare(Arc::new(grid));
+        let res = 17;
+        let word_bytes = |words: usize| HEADER_BYTES + words * 4;
+        for (x, z, regular) in [(1, 1, true), (0, 0, false), (3, 1, false)] {
+            let mesh = TileBake {
+                oracle: &oracle,
+                coord: QuadCoord { depth: 2, x, z },
+                region: Square {
+                    center: [x, z].map(|i| f64::from(i as u32) * 32.0 - 48.0),
+                    half: 16.0,
+                },
+                res,
+            }
+            .bake();
+            assert_eq!(is_regular_grid(&mesh), regular);
+            let bytes = tile_mesh_to_bytes(&mesh);
+            if regular {
+                assert_eq!(bytes.len(), word_bytes(res * res * VERTEX_WORDS));
+            }
+            assert_eq!(tile_mesh_from_bytes(&bytes, res), Some(mesh));
+            assert_eq!(tile_mesh_from_bytes(&bytes, res + 1), None);
+        }
+    }
+
     #[test]
     fn roundtrip_bytes() {
         let m = TileMesh {
@@ -366,6 +404,7 @@ mod tests {
             uvs: vec![[0., 0.], [1., 0.], [0., 1.], [1., 1.]],
             indices: vec![0, 1, 2, 2, 1, 3],
         };
+        assert!(!is_regular_grid(&m));
         let b = tile_mesh_to_bytes(&m);
         let r = tile_mesh_from_bytes(&b, 2).expect("roundtrip");
         assert_eq!(m, r);

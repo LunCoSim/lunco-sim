@@ -249,6 +249,7 @@ impl CompiledWiring {
         self.wires.clear();
         self.targets.clear();
         self.target_indices.clear();
+        crate::binding::retire_orphaned_connections(world);
 
         // Validate the complete explicit-input identity set before admitting
         // any wire or held target. A local allocation key cannot order shared

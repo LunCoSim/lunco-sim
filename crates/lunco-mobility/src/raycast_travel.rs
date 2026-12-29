@@ -1,8 +1,5 @@
 //! Unilateral suspension stops using Avian normal-contact impulses on both bodies.
-use crate::{
-    Suspension, WheelBodyMount, WheelRaycast, WheelRaycastResultsSet, raycast_contact_point,
-    wheel_hub_pose,
-};
+use crate::{Suspension, WheelBodyMount, WheelRaycast, WheelRaycastResultsSet, wheel_hub_pose};
 use avian3d::dynamics::{
     joints::{EntityConstraint, joint_graph::JointGraphPlugin},
     solver::{
@@ -266,13 +263,7 @@ fn sync_limits(
                 .remove::<(RaycastTravelLimit, TravelSolverData, RaycastStopLoad)>();
             continue;
         }
-        let point = raycast_contact_point(
-            hub.0,
-            heading.0,
-            susp.rest_length,
-            wheel.wheel_radius,
-            f64::from(hit.distance),
-        );
+        let point = wheel.contact_point(hub.0, heading.0, susp.rest_length, &hit);
         // Speculative hits may be beyond the spring's rest length. Preserve
         // their positive free-travel gap instead of moving the stop to the
         // distant support; visual compression alone is clamped to zero.

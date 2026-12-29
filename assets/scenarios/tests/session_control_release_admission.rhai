@@ -58,11 +58,11 @@ fn on_tick(me, params) {
         let control_stamp = this.control_admission;
         if sim_tick() >= parse_int(control_stamp["effective_tick"].to_string()) {
             let ports = query("ReadPorts", #{ api_id: this.target_gid,
-                port_names: ["throttle"] });
+                port_names: ["throttle"], direction: "in" });
             let live_throttle = ();
             if ports != () && ports["ports"] != () {
                 for port in ports["ports"] {
-                    if port["direction"] == "in" && port["name"] == "throttle" {
+                    if port["name"] == "throttle" {
                         live_throttle = port["value"];
                     }
                 }

@@ -269,7 +269,8 @@ impl Plugin for ApiQueryRegistryPlugin {
 /// read of the same `PortRegistry` backends the telemetry stream samples — the
 /// direct alternative to subscribing. Select names discovered through
 /// `ListPorts`; this keeps high-cardinality entities bounded in script values.
-/// params: `{ api_id: u64, port_names: string[] }` · returns:
+/// params: `{ api_id: u64, port_names: string[], direction?: "in" | "out" }` ·
+/// one row for each name, returns:
 /// `{ api_id, ports: [{ name, value, direction, metadata }] }`
 pub struct ReadPortsProvider;
 
@@ -456,27 +457,77 @@ pub(crate) fn parse_selected_names(
     Ok(names)
 }
 
+/// The side a port read asks for. One name can be an input and an output at
+/// once, such as a joint's commanded and measured `angle`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PortReadSide {
+    /// The output, or the input of a name that has no output.
+    Value,
+    Input,
+    Output,
+}
+
+impl PortReadSide {
+    fn accepts(self, direction: lunco_port_core::ports::PortDirection) -> bool {
+        use lunco_port_core::ports::PortDirection;
+        match self {
+            Self::Value | Self::Output => direction != PortDirection::In,
+            Self::Input => direction != PortDirection::Out,
+        }
+    }
+}
+
+/// Description of the optional `direction` of a port read.
+pub(crate) const PORT_READ_DIRECTION: &str = "Side to read of a name that is both an input and an output: `in` or `out`. Omitted, a name gives its output, or its input when it has no output.";
+
+/// Parse the optional `direction` of a port read.
+pub(crate) fn parse_port_side(
+    params: &ApiValue,
+    query_name: &str,
+) -> Result<PortReadSide, ApiQueryError> {
+    match params.get("direction") {
+        None | Some(ApiValue::Unit) => Ok(PortReadSide::Value),
+        Some(value) => match value.as_str() {
+            Some("in") => Ok(PortReadSide::Input),
+            Some("out") => Ok(PortReadSide::Output),
+            _ => Err(ApiQueryError::new(
+                ApiErrorCode::DeserializationError,
+                format!("{query_name}: `direction` must be \"in\" or \"out\""),
+            )),
+        },
+    }
+}
+
+/// Read one row for each requested name, in the requested order: the row of the
+/// owner that wires and writes use for that side of the name.
 pub(crate) fn read_entity_ports(
     world: &World,
     registry: &lunco_port_core::ports::PortRegistry,
     entity: Entity,
     requested_names: &[String],
+    side: PortReadSide,
 ) -> Result<Vec<ApiValue>, String> {
+    // Rows come in owner precedence, so the first of a side is its winner.
     let infos = registry.entity_port_infos_for_names(world, entity, requested_names);
-    let found_names: HashSet<&str> = infos.iter().map(|port| port.name.as_str()).collect();
-    for requested_name in requested_names {
-        if !found_names.contains(requested_name.as_str()) {
-            return Err(format!(
-                "requested port `{requested_name}` is not declared on the entity"
-            ));
-        }
-    }
-    if infos.len() > MAX_PORT_READ_ROWS {
-        return Err(format!(
-            "requested port rows exceed the {MAX_PORT_READ_ROWS}-row read limit"
-        ));
-    }
-    Ok(infos.iter().map(port_info_to_api_value).collect())
+    requested_names
+        .iter()
+        .map(|requested| {
+            let mut rows = infos.iter().filter(|port| port.name == *requested);
+            let row = rows.clone().find(|port| side.accepts(port.direction));
+            let row = match side {
+                PortReadSide::Value => row.or_else(|| rows.next()),
+                PortReadSide::Input | PortReadSide::Output => row,
+            };
+            row.map(port_info_to_api_value).ok_or_else(|| {
+                let kind = match side {
+                    PortReadSide::Value => "port",
+                    PortReadSide::Input => "input",
+                    PortReadSide::Output => "output",
+                };
+                format!("requested {kind} `{requested}` is not declared on the entity")
+            })
+        })
+        .collect()
 }
 
 impl ApiQueryProvider for ReadPortsProvider {
@@ -507,6 +558,13 @@ impl ApiQueryProvider for ReadPortsProvider {
                     description: format!("Distinct names discovered with ListPorts; 1..={MAX_PORT_READ_NAMES} entries."),
                     allowed_values: None,
                 },
+                ApiQueryParameterSchema {
+                    name: "direction".to_owned(),
+                    type_name: "string".to_owned(),
+                    required: false,
+                    description: PORT_READ_DIRECTION.to_owned(),
+                    allowed_values: Some(vec!["in".to_owned(), "out".to_owned()]),
+                },
             ]),
             exactly_one_of: Vec::new(),
             response: Some(format!("{{ api_id, ports: [{}] }}", port_info_api_schema())),
@@ -526,6 +584,7 @@ impl ApiQueryProvider for ReadPortsProvider {
 
     fn execute(&self, world: &World, params: &ApiValue) -> ApiQueryResult {
         let port_names = parse_port_names(params, self.name())?;
+        let side = parse_port_side(params, self.name())?;
         let Some(api_id) = api_param_u64(params, "api_id") else {
             return Err(ApiQueryError::new(
                 ApiErrorCode::DeserializationError,
@@ -557,7 +616,7 @@ impl ApiQueryProvider for ReadPortsProvider {
             ));
         };
         let ports =
-            read_entity_ports(world, &registry, entity, &port_names).map_err(|message| {
+            read_entity_ports(world, &registry, entity, &port_names, side).map_err(|message| {
                 ApiQueryError::new(
                     ApiErrorCode::DeserializationError,
                     format!("ReadPorts: entity {api_id}: {message}"),

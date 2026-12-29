@@ -177,7 +177,9 @@ worker failure or diagnostic can publish into the cleared scene.
 `SESSION_INPUT_API_PORT=<free-port> python3 scripts/api/test_session_input_admission.py`
 checks fixed-tick input admission for USD-projected Modelica participants and
 control release. Discover names with `ListPorts`; `ReadPorts` requires an explicit
-`port_names` selection. Live Modelica commits use the target model identity,
+`port_names` selection and answers with one row for each name: the output, or the
+input when there is no output of that name. Add `"direction":"in"` to read back
+an input that shares its name with an output. Live Modelica commits use the target model identity,
 including participants without an editor document link. Authority-release
 preservation uses a document-authored control endpoint without a local
 self-driver; a free-flight avatar continuously publishes its own input and
@@ -670,7 +672,7 @@ api() { curl -s http://127.0.0.1:4101/api/commands -H 'content-type: application
 api StepSimulation '{"hold":true}'
 api SetPorts '{"target":<joint id>,"writes":[["angle",0.5]]}'
 api StepSimulation '{"steps":1}'   # answers after the cycle: {cycles, sim_tick, fixed_elapsed_s}
-api ReadPorts '{"api_id":<joint id>,"port_names":["angle"]}'
+api ReadPorts '{"api_id":<joint id>,"port_names":["angle"]}'   # the measured angle; "direction":"in" reads the target
 ```
 
 `StepSimulation` answers only after its cycles have completed, so no sleep or

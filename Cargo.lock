@@ -10441,6 +10441,7 @@ dependencies = [
  "lunco-storage",
  "tempfile",
  "workspace-hack",
+ "zstd 0.13.3",
 ]
 
 [[package]]

@@ -31,26 +31,16 @@ fn send(intent, held, target) {
 // A production lander has more than one component contributing ports with
 // overlapping names. The root command surface is the first matching inbound
 // port, which is also the endpoint that ControlBinding writes.
-fn input_port(target, name) {
-    let record = query("ReadPorts", #{ api_id: target, port_names: [name] });
+fn read_input(target, name) {
+    let record = query("ReadPorts", #{ api_id: target, port_names: [name], direction: "in" });
     if record == () || record.ports == () { return (); }
-    for port in record.ports {
-        if port.name == name && port.direction == "in" {
-            return port.value;
-        }
-    }
-    ()
+    record.ports[0].value
 }
 
 fn output_port(target, name) {
-    let record = query("ReadPorts", #{ api_id: target, port_names: [name] });
+    let record = query("ReadPorts", #{ api_id: target, port_names: [name], direction: "out" });
     if record == () || record.ports == () { return (); }
-    for port in record.ports {
-        if port.name == name && port.direction == "out" {
-            return port.value;
-        }
-    }
-    ()
+    record.ports[0].value
 }
 
 fn component_present(target, component) {
@@ -204,11 +194,11 @@ fn on_tick(me, ctx) {
         }
         this.phase = 1;
     } else if this.phase == 1 {
-        this.forward_pitch = input_port(this.lander, "pitch");
+        this.forward_pitch = read_input(this.lander, "pitch");
         send("backward", true, this.lander);
         this.phase = 2;
     } else if this.phase == 2 {
-        this.opposite_pitch = input_port(this.lander, "pitch");
+        this.opposite_pitch = read_input(this.lander, "pitch");
         send("forward", false, this.lander);
         send("backward", false, this.lander);
         send("left", true, this.lander);
@@ -216,9 +206,9 @@ fn on_tick(me, ctx) {
         send("thrust", true, this.lander);
         this.phase = 3;
     } else if this.phase == 3 {
-        this.roll = input_port(this.lander, "roll");
-        this.yaw = input_port(this.lander, "yaw");
-        this.throttle = input_port(this.lander, "external_throttle");
+        this.roll = read_input(this.lander, "roll");
+        this.yaw = read_input(this.lander, "yaw");
+        this.throttle = read_input(this.lander, "external_throttle");
         this.gravity_y_in_orbit = output_port(this.environment, "gravity_y");
         this.velocity_y_in_orbit = output_port(this.lander, "velocity_y");
         this.acceleration_valid_in_orbit = output_port(this.lander, "acceleration_valid");
@@ -238,10 +228,10 @@ fn on_tick(me, ctx) {
         if component_present(this.avatar, "CameraPoseLock") { return; }
         this.phase = 7;
     } else {
-        let released_pitch = input_port(this.lander, "pitch");
-        let released_roll = input_port(this.lander, "roll");
-        let released_yaw = input_port(this.lander, "yaw");
-        let released_throttle = input_port(this.lander, "external_throttle");
+        let released_pitch = read_input(this.lander, "pitch");
+        let released_roll = read_input(this.lander, "roll");
+        let released_yaw = read_input(this.lander, "yaw");
+        let released_throttle = read_input(this.lander, "external_throttle");
         this.returned_to_follow = this.return_requested && component_present(this.avatar, "SpringArmCamera")
             && !component_present(this.avatar, "OrbitCamera");
         let pose = query("QueryEntity", #{ id: this.lander });

@@ -283,7 +283,9 @@ contract; no tutorial script installs the handoff.
 - **Shared cache** — `~/.cache/lunco` on Linux (or `$XDG_CACHE_HOME/lunco`), `~/Library/Caches/lunco` on macOS and `%LOCALAPPDATA%\lunco` on Windows by default.
   `LUNCOSIM_CACHE` remains an explicit CI/custom-install override. Every
   worktree and Twin therefore shares one pool of regenerable data (source libraries,
-  textures, ephemeris, downloaded sources).
+  textures, ephemeris, downloaded sources). Computed terrain (`terrain/tiles`,
+  `relief-chunks`, `derived`, `regolith`) is held within the user setting
+  `cache.computed_terrain_max_mib`; the least recently used entries are removed.
 - **Twin cache** — `<TWIN>/.cache`. Twin downloads and processed outputs use
   this owner by default. `twin://` reads use the exact owner selected by the
   Twin's `Assets.toml`; no Twin-cache or global-cache fallback is searched for

@@ -50,11 +50,10 @@ fn on_tick(me, params) {
     if port_write == () || lifecycle_release == () { return; }
 
     let ports = query("ReadPorts", #{ api_id: this.target_gid,
-        port_names: this.port_names });
+        port_names: this.port_names, direction: "in" });
     if ports == () || ports["ports"] == () { return; }
     let values = #{};
     for port in ports["ports"] {
-        if port["direction"] != "in" { continue; }
         values[port["name"]] = port["value"];
     }
     let captured_writes = port_write["payload"]["value"]["writes"];

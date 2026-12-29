@@ -1140,12 +1140,14 @@ keeps tessellation out of script-sized point/index payloads and avoids rotating
 a component's body or joint frames to orient its geometry.
 
 #### Entity Layout (Raycast Rover)
-Raycast wheels need identity rotation so `RayCaster` casts straight down. The system splits the USD wheel into:
+Raycast wheels need identity rotation so the suspension query runs straight down. The system splits the USD wheel into:
 1. **Physics entity**: identity rotation, NO mesh.
 2. **Visual child entity**: correct orientation + mesh.
 
-A raycast wheel decomposes traction in the **actual contact plane** (the ray-hit
-normal), so a leaning single-track vehicle (bike/motorcycle) gets correct lateral
+A raycast wheel finds the ground by sweeping the outline of its tire (its radius and
+full width) along the suspension, so it rolls over a step, a gap or an edge as a
+round wheel does; see [`53-usd-suspension-specification.md`](53-usd-suspension-specification.md).
+It decomposes traction in the **actual contact plane** (the normal at the contact), so a leaning single-track vehicle (bike/motorcycle) gets correct lateral
 grip; for an upright wheel this is identical to the flat basis. The heading axis is
 `lunco:wheel:headingAxis` (float3, wheel-local; default `+Y`) — a raked motorcycle
 fork authors e.g. `(0, 0.91, 0.42)`. The final heading is an authored output, not a
@@ -1236,19 +1238,25 @@ Only pairs that generate contact constraints are judged: a sensor or trigger
 volume reports overlap but is never solid, so passing through it is not an impact.
 
 An impact beyond the body's limit is a **crash**. The body and every body jointed
-to it are carried to the moment of contact, stopped, and kept from bouncing; their
-kinetic energy is reported as dissipated. When both bodies belong to the same
-jointed object, the group is stopped where it is: a common back-out cannot
-separate two parts that move together. `physics.crash` reaches Recent Events
-with the bodies, the speed, the limit and the energy, and `lunco-cosim` pauses the
+to it are carried to the moment of contact, stopped, and kept from bouncing.
+`physics.crash` reaches Recent Events with the bodies, the speed, the limit and
+the energy lost in the contact, and `lunco-cosim` pauses the
 object through `PauseSimulationObject` with condition `structural-crash`. The
 crashed object stays visible where it hit while the rest of the scene runs;
 restarting the scene is the recovery boundary.
 
+The same limits judge two parts of one jointed object that hit each other, but
+such an **internal impact** arrests nothing: forces between the parts of an
+object cannot change the motion of the whole. The solver stops the two parts
+against each other without a bounce, which keeps the object's momentum, and
+`physics.internal-impact` reports the contact once. A loose panel that slaps the
+hull of a flying vehicle is therefore an event in the log, not the end of the
+flight.
+
 | Rule | Authored with | Applies when |
 |---|---|---|
 | Impact speed | `LunCoStructuralLimitAPI` `lunco:structure:maxImpactSpeed`; otherwise `lunco:physics:crashSpeed` | the closing speed exceeds it |
-| Impact energy | `LunCoStructuralLimitAPI` `lunco:structure:maxImpactEnergy` | ½ μ v² exceeds it, with μ the reduced mass of the jointed body and what it hits |
+| Impact energy | `LunCoStructuralLimitAPI` `lunco:structure:maxImpactEnergy` | ½ μ v² exceeds it, with μ the effective mass of the contact: the resistance of both sides to a push along the normal at the contact point, each jointed object taken as one rigid group and a part of an internal impact taken alone |
 | Joint break | `physics:breakForce`, `physics:breakTorque` (UsdPhysics) | the joint's measured reaction (`JointForces`) exceeds it; the joint stays disabled and `physics.joint-broken` is reported |
 | Fastening between two mechanisms | `physics:excludeFromArticulation = true` (UsdPhysics) | the joint holds as usual, but wheels feel the body on its other side: a strapped vehicle stands on its carrier with loaded springs |
 | Contact impulse cap | `physxRigidBody:maxContactImpulse` (PhysX) | always; the stricter body of a contact sets the cap |
@@ -1685,7 +1693,7 @@ interaction, and panels; `lunco-luncosim-edit-gizmo-ui` owns the focused
 transform-gizmo frontend and pose transaction adapter;
 `lunco-luncosim-edit-inspector-ui` owns the Inspector and authored USD panels;
 and `lunco-usd-prim-tree-ui` owns the reusable prim tree.
-- **Spawning**: explicit Persistent `SpawnEntity` resolves the mounted scene's owning document and parent path, then submits a compound `ApplyUsdOps` placement. Live spawns (default) are admitted through the fixed-tick `PendingSessionInputs` owner and preserve the reserved root identity for replication; see the [command journal](command-journal.md).
+- **Spawning**: explicit Persistent `SpawnEntity` resolves the mounted scene's owning document and parent path, then submits a compound `ApplyUsdOps` placement. Live spawns (default) are admitted through the fixed-tick `PendingSessionInputs` owner and preserve the reserved root identity for replication. Either way the given position and rotation replace those of the asset's root, which keeps its scale: a live instance root (`UsdInstanceRoot`) is not posed from the asset, and a persistent one overrides the asset in the scene's layer, in the precision that the asset declares for each transform channel; see the [command journal](command-journal.md).
   A palette spawn mounts the stage's `defaultPrim` via the **empty-path sentinel**
   (`UsdPrimPath { path: "" }`) — the loader resolves and writes back the concrete
   prim path. USD stays the source of truth for the root prim; the loader resolves
