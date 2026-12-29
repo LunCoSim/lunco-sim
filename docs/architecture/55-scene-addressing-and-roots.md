@@ -146,7 +146,10 @@ plain folders without a UUID use their percent-encoded display name. Renaming a
 UUID-backed Twin preserves its source identity; for a source without a UUID,
 the display name is its stable identity. Duplicate live UUIDs are rejected. Any
 duplicate source identity from a different live root is rejected; the registry
-does not assign an order-dependent suffix. The display label is never used as
+does not assign an order-dependent suffix. A UUID does not retire the name:
+`twin://<name>/…` still finds the opened Twin with that name and becomes its
+UUID address, so a Twin can get a UUID without edits to its files. Two opened
+Twins with the same name are not guessed between; that name finds neither. The display label is never used as
 an asset cache key.
 
 The Rhai boundary applies the same scope rule to query, command, hook,

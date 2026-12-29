@@ -68,7 +68,7 @@ fn on_tick(me, ctx) {
             "the query lists each Twin in use and each unusable entry: " + used),
         t_true(missing.len() > 0 && missing[0].contains("`motor` must be a usable entry in [[dependencies]]"),
             "validation names the undeclared Twin and says where to declare it: " + errors),
-        t_true(errors.filter(|e| e.contains("`gone`") && e.contains("correct `path`")).len() == 1,
+        t_true(errors.filter(|e| e.contains("`gone` cannot be used") && e.contains("Correct `path`")).len() == 1,
             "validation reports the unusable entries: " + errors),
         t_true(errors.len() == findings.len() + missing.len(),
             "validation reports nothing else, so it finds every file of the declared Twins: " + errors),

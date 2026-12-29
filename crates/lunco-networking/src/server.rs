@@ -1676,31 +1676,24 @@ fn collect_scenario_input(
     let scenario_id = uuid.into_bytes();
     let name = manifest.name.clone();
 
-    // 1. Folder walk → in-tree assets keyed by absolute path (dedup). A parent
-    //    Twin's `files()` recurses into child-Twin subdirs, so the same asset can
-    //    surface twice; the map keeps one. `is_runtime_state` is judged on the
-    //    Twin-relative path (its semantic form) BEFORE any re-rooting in step 3.
+    // 1. The files of the folder, keyed by absolute path. `is_runtime_state` is
+    //    judged on the Twin-relative path (its semantic form) BEFORE any
+    //    re-rooting in step 3.
     let mut by_abs: BTreeMap<PathBuf, Option<String>> = BTreeMap::new();
-    for t in twin.walk() {
-        for entry in t.files() {
-            let abs_path = t.root.join(&entry.relative_path);
-            let Ok(rel) = abs_path.strip_prefix(&twin.root) else {
-                continue;
-            };
-            let twin_rel = lunco_assets_path::slashed(rel);
-            if is_runtime_state(&twin_rel) {
-                continue;
-            }
-            if !by_abs.contains_key(&abs_path) && by_abs.len() >= limits.max_files {
-                return Err(format!(
-                    "scenario exceeds {} indexed files",
-                    limits.max_files
-                ));
-            }
-            by_abs
-                .entry(abs_path)
-                .or_insert_with(|| media_type_for(&entry.relative_path));
+    for entry in twin.files() {
+        if is_runtime_state(&lunco_assets_path::slashed(&entry.relative_path)) {
+            continue;
         }
+        if by_abs.len() >= limits.max_files {
+            return Err(format!(
+                "scenario exceeds {} indexed files",
+                limits.max_files
+            ));
+        }
+        by_abs.insert(
+            twin.root.join(&entry.relative_path),
+            media_type_for(&entry.relative_path),
+        );
     }
 
     let default_scene_raw = selected_scene.map(str::to_owned);

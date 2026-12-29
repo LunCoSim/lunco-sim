@@ -314,8 +314,7 @@ stack — those live in domain registries (e.g.
 
 ### Twin-Document association rule
 The **deepest** registered Twin whose folder contains the document's
-path wins (sub-Twins outrank their parent — the "nearest `twin.toml`"
-rule, matching Cargo). For generated or Untitled docs, the explicit `runtime_context` retains the
+path wins (the "nearest `twin.toml`" rule, matching Cargo). For generated or Untitled docs, the explicit `runtime_context` retains the
 admitted application, local Twin, or replicated scene lifetime. Replicated
 contexts carry their authenticated connection and exact mount rather than a
 fabricated local Twin id. Docs matching no Twin context are **loose** — shown under

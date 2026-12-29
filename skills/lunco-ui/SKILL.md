@@ -376,7 +376,7 @@ The preview does not select or mount the Twin's default scene. Verify creation,
 editing, save and reopen with `scripts/api/test_scene_loading_settings.py`.
 A folder without its own `twin.toml` is a temporary workspace: show no open
 Twin, omit project settings, and offer only root-level USD files without
-discovering child Twins. Show an empty message when none exist. The Editor still
+looking for Twins in its folders. Show an empty message when none exist. The Editor still
 opens standalone documents.
 Scene clear and reload also retire `StatusBus` history, progress and handles
 through its owner-installed scene resource registration. Check the recent-status

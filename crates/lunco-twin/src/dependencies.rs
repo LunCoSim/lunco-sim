@@ -74,7 +74,14 @@ pub struct TwinDependencyProblem {
     pub dependency: String,
     pub reason: TwinDependencyReason,
     /// Set when the folder comes from an override.
-    pub overridden_by: Option<OverrideSource>,
+    pub overridden_by: Option<UsedOverride>,
+}
+
+/// An override as its author wrote it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsedOverride {
+    pub key: String,
+    pub source: OverrideSource,
 }
 
 /// The reason of a [`TwinDependencyProblem`].
@@ -90,6 +97,8 @@ pub enum TwinDependencyReason {
     },
     WrongUuid {
         folder: PathBuf,
+        /// Name of the Twin in `folder`.
+        twin: String,
         expected: Uuid,
         actual: Option<Uuid>,
     },
@@ -97,6 +106,7 @@ pub enum TwinDependencyReason {
     Cycle(Vec<String>),
     /// The same Twin is already used from another folder.
     OtherFolder {
+        twin: String,
         folder: PathBuf,
         used: PathBuf,
     },
@@ -123,75 +133,106 @@ impl TwinDependencyProblem {
         }
     }
 
-    /// What is wrong, without the entry it is about.
+    /// What is wrong and how to correct it, without the entry it is about.
     pub fn detail(&self) -> String {
+        let overridden = self.overridden_by.is_some();
+        // An override is corrected by its own command, see `message`.
+        let correct = |fix: &str| {
+            if overridden {
+                String::new()
+            } else {
+                format!(". {fix}")
+            }
+        };
         match &self.reason {
-            TwinDependencyReason::InvalidName => {
-                "a name has only letters, digits, `-` and `_`, and starts with a letter or digit"
-                    .to_owned()
+            TwinDependencyReason::InvalidName => "this name cannot be used. Use letters, digits, \
+                 `-` and `_`, and start with a letter or digit"
+                .to_owned(),
+            TwinDependencyReason::DuplicateName => {
+                "another entry has this name already. Give one of them another `name`".to_owned()
             }
-            TwinDependencyReason::DuplicateName => "the name is declared more than once".to_owned(),
-            TwinDependencyReason::MissingFolder(folder) => {
-                let fix = if self.overridden_by.is_some() {
-                    ""
-                } else {
-                    "; correct `path`"
-                };
-                format!("there is no folder {}{fix}", folder.display())
-            }
-            TwinDependencyReason::NotATwin(folder) => {
-                format!("{} has no {MANIFEST_FILENAME}", folder.display())
-            }
+            TwinDependencyReason::MissingFolder(folder) => format!(
+                "there is no folder {}{}",
+                folder.display(),
+                correct("Correct `path`")
+            ),
+            TwinDependencyReason::NotATwin(folder) => format!(
+                "the folder {} is not a Twin: it has no {MANIFEST_FILENAME}{}",
+                folder.display(),
+                correct("Correct `path`")
+            ),
             TwinDependencyReason::Unreadable { folder, error } => {
-                format!("cannot read the Twin in {}: {error}", folder.display())
+                format!("the Twin in {} cannot be read: {error}", folder.display())
             }
             TwinDependencyReason::WrongUuid {
                 folder,
+                twin,
                 expected,
                 actual,
-            } => match actual {
-                Some(actual) => format!(
-                    "the Twin in {} has uuid {actual}, not {expected}; it is another Twin",
-                    folder.display()
-                ),
-                None => format!(
-                    "the Twin in {} has no uuid; {expected} is expected",
-                    folder.display()
-                ),
-            },
+            } => {
+                let actual = actual.map_or_else(
+                    || "which has no UUID".to_owned(),
+                    |actual| format!("UUID {actual}"),
+                );
+                format!(
+                    "the folder {} holds another Twin, `{twin}` ({actual}); the expected Twin has \
+                     UUID {expected}{}",
+                    folder.display(),
+                    correct("Correct `path`, or `uuid` if this is the right Twin")
+                )
+            }
             TwinDependencyReason::Cycle(names) => format!(
-                "it leads back to a Twin that uses it ({}); Twins cannot depend on each other",
+                "it leads back to a Twin that uses it ({}). Twins cannot depend on each other; \
+                 remove one of these entries",
                 names.join(" → ")
             ),
-            TwinDependencyReason::OtherFolder { folder, used } => format!(
-                "the same Twin is used from {} and from {}; use one folder",
+            TwinDependencyReason::OtherFolder { twin, folder, used } => format!(
+                "the Twin `{twin}` is used from two folders, {} and {}. Use one of them for both",
                 used.display(),
                 folder.display()
             ),
-            TwinDependencyReason::OverrideUnused => {
-                "no dependency has this name, and no Twin in use has this uuid".to_owned()
-            }
-            TwinDependencyReason::OverridesUnreadable(error) => {
-                format!("the overrides cannot be read: {error}")
-            }
+            TwinDependencyReason::OverrideUnused => "this Twin uses nothing with this name or \
+                 UUID. `luncosim twin status` lists the names"
+                .to_owned(),
+            TwinDependencyReason::OverridesUnreadable(error) => format!(
+                "The overrides cannot be read, so no other Twin is available: {error}. Correct the \
+                 file, or start with {} to ignore them",
+                overrides::NO_OVERRIDES_FLAG
+            ),
         }
     }
 
-    /// What is wrong and what to change.
+    /// Which entry does not work, why, and what to do.
     pub fn message(&self) -> String {
         let name = &self.dependency;
         let detail = self.detail();
-        match self.overridden_by {
+        if matches!(self.reason, TwinDependencyReason::OverridesUnreadable(_)) {
+            return format!("{detail}.");
+        }
+        match &self.overridden_by {
             None => format!(
-                "{MANIFEST_FILENAME} [[dependencies]] of `{}`: `{name}`: {detail}.",
+                "`{name}` cannot be used ([[dependencies]] in the {MANIFEST_FILENAME} of `{}`): \
+                 {detail}.",
                 self.owner
             ),
-            Some(OverrideSource::ProjectSettings) => format!(
-                "Override of `{name}` in {}: {detail}. Remove it with `luncosim twin override {name} --remove`.",
-                OverrideSource::ProjectSettings.as_str()
-            ),
-            Some(OverrideSource::CommandLine) => {
-                format!("{} {name}: {detail}.", overrides::OVERRIDE_FLAG)
+            Some(used) => {
+                let fix = match used.source {
+                    OverrideSource::ProjectSettings => format!(
+                        "Choose another folder with `luncosim twin override {0} FOLDER`, or go \
+                         back to the declared one with `luncosim twin override {0} --remove`",
+                        used.key
+                    ),
+                    OverrideSource::CommandLine => format!(
+                        "Correct or leave out {} {}=…",
+                        overrides::OVERRIDE_FLAG,
+                        used.key
+                    ),
+                };
+                format!(
+                    "`{name}` cannot be used (override of `{}`, {}): {detail}. {fix}.",
+                    used.key,
+                    used.source.as_str()
+                )
             }
         }
     }
@@ -230,19 +271,18 @@ impl TwinDependencies {
         let replacements = active
             .iter()
             .map(|(key, replacement)| {
-                let entry = manifest
-                    .dependencies
-                    .iter()
-                    .find(|entry| entry.name == *key);
+                let target = override_target(root, manifest, active, key);
                 Replacement {
                     key,
                     replacement,
-                    uuid: entry
-                        .and_then(|entry| entry.uuid)
-                        .or_else(|| Uuid::parse_str(key).ok()),
-                    declared: entry.and_then(|entry| {
+                    uuid: match &target {
+                        Some((_, entry)) => entry.uuid,
+                        None => Uuid::parse_str(key).ok(),
+                    },
+                    declared: target.as_ref().and_then(|(root, entry)| {
                         lunco_storage::canonicalize_file_path(&root.join(&entry.path)).ok()
                     }),
+                    entry: target.map(|(root, entry)| (root, entry.name)),
                     used: std::cell::Cell::new(false),
                 }
             })
@@ -254,7 +294,7 @@ impl TwinDependencies {
                 owner: manifest.name.clone(),
                 dependency: unused.key.clone(),
                 reason: TwinDependencyReason::OverrideUnused,
-                overridden_by: Some(unused.replacement.source),
+                overridden_by: Some(unused.as_used()),
             });
         }
         graph
@@ -380,11 +420,8 @@ impl TwinDependencies {
         for (index, entry) in manifest.dependencies.iter().enumerate() {
             let replacement = replacements
                 .iter()
-                .find(|replacement| replacement.applies(root, entry, using.len() == 1))
-                .map(|replacement| {
-                    replacement.used.set(true);
-                    replacement.replacement
-                });
+                .find(|replacement| replacement.applies(root, entry))
+                .inspect(|replacement| replacement.used.set(true));
             let result = if !lunco_assets_path::is_twin_dependency_name(&entry.name) {
                 Err(TwinDependencyReason::InvalidName)
             } else if manifest.dependencies[..index]
@@ -393,13 +430,15 @@ impl TwinDependencies {
             {
                 Err(TwinDependencyReason::DuplicateName)
             } else {
-                self.resolve_entry(root, entry, replacement, using, replacements)
+                let folder = replacement.map(|replacement| &replacement.replacement.folder);
+                self.resolve_entry(root, entry, folder, using, replacements)
             };
             match result {
                 Ok(folder) => {
                     if let Some(replacement) = replacement {
                         let entry = (root.to_path_buf(), entry.name.clone());
-                        self.overridden.insert(entry, replacement.source);
+                        self.overridden
+                            .insert(entry, replacement.replacement.source);
                     }
                     names.insert(entry.name.clone(), folder);
                 }
@@ -407,7 +446,7 @@ impl TwinDependencies {
                     owner: manifest.name.clone(),
                     dependency: entry.name.clone(),
                     reason,
-                    overridden_by: replacement.map(|replacement| replacement.source),
+                    overridden_by: replacement.map(Replacement::as_used),
                 }),
             }
         }
@@ -418,14 +457,15 @@ impl TwinDependencies {
         &mut self,
         root: &Path,
         entry: &crate::TwinDependencyRef,
-        replacement: Option<&DependencyOverride>,
+        replacement: Option<&PathBuf>,
         using: &mut Vec<(PathBuf, String)>,
         replacements: &[Replacement<'_>],
     ) -> Result<PathBuf, TwinDependencyReason> {
         let written = match replacement {
-            Some(replacement) => replacement.folder.clone(),
+            Some(folder) => folder.clone(),
             None => root.join(&entry.path),
         };
+        let written = lunco_assets_path::normalize(&written);
         let folder = match lunco_storage::canonicalize_file_path(&written) {
             Ok(folder) if folder.is_dir() => folder,
             Ok(folder) => return Err(TwinDependencyReason::MissingFolder(folder)),
@@ -447,17 +487,20 @@ impl TwinDependencies {
             names.push(using[start].1.clone());
             return Err(TwinDependencyReason::Cycle(names));
         }
-        let check_uuid = |actual: Option<Uuid>| match entry.uuid {
-            Some(expected) if actual != Some(expected) => Err(TwinDependencyReason::WrongUuid {
-                folder: folder.clone(),
-                expected,
-                actual,
-            }),
+        let check_uuid = |found: &TwinManifest| match entry.uuid {
+            Some(expected) if found.uuid != Some(expected) => {
+                Err(TwinDependencyReason::WrongUuid {
+                    folder: folder.clone(),
+                    twin: found.name.clone(),
+                    expected,
+                    actual: found.uuid,
+                })
+            }
             _ => Ok(()),
         };
         // A Twin that several others use is read once.
         if let Some(known) = self.twins.get(&folder) {
-            check_uuid(known.manifest.uuid)?;
+            check_uuid(&known.manifest)?;
             return Ok(folder);
         }
         let manifest_path = folder.join(MANIFEST_FILENAME);
@@ -470,7 +513,7 @@ impl TwinDependencies {
                 error: error.to_string(),
             }
         })?;
-        check_uuid(manifest.uuid)?;
+        check_uuid(&manifest)?;
         // One identity cannot be served from two folders.
         if let Some((used, _)) = self
             .twins
@@ -478,6 +521,7 @@ impl TwinDependencies {
             .find(|(_, twin)| identity(&twin.manifest) == identity(&manifest))
         {
             return Err(TwinDependencyReason::OtherFolder {
+                twin: manifest.name.clone(),
                 folder,
                 used: used.clone(),
             });
@@ -499,25 +543,71 @@ impl TwinDependencies {
     }
 }
 
+/// The entry that an override names, and the root of the Twin that declares it.
+/// `key` is a name in the open Twin, or an address as [`DependencyStatus`] gives
+/// it (`griffin+engine`) for a Twin used further down.
+fn override_target(
+    root: &Path,
+    manifest: &TwinManifest,
+    active: &DependencyOverrides,
+    key: &str,
+) -> Option<(PathBuf, crate::TwinDependencyRef)> {
+    let mut root = root.to_path_buf();
+    let mut manifest = manifest.clone();
+    let mut address = String::new();
+    let mut names = key
+        .split(lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR)
+        .peekable();
+    while let Some(name) = names.next() {
+        address.push_str(name);
+        let entry = manifest
+            .dependencies
+            .iter()
+            .find(|entry| entry.name == name)?
+            .clone();
+        if names.peek().is_none() {
+            return Some((root, entry));
+        }
+        let folder = match active.get(&address) {
+            Some(replacement) => replacement.folder.clone(),
+            None => root.join(&entry.path),
+        };
+        root = lunco_storage::canonicalize_file_path(&folder).ok()?;
+        manifest = TwinManifest::read(&root.join(MANIFEST_FILENAME)).ok()?;
+        address.push(lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR);
+    }
+    None
+}
+
 /// An override and the declared Twin it stands for.
 struct Replacement<'a> {
     key: &'a String,
     replacement: &'a DependencyOverride,
+    /// The entry that `key` names: the root of its Twin, and its name.
+    entry: Option<(PathBuf, String)>,
     uuid: Option<Uuid>,
-    /// The folder the open Twin declares; it identifies a Twin without a UUID.
+    /// The folder that entry declares; it identifies a Twin without a UUID.
     declared: Option<PathBuf>,
     used: std::cell::Cell<bool>,
 }
 
 impl Replacement<'_> {
-    /// Whether `entry` of the Twin in `root` names the replaced Twin. The key is
-    /// a name only in the open Twin.
-    fn applies(&self, root: &Path, entry: &crate::TwinDependencyRef, open_twin: bool) -> bool {
-        (open_twin && entry.name == *self.key)
+    /// Whether `entry` of the Twin in `root` names the replaced Twin.
+    fn applies(&self, root: &Path, entry: &crate::TwinDependencyRef) -> bool {
+        self.entry
+            .as_ref()
+            .is_some_and(|(owner, name)| owner == root && *name == entry.name)
             || (self.uuid.is_some() && entry.uuid == self.uuid)
             || (self.declared.is_some()
                 && lunco_storage::canonicalize_file_path(&root.join(&entry.path)).ok()
                     == self.declared)
+    }
+
+    fn as_used(&self) -> UsedOverride {
+        UsedOverride {
+            key: self.key.clone(),
+            source: self.replacement.source,
+        }
     }
 }
 
@@ -531,7 +621,10 @@ impl DependencyStatus {
             version: None,
             uuid: None,
             folder: None,
-            overridden_by: problem.overridden_by.map(OverrideSource::as_str),
+            overridden_by: problem
+                .overridden_by
+                .as_ref()
+                .map(|used| used.source.as_str()),
             problem: Some(problem.code()),
             message: Some(problem.message()),
         }
@@ -632,7 +725,7 @@ mod tests {
             )
         };
         let dev = lunco_storage::canonicalize_file_path(&root.join("motor-dev")).unwrap();
-        for key in ["engine", uuid] {
+        for key in ["engine", "lander+drive", uuid] {
             let graph = resolve(key, "motor-dev");
             assert!(graph.problems().is_empty(), "{:?}", graph.problems());
             assert_eq!(graph.folder(["engine"]), Some(dev.as_path()));
@@ -650,10 +743,16 @@ mod tests {
             ("engine", "gone", "twin-dependency-missing"),
             ("engine", "other", "twin-dependency-wrong-uuid"),
             ("drive", "motor-dev", "twin-dependency-override-unused"),
+            (
+                "lander+gone",
+                "motor-dev",
+                "twin-dependency-override-unused",
+            ),
         ] {
             let graph = resolve(key, folder);
             assert_eq!(graph.problems()[0].code(), code);
-            assert!(graph.problems()[0].message().contains("--remove"));
+            let remove = format!("luncosim twin override {key} --remove");
+            assert!(graph.problems()[0].message().contains(&remove));
             assert_eq!(graph.folder(["engine"]).is_none(), key == "engine");
             assert!(
                 graph

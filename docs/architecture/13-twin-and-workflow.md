@@ -74,32 +74,6 @@ saving, versioning, sharing, and opening**.
 The word *Twin* reflects the "digital twin" ethos in `principles.md`: a
 Twin is the best LunCoSim can reconstruct of a real (or designed) system.
 
-### Twins compose — recursively
-
-A Twin may embed other Twins via `[[children]]` in `twin.toml`.
-Subsystems that are themselves complete digital twins (an Engine, a
-Comm stack, a Science Payload) nest naturally under their parent
-(Rover). This mirrors Cargo's workspace-with-packages model and SysML
-v2's `part` decomposition:
-
-```toml
-# rover-twin/twin.toml
-name = "Rover"
-
-[[children]]
-name = "engine"
-path = "engine"                         # → rover-twin/engine/twin.toml
-
-[[children]]
-name = "shared-sensors"
-url = "https://twins.lunco.space/sensors"   # remote ref (future)
-```
-
-Opening a Twin eagerly loads every local child. Remote URL children
-are listed on the manifest but not followed today — reserved for the
-remote-twin milestone. Cycles are guarded; missing child folders
-tolerated with a warning.
-
 ### Twins use other Twins
 
 `[[dependencies]]` names another Twin whose files this Twin uses, as a Cargo
@@ -111,6 +85,9 @@ name = "griffin"
 uuid = "2f6c1c0e-6d0e-4a53-9f0a-7f3f4c1e9b21"  # optional; checked when given
 path = "../griffin"                             # may lead outside this Twin
 ```
+
+A Twin kept in a folder of this one, such as an engine of a rover, is used in the
+same way: `path = "./engine"`.
 
 Every USD layer, Rhai import and script command of this Twin then addresses
 the other one by that name:
@@ -167,7 +144,8 @@ LunCoSim puts a `.gitignore` in `.lunco/` so that it is not committed. There is
 no override for the whole computer.
 
 - It replaces the Twin everywhere in the graph, also where another dependency
-  uses it. For a Twin that only a dependency uses, give its UUID as the name.
+  uses it. A Twin that only a dependency uses has the name that `twin status`
+  prints, such as `griffin+engine`; its UUID works too.
 - Only the overrides of the opened Twin count, never those of a Twin it uses.
 - A missing folder, another UUID or a name that nothing uses is an error. The
   declared folder is not used in its place.

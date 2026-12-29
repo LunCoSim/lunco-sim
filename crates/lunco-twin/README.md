@@ -2,41 +2,13 @@
 
 **Twin** is LunCoSim's top-level persistent artifact — a folder of
 domain-standard files plus an optional `twin.toml` manifest. This
-crate defines the container shape (folder + manifest + file index +
-recursive sub-twins) and handles file-system I/O.
+crate defines the container shape (folder + manifest + file index) and handles file-system I/O.
 
 UI-free, ECS-free, headless-capable. Depends on `lunco-doc`,
 `lunco-storage`, `serde`, `toml`, `walkdir`, and `thiserror`.
 
 See [`docs/architecture/13-twin-and-workflow.md`](../../docs/architecture/13-twin-and-workflow.md)
 for the design narrative.
-
-## Recursion — Cargo-style
-
-A Twin may nest child Twins via `[[children]]` in `twin.toml`:
-
-```toml
-# rover-twin/twin.toml
-name = "Rover"
-version = "0.1.0"
-
-[[children]]
-name = "engine"
-path = "engine"         # → rover-twin/engine/twin.toml
-
-[[children]]
-name = "chassis"
-path = "chassis"
-
-[[children]]
-name = "shared-sensors"
-url = "https://twins.lunco.space/sensors"   # remote ref (not followed today)
-```
-
-Opening a Twin eagerly loads every local child (cycles guarded,
-missing folders tolerated with warnings). Remote URL children are
-listed on the manifest but not followed yet — reserved for the
-remote-twin milestone.
 
 ## Dependencies
 
@@ -53,13 +25,12 @@ rules are in
 | Type | Role |
 |------|------|
 | [`TwinMode`] | `Orphan(PathBuf)` / `Folder(Twin)` / `Twin(Twin)` — the three ways to open content |
-| [`Twin`] | Loaded folder: `root` + optional `manifest` + file index + sub-twins |
+| [`Twin`] | Loaded folder: `root` + optional `manifest` + file index |
 | [`TwinManifest`] | Serde-backed `twin.toml` (name, version, optional description + default perspective + `children` + SysML/verification/component ownership + project settings + approved native hook providers) |
 | [`NativePluginManifest`] | One explicitly approved Twin-relative shared-library provider entry (`[[native_plugins]]`) |
 | [`ComponentManifest`] | One component-owned SysML/KerML source and qualified verification binding |
 | [`TwinDependencyRef`] | One `[[dependencies]]` entry — `name`, optional `uuid`, `path` |
 | [`TwinDependencies`] | The resolved graph of used Twins, and the entries that cannot be used |
-| [`TwinChildRef`] | One `[[children]]` entry — `name` + (`path` or `url`) |
 | [`FileEntry`] | One discovered file: `relative_path` + `kind` |
 | [`FileKind`] | `Document(DocumentKindId)` / `FileReference` / `Unknown` |
 | [`DocumentKindId`] | Registered string identifying the domain that owns the file |
@@ -72,11 +43,8 @@ rules are in
 | `files()` | Flat list of every discovered file (non-recursive). |
 | `documents()` / `file_references()` | Filters over `files()`. |
 | `dependencies()` | The Twins this one uses, read when it opened. |
-| `children()` | Sub-twins loaded from `[[children]]` with local `path`. |
-| `walk()` | Depth-first iterator over self + all descendants. |
 | `root_handle()` | `StorageHandle::File(root)` — bridge to `lunco-storage`. |
-| `owns(handle)` | Returns `true` if `handle`'s path is under this Twin's folder or any sub-Twin's folder. **Core predicate for the Workspace's document-routing rule.** |
-| `find_owning(handle)` | Returns the **deepest** Twin in the subtree whose folder contains `handle` (sub-Twins win over their parent — matches Cargo's "nearest Cargo.toml" rule). |
+| `owns(handle)` | Returns `true` if `handle`'s path is under this Twin's folder. **Core predicate for the Workspace's document-routing rule.** |
 | `promote_to_twin(manifest)` | Writes `twin.toml` into a plain folder, registering it as a Twin. |
 | `TwinManifest::read_with_diagnostics(path)` | Parses known manifest values and returns paths of unknown fields; `TwinMode::open` retains these for the workspace warning. |
 | `discover_sysml_sources_checked()` | Validation-time accessor for the manifest-scoped SysML/KerML set. Runtime source selection and loading belong to `twin.lifecycle` Rhai policy. |
@@ -87,8 +55,7 @@ rules are in
 | `save_manifest()` / `reload()` | Manifest persistence + folder re-scan. |
 
 Unknown TOML fields do not block a Twin open. The workspace publishes one
-`TWIN_MANIFEST_UNKNOWN_FIELDS` Warning per affected Twin, including nested
-children. Unknown values are ignored and are not retained when the manifest is
+`TWIN_MANIFEST_UNKNOWN_FIELDS` Warning per affected Twin. Unknown values are ignored and are not retained when the manifest is
 saved; malformed TOML and invalid values for recognized fields still fail.
 Declarations that `document_declarations()` rejects publish one
 `TWIN_MANIFEST_DOCUMENTS_INVALID` Warning per affected Twin.
@@ -107,10 +74,8 @@ match TwinMode::open(Path::new("./my_base"))? {
     TwinMode::Twin(twin) => {
         let m = twin.manifest.as_ref().unwrap();
         println!("Opened Twin: {} (v{})", m.name, m.version);
-        for sub in twin.walk() {
-            if let Some(mf) = &sub.manifest {
-                println!("  sub-twin: {} @ {}", mf.name, sub.root.display());
-            }
+        for used in twin.dependencies().status(&m.name) {
+            println!("  uses twin://{}/", used.address);
         }
     }
 }

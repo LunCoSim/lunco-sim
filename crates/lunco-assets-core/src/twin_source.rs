@@ -54,6 +54,8 @@ pub use lunco_assets_path::TWIN_SCHEME;
 pub struct TwinReadScope {
     authority: String,
     logical_identity: String,
+    /// The Twin's own name as an address writes it.
+    name: String,
     root: PathBuf,
     asset_routes: Vec<TwinAssetRoute>,
     /// The Twins this one uses, by the name its files give them.
@@ -74,15 +76,19 @@ impl TwinReadScope {
         &self.asset_routes
     }
     /// The Twin that `authority` addresses in this scope: this Twin, or one it
-    /// uses, by owner-qualified name or by identity.
+    /// uses, by owner-qualified name or by identity. This Twin also answers to
+    /// its own name.
     pub(crate) fn resolve(&self, authority: &str) -> Option<&Self> {
         let mut parts = authority.split(lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR);
-        let owner = self.find_identity(parts.next()?)?;
+        let owner = parts.next()?;
+        let owner = self
+            .find_identity(owner)
+            .or_else(|| (self.name == owner).then_some(self))?;
         parts.try_fold(owner, |owner, name| {
             owner
                 .dependencies
                 .get(name)
-                .or_else(|| (owner.logical_identity == name).then_some(owner))
+                .or_else(|| (owner.logical_identity == name || owner.name == name).then_some(owner))
         })
     }
     fn find_identity(&self, identity: &str) -> Option<&Self> {
@@ -419,11 +425,14 @@ pub struct TwinRootsSnapshot {
     logical_roots: HashMap<String, (PathBuf, Option<Vec<TwinAssetRoute>>)>,
     /// Dependency names of each Twin and the identities they stand for.
     dependencies: HashMap<String, HashMap<String, String>>,
+    /// Identity of each opened Twin that is the only one with its name.
+    names: HashMap<String, String>,
 }
 impl TwinRootRegistry {
     /// The live mount that `address` names: a mount authority or a Twin
     /// identity, followed by the dependency names of an owner-qualified
-    /// address. A Twin without a UUID also answers to its own name.
+    /// address. An opened Twin also answers to its own name, unless another
+    /// opened Twin has the same one.
     fn authority<'a>(&'a self, address: &str, by_identity: bool) -> Option<&'a str> {
         let mut parts = address.split(lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR);
         let owner = parts.next()?;
@@ -438,17 +447,26 @@ impl TwinRootRegistry {
                         self.roots
                             .iter()
                             .find(|(_, mount)| mount.source_identity == owner)
+                            .or_else(|| self.opened_by_name(owner))
                     })
                     .flatten()
             })?;
         for name in parts {
             if let Some(dependency) = mount.dependencies.get(name) {
                 (authority, mount) = self.roots.get_key_value(dependency)?;
-            } else if mount.source_identity != name {
+            } else if mount.source_identity != name && mount.address_name() != name {
                 return None;
             }
         }
         Some(authority)
+    }
+
+    fn opened_by_name(&self, name: &str) -> Option<(&String, &TwinMount)> {
+        let mut named = self
+            .roots
+            .iter()
+            .filter(|(_, mount)| mount.opened && mount.address_name() == name);
+        named.next().filter(|_| named.next().is_none())
     }
 
     fn mount(&self, address: &str) -> Option<&TwinMount> {
@@ -520,10 +538,16 @@ impl TwinRootsSnapshot {
     }
 
     /// The identity `twin://<authority>/…` addresses when `referencing_file`
-    /// authors it: a dependency of the Twin that owns the file, or `authority`.
+    /// authors it: a dependency of the Twin that owns the file, an identity, or
+    /// the name of an opened Twin.
     fn authored_identity<'a>(&'a self, authority: &'a str, referencing_file: &Path) -> &'a str {
         self.owner_of(referencing_file)
             .and_then(|(owner, _)| self.dependencies.get(owner)?.get(authority))
+            .or_else(|| {
+                self.names
+                    .get(authority)
+                    .filter(|_| !self.logical_roots.contains_key(authority))
+            })
             .map_or(authority, String::as_str)
     }
 
@@ -586,6 +610,13 @@ struct TwinMount {
     opened: bool,
     /// Mount authorities of the Twins this one uses, by the name it gives them.
     dependencies: std::collections::BTreeMap<String, String>,
+}
+
+impl TwinMount {
+    /// The Twin's name as an address writes it, also when a UUID identifies it.
+    fn address_name(&self) -> String {
+        twin_source_identity(&self.display_name, None)
+    }
 }
 
 /// Convert a Bevy load address to the stable, scheme-stripped source path used
@@ -750,6 +781,7 @@ impl TwinRoots {
             Ok(TwinReadScope {
                 authority: authority.clone(),
                 logical_identity: mount.source_identity.clone(),
+                name: mount.address_name(),
                 root: mount.root.clone(),
                 asset_routes: mount
                     .asset_routes
@@ -982,6 +1014,17 @@ impl TwinRoots {
                         })
                         .collect();
                     (mount.source_identity.clone(), names)
+                })
+                .collect(),
+            names: registry
+                .roots
+                .values()
+                .filter(|mount| mount.opened)
+                .map(TwinMount::address_name)
+                .filter_map(|name| {
+                    let (_, mount) = registry.opened_by_name(&name)?;
+                    let identity = mount.source_identity.clone();
+                    Some((name, identity))
                 })
                 .collect(),
         })
@@ -2026,6 +2069,64 @@ mod tests {
             .unwrap(),
             Some(other.join("part.txt"))
         );
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_name_finds_the_twin_that_a_uuid_identifies() {
+        let temp = tempfile::tempdir().unwrap();
+        let motor = twin_folder(temp.path(), "motor", &[]);
+        let roots = TwinRoots::default();
+        let uuid = lunco_twin::TwinManifest::add_uuid_to_file(&motor.join("twin.toml")).unwrap();
+        let motor_authority = open_twin(&roots, &motor);
+        for (reference, found) in [("motor", true), ("other", false)] {
+            let uri = format!("twin://{reference}/part.txt");
+            let loaded = crate::asset_path::load_source_uri(&uri, Some(&roots));
+            assert_eq!(loaded.is_ok(), found, "{reference}");
+            let stable = crate::asset_path::source_uri_for_address(&uri, Some(&roots));
+            assert_eq!(
+                stable.ok(),
+                found.then(|| format!("twin://uuid-{}/part.txt", uuid.simple()))
+            );
+        }
+        assert_eq!(
+            roots
+                .resolve_file(&format!("{motor_authority}+motor"), Path::new("part.txt"))
+                .unwrap(),
+            Some(motor.join("part.txt"))
+        );
+        assert_eq!(
+            local_reference_file(
+                "twin://motor/part.txt",
+                &motor.join("a.usda"),
+                None,
+                Some(&roots.snapshot().unwrap())
+            )
+            .unwrap(),
+            Some(motor.join("part.txt"))
+        );
+        let motor_scope = roots.read_scope(&motor_authority).unwrap();
+        assert_eq!(
+            crate::lunco_source::read_asset_bytes_in_scope(
+                &format!("twin://uuid-{}+motor/part.txt", uuid.simple()),
+                None,
+                Some(&motor_scope),
+                64
+            )
+            .unwrap(),
+            b"motor"
+        );
+
+        // Two opened Twins with one name: neither is guessed.
+        let copy = temp.path().join("copy");
+        std::fs::create_dir(&copy).unwrap();
+        std::fs::write(
+            copy.join("twin.toml"),
+            "name = \"motor\"\nversion = \"1.0.0\"\nuuid = \"3b7c1d0e-52a8-4f6c-9e1a-b4d28f60c735\"\n",
+        )
+        .unwrap();
+        open_twin(&roots, &copy);
+        assert_eq!(roots.mounted_authority_for_logical("motor").unwrap(), None);
     }
 
     #[test]

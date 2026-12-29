@@ -2838,7 +2838,9 @@ fn document_composition_context(
         .and_then(|workspace| {
             let entry = workspace.document(doc)?;
             let owner = workspace.twin(workspace.twin_for(entry)?)?;
-            owner.find_owning(&StorageHandle::File(absolute_path.clone()))
+            owner
+                .owns(&StorageHandle::File(absolute_path.clone()))
+                .then_some(owner)
         });
     file_composition_context(world, twin, absolute_path)
 }

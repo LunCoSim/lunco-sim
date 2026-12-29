@@ -30,6 +30,8 @@ pub struct AddedDependency {
     pub name: String,
     pub path: String,
     pub uuid: Option<uuid::Uuid>,
+    /// The entry was there already and got its UUID.
+    pub completed: bool,
 }
 
 /// The Twin folder at or above `folder`.
@@ -62,7 +64,8 @@ fn canonical_folder(folder: &Path) -> Result<PathBuf, DependencyEditError> {
 
 /// Declare the Twin in `folder` as a dependency of the Twin in `root`. The name
 /// is `name`, or the used Twin's own name in lower case. `add_uuid` gives a
-/// used Twin without a UUID one, in its own `twin.toml`.
+/// used Twin without a UUID one, in its own `twin.toml`, and completes an entry
+/// for that folder which has none.
 pub fn add_dependency(
     root: &Path,
     folder: &Path,
@@ -80,10 +83,34 @@ pub fn add_dependency(
     }
     let unreadable = |error: lunco_twin::TwinError| refused("twin-dependency-unreadable", error);
     let used = TwinManifest::read(&used_path).map_err(unreadable)?;
-    let name = name.map_or_else(|| dependency_name(&used.name), str::to_owned);
-    let path = folder_reference(&root, &folder);
     let manifest_path = root.join(MANIFEST_FILENAME);
     let before = read_text(&manifest_path)?;
+    let declared =
+        TwinManifest::parse(&before).map_err(|error| refused("twin-unreadable", error))?;
+    let completed = declared.dependencies.into_iter().find(|entry| {
+        add_uuid
+            && entry.uuid.is_none()
+            && name.is_none_or(|name| name == entry.name)
+            && canonical_folder(&root.join(&entry.path)).is_ok_and(|path| path == folder)
+    });
+    if let Some(entry) = completed {
+        let uuid = match used.uuid {
+            Some(uuid) => uuid,
+            None => TwinManifest::add_uuid_to_file(&used_path).map_err(unreadable)?,
+        };
+        write_text(
+            &manifest_path,
+            &with_dependency_uuid(&before, &entry.name, uuid)?,
+        )?;
+        return Ok(AddedDependency {
+            path: lunco_assets_path::slashed(&entry.path),
+            name: entry.name,
+            uuid: Some(uuid),
+            completed: true,
+        });
+    }
+    let name = name.map_or_else(|| dependency_name(&used.name), str::to_owned);
+    let path = folder_reference(&root, &folder);
     let text = with_dependency(&before, &name, used.uuid, &path)?;
     let manifest = TwinManifest::parse(&text).map_err(|error| refused("twin-unreadable", error))?;
     // Overrides are local; what is declared must work without them.
@@ -92,7 +119,10 @@ pub fn add_dependency(
         problem.dependency == name && problem.owner == manifest.name
             || problem.code() == "twin-dependency-cycle"
     }) {
-        return Err(refused(problem.code(), problem.message()));
+        return Err(refused(
+            problem.code(),
+            format!("`{name}`: {}. Nothing was changed.", problem.detail()),
+        ));
     }
     let (uuid, text) = if used.uuid.is_none() && add_uuid {
         let uuid = TwinManifest::add_uuid_to_file(&used_path).map_err(unreadable)?;
@@ -104,11 +134,17 @@ pub fn add_dependency(
         (used.uuid, text)
     };
     write_text(&manifest_path, &text)?;
-    Ok(AddedDependency { name, path, uuid })
+    Ok(AddedDependency {
+        name,
+        path,
+        uuid,
+        completed: false,
+    })
 }
 
 /// Use `folder` in place of the dependency `name` on this computer. `name` is a
-/// dependency of the Twin in `root`, or the UUID of a Twin used further down.
+/// dependency of the Twin in `root`, or the address (`griffin+engine`) or UUID of
+/// a Twin used further down.
 pub fn set_override(
     root: &Path,
     name: &str,
@@ -233,19 +269,8 @@ fn with_dependency(
     uuid: Option<uuid::Uuid>,
     path: &str,
 ) -> Result<String, DependencyEditError> {
-    let unreadable = |error: String| refused("twin-unreadable", error);
-    let mut document = manifest
-        .parse::<toml_edit::DocumentMut>()
-        .map_err(|error| unreadable(format!("{MANIFEST_FILENAME}: {error}")))?;
-    let entries = document
-        .entry("dependencies")
-        .or_insert_with(|| toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new()))
-        .as_array_of_tables_mut()
-        .ok_or_else(|| {
-            unreadable(format!(
-                "{MANIFEST_FILENAME}: write `dependencies` as [[dependencies]] entries"
-            ))
-        })?;
+    let mut document = parse_document(manifest)?;
+    let entries = dependency_entries(&mut document)?;
     let mut entry = toml_edit::Table::new();
     entry.insert("name", toml_edit::value(name));
     if let Some(uuid) = uuid {
@@ -254,6 +279,43 @@ fn with_dependency(
     entry.insert("path", toml_edit::value(path));
     entries.push(entry);
     Ok(document.to_string())
+}
+
+/// `manifest` with `uuid` in the entry `name`; every other line stays.
+fn with_dependency_uuid(
+    manifest: &str,
+    name: &str,
+    uuid: uuid::Uuid,
+) -> Result<String, DependencyEditError> {
+    let mut document = parse_document(manifest)?;
+    if let Some(entry) = dependency_entries(&mut document)?
+        .iter_mut()
+        .find(|entry| entry.get("name").and_then(|item| item.as_str()) == Some(name))
+    {
+        entry.insert("uuid", toml_edit::value(uuid.to_string()));
+    }
+    Ok(document.to_string())
+}
+
+fn parse_document(manifest: &str) -> Result<toml_edit::DocumentMut, DependencyEditError> {
+    manifest
+        .parse()
+        .map_err(|error| refused("twin-unreadable", format!("{MANIFEST_FILENAME}: {error}")))
+}
+
+fn dependency_entries(
+    document: &mut toml_edit::DocumentMut,
+) -> Result<&mut toml_edit::ArrayOfTables, DependencyEditError> {
+    document
+        .entry("dependencies")
+        .or_insert_with(|| toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new()))
+        .as_array_of_tables_mut()
+        .ok_or_else(|| {
+            refused(
+                "twin-unreadable",
+                format!("{MANIFEST_FILENAME}: write `dependencies` as [[dependencies]] entries"),
+            )
+        })
 }
 
 fn read_text(path: &Path) -> Result<String, DependencyEditError> {
@@ -322,6 +384,11 @@ mod tests {
         assert!(added.uuid.is_some() && added.uuid == manifest.uuid);
         let manifest = TwinManifest::read(&site.join(MANIFEST_FILENAME)).unwrap();
         assert_eq!(manifest.dependencies[1].uuid, added.uuid);
+        let completed = add_dependency(&site, &griffin, None, true).unwrap();
+        assert!(completed.completed && completed.uuid.is_some());
+        let manifest = TwinManifest::read(&site.join(MANIFEST_FILENAME)).unwrap();
+        assert_eq!(manifest.dependencies.len(), 2);
+        assert_eq!(manifest.dependencies[0].uuid, completed.uuid);
     }
 
     #[test]

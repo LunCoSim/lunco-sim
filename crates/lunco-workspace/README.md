@@ -84,8 +84,7 @@ When asked "which Twin claims this doc?":
 
 1. If the doc's origin is `File { path }` and `path` lies under any
    registered Twin's folder, return the **deepest** matching Twin
-   (sub-Twins win over the enclosing Twin — matches the "nearest
-   `twin.toml`" rule).
+   (the "nearest `twin.toml`" rule).
 2. Otherwise, a `LocalTwin(id)` runtime context returns that pinned Twin.
 3. An explicit replicated context retains its exact connection, host mount,
    authority, and root. It does not fabricate a local Workspace Twin id.

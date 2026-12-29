@@ -1345,19 +1345,13 @@ pub fn drain_pending_twin_opens(
                             return;
                         }
                     };
-                    let manifest_warnings: Vec<_> = twin
-                        .walk()
-                        .flat_map(|opened| {
-                            let fields = opened.manifest_unknown_fields();
-                            let documents = opened.document_declarations();
-                            let unknown = (!fields.is_empty())
-                                .then(|| twin_manifest_unknown_fields(&opened.root, fields));
-                            let invalid = (!documents.problems.is_empty()).then(|| {
-                                twin_manifest_documents_invalid(&opened.root, &documents.problems)
-                            });
-                            unknown.into_iter().chain(invalid)
-                        })
-                        .collect();
+                    let fields = twin.manifest_unknown_fields();
+                    let documents = twin.document_declarations();
+                    let unknown = (!fields.is_empty())
+                        .then(|| twin_manifest_unknown_fields(&twin.root, fields));
+                    let invalid = (!documents.problems.is_empty())
+                        .then(|| twin_manifest_documents_invalid(&twin.root, &documents.problems));
+                    let manifest_warnings: Vec<_> = unknown.into_iter().chain(invalid).collect();
                     if entry.mode == TwinOpenMode::Replace {
                         close_all_open_folders(world, &entry.log_tag);
                     }

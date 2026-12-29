@@ -124,7 +124,8 @@ impl std::fmt::Display for StageDependencyDiagnostic {
             write!(
                 formatter,
                 "; `{name}` must be a usable entry in [[dependencies]] of the twin.toml that owns \
-                 the referring file, and its Twin must have this file"
+                 the referring file, and its Twin must have this file. `luncosim twin status` \
+                 shows whether the entry works"
             )?;
         }
         Ok(())

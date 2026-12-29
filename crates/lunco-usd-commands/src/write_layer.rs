@@ -152,9 +152,7 @@ mod native {
                     .ancestors()
                     .find(|path| lunco_storage::canonicalize_file_path(path).is_ok())?;
                 let handle = lunco_storage::StorageHandle::File(existing.to_path_buf());
-                workspace
-                    .twins()
-                    .find_map(|(_, twin)| twin.find_owning(&handle))
+                workspace.twin_containing(&handle).map(|(_, twin)| twin)
             });
         let (root_id, assets, scope) = crate::file_composition_context(world, twin, path.clone())?;
         let roots = world

@@ -54,15 +54,6 @@ pub const RESULTS_DIR_NAME: &str = "results";
 ///
 /// Kept deliberately small. Fields are added as concrete UI flows need
 /// them — speculative fields rot faster than they help.
-///
-/// # Recursion
-///
-/// A Twin may nest other Twins via the `children` list. Each child is
-/// either a **local** folder path relative to the parent (loaded
-/// eagerly when the parent opens) or an **external** reference by URL
-/// (not yet followed; reserved for remote-twin support). This mirrors
-/// Cargo's `[workspace.members]` — a twin.toml describes one Twin and
-/// optionally the Twins it composes.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TwinManifest {
     /// Human-readable name of the Twin.
@@ -99,10 +90,6 @@ pub struct TwinManifest {
     /// A saved personal selection or explicit host launch takes precedence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_perspective: Option<String>,
-
-    /// Sub-Twins composed into this Twin. Empty for leaf twins.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub children: Vec<TwinChildRef>,
 
     /// Other Twins whose files this Twin uses (`[[dependencies]]`). Files of
     /// this Twin address them as `twin://<name>/…`; see
@@ -516,29 +503,9 @@ pub fn glob_matches(glob: &str, path: &str) -> bool {
     )
 }
 
-/// Reference to a sub-Twin. Local for now; remote URLs reserved for
-/// future "point this child at an IPFS/HTTPS twin bundle" support.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct TwinChildRef {
-    /// Logical name for the child. Displayed in the Twin Browser as the
-    /// node label; does not need to match the folder name on disk but
-    /// conventionally does.
-    pub name: String,
-
-    /// Folder path relative to the parent Twin's root. Mutually
-    /// exclusive with [`url`](Self::url).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<PathBuf>,
-
-    /// Remote reference (`https://…`, `ipfs://…`). Not yet followed at
-    /// open time — reserved for the remote-twin milestone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-}
-
 impl TwinManifest {
     /// Create a minimal manifest with a freshly-minted [`uuid`](Self::uuid)
-    /// and the current schema `version`. Caller fills in `usd` / `children`
+    /// and the current schema `version`. Caller fills in `usd`
     /// / `description` / `default_perspective` as needed.
     ///
     /// Prefer this over a struct literal so the uuid invariant (present on
@@ -550,7 +517,6 @@ impl TwinManifest {
             version: "0.1.0".into(),
             uuid: Some(Uuid::new_v4()),
             default_perspective: None,
-            children: Vec::new(),
             dependencies: Vec::new(),
             usd: None,
             sysml: None,
@@ -785,7 +751,6 @@ mod tests {
             version: "0.1.0".into(),
             uuid: None,
             default_perspective: None,
-            children: vec![],
             dependencies: vec![],
             usd: None,
             sysml: None,
@@ -813,18 +778,6 @@ mod tests {
             uuid: Some(Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap()),
             default_perspective: Some("simulate".into()),
             dependencies: vec![],
-            children: vec![
-                TwinChildRef {
-                    name: "rover".into(),
-                    path: Some("rover/".into()),
-                    url: None,
-                },
-                TwinChildRef {
-                    name: "shared_sensors".into(),
-                    path: None,
-                    url: Some("https://twins.lunco.space/sensors".into()),
-                },
-            ],
             usd: Some(UsdManifest {
                 default_scene: Some("main_scene.usda".into()),
                 scenes: Some(vec!["scenes/**".into()]),
@@ -882,7 +835,6 @@ mod tests {
             version: "0.1.0".into(),
             uuid: None,
             default_perspective: None,
-            children: vec![],
             dependencies: vec![],
             usd: None,
             sysml: None,
@@ -949,7 +901,7 @@ version = "0.1.0"
         let parsed: TwinManifest = toml::from_str(text).unwrap();
         assert_eq!(parsed.description, None);
         assert_eq!(parsed.default_perspective, None);
-        assert!(parsed.children.is_empty());
+        assert!(parsed.dependencies.is_empty());
         assert_eq!(parsed.usd, None);
         assert_eq!(parsed.modelica, None);
         assert_eq!(parsed.uuid, None);
@@ -959,7 +911,7 @@ version = "0.1.0"
         let out = toml::to_string_pretty(&parsed).unwrap();
         assert!(!out.contains("description"));
         assert!(!out.contains("default_perspective"));
-        assert!(!out.contains("children"));
+        assert!(!out.contains("dependencies"));
         assert!(!out.contains("usd"));
         assert!(!out.contains("uuid"));
         assert!(!out.contains("settings"));
@@ -1179,7 +1131,6 @@ uuid = "{id}"
             version: "0.1.0".into(),
             uuid: None,
             default_perspective: None,
-            children: vec![],
             dependencies: vec![],
             usd: None,
             sysml: None,

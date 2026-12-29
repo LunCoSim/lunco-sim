@@ -77,13 +77,12 @@ fn stable_twin_identity(
     let roots = roots.ok_or(crate::TwinRootsError::RegistryUnavailable)?;
     match roots.logical_identity_for_authority(identity) {
         Ok(logical_identity) => Ok(logical_identity),
-        Err(crate::TwinRootsError::UnknownAuthority(_))
-            if roots.mounted_authority_for_logical(identity)?.is_some() =>
-        {
-            Ok(identity.to_owned())
-        }
+        // An identity, or the name of an opened Twin.
         Err(crate::TwinRootsError::UnknownAuthority(_)) => {
-            Err(crate::TwinRootsError::SourceNotMounted)
+            match roots.mounted_authority_for_logical(identity)? {
+                Some(authority) => roots.logical_identity_for_authority(&authority),
+                None => Err(crate::TwinRootsError::SourceNotMounted),
+            }
         }
         Err(error) => Err(error),
     }

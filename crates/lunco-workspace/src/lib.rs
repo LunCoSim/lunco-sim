@@ -255,18 +255,13 @@ pub struct ResolvedFileDocument {
 
 impl FileDocumentAdmission {
     pub fn capture(workspace: Option<&Workspace>, replication: Option<&ReplicationOwner>) -> Self {
-        fn collect_roots(twin: &Twin, id: TwinId, roots: &mut Vec<(TwinId, std::path::PathBuf)>) {
-            roots.push((id, twin.root.clone()));
-            for child in twin.children() {
-                collect_roots(child, id, roots);
-            }
-        }
-        let mut local_roots = Vec::new();
-        if let Some(workspace) = workspace {
-            for (id, twin) in workspace.twins() {
-                collect_roots(twin, id, &mut local_roots);
-            }
-        }
+        let mut local_roots: Vec<_> = workspace
+            .into_iter()
+            .flat_map(Workspace::twins)
+            .map(|(id, twin)| (id, twin.root.clone()))
+            .collect();
+        // The deepest folder wins, as in `Workspace::twin_containing`.
+        local_roots.sort_by_key(|(_, root)| std::cmp::Reverse(root.components().count()));
         Self {
             local_roots,
             replication: replication.cloned(),
@@ -792,6 +787,14 @@ impl Workspace {
 
     // ── Twin-document association ──────────────────────────────────
 
+    /// The open Twin whose folder holds `handle`; the deepest folder when open
+    /// Twins are nested.
+    pub fn twin_containing(&self, handle: &StorageHandle) -> Option<(TwinId, &Twin)> {
+        self.twins()
+            .filter(|(_, twin)| twin.owns(handle))
+            .max_by_key(|(_, twin)| twin.root.components().count())
+    }
+
     /// Resolve which Twin (if any) "owns" a document entry.
     ///
     /// Display and authoring use a path-based folder lens for File documents
@@ -800,14 +803,7 @@ impl Workspace {
     pub fn twin_for(&self, entry: &DocumentEntry) -> Option<TwinId> {
         if let DocumentOrigin::File { path, .. } = &entry.origin {
             let handle = StorageHandle::File(path.clone());
-            // Deepest matching Twin wins (sub-Twins are preferred over
-            // the enclosing Twin), matching Twin::find_owning's rule.
-            for (id, t) in &self.twins {
-                if t.find_owning(&handle).is_some() {
-                    return Some(*id);
-                }
-            }
-            None
+            self.twin_containing(&handle).map(|(id, _)| id)
         } else {
             entry.runtime_context.local_twin()
         }

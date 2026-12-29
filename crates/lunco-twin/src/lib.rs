@@ -86,7 +86,7 @@ pub use file_kind::{FileEntry, FileKind};
 pub use manifest::{
     ComponentManifest, DEFAULT_SCENE_GLOBS, JournalManifest, MANIFEST_FILENAME, ModelicaExternal,
     ModelicaManifest, NativePluginManifest, NetworkHostList, NetworkManifest, RESULTS_DIR_NAME,
-    SysmlManifest, TwinChildRef, TwinDependencyRef, TwinManifest, TwinSettingValue, UsdManifest,
+    SysmlManifest, TwinDependencyRef, TwinManifest, TwinSettingValue, UsdManifest,
     VerificationCase, VerificationManifest, glob_matches, https_host,
 };
 pub use requirements::{TwinRequirementProblem, check_twin_requirements};
@@ -124,7 +124,7 @@ pub struct ComponentVerification {
 ///
 /// `.` is accepted because domain manifest sections use it to designate the
 /// Twin root itself. Callers that require a concrete child entry (such as a
-/// declared default scene or child Twin) can apply their stricter contract.
+/// declared default scene) can apply their stricter contract.
 pub fn is_safe_relative_path(path: &Path) -> bool {
     !path.as_os_str().is_empty()
         && path.is_relative()
@@ -256,16 +256,6 @@ impl TwinMode {
     /// - If `path` is a directory containing `twin.toml` → `Twin`.
     /// - If `path` is a directory without `twin.toml` → `Folder`.
     pub fn open(path: &Path) -> Result<Self, TwinError> {
-        let mut visited = HashSet::new();
-        Self::open_with_visited(path, &mut visited)
-    }
-
-    /// Recursion body for [`TwinMode::open`], threading the set of
-    /// canonical ancestor paths already on this open's DFS stack so
-    /// multi-level cycles (a→b→a) are caught — not just a manifest that
-    /// lists its own folder. Without this, a cyclic `twin.toml` graph
-    /// recurses forever and overflows the stack (CQ-508).
-    fn open_with_visited(path: &Path, visited: &mut HashSet<PathBuf>) -> Result<Self, TwinError> {
         let meta = std::fs::metadata(path).map_err(|e| TwinError::Io {
             path: path.to_path_buf(),
             source: e,
@@ -279,15 +269,12 @@ impl TwinMode {
             return Err(TwinError::NotAFileOrFolder(path.to_path_buf()));
         }
 
-        // Record this twin's canonical identity so any descendant that
-        // points back at it (directly or transitively) is recognised. A
-        // failed canonicalization is an invalid root, not a reason to fall
-        // back to a lexical path for an ownership/cycle decision.
+        // A failed canonicalization is an invalid root, not a reason to fall
+        // back to a lexical path for an ownership decision.
         let canonical_self = path.canonicalize().map_err(|source| TwinError::Io {
             path: path.to_path_buf(),
             source,
         })?;
-        visited.insert(canonical_self.clone());
 
         let manifest_path = canonical_self.join(MANIFEST_FILENAME);
         let has_manifest = manifest_path.is_file();
@@ -341,76 +328,12 @@ impl TwinMode {
                 }
             }
 
-            // Recursively open children with local paths. External URL
-            // children are left for the future remote-twin pipeline;
-            // they stay on the manifest but don't produce a loaded
-            // sub-Twin today.
-            let mut children = Vec::new();
-            for child_ref in &manifest.children {
-                let Some(rel) = &child_ref.path else { continue };
-                if !is_safe_child_path(rel) {
-                    return Err(TwinError::PathOutsideRoot {
-                        path: twin.root.join(rel),
-                        root: twin.root,
-                    });
-                }
-                let child_root = twin.root.join(rel);
-                // Skip silently if the child folder is missing — a Twin
-                // opening with a broken reference should still load the
-                // parent cleanly, and the UI can surface a warning. An
-                // error here would cascade and prevent any editing.
-                if !child_root.is_dir() {
-                    continue;
-                }
-                // Cycle guard: skip any child that canonicalises to a
-                // path already visited on this open (an ancestor or, for
-                // a diamond graph, an already-loaded twin). Catches
-                // multi-level cycles, not just direct self-reference.
-                let canonical_child =
-                    child_root.canonicalize().map_err(|source| TwinError::Io {
-                        path: child_root.clone(),
-                        source,
-                    })?;
-                if !canonical_child.starts_with(&twin.root) {
-                    return Err(TwinError::PathOutsideRoot {
-                        path: child_root,
-                        root: twin.root,
-                    });
-                }
-                if visited.contains(&canonical_child) {
-                    continue;
-                }
-                match Self::open_with_visited(&child_root, visited)? {
-                    TwinMode::Twin(t) | TwinMode::Folder(t) => children.push(t),
-                    TwinMode::Orphan(_) => {}
-                }
-            }
-
             twin.dependencies = TwinDependencies::resolve(&twin.root, &manifest);
             twin.manifest = Some(manifest);
-            twin.children = children;
             Ok(TwinMode::Twin(twin))
         } else {
             Ok(TwinMode::Folder(twin))
         }
-    }
-}
-
-/// Depth-first iterator over a Twin and its sub-Twins.
-struct TwinWalkIter<'a> {
-    stack: Vec<&'a Twin>,
-}
-
-impl<'a> Iterator for TwinWalkIter<'a> {
-    type Item = &'a Twin;
-    fn next(&mut self) -> Option<&'a Twin> {
-        let t = self.stack.pop()?;
-        // Push children reversed so the iteration order is stable
-        // left-to-right in declaration order.
-        for c in t.children.iter().rev() {
-            self.stack.push(c);
-        }
-        Some(t)
     }
 }
 
@@ -425,13 +348,6 @@ impl<'a> Iterator for TwinWalkIter<'a> {
 ///
 /// All paths in [`files`](Self::files) are **relative to [`root`](Self::root)**
 /// so the index survives the folder being moved.
-///
-/// # Recursion
-///
-/// If the manifest lists `[[twin.children]]` entries with local `path`s,
-/// those child folders are eagerly opened as sub-Twins and stored in
-/// [`children`](Self::children). External URL children are listed in
-/// the manifest but not followed today.
 #[derive(Debug, Clone)]
 pub struct Twin {
     /// Absolute path to the folder on disk.
@@ -445,9 +361,6 @@ pub struct Twin {
     ///
     /// Excludes `twin.toml` itself and the hidden `.lunco/` directory.
     files: Vec<FileEntry>,
-    /// Sub-Twins loaded from `[[twin.children]]` with local `path`.
-    /// Empty for plain folders and for twins with no children.
-    children: Vec<Twin>,
     /// The Twins declared in `[[dependencies]]`, read when this one opened.
     dependencies: TwinDependencies,
 }
@@ -584,7 +497,6 @@ impl Twin {
             manifest: None,
             manifest_unknown_fields: Vec::new(),
             files,
-            children: Vec::new(),
             dependencies: TwinDependencies::default(),
         })
     }
@@ -1057,14 +969,6 @@ impl Twin {
         errors
     }
 
-    /// Sub-Twins loaded from the manifest's `[[twin.children]]` with a
-    /// local `path`. Read-only accessor so callers can't skip the
-    /// open/load invariant. External-URL children are on the manifest
-    /// but not here (not yet followed).
-    pub fn children(&self) -> &[Twin] {
-        &self.children
-    }
-
     /// The Twins this one uses, and the entries that cannot be used.
     pub fn dependencies(&self) -> &TwinDependencies {
         &self.dependencies
@@ -1077,40 +981,14 @@ impl Twin {
         StorageHandle::File(self.root.clone())
     }
 
-    /// Whether `handle` refers to a file inside this Twin's folder
-    /// **or any of its sub-Twins**. This is the core predicate
-    /// Workspace uses to decide which Twin owns an open Document —
-    /// without materialising a document list on the Twin side.
+    /// Whether `handle` refers to a file inside this Twin's folder. This is
+    /// the core predicate Workspace uses to decide which Twin owns an open
+    /// Document — without materialising a document list on the Twin side.
     ///
     /// Only meaningful for [`StorageHandle::File`] today. Other
     /// backends always return `false`.
     pub fn owns(&self, handle: &StorageHandle) -> bool {
-        handle.is_under(&self.root_handle()) || self.children.iter().any(|c| c.owns(handle))
-    }
-
-    /// Recursively walk every Twin in this tree (self first, then
-    /// children depth-first). Useful for "save all", "find Twin owning
-    /// this path", and similar workspace-level operations.
-    pub fn walk(&self) -> impl Iterator<Item = &Twin> {
-        TwinWalkIter { stack: vec![self] }
-    }
-
-    /// Locate the deepest Twin in this subtree whose folder contains
-    /// `handle`. Returns `None` if no Twin in the tree owns it.
-    pub fn find_owning(&self, handle: &StorageHandle) -> Option<&Twin> {
-        // Depth-first so a sub-Twin wins over its parent when both
-        // technically contain the file (matches the "enclosing twin"
-        // rule — nearest twin.toml wins).
-        for child in &self.children {
-            if let Some(t) = child.find_owning(handle) {
-                return Some(t);
-            }
-        }
-        if handle.is_under(&self.root_handle()) {
-            Some(self)
-        } else {
-            None
-        }
+        handle.is_under(&self.root_handle())
     }
 
     /// Iterate only files classified as [`Document`](FileKind::Document).
@@ -1142,15 +1020,11 @@ impl Twin {
     }
 
     /// Add the file at `path`, just created inside this Twin, to the index of
-    /// this Twin and of the child that holds it. The index keeps the files a
-    /// scan of the folder would list. Returns whether the index changed.
+    /// this Twin. The index keeps the files a scan of the folder would list.
+    /// Returns whether the index changed.
     pub fn index_file(&mut self, path: &Path) -> bool {
-        let mut added = false;
-        for child in &mut self.children {
-            added |= child.index_file(path);
-        }
         let Ok(relative) = path.strip_prefix(&self.root) else {
-            return added;
+            return false;
         };
         let folders = relative.parent().map_or(0, |dir| dir.components().count());
         let hidden = relative.parent().is_some_and(|dir| {
@@ -1161,7 +1035,7 @@ impl Twin {
             || relative == Path::new(MANIFEST_FILENAME)
             || (folders > 0 && self.manifest.is_none())
         {
-            return added;
+            return false;
         }
         if let Err(place) = self
             .files
@@ -1174,9 +1048,9 @@ impl Twin {
                     kind: FileKind::classify(relative),
                 },
             );
-            added = true;
+            return true;
         }
-        added
+        false
     }
 
     /// Write the current manifest to `<root>/twin.toml`. Returns an error
@@ -1569,7 +1443,6 @@ version = "0.1.0"
             version: "0.1.0".into(),
             uuid: None,
             default_perspective: None,
-            children: vec![],
             dependencies: vec![],
             usd: None,
             sysml: None,
@@ -1635,95 +1508,6 @@ version = "0.1.0"
     }
 
     #[test]
-    fn recursive_twin_loads_local_children() {
-        // Layout:
-        //   root/twin.toml  (children: rover/, lander/)
-        //   root/rover/twin.toml
-        //   root/rover/Rover.mo
-        //   root/lander/Lander.mo   (no twin.toml — child still loads as Folder)
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        write_manifest(
-            &root.join("twin.toml"),
-            r#"
-name = "mission"
-version = "0.1.0"
-
-[[children]]
-name = "rover"
-path = "rover"
-
-[[children]]
-name = "lander"
-path = "lander"
-"#,
-        );
-        write_manifest(
-            &root.join("rover/twin.toml"),
-            r#"
-name = "rover"
-version = "0.1.0"
-"#,
-        );
-        write(&root.join("rover/Rover.mo"), "model Rover end Rover;");
-        write(&root.join("lander/Lander.mo"), "model Lander end Lander;");
-
-        let TwinMode::Twin(t) = TwinMode::open(root).unwrap() else {
-            panic!("expected Twin mode");
-        };
-        assert_eq!(t.children().len(), 2);
-        assert_eq!(t.children()[0].manifest.as_ref().unwrap().name, "rover");
-        // Second child had no manifest — loaded as Folder-variant twin.
-        assert!(t.children()[1].manifest.is_none());
-    }
-
-    #[test]
-    fn missing_child_folder_is_tolerated() {
-        let tmp = tempfile::tempdir().unwrap();
-        write_manifest(
-            &tmp.path().join("twin.toml"),
-            r#"
-name = "broken"
-version = "0.1.0"
-
-[[children]]
-name = "ghost"
-path = "does_not_exist"
-"#,
-        );
-        let TwinMode::Twin(t) = TwinMode::open(tmp.path()).unwrap() else {
-            panic!("expected Twin mode");
-        };
-        assert_eq!(t.children().len(), 0);
-        // Manifest entry is still visible to the UI so it can surface
-        // a "missing child" warning.
-        assert_eq!(t.manifest.unwrap().children.len(), 1);
-    }
-
-    #[test]
-    fn child_path_cannot_escape_the_parent_twin() {
-        let tmp = tempfile::tempdir().unwrap();
-        let outside = tmp.path().join("outside");
-        lunco_storage::ensure_directory_sync(&outside).unwrap();
-        write_manifest(
-            &tmp.path().join("twin.toml"),
-            r#"
-name = "parent"
-version = "0.1.0"
-
-[[children]]
-name = "outside"
-path = "../outside"
-"#,
-        );
-
-        assert!(matches!(
-            TwinMode::open(tmp.path()),
-            Err(TwinError::PathOutsideRoot { .. })
-        ));
-    }
-
-    #[test]
     fn default_scene_cannot_escape_the_twin_root() {
         let tmp = tempfile::tempdir().unwrap();
         write_manifest(
@@ -1743,33 +1527,8 @@ default_scene = "../outside.usda"
         ));
     }
 
-    #[cfg(unix)]
     #[test]
-    fn symlinked_child_cannot_escape_the_parent_twin() {
-        let tmp = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        lunco_storage::create_directory_symlink_sync(outside.path(), &tmp.path().join("linked"))
-            .unwrap();
-        write_manifest(
-            &tmp.path().join("twin.toml"),
-            r#"
-name = "parent"
-version = "0.1.0"
-
-[[children]]
-name = "outside"
-path = "linked"
-"#,
-        );
-
-        assert!(matches!(
-            TwinMode::open(tmp.path()),
-            Err(TwinError::PathOutsideRoot { .. })
-        ));
-    }
-
-    #[test]
-    fn owns_predicate_respects_hierarchy() {
+    fn owns_every_file_below_the_folder() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         write_manifest(
@@ -1777,10 +1536,6 @@ path = "linked"
             r#"
 name = "parent"
 version = "0.1.0"
-
-[[children]]
-name = "sub"
-path = "sub"
 "#,
         );
         write_manifest(
@@ -1805,16 +1560,6 @@ version = "0.1.0"
         assert!(parent.owns(&top_handle));
         assert!(parent.owns(&inner_handle));
         assert!(!parent.owns(&outside));
-
-        // find_owning picks the deepest match: `sub` for the inner file.
-        assert_eq!(
-            parent.find_owning(&inner_handle).unwrap().root,
-            root.join("sub")
-                .canonicalize()
-                .unwrap_or_else(|_| root.join("sub"))
-        );
-        assert_eq!(parent.find_owning(&top_handle).unwrap().root, parent.root);
-        assert!(parent.find_owning(&outside).is_none());
     }
 
     #[test]
@@ -1834,51 +1579,6 @@ version = "0.1.0"
 
         let missing = lunco_storage::StorageHandle::File(root.join("missing.mo"));
         assert!(!parent.owns(&missing));
-        assert!(parent.find_owning(&missing).is_none());
-    }
-
-    #[test]
-    fn walk_visits_every_twin_in_tree() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        write_manifest(
-            &root.join("twin.toml"),
-            r#"
-name = "a"
-version = "0.1.0"
-
-[[children]]
-name = "b"
-path = "b"
-
-[[children]]
-name = "c"
-path = "c"
-"#,
-        );
-        write_manifest(
-            &root.join("b/twin.toml"),
-            r#"
-name = "b"
-version = "0.1.0"
-"#,
-        );
-        write_manifest(
-            &root.join("c/twin.toml"),
-            r#"
-name = "c"
-version = "0.1.0"
-"#,
-        );
-
-        let TwinMode::Twin(t) = TwinMode::open(root).unwrap() else {
-            panic!();
-        };
-        let names: Vec<String> = t
-            .walk()
-            .map(|t| t.manifest.as_ref().unwrap().name.clone())
-            .collect();
-        assert_eq!(names, vec!["a", "b", "c"]);
     }
 
     #[test]

@@ -23,9 +23,10 @@ status    Print every Twin in use, its folder and what is wrong with it.
           --json prints the same for programs. With the flags for one run
           (see override) it shows what that run would use.
 override  Use another FOLDER for a dependency on this computer only. It is
-          kept in .lunco/settings.json, which git ignores. NAME can be the
-          UUID of a Twin that a dependency uses. For one run, start LunCoSim
-          with --twin-override NAME=FOLDER, or with --no-twin-overrides.
+          kept in .lunco/settings.json, which git ignores. NAME is a
+          name from twin status, such as griffin+engine for the engine that
+          griffin uses, or a UUID. For one run, start LunCoSim with
+          --twin-override NAME=FOLDER, or with --no-twin-overrides.
 
 The Twin is the one in the working folder or a folder above it; --twin names
 another.
@@ -144,15 +145,18 @@ fn execute(command: Command, twin: &Path) -> Result<bool, DependencyEditError> {
             add_uuid,
         } => {
             let added = add_dependency(twin, &folder, name.as_deref(), add_uuid)?;
-            println!(
-                "Added `{}` ({}). Its files are twin://{}/…",
-                added.name, added.path, added.name
-            );
+            if added.completed {
+                println!("`{}` ({}) now has a UUID.", added.name, added.path);
+            } else {
+                println!(
+                    "Added `{}` ({}). Its files are twin://{}/…",
+                    added.name, added.path, added.name
+                );
+            }
             if added.uuid.is_none() {
                 println!(
                     "That Twin has no UUID, so another Twin in the same folder would not be \
-                     noticed. To give it one, remove the entry from {MANIFEST_FILENAME} and run \
-                     this command again with --add-uuid."
+                     noticed. To give it one, run this command again with --add-uuid."
                 );
             }
             Ok(true)

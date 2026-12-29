@@ -17,7 +17,8 @@ use std::sync::OnceLock;
 /// Section of `.lunco/settings.json` that holds the overrides.
 pub const DEPENDENCY_SETTINGS_SECTION: &str = "twin_dependencies";
 /// Field of [`DEPENDENCY_SETTINGS_SECTION`]: a folder for each dependency name
-/// of the Twin, or for each UUID of a Twin used further down.
+/// of the Twin. A Twin used further down has an address (`griffin+engine`); its
+/// UUID works too.
 pub const DEPENDENCY_OVERRIDES_FIELD: &str = "overrides";
 
 /// `--twin-override NAME=FOLDER`: an override for one run.
@@ -48,7 +49,7 @@ pub struct DependencyOverride {
     pub source: OverrideSource,
 }
 
-/// Overrides by dependency name or UUID.
+/// Overrides by dependency name, address or UUID.
 pub type DependencyOverrides = BTreeMap<String, DependencyOverride>;
 
 /// The override flags of this process.
