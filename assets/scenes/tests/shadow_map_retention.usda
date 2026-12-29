@@ -3,7 +3,7 @@
     defaultPrim = "ShadowRetention"
     upAxis = "Y"
     metersPerUnit = 1.0
-    doc = "A bar held 5 cm in front of a 40 cm wall that faces the camera. The Sun comes from the right and a spot light from the left, so the bar throws one shadow to each side."
+    doc = "A bar held 5 cm in front of a 40 cm wall that faces the camera. The Sun comes from the right and a spot light from the left, so the bar throws one shadow to each side. A mote above the bar can tremble without touching the shadows that are measured."
 )
 
 def Xform "ShadowRetention" (
@@ -78,6 +78,20 @@ def Xform "ShadowRetention" (
         {
             double size = 1.0
             double3 xformOp:scale = (0.03, 0.3, 0.002)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+            rel material:binding = </ShadowRetention/Looks/White>
+        }
+    }
+    def Xform "Mote"
+    {
+        double3 xformOp:translate = (0.0, 0.18, 0.05)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Cube "Shape" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double size = 1.0
+            double3 xformOp:scale = (0.004, 0.004, 0.002)
             uniform token[] xformOpOrder = ["xformOp:scale"]
             rel material:binding = </ShadowRetention/Looks/White>
         }

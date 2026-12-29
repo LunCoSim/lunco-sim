@@ -144,7 +144,7 @@ impl ApiQueryProvider for RenderInventoryProvider {
             ]),
             exactly_one_of: Vec::new(),
             response: Some(
-                "{ entities: usize, meshes: { total: usize, visible: usize, shadow_casters: usize, visible_shadow_casters: usize }, lights: { directional: { count, shadows }, point: { count, shadows }, spot: { count, shadows } }, shadow_maps: { drawn: usize, kept: usize } | (), cameras: [{ name: string | (), entity: u64, order: isize, active: bool, target: \"window\" | \"image\" | \"texture_view\" | \"none\" }], mesh_groups: [{ name: string, meshes: usize, visible: usize, shadow_casters: usize }] } with cameras in order and groups by descending mesh count, then name."
+                "{ entities: usize, meshes: { total: usize, visible: usize, shadow_casters: usize, visible_shadow_casters: usize }, lights: { directional: { count, shadows }, point: { count, shadows }, spot: { count, shadows } }, shadow_maps: { drawn: usize, kept: usize, drawn_on_copy: usize, spot_sizes: [usize] } | (), cameras: [{ name: string | (), entity: u64, order: isize, active: bool, target: \"window\" | \"image\" | \"texture_view\" | \"none\" }], mesh_groups: [{ name: string, meshes: usize, visible: usize, shadow_casters: usize }] } with cameras in order and groups by descending mesh count, then name."
                     .to_owned(),
             ),
         }
@@ -242,8 +242,17 @@ impl ApiQueryProvider for RenderInventoryProvider {
                 "spot": spot.api_value(),
             },
             "shadow_maps": world.get_resource::<lunco_render::ShadowMapWork>().map(|work| {
-                let (drawn, kept) = work.counts();
-                api_value!({ "drawn": drawn as usize, "kept": kept as usize })
+                let counts = work.counts();
+                api_value!({
+                    "drawn": counts.drawn as usize,
+                    "kept": counts.kept as usize,
+                    "drawn_on_copy": counts.drawn_on_copy as usize,
+                    "spot_sizes": counts
+                        .spot_sizes
+                        .iter()
+                        .map(|size| *size as usize)
+                        .collect::<Vec<_>>(),
+                })
             }),
             "cameras": cameras
                 .into_iter()

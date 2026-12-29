@@ -1393,8 +1393,9 @@ pub fn estimate_directional_shadow_bytes(
 /// Logical allocation estimate for Bevy's shadow resources.
 ///
 /// Directional cascades and spot shadows use the directional shadow-map
-/// texture. Point and spot lights are separate light classes in Bevy, but a
-/// spot still consumes one layer of the directional atlas while a point light
+/// texture. The maps of spots take up at most a layer each and share
+/// [`SPOT_SHADOW_LAYERS`](crate::SPOT_SHADOW_LAYERS); how much less depends on the
+/// views, so the estimate assumes full size. A point light
 /// consumes six faces of the point-light cubemap. The estimate is deliberately
 /// expressed in terms of the resources and per-light layer counts so every preflight can
 /// use the same accounting instead of maintaining a second approximation. The estimate is
@@ -1416,7 +1417,9 @@ pub fn estimate_shadow_allocation_bytes(
         .saturating_add(
             (directional_map_size as u64)
                 .saturating_mul(directional_map_size as u64)
-                .saturating_mul(spot_light_count as u64),
+                .saturating_mul(
+                    (spot_light_count as u64).min(u64::from(crate::SPOT_SHADOW_LAYERS)),
+                ),
         );
     let point_texels = (point_map_size as u64)
         .saturating_mul(point_map_size as u64)

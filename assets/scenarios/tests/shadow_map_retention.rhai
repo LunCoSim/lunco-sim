@@ -8,10 +8,20 @@
 // Things at rest in a simulation creep. In one state the bar does, by a hundredth of
 // the width of a shadow texel in a frame, and the maps are kept nevertheless.
 // After each one the shadows must lie where the bar and the lights are now.
+//
+// While the bar moves, the map of the spot light starts from a copy that holds the
+// wall. In another state only a mote trembles, so the shadow of the bar must come from
+// the copy. At last the camera flies away and returns: the map of the spot light becomes
+// as small as allowed, then as large as before, and the picture is the same again.
 const TEST_KIND = "editor";
 
 const BAR = "/ShadowRetention/Bar";
 const SPOT = "/ShadowRetention/Spot";
+const MOTE = "/ShadowRetention/Mote";
+const CAMERA = "/ShadowRetention/Camera";
+const CAMERA_NEAR_M = [0.0, 0.0, 1.5];
+const CAMERA_FAR_M = [0.0, 0.0, 60.0];
+const SMALLEST_MAP = 512;
 const WALL_M = 0.4;
 // Where the middle of each shadow lies, in metres from the middle of the wall: the
 // bar is 5 cm off the wall and both lights come 60 degrees from the side.
@@ -25,6 +35,8 @@ const CHANGE_FRAMES = 12;
 const MOVING_FRAMES = 20;
 const CREEPING_STATE = "back";
 const CREEP_M = 1.0e-7;
+const TREMBLING_STATE = "trembling";
+const TREMBLE_M = 0.0002;
 const STILL_READS = 5;
 const MAX_PHASE_FRAMES = 900;
 // The Sun's cascades and the map of the spot light.
@@ -38,7 +50,9 @@ fn states() {
         #{ name: "moved", dark: ["sun_moved", "spot_moved"] },
         #{ name: "gone", dark: [] },
         #{ name: "back", dark: ["sun_moved", "spot_moved"] },
+        #{ name: "trembling", dark: ["sun_moved", "spot_moved"] },
         #{ name: "relit", dark: ["sun_moved"] },
+        #{ name: "returned", dark: ["sun_moved"] },
     ]
 }
 
@@ -131,6 +145,7 @@ fn next_state() {
     if name == "gone" { this.show_bar(false); }
     if name == "relit" { this.place(SPOT, SPOT_RELIT); }
     if name == "moved" { this.enter("moving"); return; }
+    if name == "returned" { this.place(CAMERA, CAMERA_FAR_M); this.enter("away"); return; }
     this.enter("change");
 }
 
@@ -140,6 +155,9 @@ fn on_tick(me, ctx) {
     let frame = this.window_query("frame", "ReadExposures", #{ surface: "engine-health" });
     if frame != () { this.frames += 1; }
     if this.frames > MAX_PHASE_FRAMES { this.finish("timed out in phase " + this.phase + ", state " + this.state); return; }
+    if this.phase != "settle" && states()[this.state].name == TREMBLING_STATE {
+        this.place(MOTE, [if this.waited % 2 == 0 { TREMBLE_M } else { 0.0 }, 0.18, 0.05]);
+    }
     if this.phase == "settle" {
         if this.waited < 30 || this.frames < SETTLE_FRAMES || find(BAR) < 0 { return; }
         this.show_bar(false);
@@ -151,10 +169,22 @@ fn on_tick(me, ctx) {
         // A little further in every frame, so that a read finds a frame at work.
         this.place(BAR, [MOVE_M * min(1.0, this.frames.to_float() / MOVING_FRAMES.to_float()), 0.0, 0.05]);
         let work = this.window_query("work", "RenderInventory", #{ group_limit: 1 });
-        if work != () { this.reads.push(work.shadow_maps.drawn.to_int()); }
+        if work != () { this.reads.push(#{ drawn: work.shadow_maps.drawn.to_int(), on_copy: work.shadow_maps.drawn_on_copy.to_int() }); }
         if this.frames < MOVING_FRAMES + 2 { return; }
-        let most = this.reads.reduce(|sum, v| if v > sum { v } else { sum }, 0);
+        let most = this.reads.reduce(|sum, v| if v.drawn > sum { v.drawn } else { sum }, 0);
+        let on_copy = this.reads.reduce(|sum, v| if v.on_copy > sum { v.on_copy } else { sum }, 0);
         this.check(most >= LEAST_MAPS, "the maps are drawn while the bar moves: up to " + most);
+        this.check(on_copy == 1, "the map of the spot light starts from a copy of the wall: " + on_copy);
+        this.enter("change");
+        return;
+    }
+    if this.phase == "away" {
+        if this.frames < CHANGE_FRAMES { return; }
+        let work = this.window_query("work", "RenderInventory", #{ group_limit: 1 });
+        if work == () { return; }
+        let sizes = work.shadow_maps.spot_sizes;
+        this.check(sizes.len == 1 && sizes[0].to_int() == SMALLEST_MAP, "from afar the map of the spot light is small: " + sizes);
+        this.place(CAMERA, CAMERA_NEAR_M);
         this.enter("change");
         return;
     }
@@ -166,8 +196,15 @@ fn on_tick(me, ctx) {
         if name == CREEPING_STATE { this.place(BAR, [MOVE_M + CREEP_M * this.frames.to_float(), 0.0, 0.05]); }
         let work = this.window_query("work", "RenderInventory", #{ group_limit: 1 });
         if work == () { return; }
-        this.reads.push(#{ drawn: work.shadow_maps.drawn.to_int(), kept: work.shadow_maps.kept.to_int() });
+        this.measures["sizes_" + name] = work.shadow_maps.spot_sizes;
+        this.reads.push(#{ drawn: work.shadow_maps.drawn.to_int(), kept: work.shadow_maps.kept.to_int(), on_copy: work.shadow_maps.drawn_on_copy.to_int() });
         if this.reads.len < STILL_READS { return; }
+        if name == TREMBLING_STATE {
+            let on_copy = this.reads.reduce(|sum, v| if v.on_copy > sum { v.on_copy } else { sum }, 0);
+            this.check(on_copy == 1, "while the mote trembles, the bar and the wall come from the copy: " + on_copy);
+            this.enter("look");
+            return;
+        }
         let drawn = this.reads.reduce(|sum, v| sum + v.drawn, 0);
         let kept = this.reads[0].kept;
         this.check(drawn == 0 && kept >= LEAST_MAPS, name + if name == CREEPING_STATE { ": the bar only creeps" } else { ": nothing moves" } + ", so all maps are kept: " + kept + " kept, " + drawn + " drawn");
@@ -191,7 +228,7 @@ fn judge() {
         for patch in lumas.keys() {
             let share = lumas[patch] / lit[patch];
             // Another place of the spot light also changes the light of the wall.
-            if state.name == "relit" && patch.starts_with("spot") { continue; }
+            if (state.name == "relit" || state.name == "returned") && patch.starts_with("spot") { continue; }
             if state.dark.contains(patch) {
                 this.check(share < 0.85, state.name + ": " + patch + " is in shadow, " + share + " of the light");
             } else {
@@ -203,5 +240,13 @@ fn judge() {
     let after = this.measures["lumas_relit"];
     this.check(after.spot_moved / after.spot_start > 1.1 * before.spot_moved / before.spot_start,
         "the shadow leaves its place with the spot light");
+    let near = this.measures["sizes_relit"];
+    this.check(near.len == 1 && near[0].to_int() > SMALLEST_MAP, "the map is large when the camera is near: " + near);
+    this.check(this.measures["sizes_returned"] == near, "it is as large again after the return: " + this.measures["sizes_returned"]);
+    let returned = this.measures["lumas_returned"];
+    for patch in after.keys() {
+        let share = returned[patch] / after[patch];
+        this.check(share > 0.99 && share < 1.01, patch + " looks as before after the return: " + share);
+    }
     this.finish("");
 }

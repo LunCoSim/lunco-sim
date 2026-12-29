@@ -803,7 +803,11 @@ pub fn validate_profile_for_capabilities(
     let directional_layers = profile
         .max_directional_shadow_casters
         .checked_mul(profile.directional_cascades)
-        .and_then(|layers| layers.checked_add(profile.max_spot_shadow_casters))
+        .and_then(|layers| {
+            // The maps of spot lights share these layers, however many lights there are.
+            let shared = lunco_render::SPOT_SHADOW_LAYERS as usize;
+            layers.checked_add(profile.max_spot_shadow_casters.min(shared))
+        })
         .ok_or_else(|| "directional shadow layer count overflows".to_string())?;
     if directional_layers > max_layers {
         return Err(format!(

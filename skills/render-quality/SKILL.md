@@ -79,10 +79,13 @@ these describe projected admission, not GPU acceptance. Run
 `scripts/api/test_shadow_receiver_crop.py --port <free-port> --output <dir>`
 for Rhai admission, negative source, pixel and retirement checks. Native shadow
 attachments clear the full map; receiver bounds restrict draws, not clearing.
-The map of a spot light is a layer of the Sun's texture, so it has
-`directional_shadow_map_size`, not `point_shadow_map_size`. On an integrated GPU its
-cost follows that size. Look at `RenderInventory.shadow_maps` first: at rest all maps
-must be `kept`. A vertex shader
+The map of a spot light is a tile in a layer of the Sun's texture. It is as large as
+the views need, up to `directional_shadow_map_size`; `point_shadow_map_size` does not
+apply to it. On an integrated GPU its cost follows its size. Look at
+`RenderInventory.shadow_maps` first: at rest all maps must be `kept`, a lamp far away
+must be small in `spot_sizes`, and with a single moving caster a map is `drawn_on_copy`;
+see [sizes](../../docs/architecture/render-decoupling.md#sizes-of-the-shadow-maps-of-spot-lights).
+A vertex shader
 that moves vertices by camera distance alone declares
 `//!@capability lunco.vertex.lod-morph.v1`; see
 [shadow maps that stay](../../docs/architecture/render-decoupling.md#shadow-maps-that-stay).
