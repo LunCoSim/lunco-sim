@@ -29,6 +29,7 @@ mod code_panel;
 mod data_settings;
 /// Generic consent window for missing Twin datasets.
 mod dataset_provisioning;
+mod mesh_picking;
 /// Which floating viewport overlays are shown (persisted, off by default).
 mod overlays;
 mod programs;
@@ -547,14 +548,13 @@ impl Plugin for LunCoSimUiPlugin {
                 VIEW_PERSPECTIVE_ID,
             )),
         });
+        // Makes visible Mesh3d entities pickable, so scene selection, possession and
+        // spawn placement run as click observers.
+        mesh_picking::install(app);
         // `lunco_render_bevy::LuncoRenderPlugin` owns the wireframe pass used by
         // per-prim contour display. Keep it at the render boundary so this UI
         // composition does not install a duplicate Bevy plugin.
-        app
-            // bevy_picking's mesh backend: makes visible Mesh3d entities pickable,
-            // so scene selection / possession / spawn-placement run as click observers.
-            .add_plugins(bevy::picking::mesh_picking::MeshPickingPlugin)
-            .add_plugins(lunco_workbench::WorkbenchPlugin)
+        app.add_plugins(lunco_workbench::WorkbenchPlugin)
             .add_plugins(lunco_workbench_guided_ui::GuidedOverlayPlugin)
             .add_plugins(lunco_workbench_browser::TwinBrowserPlugin);
         #[cfg(feature = "avatar-ui")]
