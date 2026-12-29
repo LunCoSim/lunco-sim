@@ -322,6 +322,9 @@ exactly zero-output local lights from clustering and extraction without changing
 authored visibility. Native changed-light extraction restores their light and
 shadow state when output becomes nonzero, including the smallest positive value.
 
+Only cameras that show the 3D scene (`Camera3d`) get shadow cascades of a
+directional light; `sunlit_cameras` drops those of the interface cameras.
+
 Native CPU camera visibility and directional-shadow visibility retain exact
 per-view sorted membership. The view key is the frustum and render layers;
 directional views also compare the computed receiver hulls, and camera views
