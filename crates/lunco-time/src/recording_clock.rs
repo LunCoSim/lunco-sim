@@ -372,6 +372,40 @@ mod tests {
         app.world().resource::<Time<Virtual>>().elapsed()
     }
 
+    #[derive(Resource, Default)]
+    struct Read {
+        now: Vec<(u64, bool)>,
+        published: Vec<u64>,
+    }
+
+    #[test]
+    fn the_frame_that_applies_a_grant_reads_it_before_it_is_published() {
+        let mut app = clock();
+        app.init_resource::<Read>().add_systems(
+            PostUpdate,
+            |now: RecordingClockNow,
+             published: Res<RecordingClockState>,
+             mut read: ResMut<Read>| {
+                let state = now.state().expect("this World owns the clock");
+                read.now.push((state.advances, state.settled));
+                read.published.push(published.advances);
+            },
+        );
+        app.update();
+        app.world_mut().trigger(HoldRecordingClock { held: true });
+        app.update();
+        *app.world_mut().resource_mut::<Read>() = Read::default();
+        for _ in 0..2 {
+            app.world_mut()
+                .trigger(AdvanceRecordingClock { seconds: 0.25 });
+        }
+        app.update();
+        app.update();
+        let read = app.world().resource::<Read>();
+        assert_eq!(read.now, [(1, false), (2, true)]);
+        assert_eq!(read.published, [0, 1]);
+    }
+
     #[test]
     fn a_held_clock_advances_only_by_its_grants_and_restores_on_release() {
         let mut app = clock();

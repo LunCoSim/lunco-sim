@@ -5092,7 +5092,11 @@ mod recording_readiness_tests {
     #[test]
     fn views_settle_only_at_the_pose_of_a_picture() {
         use bevy::ecs::system::RunSystemOnce;
+        // This World follows the clock of another: it knows what it received.
         let mut world = recorder(settled(1, 10), 10);
+        world.insert_resource(lunco_core::LocalCommandRoute {
+            forward: |_, _, _| {},
+        });
         world.resource_mut::<OfflineRecordingState>().clock_grants = 1;
         assert!(world.run_system_once(the_clock_has_arrived).unwrap());
         world.resource_mut::<OfflineRecordingState>().clock_grants = 2;
