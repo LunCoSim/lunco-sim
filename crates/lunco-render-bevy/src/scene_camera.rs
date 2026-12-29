@@ -429,7 +429,7 @@ struct ClusterableObjectCount(usize);
 struct AutoClusterConfig;
 
 /// Light grid of the drawing camera. The processor assigns the lights to its
-/// cells for every picture, and a page has one thread for everything, so there
+/// cells for every picture, and a page draws with one thread, so there
 /// the cells are larger: a cell then lists a few more lights.
 const CLUSTERED_LIGHT_GRID: ClusterConfig = ClusterConfig::FixedZ {
     total: if cfg!(target_family = "wasm") {

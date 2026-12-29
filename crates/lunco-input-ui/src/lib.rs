@@ -71,7 +71,7 @@ pub fn draw_input_overlay(
     let y = window.height() - panel_h - 20.0;
 
     lunco_theme::HudTier::General
-        .area(ctx, egui::Id::new("lunco_input_overlay"))
+        .area(ctx, egui::Id::unique("lunco_input_overlay"))
         .fixed_pos(egui::pos2(x, y))
         .show(ctx, |ui| {
             egui::Frame::new()

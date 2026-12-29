@@ -463,19 +463,15 @@ pub async fn fetch_cached_with_progress(
 ///
 /// The Cache Storage API only exists in **secure contexts** (HTTPS, or
 /// `http://localhost`). Served over plain HTTP from a LAN IP or `file://`,
-/// `window.caches` is `undefined` — and `web_sys`'s getter casts that undefined
-/// to a `CacheStorage` without validating, so a later `.open()` would throw
-/// "Cannot read properties of undefined". We detect that here and return an
-/// `Err` so callers can degrade to an uncached network fetch.
+/// `caches` is `undefined`, and this returns an `Err` so callers can degrade to
+/// an uncached network fetch.
 pub async fn open_cache(bucket: &str) -> Result<web_sys::Cache, String> {
-    let window = web_sys::window().ok_or_else(|| "no window".to_string())?;
-    let caches = window
-        .caches()
-        .map_err(|e| format!("window.caches: {e:?}"))?;
-    // Guard the insecure-context case where `caches` is really `undefined`.
-    if caches.is_undefined() || caches.is_null() {
-        return Err("Cache Storage unavailable (insecure context)".to_string());
-    }
+    // The page and its threads have the same `caches`.
+    let caches: web_sys::CacheStorage = js_sys::Reflect::get(&js_sys::global(), &"caches".into())
+        .ok()
+        .filter(|caches| !caches.is_undefined() && !caches.is_null())
+        .ok_or_else(|| "Cache Storage unavailable (insecure context)".to_string())?
+        .unchecked_into();
     JsFuture::from(caches.open(bucket))
         .await
         .map_err(|e| format!("caches.open: {e:?}"))?
@@ -485,7 +481,7 @@ pub async fn open_cache(bucket: &str) -> Result<web_sys::Cache, String> {
 
 /// Fetch `path` over the network **without** touching Cache Storage. The
 /// uncached fallback for insecure contexts (LAN IP / `file://`) where
-/// [`open_cache`] fails because `window.caches` is undefined.
+/// [`open_cache`] fails because `caches` is undefined.
 pub async fn network_fetch_uncached(
     path: &str,
     settings: &lunco_settings::DownloadSettings,

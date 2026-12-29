@@ -81,6 +81,12 @@ get_cargo_bin_name() {
     echo "$1"
 }
 
+# Whether the page of an application starts threads on its own memory. Such
+# a page needs the isolation headers that `serve` and the deploy's nginx send.
+has_threads() {
+    [ "$1" = luncosim ]
+}
+
 # Pack one Twin folder next to the wasm and echo its scenes.json entry.
 #
 #   $1 src   — path to the Twin folder (contains the scene .usda + assets)
@@ -207,16 +213,8 @@ check_prerequisites() {
     fi
     success "wasm-bindgen CLI $bindgen_version is installed"
 
-    # Check HTTP server options
-    if command -v http-server &> /dev/null; then
-        HTTP_SERVER_CMD="http-server"
-        success "http-server (Node.js) found"
-    elif command -v python3 &> /dev/null; then
-        HTTP_SERVER_CMD="python3"
-        success "Python3 found"
-    else
-        warn "No HTTP server found. Install http-server: npm install -g http-server"
-        HTTP_SERVER_CMD="python3"
+    if ! command -v python3 &> /dev/null; then
+        warn "Python 3 is not installed: 'serve' needs it"
     fi
 }
 
@@ -336,12 +334,33 @@ build_wasm() {
     # lunco-networking). Both cfg and feature are required.
     # `${wasm_features:+--features ...}` omits the flag entirely when empty
     # (the web luncosim build uses the explicit networking + UI features above).
-    RUSTFLAGS="${RUSTFLAGS:-} --cfg=web_sys_unstable_apis --cfg=getrandom_backend=\"wasm_js\"" \
-        cargo build --profile "$profile" --target wasm32-unknown-unknown --bin "$cargo_bin" -p "$crate" --no-default-features ${wasm_features:+--features "$wasm_features"}
+    # `simd128`: the vector instructions that every browser with shared memory has.
+    local wasm_flags="${RUSTFLAGS:-} --cfg=web_sys_unstable_apis --cfg=getrandom_backend=\"wasm_js\" -Ctarget-feature=+simd128"
+    local page_flags="$wasm_flags"
+    if has_threads "$binary"; then
+        # The simulation runs on a thread of the page (docs/architecture/63): the
+        # module's memory is shared, and the standard library is built for it,
+        # which the compiler offers as an unstable option.
+        page_flags+=" -Ctarget-feature=+atomics,+bulk-memory,+mutable-globals"
+        page_flags+=" -Clink-arg=--shared-memory -Clink-arg=--import-memory"
+        page_flags+=" -Clink-arg=--max-memory=4294967296"
+        local symbol
+        for symbol in __wasm_init_tls __tls_size __tls_align __tls_base; do
+            page_flags+=" -Clink-arg=--export=$symbol"
+        done
+        # Dependencies that link a module of their own do not have this one.
+        page_flags+=" -Clink-arg=--export-if-defined=lunco_thread_wait32"
+        rustup component list --installed | grep -q '^rust-src' || rustup component add rust-src
+        RUSTC_BOOTSTRAP=1 RUSTFLAGS="$page_flags" \
+            cargo build -Zbuild-std=std,panic_abort --profile "$profile" --target wasm32-unknown-unknown --bin "$cargo_bin" -p "$crate" --no-default-features --features "$wasm_features"
+    else
+        RUSTFLAGS="$page_flags" \
+            cargo build --profile "$profile" --target wasm32-unknown-unknown --bin "$cargo_bin" -p "$crate" --no-default-features ${wasm_features:+--features "$wasm_features"}
+    fi
 
-    # Off-thread Modelica worker bundle. wasm32 has no real threads, so
-    # without this every rumoca compile (a few seconds for non-trivial
-    # models) blocks the render loop and the page appears frozen. Both
+    # Off-thread Modelica worker bundle, a module and memory of its own.
+    # Without it every rumoca compile (a few seconds for non-trivial models)
+    # blocks the thread that asks for it. Both
     # binaries that embed the Modelica workbench need it — lunica is
     # the workbench, luncosim embeds it as the Design workspace.
     case "$binary" in
@@ -353,7 +372,7 @@ build_wasm() {
                 info "Building companion worker bundle: lunica_worker"
                 # The worker is a headless core binary, regardless of which
                 # main bundle is asking for it.
-                RUSTFLAGS="${RUSTFLAGS:-} --cfg=web_sys_unstable_apis --cfg=getrandom_backend=\"wasm_js\"" \
+                RUSTFLAGS="$wasm_flags" \
                     cargo build --profile "$profile" --target wasm32-unknown-unknown --bin lunica_worker -p lunco-modelica-execution --no-default-features
             else
                 # See should_rebuild_worker rustdoc — finding "newer" .rs
@@ -369,7 +388,7 @@ build_wasm() {
             local dem_worker_wasm="$base_target_dir/wasm32-unknown-unknown/$profile/dem_worker.wasm"
             if should_rebuild_worker "$dem_worker_wasm"; then
                 info "Building companion worker bundle: dem_worker"
-                RUSTFLAGS="${RUSTFLAGS:-} --cfg=web_sys_unstable_apis --cfg=getrandom_backend=\"wasm_js\"" \
+                RUSTFLAGS="$wasm_flags" \
                     cargo build --profile "$profile" --target wasm32-unknown-unknown --bin dem_worker -p lunco-terrain-bake
             else
                 info "DEM worker bundle up-to-date; skipping cargo build"
@@ -420,7 +439,15 @@ generate_bindings() {
     # when the cargo binary is named differently (e.g. `luncosim`).
     # Downstream code (dist copy, index.html `import init from
     # './<binary>.js'`) keeps using `$binary` throughout.
-    "$WASM_BINDGEN" "$cargo_out_dir/${cargo_bin}.wasm" \
+    local linked="$cargo_out_dir/${cargo_bin}.wasm"
+    if has_threads "$binary"; then
+        # The page must never sleep on a lock that a thread holds.
+        mkdir -p "$base_target_dir/web/finished"
+        cargo run --quiet -p lunco-wasm-thread --features post-link --bin page_thread_waits -- \
+            "$linked" "$base_target_dir/web/finished/$binary.wasm"
+        linked="$base_target_dir/web/finished/$binary.wasm"
+    fi
+    "$WASM_BINDGEN" "$linked" \
         --out-dir "$bindgen_out_dir" \
         --target web \
         --out-name "$binary"
@@ -486,8 +513,8 @@ generate_bindings() {
     # to the bundle. Missing = the page can't start, so warn loudly.
     local boot_src="$PROJECT_DIR/crates/lunco-web/web"
     if [ -f "$boot_src/lunco-boot.js" ] && [ -f "$boot_src/lunco-boot.css" ]; then
-        cp "$boot_src/lunco-boot.js" "$boot_src/lunco-boot.css" "$dist_dir/"
-        info "Copied lunco-boot.{js,css} → $dist_dir/"
+        cp "$boot_src/lunco-boot.js" "$boot_src/lunco-boot.css" "$boot_src/lunco-thread.js" "$dist_dir/"
+        info "Copied lunco-boot.{js,css} and lunco-thread.js → $dist_dir/"
     else
         warn "Missing crates/lunco-web/web/lunco-boot.{js,css} — page won't boot"
     fi
@@ -913,13 +940,22 @@ serve_web() {
 
     cd "$dist_dir"
 
-    if [ "$HTTP_SERVER_CMD" = "http-server" ]; then
-        info "Using http-server (Node.js)"
-        http-server -p "$port" -c-1 --cors
-    else
-        info "Using Python3 HTTP server"
-        python3 -m http.server "$port"
-    fi
+    # The isolation headers allow a page to share its memory with its threads.
+    python3 - "$port" <<'PYTHON'
+import http.server
+import sys
+
+
+class Page(http.server.SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+        self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Page).serve_forever()
+PYTHON
 }
 
 # Clean build artifacts.
@@ -978,7 +1014,7 @@ show_help() {
     echo "Prerequisites:"
     echo "  - Rust with wasm32-unknown-unknown target"
     echo "  - wasm-bindgen CLI (cargo install wasm-bindgen-cli)"
-    echo "  - http-server (npm install -g http-server) OR python3"
+    echo "  - python3, for 'serve'"
 }
 
 # Main execution

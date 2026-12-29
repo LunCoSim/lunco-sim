@@ -64,6 +64,9 @@ use bevy::asset::{AssetId, AssetServer, Assets, Handle};
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use bevy_transform_interpolation::prelude::{TransformInterpolation, TransformInterpolationPlugin};
+use bevy_transform_interpolation::{
+    RotationEasingState, ScaleEasingState, TransformEasingSystems, TranslationEasingState,
+};
 use big_space::prelude::{CellCoord, Grid};
 use lunco_core::SceneResource as _;
 use lunco_core::{GlobalEntityId, Provenance, SceneMountState, SceneTransitionCoordinator};
@@ -155,8 +158,10 @@ pub struct PresentationWorldStatus {
     /// update, in `[0, 1]`: how far presented poses have eased from the
     /// previous mirrored step to the latest.
     pub ease_alpha: Option<f64>,
-    /// Mirrored bodies with both easing endpoints captured.
+    /// Mirrored bodies that ease between the poses of two steps.
     pub eased_bodies: usize,
+    /// Mirrored bodies that did not move in the latest step.
+    pub resting_bodies: usize,
     /// Presentation updates and fixed steps that waited for a tick that had
     /// not arrived, holding the latest presented pose.
     pub underruns: u64,
@@ -2757,10 +2762,51 @@ fn solve_mirrored_pose(
     .map_err(|error| error.to_string())
 }
 
+/// Smallest move of a body that is presented, metres. A resting vehicle
+/// creeps by micrometres each tick, and a presented move recomputes the
+/// positions, the visibility and the shadows of every part below the body.
+const PRESENTED_MOVE_M: f32 = 1.0e-4;
+/// Smallest turn of a body that is presented, as the largest change of a
+/// quaternion component: half the angle in radians.
+const PRESENTED_TURN: f32 = 5.0e-6;
+
+/// Present `pose` once it differs visibly from the presented one, so a slow
+/// body follows its simulated pose within [`PRESENTED_MOVE_M`].
 fn set_mirrored_pose(transform: &mut Mut<Transform>, (translation, rotation): (Vec3, Quat)) {
-    if transform.translation != translation || transform.rotation != rotation {
+    let moved = (transform.translation - translation).abs().max_element() > PRESENTED_MOVE_M;
+    let turned = (Vec4::from(transform.rotation) - Vec4::from(rotation))
+        .abs()
+        .max_element()
+        > PRESENTED_TURN;
+    if moved || turned {
         transform.translation = translation;
         transform.rotation = rotation;
+    }
+}
+
+/// Release the easing endpoints of a body that did not move in this step. The
+/// easing writes the `Transform` of every body that has endpoints, in each step
+/// and in each frame, and a written `Transform` counts as a move.
+fn rest_unmoved_bodies(
+    mut bodies: Query<
+        (
+            &mut TranslationEasingState,
+            &mut RotationEasingState,
+            &mut ScaleEasingState,
+        ),
+        With<MirroredBody>,
+    >,
+) {
+    for (mut translation, mut rotation, mut scale) in &mut bodies {
+        if translation.start == translation.end {
+            (translation.start, translation.end) = (None, None);
+        }
+        if rotation.start == rotation.end {
+            (rotation.start, rotation.end) = (None, None);
+        }
+        if scale.start == scale.end {
+            (scale.start, scale.end) = (None, None);
+        }
     }
 }
 
@@ -2815,10 +2861,21 @@ impl SimulationReady {
             Err(RecvTimeoutError::Timeout) => {
                 Err(format!("the simulation did not publish within {timeout:?}"))
             }
-            Err(RecvTimeoutError::Disconnected) => {
-                Err("the simulation stopped before its first publication".to_owned())
-            }
+            Err(RecvTimeoutError::Disconnected) => Err(Self::stopped()),
         }
+    }
+
+    /// Whether the simulation has published, for a page, which cannot wait.
+    pub fn poll(&self) -> Result<bool, String> {
+        match self.0.try_recv() {
+            Ok(()) => Ok(true),
+            Err(TryRecvError::Empty) => Ok(false),
+            Err(TryRecvError::Disconnected) => Err(Self::stopped()),
+        }
+    }
+
+    fn stopped() -> String {
+        "the simulation stopped before its first publication".to_owned()
     }
 }
 
@@ -3002,6 +3059,10 @@ impl Plugin for PresentationPlugin {
                     pose_mirrored_bodies.in_set(MirrorSystems::Pose),
                     check_mirrored_poses.in_set(MirrorSystems::Check),
                 ),
+            )
+            .add_systems(
+                FixedLast,
+                rest_unmoved_bodies.after(TransformEasingSystems::UpdateEnd),
             )
             // While a recording holds the simulation clock, each update presents
             // the latest snapshot exactly, before the fixed loop: easing starts
@@ -3195,10 +3256,10 @@ struct FeedFollower {
 struct StatusQueries {
     roots: QueryState<(), With<UsdSceneRoot>>,
     prims: QueryState<(&'static UsdPrimPath, Has<GlobalEntityId>)>,
-    eased: QueryState<
+    easing: QueryState<
         (
-            &'static bevy_transform_interpolation::TranslationEasingState,
-            &'static bevy_transform_interpolation::RotationEasingState,
+            &'static TranslationEasingState,
+            &'static RotationEasingState,
         ),
         With<MirroredBody>,
     >,
@@ -3492,7 +3553,7 @@ impl FeedFollower {
         let queries = self.status_queries.get_or_insert_with(|| StatusQueries {
             roots: world.query_filtered(),
             prims: world.query(),
-            eased: world.query_filtered(),
+            easing: world.query_filtered(),
         });
         let scene_roots = queries.roots.iter(world).count();
         let (projected_prims, identities_bound) = queries
@@ -3502,16 +3563,18 @@ impl FeedFollower {
             .fold((0, 0), |(projected, bound), (_, has_id)| {
                 (projected + 1, bound + usize::from(has_id))
             });
-        let eased_bodies = queries
-            .eased
-            .iter(world)
-            .filter(|(translation, rotation)| {
-                translation.start.is_some()
-                    && translation.end.is_some()
-                    && rotation.start.is_some()
-                    && rotation.end.is_some()
-            })
-            .count();
+        let (mut eased_bodies, mut resting_bodies) = (0, 0);
+        for (translation, rotation) in queries.easing.iter(world) {
+            let ends = (translation.end.is_some(), rotation.end.is_some());
+            if (translation.start.is_some(), rotation.start.is_some()) != ends {
+                continue;
+            }
+            if ends == (false, false) {
+                resting_bodies += 1;
+            } else {
+                eased_bodies += 1;
+            }
+        }
         let mirror = world.resource::<SnapshotMirror>();
         let poses = world.resource::<MirroredPoses>();
         if poses.failure != self.reported_pose_failure {
@@ -3545,6 +3608,7 @@ impl FeedFollower {
             pose_failure: poses.failure.clone(),
             ease_alpha,
             eased_bodies,
+            resting_bodies,
             underruns: mirror.underruns,
             dropped_ticks: mirror.dropped,
             waiting_ticks: mirror.waiting.len(),
@@ -3762,6 +3826,7 @@ impl lunco_api::ApiQueryProvider for PresentationWorldStatusProvider {
                 status.ease_alpha.map_or(ApiValue::Unit, ApiValue::Float),
             ),
             ("eased_bodies", count(status.eased_bodies)),
+            ("resting_bodies", count(status.resting_bodies)),
             ("underruns", ApiValue::UInt(status.underruns)),
             ("dropped_ticks", ApiValue::UInt(status.dropped_ticks)),
             ("waiting_ticks", count(status.waiting_ticks)),

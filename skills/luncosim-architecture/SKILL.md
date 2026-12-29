@@ -684,15 +684,18 @@ do not add another per-crate priority queue. Each request carries its scope
 generation, stable owner identity, source revision, and operation id. Priority
 selects which queued job starts; the owner still validates and commits its
 typed result at its own boundary. WebAssembly's Bevy async-compute pool runs
-cooperatively on the browser main thread, so expensive web work needs an
+cooperatively on the thread of its `App` (the page, or the browser's simulation
+thread), so expensive web work needs an
 explicit worker transport rather than this native dispatcher.
 Native terrain cover analysis and streamed tile-mesh bakes share this admission.
 Tile bakes use `Interactive` priority and a stable owner-selected nearest-first
 rank; the terrain owner fences completions by operation key and publishes meshes
 in stable coordinate order under its frame budget. Surface changes and owner
 removal withdraw queued work, and already-running stale results are discarded.
-Keep the browser tile-cache path explicit: a page has one thread, and the shared
-queue runs its jobs there between two frames.
+Keep the browser tile-cache path explicit: a browser has no pool threads, and the
+shared queue runs its jobs on the page between two frames. The simulation has a
+thread of its own there too (`lunco-wasm-thread`, architecture 63): JavaScript
+objects never cross, and the page never waits.
 Serialize each Modelica step's input assignments in variable-name order;
 never let hash-map iteration choose a worker command's observable order.
 File-backed Rhai source assets are parsed and const-folded by the asynchronous

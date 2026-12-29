@@ -316,6 +316,10 @@ collision. Every collision retains owner, source, domain, scope, and the
 resolution rule. The inspector never renames files, chooses a silent winner,
 or treats an unreadable source as an empty namespace.
 
+`luncosim --validate <twin>` and the suite preflight compose the files and check
+the scenes side by side, on up to 16 threads (`parallel.rs`); the report keeps
+the order of the files. The `ValidateTwin` operation prepares one source at a time.
+
 The default policy is a warning. CI can make collisions fail with `error`:
 
 ```rhai

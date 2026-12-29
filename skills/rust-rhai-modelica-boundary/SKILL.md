@@ -164,7 +164,7 @@ the first entity, a fabricated value, or an older behavior.
    modules remain on the synchronous resolver until their complete source/tool
    graph can be captured immutably. Native admission does
    not serve wasm; use an explicit Web Worker path instead of compiling on the
-   browser main thread.
+   page or on its simulation thread.
 4. Place tests at the observable owner. Keep Rust tests for pure lowering,
    math, parsing, schema/composition, serialization, and generic lifecycle or
    interpreter seams. Put behavior, policy, asset, long-USD, and model-backed

@@ -2528,7 +2528,7 @@ fn prepare_application_policies_offthread(app: &mut App) {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        // A page has one thread, and its engine sources are in memory.
+        // A browser has no pool threads, and the engine sources are in memory.
         let _ = sender.send(prepare_application_policy_bundle());
     }
     app.insert_resource(PendingApplicationPolicyPreparation(Mutex::new(Some(

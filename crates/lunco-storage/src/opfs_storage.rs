@@ -180,9 +180,10 @@ impl OpfsStorage {
             .map_err(js_err)?
             .dyn_into::<web_sys::FileSystemWritableFileStream>()
             .map_err(|_| unsupported("createWritable did not return a writable stream"))?;
-        // `write_with_u8_array` copies the bytes into a browser-owned buffer; the
-        // actual disk write is streamed asynchronously by the UA.
-        let write_promise = writable.write_with_u8_array(bytes).map_err(js_err)?;
+        // The stream refuses memory that threads share, so it gets a copy of its
+        // own; the browser writes it to the disk asynchronously.
+        let bytes = js_sys::Uint8Array::from(bytes);
+        let write_promise = writable.write_with_buffer_source(&bytes).map_err(js_err)?;
         JsFuture::from(write_promise).await.map_err(js_err)?;
         JsFuture::from(writable.close()).await.map_err(js_err)?;
         Ok(())

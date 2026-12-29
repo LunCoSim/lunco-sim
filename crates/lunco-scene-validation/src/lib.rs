@@ -10,6 +10,8 @@
 //! the same validation plugin and CLI entry point.
 
 pub mod lint_command;
+#[cfg(not(target_arch = "wasm32"))]
+mod parallel;
 mod physics_lint;
 mod preparation;
 mod runtime_ui_lint;

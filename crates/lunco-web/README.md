@@ -7,13 +7,16 @@ app is actually interactive (not a frame sooner):
 
 - **Browser side** — `web/lunco-boot.{js,css}` (static assets, copied into every
   `dist/<app>/` by `scripts/build_web.sh`). `lunco-boot.js` exports
-  `boot({ init, wasmUrl, wasmSize, title })`: it injects the loader card,
+  `boot({ init, bundleUrl, wasmUrl, wasmSize, title })`: it injects the loader card,
   streams the wasm download with a progress bar, forces
   `Content-Type: application/wasm` for streaming compile, calls the bundle's
   `init()`, and surfaces errors. A per-app `index.html` reduces to a ~15-line
   config call. `lunco-boot.css` carries the loader styles, the `#bevy`
   focus-ring fix, and the dark backdrop — themeable via `--lc-accent` /
-  `--lc-backdrop` CSS variables.
+  `--lc-backdrop` CSS variables. `bundleUrl` is the script that the threads of the
+  page load too. A page with threads needs cross-origin isolation
+  (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy:
+  require-corp`); without it the loader says so in place of the application.
 - **HTML/CSS/Rhai tools** — `mountRhaiTool({ htmlUrl, cssUrl, root })` mounts a
   trusted HTML fragment and binds its explicit `data-rhai` actions or
   `<script type="application/rhai" data-target="...">` blocks to the existing

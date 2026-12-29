@@ -203,7 +203,7 @@ fn render_preview_view(
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            let preset_id = egui::Id::new(("usd-inspection-preset-name", view_id.0));
+            let preset_id = egui::Id::unique(("usd-inspection-preset-name", view_id.0));
             let mut preset_name = ui
                 .data_mut(|data| data.get_temp::<String>(preset_id))
                 .unwrap_or_else(|| {

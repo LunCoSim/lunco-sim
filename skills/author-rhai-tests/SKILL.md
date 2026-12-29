@@ -297,7 +297,7 @@ offered and followed generation, projected prims, bound and pending
 identities, mirrored versus unmatched snapshot bodies, and `stalled` /
 `stalls_completed`, and `posed_bodies`, `pose_error_m` (largest composed-grid
 versus mirrored distance), `pose_failure`, `ease_alpha` (fixed-step overstep
-fraction in [0, 1]) and `eased_bodies`, plus `stage_ops_applied`,
+fraction in [0, 1]), `eased_bodies` (moving) and `resting_bodies`, plus `stage_ops_applied`,
 `stage_replacements` and `stage_error` for mirrored USD edits, and
 `signals_demanded`, the simulation signals whose samples the window plots
 read (see `signal_demand_mirroring.rhai`), and `transport_rate`,

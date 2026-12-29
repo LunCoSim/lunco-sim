@@ -7,11 +7,10 @@
 //!
 //! Why a separate bin
 //! ------------------
-//! `wasm32-unknown-unknown` has no OS threads, so any rumoca compile that
-//! takes seconds blocks the UI. Putting the dispatch behind a Web Worker —
+//! A rumoca compile takes seconds and would block the thread that asks for
+//! it. Putting the dispatch behind a Web Worker —
 //! which is a separate JS thread with a separate wasm instance — moves the
-//! blocking work off the page's main thread without needing nightly Rust
-//! atomics or `SharedArrayBuffer`. The native build is unchanged: it still
+//! blocking work off that thread, also in a page without shared memory. The native build is unchanged: it still
 //! uses `lunco_modelica_worker::worker::modelica_worker` on a real `std::thread`.
 //!
 //! State

@@ -25,7 +25,7 @@ fn ask_to_join(mut contexts: EguiContexts, status: Res<NetStatus>, mut commands:
     let (Some(request), Ok(ctx)) = (&status.link_request, contexts.ctx_mut()) else {
         return;
     };
-    let modal = egui::Modal::new(egui::Id::new("lunco_connect_link")).show(ctx, |ui| {
+    let modal = egui::Modal::new(egui::Id::unique("lunco_connect_link")).show(ctx, |ui| {
         ui.heading("Join this server?");
         ui.label("A link asks to connect this computer to:");
         ui.strong(&request.address);

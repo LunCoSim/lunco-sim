@@ -708,7 +708,8 @@ fn preparation_pool() -> Option<&'static TaskPool> {
     }))
 }
 
-/// A page has one thread: its jobs run there, between two frames.
+/// A browser has no pool threads: jobs run on the thread of their `App`, between
+/// two of its updates.
 #[cfg(target_arch = "wasm32")]
 fn preparation_pool() -> Option<&'static TaskPool> {
     AsyncComputeTaskPool::try_get().map(|pool| &**pool)

@@ -549,9 +549,8 @@ fn icon_button_help(
     label: &str,
     tooltip: &str,
 ) -> egui::Response {
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
-    });
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label));
     if response.enabled() && response.has_focus() {
         ui.painter().rect_stroke(
             response.rect,
@@ -615,12 +614,12 @@ mod tests {
             let focused = frame(Some(egui::Key::Tab));
             assert!(focused.platform_output.events.iter().any(|event| {
                 matches!(event, egui::output::OutputEvent::FocusGained(info)
-                    if info.typ == egui::WidgetType::Button && info.label.as_deref() == Some(label))
+                    if info.typ == egui::Role::Button && info.label.as_deref() == Some(label))
             }));
             let activated = frame(Some(egui::Key::Enter));
             assert!(activated.platform_output.events.iter().any(|event| {
                 matches!(event, egui::output::OutputEvent::Clicked(info)
-                    if info.typ == egui::WidgetType::Button && info.label.as_deref() == Some(label))
+                    if info.typ == egui::Role::Button && info.label.as_deref() == Some(label))
             }));
             assert!(activated.shapes.iter().any(|shape| {
                 matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == hint)

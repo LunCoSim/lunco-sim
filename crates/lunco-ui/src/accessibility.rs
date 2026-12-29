@@ -344,7 +344,7 @@ fn show_focus(
     }
     ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
-        egui::Id::new("runtime_ui_keyboard_focus"),
+        egui::Id::unique("runtime_ui_keyboard_focus"),
     ))
     .rect_stroke(
         rect.expand(2.0),

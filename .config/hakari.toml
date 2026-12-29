@@ -39,11 +39,13 @@ workspace-members = [
     "lunco-physics",
 ]
 
-# Macros and the crates that build scripts use run on the building computer.
+# Macros, the crates that build scripts use and the tool that finishes a web
+# build run on the building computer.
 # With the shared list they would compile Bevy a second time for it.
 [final-excludes]
 workspace-members = [
     "lunco-command-macro",
     "lunco-engineering-values",
     "lunco-usd-data",
+    "lunco-wasm-thread",
 ]

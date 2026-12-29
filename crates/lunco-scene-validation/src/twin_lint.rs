@@ -199,18 +199,13 @@ pub fn inspect_twin(
 ) -> TwinNamespaceSnapshot {
     let input = TwinInspectionInput::capture(tools, twin);
     #[cfg(not(target_arch = "wasm32"))]
-    let read_scope = std::cell::LazyCell::new(|| {
-        crate::validate::twin_read_scope(&input.source_name, &input.root)
-    });
+    let usd_errors = usd_file_errors(twin, &input);
     inspect_input(
         &input,
         |relative| read_twin_text(twin, relative),
         |relative| {
             #[cfg(not(target_arch = "wasm32"))]
-            return check_usd_file(twin, read_scope.as_ref(), relative)
-                .err()
-                .into_iter()
-                .collect();
+            return usd_errors.get(relative).cloned().into_iter().collect();
             #[cfg(target_arch = "wasm32")]
             vec![format!(
                 "{}: checking a USD file needs the desktop app",
@@ -503,6 +498,32 @@ fn file_stem(path: &Path) -> String {
         .and_then(|stem| stem.to_str())
         .unwrap_or_default()
         .to_string()
+}
+
+/// Why USD files of the Twin cannot be composed, by file.
+#[cfg(not(target_arch = "wasm32"))]
+fn usd_file_errors(
+    twin: &lunco_workspace::Twin,
+    input: &TwinInspectionInput,
+) -> BTreeMap<PathBuf, String> {
+    let files = input
+        .files
+        .iter()
+        .filter(|file| crate::validate::is_usd_path(file))
+        .collect::<Vec<_>>();
+    if files.is_empty() {
+        return BTreeMap::new();
+    }
+    // One scope for all files: reading it resolves the Twin's manifest, its
+    // dependencies and their dataset routes.
+    let read_scope = crate::validate::twin_read_scope(&input.source_name, &input.root);
+    crate::parallel::map(&files, |file| {
+        let error = check_usd_file(twin, read_scope.as_ref(), file).err()?;
+        Some((file.to_path_buf(), error))
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Compose one USD file of the Twin and say why it cannot be composed. This

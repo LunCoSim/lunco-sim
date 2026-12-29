@@ -527,20 +527,15 @@ pub fn validate_twin(
         Ok(scope) => scope,
         Err(message) => return twin_validation_error(reference, policy, message),
     };
-    let scenes = twin
-        .loadable_scenes()
-        .into_iter()
-        .map(|scene| {
-            let mut report = validate_asset_with_policy(
-                &twin.root.join(&scene.relative_path).to_string_lossy(),
-                Some(hooks),
-                Some(&scope),
-            );
-            report.path = scene.relative_path.to_string_lossy().replace('\\', "/");
-            report
-        })
-        .collect::<Vec<_>>();
-    let mut scenes = scenes;
+    let mut scenes = crate::parallel::map(&twin.loadable_scenes(), |scene| {
+        let mut report = validate_asset_with_policy(
+            &twin.root.join(&scene.relative_path).to_string_lossy(),
+            Some(hooks),
+            Some(&scope),
+        );
+        report.path = scene.relative_path.to_string_lossy().replace('\\', "/");
+        report
+    });
     crate::script_check::check_reports(
         &mut scenes.iter_mut().collect::<Vec<_>>(),
         Some(&twin.root),
