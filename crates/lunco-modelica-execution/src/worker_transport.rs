@@ -47,6 +47,7 @@ use lunco_worker_transport::{Callbacks, WorkerPool as WorkerTransport};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
+use crate::model_homes::ModelHomes;
 use lunco_core_runtime::LockExt;
 use lunco_modelica_library::worker_bridge::{WorkerParseDone, WorkerParseFailed};
 use lunco_modelica_runtime::{
@@ -102,6 +103,9 @@ pub enum WireMessage {
         bytes: Vec<u8>,
         provide_to_main: bool,
     },
+    /// A source-root change for a worker that holds live models beside the
+    /// primary. The primary answers it; this worker reports only a failure.
+    ReplicateSourceRoot(ModelicaCommand),
     /// Decode the generated editor index from the retained source bundle.
     /// The worker sends the result back in bounded chunks so the browser UI
     /// never parses the 20 MB JSON artifact in one main-thread turn.
@@ -162,6 +166,10 @@ pub enum WireResult {
     ExperimentArtifact(lunco_experiments::artifact::ArtifactResponse),
     /// A typed worker reply carrying either participant or preparation identity.
     Result(ModelicaWorkerResponse),
+    /// The worker could not follow a [`WireMessage::ReplicateSourceRoot`].
+    SourceRootReplicaFailed {
+        error: String,
+    },
     /// The worker finished decoding the compressed source library bundle (from
     /// [`WireMessage::InstallParsedLibraryCompressed`]) into its own
     /// `GLOBAL_PARSED_SOURCE_BUNDLE`, and is ready to resolve `Modelica.*` references.
@@ -248,12 +256,12 @@ pub enum WireResult {
 /// Process-wide pool of Modelica workers (step 3 of the parallel-experiments
 /// plan, `docs/architecture/25-experiments.md`).
 ///
-/// Worker 0 is the *primary*: it always handles the compile / parse / source library
-/// path ([`pump_commands_to_worker`], [`dispatch_parse_to_worker`]). Every
-/// worker — including 0 — can run a Fast Run, so a parameter sweep fans out
-/// across the pool. To keep the primary responsive for compiles,
-/// [`dispatch_run_fast`] prefers a free *non-primary* worker and only falls
-/// back to worker 0 when all others are busy.
+/// Worker 0 is the *primary*: it decodes the source library and answers for
+/// every source root. Live models are spread over the pool ([`ModelHomes`]);
+/// the workers that hold them load the same source roots as the primary. Every
+/// worker can run a Fast Run, so a parameter sweep fans out across the pool.
+/// [`dispatch_run_fast`] prefers a free worker that holds no live model, since
+/// a run stalls the models of its worker.
 ///
 /// Pool size is fixed at [`install_worker`] from the persisted
 /// `experiments.max_parallel` setting (auto = 1 on wasm); each extra worker
@@ -266,8 +274,10 @@ struct WorkerPool {
     /// The generic Web Worker pool (spawn / handshake / post / respawn). `None`
     /// until [`install_worker`] builds it; `Some` once the pool is up.
     inner: Option<WorkerTransport>,
-    /// Per-worker Fast Run occupant (`None` = free for a Fast Run). The
-    /// compile/parse traffic on worker 0 does NOT mark it occupied here.
+    /// The worker that holds each live model.
+    models: ModelHomes,
+    /// Per-worker Fast Run occupant (`None` = free for a Fast Run). Live
+    /// models and parses do NOT mark a worker occupied here.
     running: Vec<Option<lunco_experiments::ExperimentId>>,
     /// `run_id → worker index`, for cancel routing. Set on every dispatch
     /// (including the fall-back-to-0 case, where `running` isn't reassigned),
@@ -358,6 +368,7 @@ fn pool() -> &'static Mutex<WorkerPool> {
             cache_limits: None,
             engine: None,
             inner: None,
+            models: ModelHomes::default(),
             running: Vec::new(),
             run_to_worker: HashMap::new(),
             library: Vec::new(),
@@ -688,6 +699,7 @@ pub fn install_worker(worker_url: &str) -> Result<(), JsValue> {
                 return Err(error);
             }
         }
+        p.models = ModelHomes::new(n);
         p.running = vec![None; n];
         p.library = vec![LibraryState::Absent; n];
         p.inner = Some(inner);
@@ -758,8 +770,12 @@ fn route_wire_result(idx: usize, data: JsValue) {
         }
         Ok(WireResult::Result(result)) => {
             if let ModelicaWorkerResponse::Preparation(preparation) = &result
-                && !PREPARATION_REQUESTS
-                    .with(|requests| requests.borrow_mut().remove(&preparation.request_id))
+                && !PREPARATION_REQUESTS.with(|requests| {
+                    requests
+                        .borrow_mut()
+                        .remove(&preparation.request_id)
+                        .is_some()
+                })
             {
                 return;
             }
@@ -771,6 +787,11 @@ fn route_wire_result(idx: usize, data: JsValue) {
             if let Some(tx) = RESULT_TX.get() {
                 let _ = tx.send(result);
             }
+        }
+        Ok(WireResult::SourceRootReplicaFailed { error }) => {
+            // The primary answers for the source root itself.
+            bevy::log::error!("[worker_transport] worker {idx} takes no more models: {error}");
+            pool().lock_or_recover().models.retire_replica(idx);
         }
         Ok(WireResult::LibraryReady { docs }) => {
             if PIPELINE_FAILURE.with(|failure| failure.borrow().is_some()) {
@@ -863,6 +884,10 @@ fn route_wire_result(idx: usize, data: JsValue) {
             bevy::log::info!("[worker] {line}");
         }
         Ok(WireResult::RecycleRequest { mem_mb }) => {
+            if pool().lock_or_recover().models.hosts_models(idx) {
+                // Its live models would be lost.
+                return;
+            }
             // The worker's grow-only wasm memory climbed past the watermark. It's idle
             // now (this arrives after the run's terminal update), so retire + respawn
             // it to reset its linear memory. `respawn_worker` defers the source library re-seed.
@@ -873,7 +898,7 @@ fn route_wire_result(idx: usize, data: JsValue) {
         }
         Err(e) => {
             bevy::log::error!("[worker_transport] failed to decode result: {e}");
-            if idx == 0 {
+            if idx == 0 || pool().lock_or_recover().models.hosts_models(idx) {
                 fail_worker_pipeline(format!("cannot decode Modelica worker result: {e}"));
             }
         }
@@ -945,6 +970,22 @@ pub fn ensure_pool_spawned() {
     );
 }
 
+/// Spawn the pool when a scene starts to load, so its workers are up when the
+/// composed scene asks for its models.
+pub fn start_pool_for_scene(scenes: Option<Res<lunco_core::SceneTransitionCoordinator>>) {
+    if !is_worker_active()
+        && pipeline_failure().is_none()
+        && scenes.is_some_and(|scenes| {
+            matches!(
+                scenes.active(),
+                Some(lunco_core::SceneTransition::Load { .. })
+            )
+        })
+    {
+        ensure_pool_spawned();
+    }
+}
+
 /// Pre-warm the worker pool the moment source library is resident, so the user's FIRST
 /// compile/run doesn't pay the full lazy cold start. Profiling (2026-06-24)
 /// showed a first compile taking ~46 s wall-clock of which only ~4.5 s was the
@@ -983,8 +1024,8 @@ fn handle_worker_error(idx: usize) {
     ARTIFACT_LEASES.with(|leases| leases.borrow_mut().retain(|_, lease| lease.worker != idx));
     if idx == 0 {
         fail_artifact_requests("artifact worker disconnected");
-        fail_preparation_requests("Modelica preparation worker disconnected");
     }
+    fail_preparation_requests_of(idx, "Modelica preparation worker disconnected");
     let engine = pool().lock_or_recover().engine.clone();
     if let Some(engine) = engine {
         engine.clear_all_pending();
@@ -1013,11 +1054,11 @@ fn handle_worker_error(idx: usize) {
 /// Replace the dead worker and admit the same immutable configuration before re-seeding.
 /// A failed replacement terminates the pipeline so queued work cannot wait on a dead slot.
 fn respawn_worker(idx: usize) {
-    if idx == 0 {
-        fail_preparation_requests("Modelica preparation worker retired");
-    }
+    fail_preparation_requests_of(idx, "Modelica preparation worker retired");
     {
         let mut p = pool().lock_or_recover();
+        // The fresh worker has no source root.
+        p.models.retire_replica(idx);
         let config = match cache_configuration_bytes(p.cache_limits) {
             Ok(config) => config,
             Err(error) => {
@@ -1138,57 +1179,172 @@ pub fn pump_commands_to_worker(channels: Res<ModelicaChannels>) {
     }
 }
 
-/// Post a command to the primary worker (0) — compile / parse / step traffic
-/// always goes there so a Fast Run fanned out to other workers can't reorder
-/// it — or re-queue it when that worker can't serve it yet.
+/// Post a command to the worker that holds its model, or keep it until that
+/// worker can serve it.
 ///
-/// The gate is worker 0's OWN [`LibraryState`], mirroring the Fast Run dispatch in
-/// [`assign_and_post_run_fast`]: readiness is a per-worker fact. Once the page has
-/// fetched the source library, a command is sent only when the primary worker has it
-/// in its session, so a crash-respawn cannot expose an empty session to Compile or
-/// UpdateParameters. Until then the library is not needed and nothing waits.
-/// Commands that need no source library (Step / Reset / Despawn) pass through while the
-/// worker is healthy.
+/// A compile places its model ([`ModelHomes::place`]); every later command of
+/// the entity follows it there. Source roots go to every worker that takes
+/// models, and only the primary answers. Everything else goes to the primary.
 ///
-/// Re-queued commands leave on the next `LibraryReady` event; this cannot recurse
+/// The gate is the [`LibraryState`] of the primary, mirroring the Fast Run
+/// dispatch in [`assign_and_post_run_fast`]: once the page has fetched the
+/// source library, a compile is placed only on a worker that has it in its
+/// session, so a crash-respawn cannot expose an empty session to one. Until
+/// then the library is not needed and nothing waits. Commands that compile
+/// nothing pass while the worker is healthy.
+///
+/// Kept commands leave on the next `LibraryReady` event; this cannot recurse
 /// because [`flush_pending_commands`] iterates a drained snapshot.
 fn post_command_or_queue(cmd: ModelicaCommand) {
-    match &cmd {
-        ModelicaCommand::Initialize { request_id, .. }
-        | ModelicaCommand::PrepareInterface { request_id, .. } => {
-            PREPARATION_REQUESTS.with(|requests| requests.borrow_mut().insert(*request_id));
-        }
-        ModelicaCommand::CancelPreparation { request_id } => {
-            PENDING_COMMANDS.with(|pending| {
-                pending
-                    .borrow_mut()
-                    .retain(|command| preparation_request_id(command) != Some(*request_id))
-            });
-            if !finish_preparation_request(*request_id, "preparation cancelled by its owner") {
-                return;
-            }
-        }
-        _ => {}
+    if let ModelicaCommand::CancelPreparation { request_id } = &cmd {
+        PENDING_COMMANDS.with(|pending| {
+            pending
+                .borrow_mut()
+                .retain(|command| preparation_request_id(command) != Some(*request_id))
+        });
+        // A worker serves its messages in order, so by the time it could read
+        // a cancellation the preparation has returned.
+        finish_preparation_request(*request_id, "preparation cancelled by its owner");
+        return;
+    }
+    if let Some(request_id) = preparation_request_id(&cmd) {
+        PREPARATION_REQUESTS.with(|requests| requests.borrow_mut().insert(request_id, 0));
     }
     if let Some(error) = pipeline_failure() {
         send_command_failure(&cmd, &format!("Modelica worker pipeline failed: {error}"));
         return;
     }
-    if command_needs_library(&cmd) && !primary_can_compile() {
+    let needs_primary = |cmd: &ModelicaCommand| {
+        command_needs_library(cmd)
+            && !matches!(cmd, ModelicaCommand::UpdateParameters { entity, .. }
+                if pool().lock_or_recover().models.of(*entity) != 0)
+    };
+    if needs_primary(&cmd) && !primary_can_compile() {
         bevy::log::debug!(
             "[worker_transport] primary worker source library not Ready — queued compile-path command"
         );
         PENDING_COMMANDS.with(|q| q.borrow_mut().push(cmd));
         return;
     }
+    let replicated = matches!(
+        cmd,
+        ModelicaCommand::LoadSourceRoot { .. } | ModelicaCommand::UnloadSourceRoot { .. }
+    );
+    let worker = route_command(&cmd);
+    if let Some(request_id) = preparation_request_id(&cmd) {
+        PREPARATION_REQUESTS.with(|requests| requests.borrow_mut().insert(request_id, worker));
+    }
+    let cmd = if replicated {
+        replicate_source_root(cmd)
+    } else {
+        cmd
+    };
     let message = WireMessage::Command(cmd);
-    if let Err(error) = post_msg_to(0, &message, "command") {
+    if let Err(error) = post_msg_to(worker, &message, "command") {
         if let WireMessage::Command(cmd) = message {
             send_command_failure(
                 &cmd,
                 &format!("failed to dispatch Modelica command: {error}"),
             );
         }
+    }
+}
+
+/// The worker that serves a command. A model that moves is forgotten where it
+/// was.
+fn route_command(cmd: &ModelicaCommand) -> usize {
+    let (entity, source_bytes) = match cmd {
+        ModelicaCommand::PrepareInterface {
+            entity,
+            source,
+            extra_sources,
+            ..
+        }
+        | ModelicaCommand::Compile {
+            entity,
+            source,
+            extra_sources,
+            ..
+        } => (
+            *entity,
+            source.len()
+                + extra_sources
+                    .iter()
+                    .map(|(_, text)| text.len())
+                    .sum::<usize>(),
+        ),
+        ModelicaCommand::Step { entity, .. }
+        | ModelicaCommand::Reset { entity, .. }
+        | ModelicaCommand::UpdateParameters { entity, .. } => {
+            return pool().lock_or_recover().models.of(*entity);
+        }
+        ModelicaCommand::Despawn { entity } => {
+            let mut p = pool().lock_or_recover();
+            let worker = p.models.of(*entity);
+            p.models.forget(*entity);
+            return worker;
+        }
+        ModelicaCommand::Initialize { .. }
+        | ModelicaCommand::CancelPreparation { .. }
+        | ModelicaCommand::LoadSourceRoot { .. }
+        | ModelicaCommand::UnloadSourceRoot { .. } => return 0,
+    };
+    let retained = library_retained();
+    let placement = {
+        let mut p = pool().lock_or_recover();
+        let WorkerPool {
+            models, library, ..
+        } = &mut *p;
+        models.place(entity, source_bytes, |worker| {
+            library
+                .get(worker)
+                .is_some_and(|library| library.compiles(retained))
+        })
+    };
+    if let Some(left) = placement.left {
+        let _ = post_msg_to(
+            left,
+            &WireMessage::Command(ModelicaCommand::Despawn { entity }),
+            "moved model",
+        );
+    }
+    placement.worker
+}
+
+/// Send a source-root change to every other worker that takes models, and
+/// return the command for the primary. A worker that cannot follow takes no
+/// more models.
+fn replicate_source_root(cmd: ModelicaCommand) -> ModelicaCommand {
+    let replicas = pool().lock_or_recover().models.replicas().to_vec();
+    if replicas.is_empty() {
+        return cmd;
+    }
+    let from_library = matches!(
+        cmd,
+        ModelicaCommand::LoadSourceRoot {
+            payload: lunco_modelica_runtime::LoadSourceRootPayload::SourceLibrary,
+            ..
+        }
+    );
+    let message = WireMessage::ReplicateSourceRoot(cmd);
+    let bytes = encode_message(&message, "source root");
+    for worker in replicas {
+        let has_library = pool()
+            .lock_or_recover()
+            .library
+            .get(worker)
+            .is_some_and(|library| *library == LibraryState::Ready);
+        let followed = (!from_library || has_library)
+            && bytes
+                .as_ref()
+                .is_ok_and(|bytes| post_bytes_to(worker, bytes, "source root").is_ok());
+        if !followed {
+            pool().lock_or_recover().models.retire_replica(worker);
+        }
+    }
+    match message {
+        WireMessage::ReplicateSourceRoot(cmd) => cmd,
+        _ => unreachable!("the message was built from the command above"),
     }
 }
 
@@ -1199,8 +1355,7 @@ fn library_retained() -> bool {
     SOURCE_BUNDLE_WIRE.with(|wire| wire.borrow().is_some())
 }
 
-/// Whether worker 0 — the only worker compile-path traffic is posted to — can
-/// compile *right now*.
+/// Whether worker 0, which can take any model, can compile *right now*.
 fn primary_can_compile() -> bool {
     let retained = library_retained();
     let p = pool().lock_or_recover();
@@ -1262,9 +1417,9 @@ pub fn dispatch_run_fast(
 }
 
 /// Pick a worker for `run_id` and post the (already-built) RunFast message
-/// to it. Prefers a free non-primary worker so worker 0 stays available for
-/// compiles; falls back to worker 0 (serializing behind its current work)
-/// when every worker is busy. Records the `run_id → worker` mapping for
+/// to it. Prefers a free worker, and among those one that holds no live model
+/// and is not the primary; when every worker is busy the run waits behind the
+/// current work of one. Records the `run_id → worker` mapping for
 /// cancel routing; the slot is freed in [`forward_run_update`] on terminal.
 fn assign_and_post_run_fast(run_id: lunco_experiments::ExperimentId, msg: WireMessage) {
     let bytes = match bincode::serde::encode_to_vec(&msg, bincode::config::standard()) {
@@ -1283,8 +1438,7 @@ fn assign_and_post_run_fast(run_id: lunco_experiments::ExperimentId, msg: WireMe
         send_run_failure(run_id, "Modelica Web Worker pool is unavailable");
         return;
     }
-    // Prefer a free, source library-`Ready` worker that isn't the primary (1..n), else the
-    // primary. Once the page has the library, a worker is eligible only when
+    // Workers without live models come first, and the primary last. Once the page has the library, a worker is eligible only when
     // its own copy is `Ready`: that skips
     // `Absent`/`Decoding` secondaries (seeded only after worker 0 finishes the
     // boot decode — until then their session is empty and a compile/run would
@@ -1292,16 +1446,15 @@ fn assign_and_post_run_fast(run_id: lunco_experiments::ExperimentId, msg: WireMe
     // reseed-pending worker is Absent/Decoding, never Ready — so no separate
     // `is_reseed_pending` check is needed). If every Ready worker is busy,
     // serialize behind a Ready one (incl. the primary).
-    let ready_free = |p: &WorkerPool| {
-        (1..n)
-            .chain(std::iter::once(0))
-            .find(|&i| p.running[i].is_none() && p.library[i].compiles(retained))
-    };
-    let chosen = ready_free(&p).or_else(|| {
-        (1..n)
-            .chain(std::iter::once(0))
-            .find(|&i| p.library[i].compiles(retained))
-    });
+    let chosen = (0..n)
+        .filter(|&i| p.library[i].compiles(retained))
+        .min_by_key(|&i| {
+            (
+                p.running[i].is_some(),
+                p.models.hosts_models(i),
+                (i + n - 1) % n,
+            )
+        });
     let Some(idx) = chosen else {
         // No source library-`Ready` worker right now — e.g. worker 0 mid-recycle re-decode.
         // Dispatching to a
@@ -1443,8 +1596,9 @@ pub fn __lc_test_worker_ping(tag: &str) {
 thread_local! {
     /// The host owns terminal receipts even while a request waits for source
     /// roots or its browser worker is no longer available.
-    static PREPARATION_REQUESTS: std::cell::RefCell<std::collections::BTreeSet<ModelicaPreparationId>> =
-        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    /// Each names the worker that prepares it.
+    static PREPARATION_REQUESTS: std::cell::RefCell<std::collections::BTreeMap<ModelicaPreparationId, usize>> =
+        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     /// Terminal source library failure for this app lifetime. Generated source library artifacts are
     /// part of the runtime contract; once they fail, requests complete with a
     /// visible error instead of being retried or silently reparsed.
@@ -1464,9 +1618,12 @@ fn preparation_request_id(command: &ModelicaCommand) -> Option<ModelicaPreparati
     }
 }
 
-fn finish_preparation_request(request_id: ModelicaPreparationId, error: &str) -> bool {
-    if !PREPARATION_REQUESTS.with(|requests| requests.borrow_mut().remove(&request_id)) {
-        return false;
+fn finish_preparation_request(request_id: ModelicaPreparationId, error: &str) {
+    if PREPARATION_REQUESTS
+        .with(|requests| requests.borrow_mut().remove(&request_id))
+        .is_none()
+    {
+        return;
     }
     if let Some(tx) = RESULT_TX.get() {
         let _ = tx.send(ModelicaPreparationResult {
@@ -1474,7 +1631,26 @@ fn finish_preparation_request(request_id: ModelicaPreparationId, error: &str) ->
             outcome: Err(error.into()),
         });
     }
-    true
+}
+
+/// Fail the preparations a lost worker held.
+fn fail_preparation_requests_of(worker: usize, error: &str) {
+    let lost: Vec<ModelicaPreparationId> = PREPARATION_REQUESTS.with(|requests| {
+        requests
+            .borrow()
+            .iter()
+            .filter(|(_, held_by)| **held_by == worker)
+            .map(|(request_id, _)| *request_id)
+            .collect()
+    });
+    PENDING_COMMANDS.with(|pending| {
+        pending.borrow_mut().retain(|command| {
+            preparation_request_id(command).is_none_or(|request_id| !lost.contains(&request_id))
+        })
+    });
+    for request_id in lost {
+        finish_preparation_request(request_id, error);
+    }
 }
 
 fn fail_preparation_requests(error: &str) {
@@ -1486,7 +1662,7 @@ fn fail_preparation_requests(error: &str) {
             .retain(|command| preparation_request_id(command).is_none())
     });
     if let Some(tx) = RESULT_TX.get() {
-        for request_id in requests {
+        for request_id in requests.into_keys() {
             let _ = tx.send(ModelicaPreparationResult {
                 request_id,
                 outcome: Err(error.into()),
@@ -1621,7 +1797,7 @@ pub fn dispatch_parse_to_worker(
         });
         (0..n)
             .map(|k| (start + k) % n)
-            .find(|&i| p.library[i] == LibraryState::Ready && p.running[i].is_none())
+            .find(|&i| p.library[i] != LibraryState::Decoding && p.running[i].is_none())
             .unwrap_or(0)
     };
     let message = WireMessage::ParseDocument {

@@ -661,6 +661,28 @@ mod wasm {
                         }
                     }
                 }
+                WireMessage::ReplicateSourceRoot(cmd) => {
+                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        STATE.with(|slot| {
+                            let mut slot = slot.borrow_mut();
+                            let mut failure = None;
+                            process_worker_command(slot.ready()?, cmd, |response| {
+                                if let ModelicaWorkerResponse::Participant(result) = response
+                                    && let Some(error) = result.error
+                                {
+                                    failure = Some(error);
+                                }
+                            });
+                            failure.map_or(Ok(()), Err)
+                        })
+                    }));
+                    let error = match outcome {
+                        Ok(Ok(())) => return,
+                        Ok(Err(error)) => error,
+                        Err(_) => "the source root could not be loaded; see the primary".into(),
+                    };
+                    post_wire(&scope_for_cb, &WireResult::SourceRootReplicaFailed { error });
+                }
                 WireMessage::InstallParsedLibraryCompressed {
                     bytes,
                     provide_to_main,

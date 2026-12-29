@@ -242,6 +242,7 @@ fn report_first_frame(
     hooks: Res<lunco_hooks::HookRegistry>,
     layout: lunco_workbench_state::WorkspaceRestoreProgress,
 ) {
+    const PREPARATION_WAIT: &str = "waiting for its preparation";
     const LAYOUT_WAIT: &str = "waiting for the Twin's workbench layout";
     let Some(mut readiness) = readiness else {
         return;
@@ -253,7 +254,7 @@ fn report_first_frame(
         }
         // The simulation starts the scene's clock on this.
         let wait = if loading.loading {
-            Some("waiting for its preparation")
+            Some(PREPARATION_WAIT)
         } else if presented.0 || mount.active_root().is_none() {
             None
         } else if layout.is_pending() {
@@ -278,7 +279,9 @@ fn report_first_frame(
         bus.as_deref(),
     )
     .or_else(|| {
-        if receipt.views == 0 {
+        if loading.loading {
+            Some(PREPARATION_WAIT.to_owned())
+        } else if receipt.views == 0 {
             Some("the viewport has not rendered a view yet".to_owned())
         } else if mesh_in_view && receipt.items == 0 {
             // A camera that sees no mesh draws none; only a visible mesh

@@ -562,7 +562,9 @@ draggable or resizable window surfaces, including their roots, as `Pickable`;
 those are the retained nodes that own pointer input. The active presentation camera is marked
 for UI picking when a runtime surface is mounted. This keeps ordinary HUI
 controls and surface dragging on the native pointer path while allowing
-unmarked UI layout to pass scene hits through.
+unmarked UI layout to pass scene hits through. The container of a collection is
+such layout: it takes the pointer only when it scrolls, so the empty
+notification list never covers the scene.
 
 Window surfaces may opt into movement with `draggable: true`. Only a descendant
 tagged `tag:ui_drag_handle="true"` can move or reset the surface, so dragging a

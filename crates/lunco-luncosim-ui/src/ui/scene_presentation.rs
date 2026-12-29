@@ -1,7 +1,8 @@
 //! Cover the main view until its scene is prepared and drawn.
 //!
 //! The cover has two phases. While the simulation prepares the scene
-//! ([`SceneLoading`]) nothing renders. Once it is prepared, the selected camera
+//! ([`SceneLoading`]) nothing renders, except in a browser
+//! ([`DRAWS_WHILE_PREPARING`]). Once it is prepared, the selected camera
 //! renders behind the cover until the view has drawn its first complete frame
 //! ([`FirstFramePresented`](crate::viewport_readiness::FirstFramePresented)):
 //! meshes, textures, terrain cover and pipelines. The cover then lifts and does
@@ -15,6 +16,13 @@ use lunco_usd_bevy_camera::camera_switch::CameraContractStatus;
 use lunco_viewport_core::{SceneViewport, SceneViewportSet};
 
 use crate::viewport_readiness::{FirstFramePresented, expects_frame};
+
+/// Whether the view renders behind the cover as soon as the scene is mounted.
+///
+/// A desktop leaves the processor to the preparation. A browser compiles each
+/// render pipeline on the page's own thread, which the preparation does not
+/// use, so both proceed at the same time.
+const DRAWS_WHILE_PREPARING: bool = cfg!(target_arch = "wasm32");
 
 pub(super) fn install(app: &mut App) {
     app.add_systems(
@@ -48,7 +56,7 @@ fn present_scene_cover(
     mut viewport: ResMut<SceneViewport>,
 ) {
     // Only the first complete frame ends the cover, if the view will draw one.
-    let drawing = !scene.loading
+    let drawing = (!scene.loading || DRAWS_WHILE_PREPARING)
         && mount.active_root().is_some()
         && !presented.0
         && expects_frame(&viewport, &contract);

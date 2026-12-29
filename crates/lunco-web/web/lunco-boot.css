@@ -1,9 +1,25 @@
-/* Shared LunCoSim wasm boot styles — see crates/lunco-web/src/lib.rs.
-   Customise per app with the two CSS variables below (or override any
-   rule from an app-specific stylesheet loaded after this one). */
+/* Shared LunCoSim wasm boot styles, see crates/lunco-web/src/lib.rs.
+   Colours and type follow the LunCo design system: a dark surface, white ink
+   in three strengths, and orange for the moving line only. */
+@font-face {
+    font-family: Inter;
+    font-weight: 300;
+    src: url("./fonts/inter-latin-300-normal.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: Inter;
+    font-weight: 400;
+    src: url("./fonts/inter-latin-400-normal.woff2") format("woff2");
+}
+
 :root {
-    --lc-accent: #4CAF50;     /* progress bar + title colour */
-    --lc-backdrop: #1a1a1a;   /* page + canvas backdrop */
+    --lc-accent: #f17e00;
+    --lc-backdrop: rgb(10, 10, 15);
+    --lc-ink: rgba(255, 255, 255, 0.9);
+    --lc-ink-secondary: rgba(255, 255, 255, 0.6);
+    --lc-ink-tertiary: rgba(255, 255, 255, 0.4);
+    --lc-hairline: rgba(255, 255, 255, 0.1);
 }
 
 * {
@@ -21,20 +37,16 @@ body {
 
 body {
     background: var(--lc-backdrop);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
-/* Match the app backdrop so the gap between wasm init resolving and
-   Bevy's first egui frame is invisible — no gray flash. Bevy's clear
-   colour paints over this once the render loop starts. */
 #bevy {
     width: 100%;
     height: 100%;
     display: block;
     background: var(--lc-backdrop);
-    /* Suppress Chrome's blue focus-ring (#a8c7fa, 1-px left edge) when
-       Bevy gives the canvas keyboard focus. egui handles per-widget
-       focus visibility inside the app. */
+    /* Bevy gives the canvas keyboard focus; the interface inside it shows
+       which control has the focus. */
     outline: none;
 }
 
@@ -42,18 +54,16 @@ body {
     outline: none;
 }
 
-/* Centred loader card. Covers ONLY the crucial pre-init steps (wasm
-   download → wasm init); hidden once Bevy signals via __lc_app_ready.
-   Non-blocking backdrop (pointer-events: none on the root) so the
-   canvas underneath is interactable from the first paint. */
+/* Covers the page until the application can be used. */
 #lc-loading {
     position: fixed;
     inset: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    pointer-events: none;
-    transition: opacity 0.3s ease;
+    padding: 24px;
+    background: var(--lc-backdrop);
+    transition: opacity 0.5s cubic-bezier(0.4, 0, 0.2, 1), visibility 0.5s;
     z-index: 1000;
 }
 
@@ -62,83 +72,101 @@ body {
     visibility: hidden;
 }
 
-#lc-loading .card {
-    min-width: 320px;
-    max-width: 420px;
-    padding: 18px 22px;
-    background: rgba(20, 20, 20, 0.94);
-    border: 1px solid #3a3a3a;
-    border-radius: 10px;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
-    pointer-events: auto;
+#lc-loading .screen {
+    width: 100%;
+    max-width: 440px;
 }
 
 #lc-loading .title {
-    color: var(--lc-accent);
-    font-weight: 600;
-    font-size: 14px;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-}
-
-#lc-loading .phase {
-    color: #e8e8e8;
-    font-size: 16px;
-    margin-top: 6px;
-}
-
-#lc-loading .detail {
-    color: #888;
-    font-size: 12px;
-    margin-top: 4px;
-    font-variant-numeric: tabular-nums;
+    color: var(--lc-ink);
+    font-size: clamp(40px, 8vw, 56px);
+    font-weight: 300;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
 }
 
 #lc-loading .bar {
-    margin-top: 14px;
-    height: 6px;
-    width: 100%;
-    background: #2a2a2a;
-    border-radius: 3px;
-    overflow: hidden;
+    margin-top: 40px;
+    height: 1px;
+    background: var(--lc-hairline);
 }
 
 #lc-loading .bar > .fill {
-    height: 100%;
+    position: relative;
+    top: -0.5px;
+    width: 0;
+    height: 2px;
     background: var(--lc-accent);
-    width: 0%;
-    transition: width 0.15s ease;
+    transition: width 0.3s cubic-bezier(0, 0, 0.2, 1);
 }
 
-/* Indeterminate shimmer while no byte total is known yet. */
-#lc-loading.indeterminate .bar > .fill {
-    width: 35% !important;
-    transition: none;
-    animation: lc-shimmer 1.1s ease-in-out infinite;
+#lc-loading .line {
+    display: flex;
+    justify-content: space-between;
+    gap: 24px;
+    margin-top: 16px;
+    font-size: 14px;
+    line-height: 1.5;
 }
 
-@keyframes lc-shimmer {
-    0% { margin-left: -35%; }
-    100% { margin-left: 100%; }
+#lc-loading .phase {
+    color: var(--lc-ink-secondary);
 }
 
-/* Error state — recolour the accent bits red. */
-#lc-loading.error .title,
+#lc-loading .detail {
+    color: var(--lc-ink-tertiary);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    white-space: nowrap;
+}
+
+#lc-loading.error .bar {
+    display: none;
+}
+
+#lc-loading.error .line {
+    display: block;
+    margin-top: 32px;
+}
+
 #lc-loading.error .phase {
-    color: #e57373;
+    color: var(--lc-ink);
+    font-size: 18px;
 }
 
-#lc-loading.error .bar > .fill {
-    background: #e57373;
-    animation: none;
+#lc-loading.error .detail {
+    margin-top: 8px;
+    color: var(--lc-ink-secondary);
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+#lc-loading .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 32px;
+}
+
+#lc-loading .actions:empty {
+    display: none;
 }
 
 #lc-loading button {
-    margin-top: 14px;
-    padding: 6px 16px;
-    color: #e8e8e8;
-    background: #2a2a2a;
-    border: 1px solid #3a3a3a;
-    border-radius: 6px;
+    padding: 10px 24px;
+    color: var(--lc-ink);
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 9999px;
+    font: inherit;
+    font-size: 14px;
     cursor: pointer;
+    transition: border-color 0.3s;
+}
+
+#lc-loading button:hover,
+#lc-loading button:focus-visible {
+    border-color: var(--lc-accent);
+    outline: none;
 }

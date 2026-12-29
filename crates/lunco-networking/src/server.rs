@@ -2074,20 +2074,13 @@ fn spawn_manifest_build(
         ));
         return;
     };
-    let logical_name = match roots
-        .register_twin(twin)
-        .and_then(|authority| roots.logical_identity_for_authority(&authority))
-    {
-        Ok(name) => name,
-        Err(error) => {
-            pending.preparation_error = Some(PreparationError::Failed(format!(
-                "cannot admit scenario source identity: {error}"
-            )));
-            return;
-        }
-    };
-    let mut input = match collect_scenario_input(owner, twin, selected_scene, journal_head, limits)
-    {
+    if let Err(error) = roots.register_twin(twin) {
+        pending.preparation_error = Some(PreparationError::Failed(format!(
+            "cannot admit scenario source identity: {error}"
+        )));
+        return;
+    }
+    let input = match collect_scenario_input(owner, twin, selected_scene, journal_head, limits) {
         Ok(Some(input)) => input,
         Ok(None) => {
             pending.preparation_error = Some(PreparationError::MissingUuid(format!(
@@ -2101,7 +2094,6 @@ fn spawn_manifest_build(
             return;
         }
     };
-    input.name = logical_name;
     let pool = AsyncComputeTaskPool::get();
     pending.owner = Some(owner);
     pending.task = Some(pool.spawn(async move { build_manifest_from_input(input) }));
@@ -2526,6 +2518,37 @@ mod tests {
         .err()
         .unwrap();
         assert!(error.contains("must be positive"), "{error}");
+    }
+
+    /// People see the name of the Twin; its UUID identifies the scenario.
+    #[test]
+    fn clients_get_the_name_of_the_twin_and_its_uuid_apart() {
+        AsyncComputeTaskPool::get_or_init(Default::default);
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(
+            folder.path().join("twin.toml"),
+            "name = \"Polar Works\"\nversion = \"0.1.0\"\nuuid = \"7b4dba35-eb6d-401a-a24e-994f66b551f6\"\n",
+        )
+        .unwrap();
+        std::fs::write(folder.path().join("notes.txt"), "Follow the regolith.").unwrap();
+        let lunco_twin::TwinMode::Twin(twin) = lunco_twin::TwinMode::open(folder.path()).unwrap()
+        else {
+            panic!("the folder is a Twin");
+        };
+        let mut pending = PendingScenarioManifest::default();
+        spawn_manifest_build(
+            lunco_workspace::TwinId::new(1),
+            &twin,
+            None,
+            Some(&lunco_assets_core::TwinRoots::default()),
+            None,
+            &lunco_assets_core::FileClosureLimits::default(),
+            &mut pending,
+        );
+        let task = pending.task.expect("the manifest is being built");
+        let (manifest, _) = bevy::tasks::block_on(task).unwrap();
+        assert_eq!(manifest.name, "Polar Works");
+        assert_eq!(manifest.scenario_id[..4], [0x7b, 0x4d, 0xba, 0x35]);
     }
 
     /// The content plane assumes a path's bytes are immutable between manifest

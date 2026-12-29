@@ -1,31 +1,31 @@
 //! Shared web-frontend boot library for LunCoSim wasm apps.
 //!
-//! Two halves of one concern — dismissing the HTML loading screen the
-//! moment the app is actually interactive (not a frame sooner):
+//! Two halves of one concern: one loading screen from the first byte until
+//! the user can act in the scene:
 //!
 //!   - **Browser side** — `web/lunco-boot.{js,css}` (shipped as static
 //!     assets, copied into every `dist/<app>/` by `scripts/build_web.sh`).
-//!     `lunco-boot.js` exports `boot({ init, wasmUrl, wasmSize, title })`:
-//!     it injects the loader card, streams the wasm download with a
-//!     progress bar, forces `Content-Type: application/wasm` for
-//!     streaming compile, calls the bundle's `init()`, and surfaces
-//!     errors. A per-app `index.html` is reduced to a ~15-line config
+//!     `lunco-boot.js` exports `boot({ init, wasmUrl, wasmSize, title, start })`:
+//!     it shows the loading screen, streams the wasm download with its
+//!     progress, forces `Content-Type: application/wasm` for
+//!     streaming compile, calls the bundle's `init()`, and shows
+//!     errors. `lunco-start.js` opens the first scene and shows its steps. A per-app `index.html` is reduced to a ~15-line config
 //!     call. `lunco-boot.css` carries the loader styles, the `#bevy`
 //!     focus-ring fix, and the dark backdrop — themeable via the
 //!     `--lc-accent` / `--lc-backdrop` CSS variables.
 //!     It also exports `mountRhaiTool`, the browser-only HTML/CSS/Rhai tool
 //!     host, which routes explicit HTML actions through `lunco_rhai`.
 //!   - **Rust side** — [`WebReadyPlugin`] (this file). After Bevy paints
-//!     its first egui frame it calls `window.__lc_app_ready()`, which
-//!     fades the loader out. Hiding earlier (on `init()` resolve) would
-//!     flash a blank canvas during the plugin-build gap.
+//!     its first egui frame it calls `window.__lc_app_ready()`: the
+//!     application answers API requests, so `boot` opens the first scene and
+//!     then fades the loading screen out.
 //!
 //! Any LunCoSim wasm binary calls `app.add_plugins(WebReadyPlugin)`. On
 //! native the plugin adds nothing, so the same line compiles everywhere.
 
 use bevy::prelude::*;
 
-/// Signals the HTML loading screen once the app has painted, by calling
+/// Tells the HTML loading screen that the app answers, by calling
 /// the page's `window.__lc_app_ready()` hook (defined in `lunco-boot.js`).
 /// No-op on native targets.
 pub struct WebReadyPlugin;

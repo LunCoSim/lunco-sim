@@ -10,8 +10,8 @@
 //! the listing describes the bundle that actually shipped rather than one someone
 //! compiled against.
 //!
-//! `sources.json` carries the text of the files the program reads synchronously
-//! while it starts ([`lunco_assets_core::ENGINE_SOURCE_EXTENSIONS`]).
+//! `sources.json` carries the text of the files a page brings along
+//! ([`lunco_assets_core::ENGINE_SOURCE_EXTENSIONS`]).
 //!
 //! [`lunco_assets_runtime::discovery::scan_library`] owns catalog selection,
 //! containment and diagnostics. Inventory failure exits before writing a manifest.
@@ -94,6 +94,13 @@ fn main() {
     println!("{} source(s) → {}", sources.len(), out.display());
 }
 
+/// What this program writes beside the authored files.
+#[cfg(not(target_arch = "wasm32"))]
+const GENERATED: [&str; 2] = [
+    lunco_assets_core::ASSET_MANIFEST_FILE_NAME,
+    lunco_assets_core::ENGINE_SOURCES_FILE_NAME,
+];
+
 /// Every engine source below `dir` as library-relative path to text.
 #[cfg(not(target_arch = "wasm32"))]
 fn engine_sources(
@@ -111,7 +118,10 @@ fn engine_sources(
             let relative = std::path::Path::new(&path)
                 .strip_prefix(&root)
                 .map_err(|error| format!("{path}: {error}"))?;
-            sources.insert(lunco_assets_path::slashed(relative), text);
+            let relative = lunco_assets_path::slashed(relative);
+            if !GENERATED.contains(&relative.as_str()) {
+                sources.insert(relative, text);
+            }
         }
     }
     Ok(sources)

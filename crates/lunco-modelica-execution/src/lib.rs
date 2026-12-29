@@ -20,6 +20,8 @@ use lunco_modelica_runtime::{
 #[cfg(not(target_arch = "wasm32"))]
 use std::thread;
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod model_homes;
 #[cfg(target_arch = "wasm32")]
 pub mod worker_transport;
 
@@ -251,7 +253,13 @@ impl Plugin for ModelicaExecutionPlugin {
                 PreUpdate,
                 lunco_modelica_worker::worker::select_model_result_admission,
             );
-            app.add_systems(Update, worker_transport::pump_commands_to_worker);
+            app.add_systems(
+                Update,
+                (
+                    worker_transport::start_pool_for_scene,
+                    worker_transport::pump_commands_to_worker,
+                ),
+            );
             app.add_systems(Update, |_world: &mut World| {
                 worker_transport::pump_worker_respawns();
             });

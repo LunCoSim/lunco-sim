@@ -7,7 +7,7 @@
     <!-- Empty data-URI icon suppresses the browser's automatic
          /favicon.ico request (and its 404) without shipping a file. -->
     <link rel="icon" href="data:,">
-    <!-- Shared boot styles + loader card (lunco-boot.css, copied here). -->
+    <!-- Shared boot styles + loading screen (lunco-boot.css, copied here). -->
     <link rel="stylesheet" href="./lunco-boot.css">
 </head>
 <body>
@@ -19,9 +19,11 @@
         // fills the placeholders per target:
         //   __LC_BUNDLE__    cargo bin / wasm-bindgen out-name (e.g. lunica)
         //   __LC_NAME__      display name (capitalised bundle, e.g. Lunica)
+        //   __LC_WORKER_WASM__ content-hashed wasm of the Modelica workers
         //   __LC_WASM_SIZE__ unpacked wasm bytes, for the progress of a packed download
         import init, * as wasm from './__LC_BUNDLE__.js';
         import { boot, mountRhaiTool } from './lunco-boot.js';
+        import { openStart } from './lunco-start.js';
 
         // NB: capping the web render resolution by overriding `devicePixelRatio`
         // does NOT work — winit's `fit_canvas_to_parent` sizes the drawing buffer
@@ -54,77 +56,14 @@
         }
         window.lunco_mount_rhai_tool = mountRhaiTool;
 
-        // A browser gives a server four seconds to answer its first packet, so a
-        // poor connection can lose an attempt. The status bar shows each failure.
-        // Stops when the user leaves or joins another server.
-        async function join(send, address) {
-            for (let attempt = 1; attempt <= 6; attempt++) {
-                await send('JoinServer', { address });
-                let status;
-                do {
-                    await new Promise((resolve) => setTimeout(resolve, 2000));
-                    const res = await window.lunco_api(JSON.stringify({ type: 'ExecuteCommand', command: 'NetworkStatus', params: {} }));
-                    status = (typeof res === 'string' ? JSON.parse(res) : res).data;
-                    if (status.connected || status.role !== 'client' || status.endpoint !== address) return;
-                } while (!status.last_error);
-            }
-            console.error('[start] could not join', address);
-        }
-
-        // Join the deploy's server, or load its default scene, once the app is
-        // live.
-        //
-        // Fully dynamic — NOT compiled in. `scenes.json` is a plain file next
-        // to the wasm, written by scripts/build_web.sh and editable after
-        // deploy: add/remove scenes, or change `connect` or `default` with no
-        // rebuild. A page with `connect` gets its scene and files from that
-        // server; `default` is for one without.
-        // Absent (e.g. lunica, or a sandbox deploy that wants the built-in
-        // scene) → 404 → this is a no-op. Shape:
-        //   { "connect": ":5888",
-        //     "default": "lunco://twins/moonbase/moonbase_scene.usda",
-        //     "scenes": [ { "name": "Moonbase",
-        //                   "path": "lunco://twins/moonbase/moonbase_scene.usda" } ] }
-        async function openStart() {
-            if (typeof window.lunco_api !== 'function') return;   // app w/o API bridge
-            const send = async (command, params) => {
-                try {
-                    const res = await window.lunco_api(JSON.stringify({ type: 'ExecuteCommand', command, params }));
-                    console.log('[start]', command, params, res);
-                } catch (e) {
-                    console.error('[start]', command, 'failed', params, e);
-                }
-            };
-            // What the link asks for wins over the deploy's start, so shared
-            // links keep pointing where they aim. The app itself joins ?connect=.
-            const query = new URL(location.href).searchParams;
-            const scene = query.get('scene');
-            if (scene === 'none' || query.has('connect')) return;
-            if (scene) return send('LoadScene', { path: scene });
-            let cfg;
-            try {
-                const r = await fetch('./scenes.json', { cache: 'no-cache' });
-                if (!r.ok) return;                                // no config for this deploy
-                cfg = await r.json();
-            } catch (e) {
-                console.error('[start] scenes.json cannot be read', e);
-                return;
-            }
-            if (cfg.connect) {
-                // ":5888" is a port on the host that serves this page.
-                const address = cfg.connect.startsWith(':') ? location.hostname + cfg.connect : cfg.connect;
-                return join(send, address);
-            }
-            if (cfg.default) return send('LoadScene', { path: cfg.default });
-        }
-
         boot({
             init,
             bundleUrl: './__LC_BUNDLE__.js',
             wasmUrl: './__LC_BUNDLE___bg.wasm',
             wasmSize: __LC_WASM_SIZE__,
+            workerWasmUrl: '__LC_WORKER_WASM__',
             title: '__LC_NAME__',
-            onReady: openStart,
+            start: openStart,
         });
     </script>
 </body>

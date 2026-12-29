@@ -168,9 +168,9 @@ pub(crate) fn reconcile_runtime_ui_collections(
             let mut settled = true;
             let host_was_reconciled = hosts.get(host).is_ok();
             if !host_was_reconciled {
-                commands
-                    .entity(host)
-                    .insert((RuntimeUiCollectionHost, Pickable::default()));
+                // The host is layout: only its rows, or a scroll area on it, take the
+                // pointer. An empty list leaves the scene behind it clickable.
+                commands.entity(host).insert(RuntimeUiCollectionHost);
                 if collection.row_height.is_some() {
                     commands.entity(host).insert(LazyRows::default());
                 }
