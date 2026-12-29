@@ -229,7 +229,7 @@ export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, title = 'Lu
     // Response to init(). The browser compiles chunks as they arrive
     // (compileStreaming), overlapping download and compile.
     async function streamWasmResponse(url) {
-        setPhase('Loading runtime');
+        setPhase('Downloading');
         setDetail('connecting…');
         setIndeterminate();
         const resp = await fetch(url);
@@ -268,6 +268,11 @@ export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, title = 'Lu
                 ].filter(Boolean).join(' · '));
                 controller.enqueue(chunk);
             },
+            flush() {
+                setPhase('Starting');
+                setDetail('initialising…');
+                setIndeterminate();
+            },
         });
 
         // Some servers omit `Content-Type: application/wasm`; force it so
@@ -283,9 +288,6 @@ export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, title = 'Lu
 
     try {
         const wasmResp = await streamWasmResponse(wasmUrl);
-        setPhase('Starting');
-        setDetail('initialising…');
-        setIndeterminate();
         await init({ module_or_path: wasmResp });
         // Loader stays up until the wasm side calls __lc_app_ready().
     } catch (e) {
