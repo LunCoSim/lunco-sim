@@ -424,7 +424,9 @@ anyhow = "1.0"
 # path used by cosim + networking.
 # `metadata` is on everywhere: rhai's macro crate is built once for the computer
 # that compiles, and the code it writes must fit the engine of every target.
-rhai = { version = "1", features = ["sync", "serde", "metadata"] }
+# Our fork is 1.25.1 plus `portable_math`: every function and the operator `**`
+# give the same bits on every computer.
+rhai = { git = "https://github.com/LunCoSim/rhai", rev = "1746fa4994dd29b25f06894be8706efe71eff68d", features = ["sync", "serde", "metadata", "portable_math"] }
 toml = "1.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 indexmap = { version = "2.14", features = ["serde"] }

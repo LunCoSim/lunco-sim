@@ -288,7 +288,8 @@ errors abort publication with the source identity.
 `solver_backends` registers BDF for offline implicit integration, RK45 for
 adaptive live integration, and fixed RK4 for predicted models. A requested
 solver must resolve to a registered capability; unsupported selections are
-terminal errors. LunCoSim maps the selected capability to Rumoca's `SimOptions`.
+terminal errors. Each registration states whether the solver is `deterministic`,
+the same bits on every computer: RK45 and fixed RK4 are, BDF is not. LunCoSim maps the selected capability to Rumoca's `SimOptions`.
 For prediction, it selects `SimSolverMode::FixedStep` on the same public
 `SimulationSession` path. Rumoca owns the fixed-step integrator, session
 initialization, input transactions, component evaluation and event handling.

@@ -22,17 +22,14 @@ use lunco_hooks::{
 use rhai::{AST, Dynamic, Engine, Scope};
 
 mod integers;
-mod real_math;
 mod strings;
 mod tables;
 
 /// Install value operations shared by hooks and world-bound scripts. Unsigned
-/// ABI values retain their type and compare exactly with signed Rhai literals;
-/// elementary functions give the same bits on every platform.
+/// ABI values retain their type and compare exactly with signed Rhai literals.
 pub fn register_value_functions(engine: &mut Engine) {
     strings::register_string_functions(engine);
     integers::register_integer_functions(engine);
-    real_math::register_real_functions(engine);
     tables::register_table_functions(engine);
     engine.register_fn("parse_toml", parse_toml);
 }
@@ -437,6 +434,30 @@ mod map_conversion_tests;
 mod tests {
     use super::*;
     use lunco_hooks::{RuntimeClock, RuntimeCycle, RuntimePhase, RuntimeRoute, RuntimeScope};
+
+    /// Rhai must be built with `portable_math`: a script's result can steer
+    /// the simulation, and that has the same bits on every computer. Over this
+    /// many inputs a C library rounds some last digit its own way.
+    #[test]
+    fn scripts_calculate_with_the_portable_functions() {
+        let engine = Engine::new();
+        let ast = engine
+            .compile("fn power(x) { x ** 0.7 } fn assign(x) { x **= 1.7; x } fn sine(x) { sin(x) } fn exponential(x) { exp(x) }")
+            .unwrap();
+        let expected: [(&str, fn(f64) -> f64); 4] = [
+            ("power", |x| libm::pow(x, 0.7)),
+            ("assign", |x| libm::pow(x, 1.7)),
+            ("sine", libm::sin),
+            ("exponential", libm::exp),
+        ];
+        for (name, function) in expected {
+            for step in 1..2000 {
+                let x = f64::from(step) / 200.0;
+                let value: f64 = engine.call_fn(&mut Scope::new(), &ast, name, (x,)).unwrap();
+                assert_eq!(value.to_bits(), function(x).to_bits(), "{name}({x})");
+            }
+        }
+    }
 
     #[test]
     fn unsigned_values_round_trip_without_string_coercion() {

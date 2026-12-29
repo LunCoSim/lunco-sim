@@ -87,14 +87,13 @@ order, so the number of threads is not a source by itself.
 ## C. Floating-point results that differ between machines
 
 The same bits on every computer are a promise (doc 62). Simulation code, compiled
-Modelica and Rhai's named functions use `libm`, and Avian does under
+Modelica and Rhai use `libm`, and Avian does under
 `enhanced-determinism`; its other operations are basic arithmetic. Open:
 
 | # | Place | What can differ | Owner | Wanted contract |
 |---|---|---|---|---|
-| C1 | Rhai `src/func/builtin.rs`, the operator `**` between floating-point values | it calls `powf` of the C library. The interpreter evaluates it before a registered function, and a custom operator would lose its right-to-left grouping | Rhai | the operator uses `libm::pow`; no production script uses it |
-| C2 | Rumoca `crates/rumoca-solver-diffsol/src/lib.rs:16-21` | the BDF solver uses `faer`, which chooses its vector instructions at run time | Rumoca | BDF stays outside exact comparison. LunCoSim registers it as not usable live (`crates/lunco-modelica-solver/src/solver_backends.rs:26`) |
-| C3 | Windows, macOS and ARM | the reference has been replayed on Linux x86_64 only | release acceptance | one replay of `multi_rover_stress_8` on each |
+| C1 | Rumoca `crates/rumoca-solver-diffsol/src/lib.rs:16-21` | the BDF solver uses `faer`, which chooses its vector instructions at run time | Rumoca | BDF stays outside exact comparison. LunCoSim registers it as not usable live (`crates/lunco-modelica-solver/src/solver_backends.rs:26`) |
+| C2 | Windows, macOS and ARM | the reference has been replayed on Linux x86_64 only | release acceptance | one replay of `multi_rover_stress_8` on each |
 
 ## D. Identity, clock and random values
 

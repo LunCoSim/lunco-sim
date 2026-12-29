@@ -29,6 +29,10 @@ pub fn ensure_builtin_solvers() {
                 // unbounded, so it must not be driven by the frame loop.
                 usable_live: false,
                 fixed_step: false,
+                // NOT deterministic across computers: its linear algebra
+                // (`faer`) picks vector instructions by processor, so the last
+                // digits of a result depend on where it ran. Never compare
+                // its results exactly or let them steer the shared simulation.
                 deterministic: false,
             },
             // Highest-ranked implicit backend: rumoca's own default, and the
@@ -47,7 +51,9 @@ pub fn ensure_builtin_solvers() {
             caps: SolverCaps {
                 usable_live: true,
                 fixed_step: false,
-                deterministic: false,
+                // The adapted steps follow from the inputs alone, and all
+                // arithmetic below them is the same on every computer.
+                deterministic: true,
             },
             rank: 10,
             label: "RK45 / Tsit45 (non-stiff, authoritative live)".into(),

@@ -76,9 +76,11 @@ pub struct SolverCaps {
     /// error-adapted substepping. Required for a client-predicted model: two
     /// peers must take the SAME steps.
     pub fixed_step: bool,
-    /// Produces identical results on every peer for identical inputs. Distinct
+    /// Produces the same bits on every computer for identical inputs. Distinct
     /// from `fixed_step`: a fixed-step method can still diverge through
-    /// non-reproducible arithmetic.
+    /// non-reproducible arithmetic. A backend may claim it only if it calls no
+    /// function of the system's C library and no kernel chosen by processor
+    /// type; one that cannot show this registers `false`.
     pub deterministic: bool,
 }
 

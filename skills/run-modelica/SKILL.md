@@ -1058,7 +1058,9 @@ fails the run, and an empty one is skipped. `overrides` = top-level
   samples. Takes precedence over `dt` when set.
 - `tolerance` — solver tolerance.
 - `solver` — registered ID: `"bdf"`, `"rk45"`, or `"fixed-rk4"`. Omission selects
-  the highest-ranked capable backend. Unknown IDs are rejected.
+  the highest-ranked capable backend. Unknown IDs are rejected. `bdf` is not
+  deterministic: its last digits depend on the computer, so compare its results
+  with a tolerance. `rk45` and `fixed-rk4` give the same bits everywhere.
 - `h0` — initial step size (seconds).
 - Omit any field to fall back to the model's `experiment(...)` annotation, then
   the backend default.
