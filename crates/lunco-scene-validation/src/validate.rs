@@ -209,7 +209,9 @@ fn validate_asset_with_policy(
     } else {
         crate::runtime_ui_lint::UiCompanions::default()
     };
-    let (mut report, text) = validate_prepared_bytes(reference, &path, bytes, recipe, companions);
+    let assets = twin_root.map_or(AssetLookup::File, AssetLookup::Twin);
+    let (mut report, text) =
+        validate_prepared_bytes(reference, &path, bytes, recipe, companions, assets);
     if let Some(hooks) = authored_policy {
         let root = twin_root.map(|scope| scope.root().to_path_buf());
         bevy::tasks::futures_lite::future::block_on(crate::shader_wires::read_shaders(
@@ -238,12 +240,58 @@ pub(crate) fn is_usd_path(path: &Path) -> bool {
 
 /// Pure facts over the actual read bytes and their composed closure. Transport
 /// and authored policy execution belong to the admitting caller.
+/// Where the asset paths of a scene are looked up.
+#[derive(Clone, Copy)]
+pub(crate) enum AssetLookup<'a> {
+    /// A source of the running application.
+    Mounted {
+        origin: &'a bevy::asset::AssetPath<'static>,
+        roots: Option<&'a lunco_assets_core::TwinRoots>,
+    },
+    /// Files of a Twin that is not opened.
+    #[cfg(not(target_arch = "wasm32"))]
+    Twin(&'a lunco_assets_core::TwinReadScope),
+    /// A file outside every known Twin.
+    #[cfg(not(target_arch = "wasm32"))]
+    File,
+}
+
+impl AssetLookup<'_> {
+    /// Compose `recipe` and resolve its search paths, as a scene load does.
+    pub(crate) fn open(
+        self,
+        recipe: &lunco_usd_compose::recipe::StageRecipe,
+    ) -> anyhow::Result<CanonicalStage> {
+        use lunco_assets_core::asset_path::PreparedAssetPaths;
+        let mut stage = CanonicalStage::from_recipe(recipe)?;
+        let view = stage.view();
+        let references = || {
+            lunco_usd_bevy_stage::native_paths::native_references_for_prims(
+                &view,
+                view.prim_paths(),
+            )
+        };
+        let paths = match self {
+            Self::Mounted { origin, roots } => {
+                PreparedAssetPaths::prepare_on_worker(references(), Some(origin.clone()), roots)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Twin(scope) => PreparedAssetPaths::prepare_in_scope(references(), scope),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::File => return Ok(stage),
+        };
+        stage.set_native_asset_paths(std::sync::Arc::new(paths));
+        Ok(stage)
+    }
+}
+
 pub(crate) fn validate_prepared_bytes(
     reference: &str,
     path: &Path,
     bytes: Vec<u8>,
     recipe: Option<lunco_usd_compose::recipe::StageRecipe>,
     companions: crate::runtime_ui_lint::UiCompanions,
+    assets: AssetLookup<'_>,
 ) -> (ValidationReport, String) {
     if is_usd_path(path) {
         let report = ValidationReport::new(reference, "usd");
@@ -253,7 +301,7 @@ pub(crate) fn validate_prepared_bytes(
                 String::new(),
             );
         };
-        let stage = match CanonicalStage::from_recipe(&recipe) {
+        let stage = match assets.open(&recipe) {
             Ok(stage) => stage,
             Err(error) => return (report.error(format!("compose: {error}")), String::new()),
         };
@@ -1707,6 +1755,62 @@ def Xform \"Battery\" (\n\
             report.scenes[0].errors.is_empty(),
             "{:?}",
             report.scenes[0].errors
+        );
+    }
+
+    #[test]
+    fn twin_validation_finds_a_search_path_like_a_scene_load() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for (relative, body) in [
+            (
+                "twin.toml",
+                "name = \"fixture\"\nversion = \"0.1.0\"\n[usd]\nscenes = [\"scenes/*.usda\"]\n"
+                    .to_owned(),
+            ),
+            (
+                "scripts/shared.rhai",
+                "fn on_tick(me, ctx) { }\n".to_owned(),
+            ),
+            // Beside the scene, so it hides the broken one below the Twin root.
+            (
+                "scenes/scripts/near.rhai",
+                "fn on_tick(me, ctx) { }\n".to_owned(),
+            ),
+            ("scripts/near.rhai", "fn on_tick( {\n".to_owned()),
+        ]
+        .into_iter()
+        .chain(["shared", "near", "absent"].map(|script| {
+            (
+                match script {
+                    "shared" => "scenes/shared.usda",
+                    "near" => "scenes/near.usda",
+                    _ => "scenes/absent.usda",
+                },
+                format!(
+                    "#usda 1.0\n(\n    metersPerUnit = 1\n)\n\
+def Scope \"Guide\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{{\n\
+    uniform token info:implementationSource = \"sourceAsset\"\n\
+    uniform asset info:sourceAsset = @scripts/{script}.rhai@\n}}\n"
+                ),
+            )
+        })) {
+            let path = dir.path().join(relative);
+            lunco_storage::ensure_directory_sync(path.parent().expect("parent")).expect("parent");
+            lunco_storage::write_file_sync(&path, body.as_bytes()).expect("write fixture");
+        }
+        let report = validate_twin(
+            &lunco_hooks::HookRegistry::default(),
+            &lunco_tools::ToolRegistry::default(),
+            &ScriptFunctions::of_engine(&rhai::Engine::new()),
+            dir.path().to_str().unwrap(),
+            "warn",
+        );
+        assert_eq!(report.scenes.len(), 3, "{:?}", report.errors);
+        assert!(
+            matches!(report.errors.as_slice(), [error]
+                if error.starts_with("scene scenes/absent.usda: script scripts/absent.rhai:")),
+            "{:?}",
+            report.errors
         );
     }
 

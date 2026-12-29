@@ -333,7 +333,9 @@ owning Twin and uses the same composed asset preparation as runtime loading.
 stage's native preparation worker (`PreparedAssetPaths`, typed
 `AssetReference::Search`), including incremental live-change preparation;
 `asset_identifier` returns the prepared result and rejects a search path whose
-source revision has not been prepared. Composition arcs (references, payloads,
+source revision has not been prepared. Validation of a Twin that is not open
+resolves them by the same rule in its read scope
+(`PreparedAssetPaths::prepare_in_scope`). Composition arcs (references, payloads,
 sublayers) remain layer-anchored. Browser Twins cannot probe OPFS from the
 synchronous preparation pass, so they select the layer-anchored candidate.
 

@@ -318,6 +318,36 @@ impl PreparedAssetPaths {
         prepared
     }
 
+    /// Resolve the search paths of a Twin that is read without being mounted,
+    /// by the rule of [`Self::prepare_on_worker`]. A native address needs a
+    /// mount to load from, so this table has none.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn prepare_in_scope(
+        references: impl IntoIterator<Item = AssetReference>,
+        scope: &crate::TwinReadScope,
+    ) -> Self {
+        let mut prepared = Self::default();
+        for reference in references {
+            if let AssetReference::Search {
+                identifier,
+                authored,
+            } = reference
+            {
+                let result = search_path(&identifier, &authored, |address, relative| {
+                    let twin = scope
+                        .resolve(address)
+                        .ok_or(crate::TwinRootsError::SourceNotMounted)?;
+                    Ok((
+                        twin.has_asset_route(relative),
+                        twin.resolve_existing(relative)?,
+                    ))
+                });
+                prepared.searches.insert((identifier, authored), result);
+            }
+        }
+        prepared
+    }
+
     /// The prepared resolution of an OpenUSD search path, if this table holds it.
     pub fn search_resolution(&self, identifier: &str, authored: &str) -> Option<&Prepared> {
         self.searches
@@ -476,20 +506,35 @@ fn prepare_search_path(
     roots: Option<&crate::TwinRoots>,
 ) -> Prepared {
     let address = load_asset_path(identifier, origin, roots, None)?;
-    let identifier = anchor_of(&address);
-    let (authority, anchored) = crate::parse_twin_uri(&identifier).ok_or_else(|| {
+    let roots = roots.ok_or(crate::TwinRootsError::RegistryUnavailable)?;
+    search_path(&anchor_of(&address), authored, |authority, relative| {
+        Ok((
+            roots.has_asset_route(authority, relative)?,
+            roots.resolve_existing(authority, relative)?,
+        ))
+    })
+}
+
+/// The Twin file that a search path names: the one its manifest route selects,
+/// else the one beside the authoring layer, else the one below the Twin root.
+/// `lookup` says of a file of a Twin whether it has a route and whether it exists.
+fn search_path(
+    identifier: &str,
+    authored: &str,
+    lookup: impl Fn(&str, &std::path::Path) -> Result<(bool, bool), crate::TwinRootsError>,
+) -> Prepared {
+    let (authority, anchored) = crate::parse_twin_uri(identifier).ok_or_else(|| {
         invalid_asset(format!("search path `{identifier}` is not a Twin address"))
     })?;
-    let roots = roots.ok_or(crate::TwinRootsError::RegistryUnavailable)?;
     let candidate = |relative: &str| {
         relative_path(relative)
             .ok_or_else(|| invalid_asset(format!("unsafe search candidate `{relative}`")))
     };
     let anchored = candidate(anchored)?;
     let authored = candidate(authored)?;
-    let relative = if roots.has_asset_route(authority, &authored)? {
+    let relative = if lookup(authority, &authored)?.0 {
         authored
-    } else if roots.resolve_existing(authority, &anchored)? {
+    } else if lookup(authority, &anchored)?.1 {
         anchored
     } else {
         authored

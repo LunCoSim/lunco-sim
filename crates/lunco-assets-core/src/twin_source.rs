@@ -75,6 +75,16 @@ impl TwinReadScope {
     pub(crate) fn asset_routes(&self) -> &[TwinAssetRoute] {
         &self.asset_routes
     }
+    /// [`TwinRoots::has_asset_route`] for this Twin.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn has_asset_route(&self, relative: &Path) -> bool {
+        has_route(&self.asset_routes, relative)
+    }
+    /// [`TwinRoots::resolve_existing`] for the files of this Twin on disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn resolve_existing(&self, relative: &Path) -> Result<bool, TwinRootsError> {
+        Ok(resolve_twin_relative_path(&self.root, relative, &self.asset_routes)?.is_some())
+    }
     /// The Twin that `authority` addresses in this scope: this Twin, or one it
     /// uses, by owner-qualified name or by identity. This Twin also answers to
     /// its own name.
@@ -727,6 +737,12 @@ fn native_twin_asset_path(
         let _ = expected;
         Ok(Some(base.join(relative)))
     }
+}
+
+fn has_route(routes: &[TwinAssetRoute], relative: &Path) -> bool {
+    routes
+        .iter()
+        .any(|route| relative.starts_with(&route.logical_path))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1602,9 +1618,7 @@ impl TwinRoots {
             return Err(TwinRootsError::UnknownAuthority(authority.to_owned()));
         };
         let routes = routes.ok_or(TwinRootsError::AssetRoutesUnavailable)?;
-        Ok(routes
-            .iter()
-            .any(|route| relative.starts_with(&route.logical_path)))
+        Ok(has_route(&routes, relative))
     }
 
     /// The "primary" open Twin as `(authority, root)` — the Twin with the
