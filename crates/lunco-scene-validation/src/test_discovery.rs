@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
 use lunco_usd_bevy_core::program;
 #[cfg(not(target_arch = "wasm32"))]
-use lunco_usd_bevy_stage::{UsdRead, UsdReadObject, canonical::CanonicalStage};
+use lunco_usd_bevy_stage::UsdReadObject;
 
 /// The Rhai constant read by the test discovery pass.
 pub const TEST_KIND_CONST: &str = "TEST_KIND";
@@ -284,18 +284,11 @@ fn discover_scene_test(
         // Discovery reads program bindings, not runtime geometry. A support
         // fixture may deliberately contain invalid runtime units and must still
         // be inspectable without admitting it as a simulation stage.
-        let mut stage = CanonicalStage::from_recipe(&recipe)?;
-        let view = stage.view();
-        let references = lunco_usd_bevy_stage::native_paths::native_references_for_prims(
-            &view,
-            UsdRead::prim_paths(&view),
-        );
-        let paths = lunco_assets_core::asset_path::PreparedAssetPaths::prepare_on_worker(
-            references,
-            Some(origin.clone()),
-            Some(roots),
-        );
-        stage.set_native_asset_paths(std::sync::Arc::new(paths));
+        let stage = crate::validate::AssetLookup::Mounted {
+            origin: &origin,
+            roots: Some(roots),
+        }
+        .open(&recipe)?;
         Ok((stage, origin, assets_root))
     };
     let (stage, origin, assets_root) = prepare()

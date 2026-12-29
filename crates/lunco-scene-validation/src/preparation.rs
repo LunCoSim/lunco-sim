@@ -999,6 +999,10 @@ async fn prepare(
                 bytes,
                 recipe,
                 companions,
+                crate::validate::AssetLookup::Mounted {
+                    origin: &path,
+                    roots: roots.as_ref(),
+                },
             );
             crate::shader_wires::read_shaders(&mut report, |shader| {
                 registered_read(&server, shader, Some(path.clone()), roots.clone(), limit)
@@ -1110,6 +1114,9 @@ async fn prepare(
                     .map_err(|error| error.to_string())
                 })
                 .transpose()?;
+            // Only a USD file has an origin, and only a USD file is opened with it.
+            #[cfg(target_arch = "wasm32")]
+            let unmounted = bevy::asset::AssetPath::default();
             #[cfg(target_arch = "wasm32")]
             let identity_scope = match origin.as_ref() {
                 Some(origin) => ReadIdentityScope::Registered {
@@ -1139,12 +1146,22 @@ async fn prepare(
             } else {
                 crate::runtime_ui_lint::UiCompanions::default()
             };
+            #[cfg(not(target_arch = "wasm32"))]
+            let assets = scope.map_or(crate::validate::AssetLookup::File, |scope| {
+                crate::validate::AssetLookup::Twin(&scope.scope)
+            });
+            #[cfg(target_arch = "wasm32")]
+            let assets = crate::validate::AssetLookup::Mounted {
+                origin: origin.as_ref().unwrap_or(&unmounted),
+                roots: roots.as_ref(),
+            };
             let (mut report, text) = crate::validate::validate_prepared_bytes(
                 &reference,
                 &resolved.path,
                 bytes,
                 recipe,
                 companions,
+                assets,
             );
             #[cfg(not(target_arch = "wasm32"))]
             crate::shader_wires::read_shaders(&mut report, |shader| {
@@ -1466,7 +1483,22 @@ async fn prepare_twin_sources(
                         .contains(relative)
                         .then(|| relative.to_string_lossy().replace('\\', "/"));
                     let mut scene;
-                    match lunco_usd_bevy_stage::canonical::CanonicalStage::from_recipe(&recipe) {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let assets = match (&origin, &read_scope) {
+                        (Some(origin), _) => {
+                            crate::validate::AssetLookup::Mounted { origin, roots }
+                        }
+                        (None, Some(Ok(scope))) => crate::validate::AssetLookup::Twin(scope),
+                        (None, _) => crate::validate::AssetLookup::File,
+                    };
+                    #[cfg(target_arch = "wasm32")]
+                    let assets = crate::validate::AssetLookup::Mounted {
+                        origin: origin
+                            .as_ref()
+                            .ok_or("A browser Twin source has no registered origin")?,
+                        roots,
+                    };
+                    match assets.open(&recipe) {
                         Ok(stage) => {
                             scene = scene_path.map(|path| {
                                 crate::validate::validate_composed_usd(&path, &stage, &recipe)
