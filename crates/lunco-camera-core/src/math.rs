@@ -232,6 +232,12 @@ mod tests {
             None
         );
         assert_eq!(adaptive_clip_planes(1.0, 0.0, None, &source), None);
+        let floored = source.with_nearest(0.1);
+        assert_eq!(
+            adaptive_clip_planes(5.0, 1_000_000.0, Some(0.5), &floored),
+            Some((0.1, 1_050_000.0))
+        );
+        assert_eq!(source.with_nearest(0.0), source);
         assert!(crate::AdaptiveNearPlane::new(0.0, 1.0).is_none());
         assert!(crate::AdaptiveNearPlane::new(1.0, f64::MAX).is_none());
         let (near, far) = projection_clip_range(0.010000000123, 1_000_000.000123).unwrap();

@@ -21,6 +21,9 @@ pub mod launch_options;
 pub mod log_dedup;
 /// The WARN/ERROR events of this process, kept for a reader.
 pub mod log_record;
+/// The log of a browser page.
+#[cfg(target_family = "wasm")]
+pub mod page_log;
 
 /// SemVer2 product version stamped into this build.
 pub const PRODUCT_VERSION: &str = env!("LUNCO_RELEASE_VERSION");

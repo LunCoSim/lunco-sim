@@ -701,9 +701,7 @@ panic = "abort"
 # Wasm web build, fast-iteration variant. Used by `scripts/build_web.sh
 # build <bin> --dev` for inner-loop development — produces a larger
 # wasm but compiles+links in a fraction of the time of `web-release`
-# (no LTO, parallel codegen units). The
-# build script also skips the `wasm-opt` post-pass when this profile
-# is selected. Use `web-release` for what users actually load.
+# (no LTO, parallel codegen units). Use `web-release` for what users actually load.
 [profile.web-dev]
 inherits = "release"
 # A browser refuses a module of more than a million functions. `opt-level = 1`

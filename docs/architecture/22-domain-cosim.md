@@ -740,6 +740,15 @@ not exempt a due participant from that barrier. Worker completion order never
 chooses which participant value a tick observes. See
 [`62-deterministic-runtime-and-async-boundaries.md`](62-deterministic-runtime-and-async-boundaries.md).
 
+One reader of the simulation waits for no model: a browser page that follows a
+host (`ModelResultAdmission::WhenArrived`). A page receives its worker's results
+only between two frames, so the barrier would limit it to one fixed step per
+frame, slower than its host. There a result enters when it arrives, and the
+model's next step covers every period that has passed since, up to
+`MAX_MACRO_STEP_DT`. The host's state is the authoritative one, and the page
+corrects its own to it. A host, a desktop client and a page of its own session
+keep the barrier.
+
 ## The macro-step contract (what step 6 actually promises)
 
 The ordering above is *within* a tick. The other half of an FMI-CS master is the

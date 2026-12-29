@@ -9,7 +9,10 @@
 use bevy::camera::{ClearColorConfig, Hdr};
 use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrepass};
 use bevy::light::cascade::DirectionalShadowReference;
-use bevy::light::{ClusteredDecal, LightProbe, PointLight, SpotLight, cluster::ClusterConfig};
+use bevy::light::{
+    ClusteredDecal, LightProbe, PointLight, SpotLight,
+    cluster::{ClusterConfig, ClusterFarZMode, ClusterZConfig},
+};
 use bevy::post_process::bloom::Bloom;
 use bevy::post_process::dof::{DepthOfField, DepthOfFieldMode};
 use bevy::prelude::*;
@@ -425,6 +428,23 @@ struct ClusterableObjectCount(usize);
 #[derive(Component, Debug, Clone, Copy, Default)]
 struct AutoClusterConfig;
 
+/// Light grid of the drawing camera. The processor assigns the lights to its
+/// cells for every picture, and a page has one thread for everything, so there
+/// the cells are larger: a cell then lists a few more lights.
+const CLUSTERED_LIGHT_GRID: ClusterConfig = ClusterConfig::FixedZ {
+    total: if cfg!(target_family = "wasm") {
+        1024
+    } else {
+        4096
+    },
+    z_slices: if cfg!(target_family = "wasm") { 12 } else { 24 },
+    z_config: ClusterZConfig {
+        first_slice_depth: 5.0,
+        far_z_mode: ClusterFarZMode::MaxClusterableObjectRange,
+    },
+    dynamic_resizing: true,
+};
+
 fn count_clusterable_objects(world: &mut World) -> usize {
     world
         .query_filtered::<(), With<PointLight>>()
@@ -463,7 +483,7 @@ impl ClusterableObjectCount {
         if !camera.is_active || self.0 == 0 {
             ClusterConfig::Single
         } else {
-            ClusterConfig::default()
+            CLUSTERED_LIGHT_GRID
         }
     }
 }

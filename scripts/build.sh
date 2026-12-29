@@ -18,7 +18,7 @@
 #
 # Profile:
 #     default          fast dev build
-#     --release        optimized build (web: thin LTO + wasm-opt; native: release)
+#     --release        optimized build (web: thin LTO; native: release)
 #
 # Examples:
 #     ./scripts/build.sh luncosim --release          # optimized web client
@@ -65,7 +65,7 @@ done
 case "$TARGET" in
     luncosim|lunica)
         # WASM client — hand off to the web pipeline (it owns wasm-bindgen,
-        # asset staging, the source-library bundle, the worker, and the optional wasm-opt
+        # asset staging, the source-library bundle, and the worker
         # size pass under --release).
         args=(build "$TARGET")
         [ "$RELEASE" -eq 1 ] && args+=(--release)

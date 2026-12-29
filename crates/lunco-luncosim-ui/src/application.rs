@@ -697,6 +697,8 @@ pub fn run_gui() -> AppExit {
     if args.iter().any(|arg| arg == "--fresh-session") {
         lunco_twin::request_isolated_run();
     }
+    #[cfg(target_family = "wasm")]
+    lunco_luncosim_core::page_log::install();
     if offscreen {
         lunco_luncosim_core::log_build_identity("offscreen");
         return run_single_world(true, options);
@@ -2116,6 +2118,9 @@ fn default_plugins_with_profile(
             },
             ..default()
         });
+    // The page installed its own log (`run_gui`).
+    #[cfg(target_family = "wasm")]
+    let group = group.disable::<bevy::log::LogPlugin>();
 
     let vertical = std::env::args().any(|a| a == "--vertical");
 

@@ -249,7 +249,7 @@ serde. At 60 Hz that's ~0.3 % main-thread overhead.
 ## Memory
 
 Two wasm linear memories share the page. The worker bundle is ~13 MB
-compressed (28 MB wasm, slimmed by `wasm-opt -O2 --strip-debug`). The worker
+compressed (28 MB wasm). The worker
 owns one installed parsed source bundle. The page also receives the worker's
 decoded bincode bytes and incrementally deserializes a separate copy for
 resolution/autocomplete, because wasm memories cannot be shared. Compressed
@@ -301,22 +301,12 @@ step runs on the page thread.
 # Required: wasm32 target
 rustup target add wasm32-unknown-unknown
 
-# Required: wasm-bindgen CLI (the build script also looks at
-# .cargo-bin/bin/wasm-bindgen if you keep a project-local copy).
-cargo install wasm-bindgen-cli
-
-# Strongly recommended: wasm-opt (binaryen). Shrinks the release wasm
-# ~30–40% and cuts in-browser compile time proportionally. The build
-# script auto-detects it on PATH and runs it after wasm-bindgen.
-sudo apt install binaryen          # Debian/Ubuntu (preferred)
-# or: cargo install --locked wasm-opt
+# The build script installs the wasm-bindgen CLI itself, in .cargo-bin, in the
+# version that Cargo.lock names.
 
 # Optional: Node.js http-server (recommended, fallback to python3)
 npm install -g http-server
 ```
-
-If wasm-opt isn't on PATH the build still succeeds — the script logs a
-hint and skips the optimisation pass.
 
 ## Browser clock ownership
 
@@ -361,7 +351,7 @@ wasm-bindgen target/wasm32-unknown-unknown/web-release/lunica.wasm \
 ```
 dist/<binary>/
   lunica.js          # wasm-bindgen JS glue
-  lunica_bg.wasm     # post-wasm-opt binary
+  lunica_bg.wasm     # the module
   lunica.d.ts        # TypeScript declarations
   index.html         # copy of crates/lunco-web/web/index.html (shared template)
   library/
@@ -382,30 +372,32 @@ target/web/<binary>/                          # wasm-bindgen intermediate
 
 Three levers, wired into the build + page:
 
-1. **`wasm-opt` (build step, ~40% smaller).** `build_web.sh` runs
-   `wasm-opt -Oz --converge --strip-debug` if binaryen is on PATH (`-Oz`
-   size-first, `--converge` re-runs to fixpoint). Typical: 103.9 MB →
-   ~60 MB. The Rust side also contributes — `[profile.web-release]` sets
+1. **Release profile (build step).** `[profile.web-release]` sets
    `opt-level = "s"`, `lto = "thin"`, `codegen-units = 1`, `strip = true`,
-   `panic = "abort"`.
+   `panic = "abort"`. Measured on the Crater Cup page in December 2026:
+   `opt-level = 3`, for every crate or only for those that work in each frame,
+   draws no more pictures per second, and the second adds 3.5 MB to the gzip
+   download. A
+   `wasm-opt -O2` pass makes the module 9 % smaller on disk, but 10 % larger
+   once it is compressed, and no faster.
 2. **Streaming compile (page-side, free).** `crates/lunco-web/web/index.html`
    fetches the wasm via a `TransformStream` and hands the live `Response`
    to `init()`, so the browser pipes it into
    `WebAssembly.instantiateStreaming` — compiling chunks as they download.
 3. **Brotli + gzip pre-compression at deploy (~3–4× on the wire).**
    `scripts/deploy_web.sh` emits `.br` (`-q 11 --large_window=24`) and
-   `.gz` (`-9`) siblings for `wasm/js/html/json/css/svg/ts/xml/txt/map`;
-   already-compressed formats (zstd/png/woff2) are skipped. `python -m
+   `.gz` (`-9`) siblings for code, text and the simulator's own formats (USD,
+   Rhai, Modelica, WESL, fonts); already-compressed formats (zstd/png/woff2) are
+   skipped. The simulation server packs what it sends a joining page itself
+   (`/scenario-assets/`, gzip). `python -m
    http.server` won't serve these — production needs `brotli_static on;
    gzip_static on;`.
 
-| stage                       | size      |
-|-----------------------------|-----------|
-| Rust release                | ~104 MB   |
-| `-Oz` + `panic=abort` + LTO | ~70 MB    |
-| `wasm-opt -Oz --converge`   | ~60 MB    |
-| gzip -9 on the wire         | ~14–16 MB |
-| brotli -q 11 on the wire    | ~11–13 MB |
+| `luncosim_bg.wasm`, December 2026 | size   |
+|-----------------------------------|--------|
+| on disk                           | 172 MB |
+| gzip -9 on the wire               | 40 MB  |
+| brotli -q 11 on the wire          | 24 MB  |
 
 Still costs time: Bevy plugin construction at boot (auditing `bevy`
 features to drop unused renderers would help but is shared with the
@@ -432,11 +424,11 @@ transport; native compile checks alone do not establish it.
 `scripts/deploy_web.sh` pre-compresses the bundle (brotli + gzip) and
 rsyncs it to a remote host.
 
-**Local setup:** `sudo apt install brotli binaryen` (deploy still runs
+**Local setup:** `sudo apt install brotli` (deploy still runs
 gzip-only with a warning if brotli is missing).
 
 **Remote (nginx + brotli module):** `sudo apt install nginx
-libnginx-mod-http-brotli`. Site config:
+libnginx-mod-http-brotli-static`. Site config:
 
 ```nginx
 server {
@@ -451,7 +443,7 @@ server {
         application/javascript  js mjs;
     }
 
-    brotli_static on;       # drop if libnginx-mod-http-brotli absent
+    brotli_static on;       # drop if the brotli module is absent
     gzip_static   on;
 
     location ~* \.(?:wasm|js|css|tar\.zst|bin\.zst)$ {
@@ -489,6 +481,5 @@ or remove the `brotli_static on;` line and rely on gzip.
 | 404 on `lunica.js`                          | stale `dist/` after a layout change         | re-run `./scripts/build_web.sh build …`                   |
 | `[source library] failed: …` in status bar  | `dist/<bin>/library/manifest.json` missing/corrupt | re-run `cargo run -p lunco-modelica-assets --bin build_modelica_library_assets` |
 | Model errors `unresolved type reference: Modelica.*` | the library fetch failed, or the page was built without `library/` | read the library's state in the status bar and the fetch's network response; rebuild with `./scripts/build_web.sh build …` |
-| `wasm-opt` step says `not installed`        | binaryen not on PATH                        | see Prerequisites; install or skip                        |
 | Compile spinner forever, no `[worker]` logs | worker bundle didn't init                   | missing/broken `worker_bootstrap.js` (see Bootstrap)      |
 | `br` missing on the wire                    | `libnginx-mod-http-brotli` not loaded       | install it or drop `brotli_static on;`                    |

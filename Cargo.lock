@@ -8106,6 +8106,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "bevy",
+ "flate2",
  "lunco-api",
  "lunco-api-codec",
  "lunco-api-contracts",
@@ -9091,6 +9092,8 @@ dependencies = [
  "lunco-assets-runtime",
  "lunco-settings",
  "strsim",
+ "tracing-log",
+ "tracing-wasm",
  "workspace-hack",
 ]
 

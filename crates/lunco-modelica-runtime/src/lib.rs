@@ -1022,6 +1022,31 @@ impl ModelicaModel {
         Ok(end.max(first))
     }
 
+    /// The communication point of a model whose results the simulation does not
+    /// wait for ([`ModelResultAdmission::WhenArrived`]): the latest whole number
+    /// of its periods that has passed, so one step takes all of them. One step
+    /// covers at most [`MAX_MACRO_STEP_DT`]; the rest follows in later steps.
+    pub fn latest_communication_tick(
+        &self,
+        timeline: &lunco_core_runtime::SimulationTimeline,
+    ) -> Result<u64, String> {
+        let first = self.next_communication_tick(timeline)?;
+        let start_secs = self.master_clock.seconds_at(self.communication_tick);
+        let open_secs = |tick| self.master_clock.seconds_at(tick) - start_secs;
+        let mut end = self.master_clock.elapsed_ticks();
+        if end <= first {
+            return Ok(first);
+        }
+        let mut limit = open_secs(end).min(MAX_MACRO_STEP_DT);
+        if let Some(period) = self.communication_period_secs {
+            limit = ((limit + COMMUNICATION_EPS) / period).floor() * period;
+        }
+        while end > first && open_secs(end) > limit + COMMUNICATION_EPS {
+            end -= 1;
+        }
+        Ok(end)
+    }
+
     /// Admit a physics boundary, or freeze this child while inactive.
     pub fn observe_master_tick(
         &mut self,
@@ -1044,6 +1069,23 @@ impl ModelicaModel {
         self.target_time = 0.0;
         self.last_step_time = 0.0;
     }
+}
+
+/// When the results of model steps enter the simulation.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModelResultAdmission {
+    /// The next fixed step waits for the results of this one, so every run of
+    /// the same inputs gives the same states.
+    #[default]
+    BeforeNextStep,
+    /// A fixed step waits for no model. A result enters when it arrives, and
+    /// the model's next step covers the time that has passed since.
+    ///
+    /// For a browser page that follows a host. The page receives its worker's
+    /// results only between two frames, so waiting would limit it to one fixed
+    /// step per frame, slower than the host it follows. The host's state is the
+    /// authoritative one, and the page corrects its own to it.
+    WhenArrived,
 }
 
 /// UI-agnostic notice emitted by the Modelica runtime.

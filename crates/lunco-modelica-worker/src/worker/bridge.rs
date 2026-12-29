@@ -539,6 +539,17 @@ fn scalar_sample_fingerprint<'a>(values: impl ExactSizeIterator<Item = (&'a str,
     hash.finish()
 }
 
+/// Browser page: wait for model results unless the page follows a host.
+pub fn select_model_result_admission(
+    role: Option<Res<lunco_core_session::NetworkRole>>,
+    mut admission: ResMut<ModelResultAdmission>,
+) {
+    admission.set_if_neq(match role.as_deref() {
+        Some(lunco_core_session::NetworkRole::Client) => ModelResultAdmission::WhenArrived,
+        _ => ModelResultAdmission::BeforeNextStep,
+    });
+}
+
 /// Sends `Step` commands for each active model — **the co-simulation master's
 /// macro-step dispatch**.
 ///
@@ -554,6 +565,7 @@ pub fn spawn_modelica_requests(
     channels: Res<ModelicaChannels>,
     master_tick: Res<lunco_core_runtime::SimTick>,
     timeline: Res<lunco_core_runtime::SimulationTimeline>,
+    result_admission: Res<ModelResultAdmission>,
     mut q_models: Query<(
         Entity,
         &mut ModelicaModel,
@@ -574,6 +586,7 @@ pub fn spawn_modelica_requests(
     {
         return;
     }
+    let awaits_results = *result_admission == ModelResultAdmission::BeforeNextStep;
     let mut worst_secs = 0.0_f64;
     let mut worst_entity = None;
     let mut live_models = 0usize;
@@ -608,9 +621,10 @@ pub fn spawn_modelica_requests(
             );
             continue;
         }
-        let shared_clock_participant = participants
-            .as_deref()
-            .is_none_or(|participants| participants.requires_barrier(entity));
+        let shared_clock_participant = awaits_results
+            && participants
+                .as_deref()
+                .is_none_or(|participants| participants.requires_barrier(entity));
 
         if let Err(error) = model.validated_communication_period_secs() {
             let first_report = model.last_error.as_deref() != Some(error.as_str());
@@ -706,7 +720,12 @@ pub fn spawn_modelica_requests(
         }
 
         // ── Macro step to the next declared communication point ─────────────
-        let stop_tick = match model.next_communication_tick(&timeline) {
+        let stop_tick = if awaits_results {
+            model.next_communication_tick(&timeline)
+        } else {
+            model.latest_communication_tick(&timeline)
+        };
+        let stop_tick = match stop_tick {
             Ok(tick) => tick,
             Err(error) => {
                 model.paused = true;
@@ -821,7 +840,7 @@ pub fn spawn_modelica_requests(
     // simulation clock or permits crossing an unfinished communication point.
     if lag.cooldown > 0 {
         lag.cooldown -= 1;
-    } else if worst_secs > LAG_WARN_SECS {
+    } else if awaits_results && worst_secs > LAG_WARN_SECS {
         warn!(
             "[cosim] Modelica participant is {:.3}s behind its communication point \
              (entity {:?}, {} live model(s)); the shared simulation waits \
@@ -885,9 +904,10 @@ fn include_compile_explanation(diagnostics: &mut [lunco_doc::Diagnostic], error:
 /// session fencing to ignore stale results. On `is_new_model`, clears old data
 /// and unpauses the simulation.
 pub fn handle_modelica_responses(
-    (channels, timeline): (
+    (channels, timeline, result_admission): (
         Res<ModelicaChannels>,
         Res<lunco_core_runtime::SimulationTimeline>,
+        Res<ModelResultAdmission>,
     ),
     inactive: Query<
         (),
@@ -2285,7 +2305,8 @@ pub fn handle_modelica_responses(
             let shared_clock_participant = participants
                 .as_deref()
                 .is_none_or(|participants| participants.requires_barrier(entity));
-            shared_clock_participant
+            *result_admission == ModelResultAdmission::BeforeNextStep
+                && shared_clock_participant
                 && (model.in_flight_step.is_some()
                     || (!model.paused && model.is_compiled && model.is_stepping))
         });
@@ -2303,6 +2324,79 @@ mod compile_fault_tests {
     use super::*;
 
     #[test]
+    fn a_page_that_follows_a_host_steps_on_without_its_model_results() {
+        use lunco_core_runtime::{SimTick, SimulationBarrier};
+        let mut app = App::new();
+        app.add_message::<ModelicaNotice>()
+            .add_message::<ModelicaSessionStarted>()
+            .init_resource::<SimulationBarrier>()
+            .init_resource::<SimTick>()
+            .init_resource::<CosimLag>()
+            .init_resource::<ModelicaResponseBacklog>()
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
+            .init_resource::<ModelResultAdmission>()
+            .insert_resource(lunco_core_session::NetworkRole::Client)
+            .add_systems(PreUpdate, select_model_result_admission)
+            .add_systems(First, handle_modelica_responses)
+            .add_systems(FixedLast, spawn_modelica_requests);
+        let (tx_result, rx_result) = crossbeam_channel::unbounded();
+        let (tx_command, commands) = crossbeam_channel::unbounded();
+        app.insert_resource(ModelicaChannels {
+            preparation_rx: crossbeam_channel::never(),
+            tx: tx_command,
+            rx: rx_result,
+        });
+        let entity = app
+            .world_mut()
+            .spawn((
+                ModelicaModel {
+                    session_id: 1,
+                    next_step_id: 1,
+                    is_compiled: true,
+                    paused: false,
+                    ..Default::default()
+                },
+                ModelicaVariables::default(),
+            ))
+            .id();
+        app.world_mut().run_schedule(PreUpdate);
+        let step_to = |app: &mut App, tick: u64| {
+            app.world_mut().resource_mut::<SimTick>().0 = tick;
+            app.world_mut().run_schedule(FixedLast);
+            assert!(!app.world().resource::<SimulationBarrier>().held);
+        };
+        // One step is under way while the page goes on for three more ticks.
+        for tick in 1..=4 {
+            step_to(&mut app, tick);
+        }
+        let ModelicaCommand::Step {
+            step_id, stop_time, ..
+        } = commands.try_recv().unwrap()
+        else {
+            panic!("the first command is a step");
+        };
+        assert!(commands.try_recv().is_err(), "one step at a time");
+        tx_result
+            .send(ModelicaResult {
+                entity,
+                session_id: 1,
+                step_id: Some(step_id),
+                new_time: stop_time,
+                ..Default::default()
+            })
+            .unwrap();
+        app.world_mut().run_schedule(First);
+        assert!(!app.world().resource::<SimulationBarrier>().held);
+        step_to(&mut app, 5);
+        let ModelicaCommand::Step { start_time, dt, .. } = commands.try_recv().unwrap() else {
+            panic!("the second command is a step");
+        };
+        let secs_per_tick = stop_time;
+        assert_eq!(start_time, stop_time);
+        assert!((dt - 4.0 * secs_per_tick).abs() < 1e-9, "{dt}");
+    }
+
+    #[test]
     fn paused_in_flight_step_holds_until_its_exact_result_is_admitted() {
         let mut app = App::new();
         app.add_message::<ModelicaNotice>()
@@ -2310,6 +2404,7 @@ mod compile_fault_tests {
             .init_resource::<lunco_core_runtime::SimulationBarrier>()
             .init_resource::<ModelicaResponseBacklog>()
             .init_resource::<lunco_core_runtime::SimulationTimeline>()
+            .init_resource::<ModelResultAdmission>()
             .add_systems(First, handle_modelica_responses);
         let (results, received) = crossbeam_channel::unbounded();
         let (commands, _requests) = crossbeam_channel::unbounded();
@@ -2514,6 +2609,7 @@ mod compile_fault_tests {
                 .init_resource::<lunco_core_runtime::SimulationBarrier>()
                 .init_resource::<ModelicaResponseBacklog>()
                 .init_resource::<lunco_core_runtime::SimulationTimeline>()
+                .init_resource::<ModelResultAdmission>()
                 .add_systems(First, handle_modelica_responses);
             let (tx_result, rx_result) = crossbeam_channel::unbounded();
             let (tx_command, _rx_command) = crossbeam_channel::unbounded();
@@ -2636,6 +2732,7 @@ mod compile_fault_tests {
             .add_message::<ModelicaSessionStarted>()
             .init_resource::<lunco_core::RuntimeFaults>()
             .init_resource::<ModelicaResponseBacklog>()
+            .init_resource::<ModelResultAdmission>()
             .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .add_systems(
                 First,
@@ -2728,6 +2825,7 @@ mod compile_fault_tests {
             .init_resource::<lunco_doc_bevy::DocumentDiagnostics>()
             .init_resource::<ModelicaResponseBacklog>()
             .init_resource::<lunco_core_runtime::SimulationTimeline>()
+            .init_resource::<ModelResultAdmission>()
             .add_systems(First, handle_modelica_responses);
         let document = lunco_doc::DocumentId::new(1);
         app.world_mut()
@@ -2962,6 +3060,7 @@ mod compile_fault_tests {
             .add_message::<ModelicaSessionStarted>()
             .init_resource::<ModelicaResponseBacklog>()
             .init_resource::<lunco_core_runtime::SimulationTimeline>()
+            .init_resource::<ModelResultAdmission>()
             .add_systems(First, handle_modelica_responses);
         let (results, received) = crossbeam_channel::unbounded();
         let (commands, _requests) = crossbeam_channel::unbounded();
@@ -3061,6 +3160,7 @@ mod compile_fault_tests {
             .add_message::<ModelicaSessionStarted>()
             .init_resource::<ModelicaResponseBacklog>()
             .init_resource::<lunco_core_runtime::SimulationTimeline>()
+            .init_resource::<ModelResultAdmission>()
             .add_systems(First, handle_modelica_responses);
 
         let (tx_result, rx_result) = crossbeam_channel::unbounded();
@@ -3188,6 +3288,7 @@ mod compile_fault_tests {
             .init_resource::<lunco_core::RuntimeFaults>()
             .init_resource::<ModelicaResponseBacklog>()
             .init_resource::<lunco_core_runtime::SimulationTimeline>()
+            .init_resource::<ModelResultAdmission>()
             .add_systems(First, handle_modelica_responses);
 
         let (tx_result, rx_result) = crossbeam_channel::unbounded();
@@ -3324,6 +3425,7 @@ mod compile_fault_tests {
 
         app.init_resource::<ModelicaResponseBacklog>()
             .init_resource::<lunco_core_runtime::SimulationTimeline>()
+            .init_resource::<ModelResultAdmission>()
             .add_systems(First, handle_modelica_responses);
         app.add_systems(
             Update,
@@ -3444,6 +3546,7 @@ mod document_runtime_owner_tests {
             .add_observer(retire_closed_twin_models)
             .init_resource::<ModelicaResponseBacklog>()
             .init_resource::<lunco_core_runtime::SimulationTimeline>()
+            .init_resource::<ModelResultAdmission>()
             .add_systems(First, handle_modelica_responses);
         let (tx, rx) = crossbeam_channel::unbounded();
         let (results, result_rx) = crossbeam_channel::unbounded();

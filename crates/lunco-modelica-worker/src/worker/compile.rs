@@ -1181,6 +1181,7 @@ mod tests {
             .init_resource::<super::super::ModelicaResponseBacklog>()
             .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .insert_resource(lunco_core_runtime::SimTick(3))
+            .init_resource::<ModelResultAdmission>()
             .add_systems(First, super::super::handle_modelica_responses)
             .add_systems(Update, dispatch_modelica_compile_requests)
             .add_systems(FixedLast, super::super::spawn_modelica_requests);
@@ -1380,6 +1381,7 @@ mod tests {
             .add_message::<ModelicaSessionStarted>()
             .init_resource::<super::super::ModelicaResponseBacklog>()
             .init_resource::<lunco_core_runtime::SimulationTimeline>()
+            .init_resource::<ModelResultAdmission>()
             .add_systems(Update, super::super::handle_modelica_responses);
         let (tx, _commands) = crossbeam_channel::unbounded();
         let (results, rx) = crossbeam_channel::unbounded();

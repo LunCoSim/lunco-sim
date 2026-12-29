@@ -211,7 +211,8 @@ impl Plugin for ModelicaExecutionPlugin {
                     .in_set(lunco_core::RuntimeCycleSet::Lifecycle),
             );
         app.add_plugins(lunco_modelica_telemetry::ModelicaTelemetryPlugin);
-        app.init_resource::<lunco_modelica_worker::worker::CosimLag>();
+        app.init_resource::<lunco_modelica_worker::worker::CosimLag>()
+            .init_resource::<lunco_modelica_runtime::ModelResultAdmission>();
         app.register_type::<ModelicaModel>()
             .register_type::<ModelicaVariables>()
             .add_observer(lunco_modelica_worker::worker::on_remove_modelica)
@@ -246,6 +247,10 @@ impl Plugin for ModelicaExecutionPlugin {
 
         #[cfg(target_arch = "wasm32")]
         {
+            app.add_systems(
+                PreUpdate,
+                lunco_modelica_worker::worker::select_model_result_admission,
+            );
             app.add_systems(Update, worker_transport::pump_commands_to_worker);
             app.add_systems(Update, |_world: &mut World| {
                 worker_transport::pump_worker_respawns();

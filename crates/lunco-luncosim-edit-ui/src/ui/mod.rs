@@ -321,7 +321,8 @@ fn refresh_view_help_controls(
             || q_bindings
                 .get(entity)
                 .is_ok_and(|binding| binding.is_changed())
-            || q_inputs.get(entity).is_ok_and(|inputs| inputs.is_changed())
+            // The rows name the ports; a port's value changes in every step.
+            || q_inputs.get(entity).is_ok_and(|inputs| inputs.is_added())
     });
     if *published && !bindings.is_changed() && !target_changed && !endpoint_changed {
         return;
