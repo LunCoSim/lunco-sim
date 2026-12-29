@@ -9,7 +9,7 @@ use bevy::prelude::Resource;
 /// Each map is as large as the views need and at most one layer.
 pub const SPOT_SHADOW_LAYERS: u32 = 8;
 
-/// What the renderer did with the shadow maps in one frame.
+/// What the renderer did with the shadow maps in one frame, and in all frames so far.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShadowMapCounts {
     /// Maps that were drawn.
@@ -20,6 +20,11 @@ pub struct ShadowMapCounts {
     pub drawn_on_copy: u32,
     /// The side of the map of each spot light in texels, the largest first.
     pub spot_sizes: Vec<u32>,
+    /// Maps that were drawn in all frames so far. The difference between two reads
+    /// covers every frame between them.
+    pub drawn_in_total: u64,
+    /// Those of them that began with a copy of the casters at rest.
+    pub drawn_on_copy_in_total: u64,
 }
 
 /// The shadow maps of the most recent frame that was rendered.
@@ -30,9 +35,15 @@ pub struct ShadowMapCounts {
 pub struct ShadowMapWork(Arc<Mutex<ShadowMapCounts>>);
 
 impl ShadowMapWork {
-    /// Replace the counts. Only the renderer calls this.
-    pub fn publish(&self, counts: ShadowMapCounts) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = counts;
+    /// Replace the counts of the frame, and add them to the totals. Only the renderer
+    /// calls this.
+    pub fn publish(&self, frame: ShadowMapCounts) {
+        let mut counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *counts = ShadowMapCounts {
+            drawn_in_total: counts.drawn_in_total + u64::from(frame.drawn),
+            drawn_on_copy_in_total: counts.drawn_on_copy_in_total + u64::from(frame.drawn_on_copy),
+            ..frame
+        };
     }
 
     pub fn counts(&self) -> ShadowMapCounts {
@@ -56,8 +67,17 @@ mod tests {
             kept: 4,
             drawn_on_copy: 1,
             spot_sizes: vec![1024, 512],
+            ..Default::default()
         };
         work.publish(counts.clone());
-        assert_eq!(reader.counts(), counts);
+        work.publish(counts.clone());
+        assert_eq!(
+            reader.counts(),
+            ShadowMapCounts {
+                drawn_in_total: 6,
+                drawn_on_copy_in_total: 2,
+                ..counts
+            }
+        );
     }
 }

@@ -240,20 +240,18 @@ fn finding(rule, severity, subject, message) {
 
 /// The applied schemas of `path`, from the generic prim projection — the escape
 /// hatch that lets a rule ask about a schema no fact was pre-chewed for.
-fn schemas_of(facts, path) {
-    for p in facts.prims {
-        if p.path == path { return p.schemas; }
-    }
-    []
+fn schemas_of(path) {
+    let prim = this.prim_at[path];
+    if prim == () { [] } else { prim.schemas }
 }
 
 /// A collision-enabled prim without PhysicsCollisionAPI is ignored by the
 /// USD-to-Avian compound reader. Terrain and PhysX wheel realizations are
 /// excluded here because their dedicated owner rules provide the correct
 /// realization-specific repair.
-fn collision_enabled_without_api(facts) {
+fn collision_enabled_without_api() {
     let out = [];
-    for path in facts.collision_enabled_without_api {
+    for path in this.collision_enabled_without_api {
         out.push(finding(
             "collision-enabled-without-api",
             "error",
@@ -312,9 +310,9 @@ fn raycast_wheel_collision_finding(part) {
     ()
 }
 
-fn wheel_realization_collision_contract(facts) {
+fn wheel_realization_collision_contract() {
     let out = [];
-    for part in facts.vehicle_parts {
+    for part in this.vehicle_parts {
         if !part.wheel_projector { continue; }
         let f = if part.physical_wheel {
             physical_wheel_collision_finding(part)
@@ -328,14 +326,14 @@ fn wheel_realization_collision_contract(facts) {
 
 /// USD permits mesh wheel colliders. Their discrete collision envelope can
 /// disturb rolling contact; this is a model-fidelity warning, not a rejection.
-fn mesh_wheel_rolling_contact(facts) {
+fn mesh_wheel_rolling_contact() {
     let out = [];
-    for part in facts.vehicle_parts {
+    for part in this.vehicle_parts {
         if part.type != "Mesh" || !part.collision_api
             || part.collision_state != "enabled" || part.visual_only {
             continue;
         }
-        if !schemas_of(facts, part.body).contains("PhysxVehicleWheelAPI") {
+        if !this.schemas_of(part.body).contains("PhysxVehicleWheelAPI") {
             continue;
         }
         out.push(finding("wheel-mesh-rolling-contact", "warn", part.path,
@@ -348,9 +346,9 @@ fn mesh_wheel_rolling_contact(facts) {
 /// collision owner. Purpose/disabled metadata are explicit alternatives; an
 /// unannotated visual shape is a silently dropped part. Wheel realizations have
 /// their own stricter contract above.
-fn vehicle_part_collision_contract(facts) {
+fn vehicle_part_collision_contract() {
     let out = [];
-    for part in facts.vehicle_parts {
+    for part in this.vehicle_parts {
         if part.physical_wheel { continue; }
         if part.contract == "collider"
             || part.contract == "projector"
@@ -386,10 +384,10 @@ fn is_modelica_network(scope) {
 /// authored policy owns severity and wording, so this contract can evolve
 /// without rebuilding the scene-validation crate. No duplicated spelling list
 /// lives here: `valid` is evidence from the single runtime authority.
-fn control_binding_contract(facts) {
+fn control_binding_contract() {
     let out = [];
-    if facts.control_bindings == () { return out; }
-    for binding in facts.control_bindings {
+    if this.control_bindings == () { return out; }
+    for binding in this.control_bindings {
         if binding.valid { continue; }
         let message = "names `" + binding.intent + "`, which is not a control intent; "
             + "the loader skips it, so this binding never actuates anything";
@@ -416,10 +414,10 @@ fn lunar_surface_continuation_action(facts) {
     #{ action: "hold" }
 }
 
-fn shader_interface_contract(facts) {
+fn shader_interface_contract() {
     let out = [];
-    if facts.shader_interfaces == () { return out; }
-    for shader in facts.shader_interfaces {
+    if this.shader_interfaces == () { return out; }
+    for shader in this.shader_interfaces {
         if !shader.source_reflected { continue; }
         let declares_contract = shader.declared_interface != ""
             || shader.continuation_required;
@@ -451,10 +449,10 @@ fn shader_interface_contract(facts) {
 
 /// The renderer refuses a shader that does not fit the terminal of its material, such
 /// as a volume that draws its own final colour. Its reason names the remedy.
-fn shader_stage_refused(facts) {
+fn shader_stage_refused() {
     let out = [];
-    if facts.shader_stage_errors == () { return out; }
-    for shader in facts.shader_stage_errors {
+    if this.shader_stage_errors == () { return out; }
+    for shader in this.shader_stage_errors {
         out.push(finding("shader-stage-refused", "error", shader.geometry,
             shader.shader_path + " cannot draw this geometry: " + shader.error));
     }
@@ -462,10 +460,10 @@ fn shader_stage_refused(facts) {
 }
 
 /// A wire on a Shader prim is valid USD, but nothing reads it.
-fn shader_prim_wire_unread(facts) {
+fn shader_prim_wire_unread() {
     let out = [];
-    if facts.shader_prim_wires == () { return out; }
-    for wire in facts.shader_prim_wires {
+    if this.shader_prim_wires == () { return out; }
+    for wire in this.shader_prim_wires {
         let name = "`inputs:" + wire.input + "`";
         let m = "nothing reads the connection of " + name + " to <" + wire.source + "> — ";
         if !wire.wesl {
@@ -492,10 +490,10 @@ fn shader_prim_wire_unread(facts) {
 
 /// A wire on geometry that names a parameter of the WESL file reaches it only
 /// when the Shader prim declares that parameter.
-fn shader_parameter_wire_undeclared(facts) {
+fn shader_parameter_wire_undeclared() {
     let out = [];
-    if facts.shader_parameter_wires == () { return out; }
-    for wire in facts.shader_parameter_wires {
+    if this.shader_parameter_wires == () { return out; }
+    for wire in this.shader_parameter_wires {
         if wire.program { continue; }
         let m = "the connection of `inputs:" + wire.input + "` does not reach the shader value `";
         m += wire.parameter + "` of " + wire.shader_path + " — ";
@@ -515,70 +513,77 @@ fn shader_parameter_wire_undeclared(facts) {
     out
 }
 
+/// Every rule is a method of the facts, `facts.rule()`: Rhai copies an argument
+/// of a script function and passes `this` by reference, and the facts of a large
+/// scene are too big to copy for each rule, let alone for each prim.
 fn lint_usd(facts) {
+    // The prims by path, for the rules that look one up.
+    let prim_at = #{};
+    for prim in facts.prims { prim_at[prim.path] = prim; }
+    facts.prim_at = prim_at;
     let out = [];
-    for f in shader_interface_contract(facts) { out.push(f); }
-    for f in shader_prim_wire_unread(facts) { out.push(f); }
-    for f in shader_parameter_wire_undeclared(facts) { out.push(f); }
-    for f in shader_stage_refused(facts) { out.push(f); }
-    for f in control_binding_contract(facts) { out.push(f); }
-    for f in stage_meters_per_unit_missing(facts) { out.push(f); }
-    for f in epoch_api_requires_authored_time(facts) { out.push(f); }
-    for f in physics_scene_step_rate_invalid(facts) { out.push(f); }
-    for f in physics_scene_substeps_invalid(facts) { out.push(f); }
-    for f in site_anchor_gravity_source(facts) { out.push(f); }
-    for f in sight_line_contract(facts) { out.push(f); }
-    for f in stand_in_light_contract(facts) { out.push(f); }
-    for f in volume_light_contract(facts) { out.push(f); }
-    for f in atmosphere_contract(facts) { out.push(f); }
-    for f in direction_consumer_contract(facts) { out.push(f); }
-    for f in connection_contract(facts) { out.push(f); }
-    for f in runtime_connection_contract(facts) { out.push(f); }
-    for f in runtime_connection_engineering_contract(facts) { out.push(f); }
-    for f in runtime_port_owner_contract(facts) { out.push(f); }
-    for f in runtime_joint_contract(facts) { out.push(f); }
-    for f in collision_enabled_without_api(facts) { out.push(f); }
-    for f in wheel_realization_collision_contract(facts) { out.push(f); }
-    for f in mesh_wheel_rolling_contact(facts) { out.push(f); }
-    for f in vehicle_part_collision_contract(facts) { out.push(f); }
-    for f in unsupported_program_prim_type(facts) { out.push(f); }
-    for f in connector_requires_modelica(facts) { out.push(f); }
-    for f in connector_requires_network_root(facts) { out.push(f); }
-    for f in nested_body_no_joint(facts) { out.push(f); }
-    for f in mass_without_collider(facts) { out.push(f); }
-    for f in mass_contribution_with_collider(facts) { out.push(f); }
-    for f in nested_link_node(facts) { out.push(f); }
-    for f in joint_target_not_a_body(facts) { out.push(f); }
+    for f in facts.shader_interface_contract() { out.push(f); }
+    for f in facts.shader_prim_wire_unread() { out.push(f); }
+    for f in facts.shader_parameter_wire_undeclared() { out.push(f); }
+    for f in facts.shader_stage_refused() { out.push(f); }
+    for f in facts.control_binding_contract() { out.push(f); }
+    for f in facts.stage_meters_per_unit_missing() { out.push(f); }
+    for f in facts.epoch_api_requires_authored_time() { out.push(f); }
+    for f in facts.physics_scene_step_rate_invalid() { out.push(f); }
+    for f in facts.physics_scene_substeps_invalid() { out.push(f); }
+    for f in facts.site_anchor_gravity_source() { out.push(f); }
+    for f in facts.sight_line_contract() { out.push(f); }
+    for f in facts.stand_in_light_contract() { out.push(f); }
+    for f in facts.volume_light_contract() { out.push(f); }
+    for f in facts.atmosphere_contract() { out.push(f); }
+    for f in facts.direction_consumer_contract() { out.push(f); }
+    for f in facts.connection_contract() { out.push(f); }
+    for f in facts.runtime_connection_contract() { out.push(f); }
+    for f in facts.runtime_connection_engineering_contract() { out.push(f); }
+    for f in facts.runtime_port_owner_contract() { out.push(f); }
+    for f in facts.runtime_joint_contract() { out.push(f); }
+    for f in facts.collision_enabled_without_api() { out.push(f); }
+    for f in facts.wheel_realization_collision_contract() { out.push(f); }
+    for f in facts.mesh_wheel_rolling_contact() { out.push(f); }
+    for f in facts.vehicle_part_collision_contract() { out.push(f); }
+    for f in facts.unsupported_program_prim_type() { out.push(f); }
+    for f in facts.connector_requires_modelica() { out.push(f); }
+    for f in facts.connector_requires_network_root() { out.push(f); }
+    for f in facts.nested_body_no_joint() { out.push(f); }
+    for f in facts.mass_without_collider() { out.push(f); }
+    for f in facts.mass_contribution_with_collider() { out.push(f); }
+    for f in facts.nested_link_node() { out.push(f); }
+    for f in facts.joint_target_not_a_body() { out.push(f); }
     for j in facts.joints {
         if j.resolved_bodies.len()==2 && j.resolved_bodies[0]==j.resolved_bodies[1] {
             out.push(finding("joint-same-body", "error", j.path,
                 "Both joint endpoints resolve to the same rigid body; a constraint requires distinct bodies."));
         }
     }
-    for f in dynamic_body_no_collider(facts) { out.push(f); }
-    for f in mass_outside_any_body(facts) { out.push(f); }
-    for f in inertia_principal_axes_unpaired(facts) { out.push(f); }
-    for f in shape_under_shape(facts) { out.push(f); }
-    for f in kind_outside_model_hierarchy(facts) { out.push(f); }
-    for f in lunco_property_undeclared(facts) { out.push(f); }
-    for f in axle_inertia_too_small(facts) { out.push(f); }
-    for f in invalid_joint_drive_coefficients(facts) { out.push(f); }
-    for f in invalid_joint_armature(facts) { out.push(f); }
-    for f in invalid_gear_drive(facts) { out.push(f); }
-    for f in invalid_wheel_attachment_topology(facts) { out.push(f); }
-    for f in sprung_foot_not_lowest(facts) { out.push(f); }
-    for f in body_is_its_own_scaled_mesh(facts) { out.push(f); }
-    for f in filtered_pair_is_inert(facts) { out.push(f); }
-    for f in collision_group_is_inert(facts) { out.push(f); }
-    for f in empty_component_network(facts) { out.push(f); }
-    for f in invalid_collection(facts) { out.push(f); }
-    for f in invalid_component_collection(facts) { out.push(f); }
-    for f in invalid_network_synthesizer(facts) { out.push(f); }
-    for f in telemetry_target_contract(facts) { out.push(f); }
-    for f in dangling_network_connector(facts) { out.push(f); }
-    for f in invalid_network_program_source(facts) { out.push(f); }
-    for f in invalid_modelica_causal_cardinality(facts) { out.push(f); }
-    for f in ambiguous_modelica_boundary(facts) { out.push(f); }
+    for f in facts.dynamic_body_no_collider() { out.push(f); }
+    for f in facts.mass_outside_any_body() { out.push(f); }
+    for f in facts.inertia_principal_axes_unpaired() { out.push(f); }
+    for f in facts.shape_under_shape() { out.push(f); }
+    for f in facts.kind_outside_model_hierarchy() { out.push(f); }
+    for f in facts.lunco_property_undeclared() { out.push(f); }
+    for f in facts.axle_inertia_too_small() { out.push(f); }
+    for f in facts.invalid_joint_drive_coefficients() { out.push(f); }
+    for f in facts.invalid_joint_armature() { out.push(f); }
+    for f in facts.invalid_gear_drive() { out.push(f); }
+    for f in facts.invalid_wheel_attachment_topology() { out.push(f); }
+    for f in facts.sprung_foot_not_lowest() { out.push(f); }
+    for f in facts.body_is_its_own_scaled_mesh() { out.push(f); }
+    for f in facts.filtered_pair_is_inert() { out.push(f); }
+    for f in facts.collision_group_is_inert() { out.push(f); }
+    for f in facts.empty_component_network() { out.push(f); }
+    for f in facts.invalid_collection() { out.push(f); }
+    for f in facts.invalid_component_collection() { out.push(f); }
+    for f in facts.invalid_network_synthesizer() { out.push(f); }
+    for f in facts.telemetry_target_contract() { out.push(f); }
+    for f in facts.dangling_network_connector() { out.push(f); }
+    for f in facts.invalid_network_program_source() { out.push(f); }
+    for f in facts.invalid_modelica_causal_cardinality() { out.push(f); }
+    for f in facts.ambiguous_modelica_boundary() { out.push(f); }
     out
 }
 
@@ -588,9 +593,9 @@ fn lint_usd(facts) {
 /// are checked again against the live PortRegistry by RunLint. This policy
 /// keeps the finding actionable and points at the consuming property so an
 /// editor can focus it.
-fn connection_contract(facts) {
+fn connection_contract() {
     let out = [];
-    for prim in facts.prims {
+    for prim in this.prims {
         for issue in connection_prim_contract(prim) { out.push(issue); }
     }
     out
@@ -655,9 +660,9 @@ fn connection_source_type_mismatch(subject, source_path, source_type, target_typ
 /// A runtime provider may expose a port only after projection. The fact
 /// producer checks the exact live direction/name; this policy decides whether
 /// the result is a warning while projection settles or an actionable error.
-fn runtime_connection_contract(facts) {
+fn runtime_connection_contract() {
     let out = [];
-    for connection in facts.runtime_connections {
+    for connection in this.runtime_connections {
         if connection.direction == "" {
             let message = "connects to <";
             message += connection.source;
@@ -709,10 +714,10 @@ fn runtime_connection_contract(facts) {
 }
 
 /// Binding owns engineering compatibility; lint explains the same rejection.
-fn runtime_connection_engineering_contract(facts) {
+fn runtime_connection_engineering_contract() {
     let out = [];
-    if facts.runtime_connection_contracts == () { return out; }
-    for connection in facts.runtime_connection_contracts {
+    if this.runtime_connection_contracts == () { return out; }
+    for connection in this.runtime_connection_contracts {
         out.push(finding("connection-engineering-contract-invalid", "error", connection.subject,
             connection.error + "; correct the endpoint units/frames or author an explicit transform."));
     }
@@ -758,10 +763,10 @@ fn port_collision_message(collision, owner_lines) {
         + "; give the owners distinct public port names"
 }
 
-fn runtime_port_owner_contract(facts) {
+fn runtime_port_owner_contract() {
     let out = [];
-    if facts.runtime_port_collisions == () { return out; }
-    for collision in facts.runtime_port_collisions {
+    if this.runtime_port_collisions == () { return out; }
+    for collision in this.runtime_port_collisions {
         let owner_lines = port_owner_lines(collision);
         let message = port_collision_message(collision, owner_lines);
         out.push(finding("port-owner-collision", "error", collision.subject, message));
@@ -778,10 +783,10 @@ fn runtime_joint_state_present(joint) {
     joint.pending || joint.native || joint.graph || joint.detach_requested
 }
 
-fn runtime_joint_contract(facts) {
+fn runtime_joint_contract() {
     let out = [];
-    if facts.runtime_joints == () { return out; }
-    for joint in facts.runtime_joints {
+    if this.runtime_joints == () { return out; }
+    for joint in this.runtime_joints {
         if joint.effort_error != () {
             out.push(finding("joint-effort-contract-invalid", "error", joint.subject,
                 joint.effort_error + "; use one external torque/motion boundary and disable the native motor."));
@@ -820,9 +825,9 @@ fn runtime_joint_contract(facts) {
 /// port or names exactly one measured prim through the standard relationship.
 /// A Scope with no runtime surface is never allowed to self-bind: that would
 /// create a channel which is visible in metadata but has no producer.
-fn telemetry_target_contract(facts) {
+fn telemetry_target_contract() {
     let out = [];
-    for declaration in facts.telemetry_declarations {
+    for declaration in this.telemetry_declarations {
         let path = declaration.path;
         if !declaration.source_valid {
             out.push(telemetry_source_missing_finding(path));
@@ -900,9 +905,9 @@ fn telemetry_target_missing_finding(path) {
 
 /// The native motor owner integrates dimensional force and acceleration laws
 /// implicitly. Rhai reports invalid authored coefficients from composed facts.
-fn invalid_joint_drive_coefficients(facts) {
+fn invalid_joint_drive_coefficients() {
     let out=[];
-    for drive in facts.drives {
+    for drive in this.drives {
         if !drive.valid && !(drive.stiffness<0.0 || drive.damping<0.0) {
             out.push(finding("joint-drive-invalid-parameters","error",drive.path,
                 "Drive targets and gains must be finite; the force limit must be non-negative, with positive infinity denoting no limit."));
@@ -921,9 +926,9 @@ fn invalid_joint_drive_coefficients(facts) {
 
 /// The revolute solve installs an armature only when it is finite and
 /// non-negative on a hinge; the runtime rejects the joint otherwise.
-fn invalid_joint_armature(facts) {
+fn invalid_joint_armature() {
     let out=[];
-    for armature in facts.armatures {
+    for armature in this.armatures {
         if armature.valid { continue; }
         out.push(finding("joint-armature-invalid","error",armature.path,
             armature.error + ". Author physxJoint:armature as a finite rotor inertia >= 0 on a PhysicsRevoluteJoint."));
@@ -936,9 +941,9 @@ fn invalid_joint_armature(facts) {
 /// report that authoring error before a run. Positive coefficients are not
 /// rejected here because the mobility owner resolves them implicitly per
 /// substep, so there is no asset-specific stiffness limit to guess in policy.
-fn invalid_gear_drive(facts) {
+fn invalid_gear_drive() {
     let out = [];
-    for drive in facts.gear_drives {
+    for drive in this.gear_drives {
         if drive.valid { continue; }
         let m = "has a malformed PhysxPhysicsGearJoint angular drive or ratio — the canonical USD-sim reader refuses to install this coupling. Author a finite non-zero gearRatio, finite non-negative stiffness/damping/maxForce, and drive:angular:physics:type = force or acceleration.";
         out.push(finding("invalid-gear-drive", "error", drive.path, m));
@@ -949,9 +954,9 @@ fn invalid_gear_drive(facts) {
 /// The standard wheel attachment is the one identity that connects a wheel to
 /// its tire, suspension and vehicle index. Runtime admission rejects an absent
 /// or ambiguous binding; report the same canonical result before simulation.
-fn invalid_wheel_attachment_topology(facts) {
+fn invalid_wheel_attachment_topology() {
     let out = [];
-    for wheel in facts.wheel_attachments {
+    for wheel in this.wheel_attachments {
         if wheel.visual_error != () {
             out.push(finding("wheel-visual-contract", "error", wheel.path, wheel.visual_error));
         }
@@ -959,7 +964,7 @@ fn invalid_wheel_attachment_topology(facts) {
         let m = "has no unique PhysxVehicleWheelAttachmentAPI binding — the runtime refuses to spawn this wheel. Author exactly one direct or relationship-form attachment with a wheel, suspension, tire and non-negative index.";
         out.push(finding("invalid-wheel-attachment-topology", "error", wheel.path, m));
     }
-    for path in facts.invalid_wheel_attachments {
+    for path in this.invalid_wheel_attachments {
         let m = "is an invalid PhysxVehicleWheelAttachmentAPI topology — the canonical runtime resolver refused this attachment instead of selecting a first or last target. Author one singular wheel, suspension, tire and index relationship.";
         out.push(finding("invalid-wheel-attachment-topology", "error", path, m));
     }
@@ -969,11 +974,11 @@ fn invalid_wheel_attachment_topology(facts) {
 /// A link endpoint must be the single physical phase centre of its assembly.
 /// A nested endpoint is always a duplicate declaration and would create a
 /// spurious short link between the parent and child nodes.
-fn nested_link_node(facts) {
+fn nested_link_node() {
     let out = [];
-    for prim in facts.prims {
+    for prim in this.prims {
         if !is_link_prim(prim) { continue; }
-        if has_link_parent(prim.parent, facts) {
+        if this.has_link_parent(prim.parent) {
             let issue = nested_link_finding(prim.path);
             out.push(issue);
         }
@@ -985,13 +990,8 @@ fn is_link_prim(prim) {
     prim.schemas.contains("LunCoLinkAPI")
 }
 
-fn has_link_parent(path, facts) {
-    for prim in facts.prims {
-        if prim.path == path {
-            return is_link_prim(prim);
-        }
-    }
-    false
+fn has_link_parent(path) {
+    this.schemas_of(path).contains("LunCoLinkAPI")
 }
 
 fn nested_link_finding(path) {
@@ -1007,9 +1007,9 @@ fn nested_link_finding(path) {
 /// centimetres (0.01 m/unit). LunCo assets are authored in explicit metres, so
 /// omission is a warning: it is valid USD but an easy way to import a scene at
 /// 1/100 scale when the author meant metres.
-fn stage_meters_per_unit_missing(facts) {
+fn stage_meters_per_unit_missing() {
     let out = [];
-    if !facts.stage.meters_per_unit_authored {
+    if !this.stage.meters_per_unit_authored {
         out.push(finding(
             "stage-meters-per-unit-missing",
             "warn",
@@ -1023,14 +1023,14 @@ fn stage_meters_per_unit_missing(facts) {
 /// One scene has one simulation clock. An unreadable, out-of-range, or
 /// disagreeing physxScene:timeStepsPerSecond faults the scene at load with
 /// `simulation-rate-invalid`; lint names the authored cause first.
-fn physics_scene_step_rate_invalid(facts) {
+fn physics_scene_step_rate_invalid() {
     let out = [];
-    if facts.stage.step_rate_error != () {
+    if this.stage.step_rate_error != () {
         out.push(finding(
             "physics-scene-step-rate-invalid",
             "error",
             "<stage>",
-            facts.stage.step_rate_error + ". Author one integer physxScene:timeStepsPerSecond on the PhysicsScene, or omit it for the default rate.",
+            this.stage.step_rate_error + ". Author one integer physxScene:timeStepsPerSecond on the PhysicsScene, or omit it for the default rate.",
         ));
     }
     out
@@ -1038,14 +1038,14 @@ fn physics_scene_step_rate_invalid(facts) {
 
 /// One scene has one solver. An unreadable, out-of-range, or disagreeing
 /// lunco:physics:substeps is not applied, and the scene keeps its earlier count.
-fn physics_scene_substeps_invalid(facts) {
+fn physics_scene_substeps_invalid() {
     let out = [];
-    if facts.stage.physics_substeps_error != () {
+    if this.stage.physics_substeps_error != () {
         out.push(finding(
             "physics-scene-substeps-invalid",
             "error",
             "<stage>",
-            facts.stage.physics_substeps_error + ". Author one integer lunco:physics:substeps from 1 to 64 on the PhysicsScene, or omit it for the standard 8.",
+            this.stage.physics_substeps_error + ". Author one integer lunco:physics:substeps from 1 to 64 on the PhysicsScene, or omit it for the standard 8.",
         ));
     }
     out
@@ -1054,16 +1054,16 @@ fn physics_scene_substeps_invalid(facts) {
 /// `LunCoEpochAPI` opts the scene into a repeatable authored epoch. A scene with
 /// celestial sources but no valid root epoch uses current computer time; lint
 /// warns because that date changes between launches.
-fn epoch_api_requires_authored_time(facts) {
+fn epoch_api_requires_authored_time() {
     let out = [];
-    let root_path = if facts.stage.default_prim == () {
+    let root_path = if this.stage.default_prim == () {
         "<stage>"
     } else {
-        "/" + facts.stage.default_prim
+        "/" + this.stage.default_prim
     };
     let root_has_epoch_api = false;
     let has_celestial_source = false;
-    for prim in facts.prims {
+    for prim in this.prims {
         if prim.path == root_path && prim.schemas.contains("LunCoEpochAPI") {
             root_has_epoch_api = true;
         }
@@ -1105,10 +1105,10 @@ fn epoch_api_requires_authored_time(facts) {
 
 /// A SiteAnchor selects body-surface gravity. Its body ID must resolve to a
 /// composed celestial declaration; the anchor does not compose that provider.
-fn site_anchor_gravity_source(facts) {
+fn site_anchor_gravity_source() {
     let out = [];
     let needs_surface_gravity = false;
-    for body in facts.bodies {
+    for body in this.bodies {
         if body.simulated && !body.kinematic {
             needs_surface_gravity = true;
             break;
@@ -1116,7 +1116,7 @@ fn site_anchor_gravity_source(facts) {
     }
     if !needs_surface_gravity { return out; }
 
-    for anchor in facts.site_gravity_anchors {
+    for anchor in this.site_gravity_anchors {
         if !anchor.body_valid {
             out.push(finding(
                 "site-anchor-body-invalid",
@@ -1127,7 +1127,7 @@ fn site_anchor_gravity_source(facts) {
             continue;
         }
         let resolved = false;
-        for body in facts.celestial_bodies {
+        for body in this.celestial_bodies {
             if body.body_id_valid && body.body_id == anchor.body_id {
                 resolved = true;
                 break;
@@ -1152,21 +1152,21 @@ fn site_anchor_gravity_source(facts) {
 /// one prim named by `lunco:sight:target`. A spawnable asset cannot reach scene
 /// prims across its reference boundary, so it may leave the relationship for
 /// the composing scene to bind with an `over`.
-fn sight_line_contract(facts) {
+fn sight_line_contract() {
     let out = [];
-    for prim in facts.prims {
+    for prim in this.prims {
         if prim.type != "LunCoSightLine" { continue; }
-        for issue in sight_line_findings(facts, prim) { out.push(issue); }
+        for issue in this.sight_line_findings(prim) { out.push(issue); }
     }
     out
 }
 
-fn sight_line_findings(facts, prim) {
+fn sight_line_findings(prim) {
     let out = [];
-    if !sight_prim_has_schema(facts, prim.parent, "LunCoEnvironmentProbeAPI") {
+    if !this.sight_prim_has_schema(prim.parent, "LunCoEnvironmentProbeAPI") {
         out.push(sight_parent_not_probe(prim));
     }
-    let issue = sight_target_finding(facts, prim);
+    let issue = this.sight_target_finding(prim);
     if issue != () { out.push(issue); }
     out
 }
@@ -1178,12 +1178,12 @@ fn sight_parent_not_probe(prim) {
     )
 }
 
-fn sight_target_finding(facts, prim) {
+fn sight_target_finding(prim) {
     let targets = prim.sight_targets;
     let count = targets.len();
     if count > 1 { return sight_target_ambiguous(prim, count); }
     if count == 0 {
-        if facts.stage.root_spawnable == true { return (); }
+        if this.stage.root_spawnable == true { return (); }
         return sight_target_unbound(prim);
     }
     if targets[0].exists { return (); }
@@ -1212,9 +1212,9 @@ fn sight_target_missing(prim, target) {
 /// A lamp with `lunco:light:standsFor` replaces the light of one volume where a
 /// renderer does not light surfaces with the volume itself. A target that is no
 /// volume is never traced, so the relationship would have no effect.
-fn stand_in_light_contract(facts) {
+fn stand_in_light_contract() {
     let out = [];
-    for light in facts.stand_in_lights {
+    for light in this.stand_in_lights {
         let count = light.targets.len();
         if count > 1 {
             out.push(finding("light-stands-for-ambiguous", "error", light.path,
@@ -1240,9 +1240,9 @@ const VOLUME_LIGHT_INPUTS = ["inputs:intensity", "inputs:exposure", "inputs:colo
     "inputs:diffuse", "inputs:specular"];
 
 /// `VolumeLightAPI` says that a volume is a light. Its material gives the light.
-fn volume_light_contract(facts) {
+fn volume_light_contract() {
     let out = [];
-    for light in facts.volume_lights {
+    for light in this.volume_lights {
         if !light.volume {
             out.push(finding("volume-light-not-a-volume", "error", light.path,
                 "`VolumeLightAPI` is applied to a prim whose material has no shader on outputs:volume, so there is no light. Bind a volume material, or remove the schema."));
@@ -1259,12 +1259,12 @@ fn volume_light_contract(facts) {
 /// The air belongs to the body that the scene lies on, or to the one that a flat
 /// scene names; `LunCoAtmosphereAPI` on the root states what is different there. The
 /// sky lights a scene with air, so a flat light over it counts the same light twice.
-fn atmosphere_contract(facts) {
+fn atmosphere_contract() {
     let out = [];
-    let root = if facts.stage.default_prim == () { "" } else { "/" + facts.stage.default_prim };
-    let site = if facts.site_gravity_anchors.len() == 0 { () } else { facts.site_gravity_anchors[0] };
+    let root = if this.stage.default_prim == () { "" } else { "/" + this.stage.default_prim };
+    let site = if this.site_gravity_anchors.len() == 0 { () } else { this.site_gravity_anchors[0] };
     let has_air = site != () && site.body_has_air;
-    for air in facts.atmospheres {
+    for air in this.atmospheres {
         if air.path != root {
             out.push(finding("air-not-on-root", "error", air.path,
                 "`LunCoAtmosphereAPI` is applied to a prim that is not the root of the scene, so nothing reads it. Apply it to the root prim."));
@@ -1290,7 +1290,7 @@ fn atmosphere_contract(facts) {
         }
     }
     if !has_air { return out; }
-    for path in facts.flat_domes {
+    for path in this.flat_domes {
         out.push(finding("air-with-flat-light", "warn", path,
             "the scene has the sky of its air, and this DomeLight without a picture adds a flat light to it. Remove the DomeLight, or author `lunco:atmosphere:enabled = false` on the root prim for a scene without air."));
     }
@@ -1302,15 +1302,15 @@ fn atmosphere_contract(facts) {
 /// an environment probe's `outputs:sun_direction_*`, a sight line's
 /// `outputs:direction_*`, or an assembly input relay `inputs:*_mount_*`. A
 /// spawnable asset may leave the whole vector for its composition to connect.
-fn direction_consumer_contract(facts) {
+fn direction_consumer_contract() {
     let out = [];
-    for prim in facts.prims {
-        for issue in direction_consumer_findings(facts, prim) { out.push(issue); }
+    for prim in this.prims {
+        for issue in this.direction_consumer_findings(prim) { out.push(issue); }
     }
     out
 }
 
-fn direction_consumer_findings(facts, prim) {
+fn direction_consumer_findings(prim) {
     let out = [];
     let present = 0;
     for axis in ["x", "y", "z"] {
@@ -1322,20 +1322,20 @@ fn direction_consumer_findings(facts, prim) {
     let unconnected = 0;
     let valid = true;
     for axis in ["x", "y", "z"] {
-        let edge = direction_axis_edge(facts, prim, axis);
+        let edge = this.direction_axis_edge(prim, axis);
         if edge.precision != () { out.push(edge.precision); }
         if edge.unconnected { unconnected += 1; }
         if !edge.valid { valid = false; }
         if edge.provider != () { providers.push(edge.provider); }
     }
-    if unconnected == 3 && facts.stage.root_spawnable == true { return out; }
+    if unconnected == 3 && this.stage.root_spawnable == true { return out; }
     if unconnected > 0 || !valid || !direction_single_provider(providers) {
         out.push(direction_triplet_invalid(prim));
     }
     out
 }
 
-fn direction_axis_edge(facts, prim, axis) {
+fn direction_axis_edge(prim, axis) {
     let edge = #{ unconnected: false, valid: true, provider: (), precision: () };
     let name = "inputs:target_mount_" + axis;
     let connection = direction_connection(prim, name);
@@ -1348,7 +1348,7 @@ fn direction_axis_edge(facts, prim, axis) {
         edge.valid = false;
     }
     if connection.sources.len() != 1 { edge.valid = false; return edge; }
-    edge.provider = direction_provider(facts, connection.sources[0].path, axis);
+    edge.provider = this.direction_provider(connection.sources[0].path, axis);
     if edge.provider == () { edge.valid = false; }
     edge
 }
@@ -1374,27 +1374,27 @@ fn direction_triplet_invalid(prim) {
 
 /// The provider prim of one direction-component source, or `()` when the source
 /// is not a direction output with the expected axis.
-fn direction_provider(facts, source, axis) {
+fn direction_provider(source, axis) {
     let split = source.index_of(".");
     if split < 0 { return (); }
     let owner = source.sub_string(0, split);
     let property = source.sub_string(split + 1);
-    if direction_probe_sun_source(facts, owner, property, axis) { return owner; }
-    if direction_sight_source(facts, owner, property, axis) { return owner; }
+    if this.direction_probe_sun_source(owner, property, axis) { return owner; }
+    if this.direction_sight_source(owner, property, axis) { return owner; }
     if direction_relay_source(property, axis) {
         return owner + "." + property.sub_string(0, property.len() - 1);
     }
     ()
 }
 
-fn direction_probe_sun_source(facts, owner, property, axis) {
+fn direction_probe_sun_source(owner, property, axis) {
     if property != "outputs:sun_direction_" + axis { return false; }
-    sight_prim_has_schema(facts, owner, "LunCoEnvironmentProbeAPI")
+    this.sight_prim_has_schema(owner, "LunCoEnvironmentProbeAPI")
 }
 
-fn direction_sight_source(facts, owner, property, axis) {
+fn direction_sight_source(owner, property, axis) {
     if property != "outputs:direction_" + axis { return false; }
-    sight_prim_type(facts, owner) == "LunCoSightLine"
+    this.sight_prim_type(owner) == "LunCoSightLine"
 }
 
 fn direction_relay_source(property, axis) {
@@ -1408,18 +1408,13 @@ fn direction_connection(prim, name) {
     ()
 }
 
-fn sight_prim_type(facts, path) {
-    for candidate in facts.prims {
-        if candidate.path == path { return candidate.type; }
-    }
-    ""
+fn sight_prim_type(path) {
+    let prim = this.prim_at[path];
+    if prim == () { "" } else { prim.type }
 }
 
-fn sight_prim_has_schema(facts, path, schema) {
-    for candidate in facts.prims {
-        if candidate.path == path && candidate.schemas.contains(schema) { return true; }
-    }
-    false
+fn sight_prim_has_schema(path, schema) {
+    this.schemas_of(path).contains(schema)
 }
 
 /// A connector WIRE only has meaning inside the one generated Modelica island
@@ -1438,12 +1433,12 @@ fn sight_prim_has_schema(facts, path, schema) {
 /// shipped tree — every catalogue motor, plus the tutorials — none of which
 /// was fixable without either wiring a power source the part cannot know or
 /// stripping the pin from the catalogue part that owns it.
-fn connector_requires_network_root(facts) {
+fn connector_requires_network_root() {
     let out = [];
-    for program in facts.connector_programs {
+    for program in this.connector_programs {
         if program.connected.is_empty() { continue; }
         let collected = false;
-        for scope in facts.network_roots {
+        for scope in this.network_roots {
             for member in scope.members {
                 if member == program.path { collected = true; }
             }
@@ -1459,9 +1454,9 @@ fn connector_requires_network_root(facts) {
 }
 
 /// Acausal connections are compiler topology, not a generic runtime signal.
-fn connector_requires_modelica(facts) {
+fn connector_requires_modelica() {
     let out = [];
-    for program in facts.connector_programs {
+    for program in this.connector_programs {
         if program.source_asset.ends_with(".mo") { continue; }
         let m = "declares connectors:* but is not backed by a Modelica .mo asset — ";
         m += "acausal connectors require the generated Modelica network; use inputs:/outputs: ";
@@ -1473,9 +1468,9 @@ fn connector_requires_modelica(facts) {
 
 /// `LunCoProgram` was a concrete type. Programs are an applied capability so
 /// they compose onto a `Scope` (or intrinsic owner) instead.
-fn unsupported_program_prim_type(facts) {
+fn unsupported_program_prim_type() {
     let out = [];
-    for path in facts.unsupported_program_prims {
+    for path in this.unsupported_program_prims {
         let m = "uses unsupported concrete type LunCoProgram — author a Scope with ";
         m += "prepend apiSchemas = [LunCoProgramAPI] and keep the standard info:* source fields.";
         out.push(finding("unsupported-program-prim-type", "error", path, m));
@@ -1486,9 +1481,9 @@ fn unsupported_program_prim_type(facts) {
 /// A declared compiler network with an empty standard component collection.
 ///
 /// It cannot generate equations and would otherwise be silently skipped.
-fn empty_component_network(facts) {
+fn empty_component_network() {
     let out = [];
-    for scope in facts.network_roots {
+    for scope in this.network_roots {
         // A non-default synthesizer owns the collection contract.  It may
         // legitimately contain physical USD members rather than Modelica
         // facets (for example the authored actuator-wrench allocator), so the
@@ -1505,9 +1500,9 @@ fn empty_component_network(facts) {
 }
 
 /// Preserve native collection errors as structural diagnostics.
-fn invalid_collection(facts) {
+fn invalid_collection() {
     let out = [];
-    for collection in facts.collections {
+    for collection in this.collections {
         if !collection.contains("error") || collection.error == () { continue; }
         out.push(finding("invalid-collection", "error", collection.path,
             "CollectionAPI:" + collection.name + " cannot compute membership: " + collection.error));
@@ -1517,9 +1512,9 @@ fn invalid_collection(facts) {
 
 /// OpenUSD is authoritative for collection membership. Preserve its failure
 /// instead of disguising it as an empty compiler network.
-fn invalid_component_collection(facts) {
+fn invalid_component_collection() {
     let out = [];
-    for scope in facts.network_roots {
+    for scope in this.network_roots {
         if scope.collection_error == "" { continue; }
         let m = "has an invalid CollectionAPI:components definition — ";
         m += scope.collection_error;
@@ -1535,9 +1530,9 @@ fn invalid_component_collection(facts) {
 /// collection can be valid while its members still mix incompatible domain
 /// roles. The owner is derived from composed role schemas by Rust, so policy
 /// reports the exact runtime error without selecting a fallback domain.
-fn invalid_network_synthesizer(facts) {
+fn invalid_network_synthesizer() {
     let out = [];
-    for scope in facts.network_roots {
+    for scope in this.network_roots {
         if scope.synthesizer_error == "" { continue; }
         let m = "cannot select a domain owner for its CollectionAPI:components scope — ";
         m += scope.synthesizer_error;
@@ -1549,9 +1544,9 @@ fn invalid_network_synthesizer(facts) {
 
 /// Network members are compiler inputs, so only source-backed Modelica
 /// programs belong in the collection working set.
-fn invalid_network_program_source(facts) {
+fn invalid_network_program_source() {
     let out = [];
-    for scope in facts.network_roots {
+    for scope in this.network_roots {
         if !is_modelica_network(scope) { continue; }
         for member in scope.invalid_program_sources {
             let m = "is not a sourceAsset-backed .mo program —";
@@ -1565,9 +1560,9 @@ fn invalid_network_program_source(facts) {
 
 /// Scalar causal Modelica members cannot silently select one source from a USD
 /// connection list.
-fn invalid_modelica_causal_cardinality(facts) {
+fn invalid_modelica_causal_cardinality() {
     let out = [];
-    for scope in facts.network_roots {
+    for scope in this.network_roots {
         // Boundary cardinality is part of the selected synthesizer's public
         // contract.  Only the default acausal-network synthesizer promises
         // scalar Modelica input/output semantics here.
@@ -1583,9 +1578,9 @@ fn invalid_modelica_causal_cardinality(facts) {
 
 /// Once OpenUSD resolves forwarding to the ultimate source, two boundary
 /// properties with that same source cannot be distinguished safely.
-fn ambiguous_modelica_boundary(facts) {
+fn ambiguous_modelica_boundary() {
     let out = [];
-    for scope in facts.network_roots {
+    for scope in this.network_roots {
         if !is_modelica_network(scope) { continue; }
         for subject in scope.ambiguous_boundary_sources {
             let m = "has multiple network inputs resolving to one composed source —";
@@ -1598,9 +1593,9 @@ fn ambiguous_modelica_boundary(facts) {
 
 /// A connector outside the collection would otherwise be omitted from the
 /// generated Modelica wrapper, changing Kirchhoff topology silently.
-fn dangling_network_connector(facts) {
+fn dangling_network_connector() {
     let out = [];
-    for scope in facts.network_roots {
+    for scope in this.network_roots {
         if !is_modelica_network(scope) { continue; }
         for connector in scope.dangling_connectors {
             let m = "targets a connector outside its CollectionAPI:components working set —";
@@ -1614,8 +1609,8 @@ fn dangling_network_connector(facts) {
 /// The lowest world Y of everything `path` can touch the world with, or `()` when
 /// the body states no collider bounds. `()` means UNKNOWN and must not be compared
 /// — a body with no collider is not a body whose foot is too high.
-fn lowest_y(facts, path) {
-    for b in facts.bodies {
+fn lowest_y(path) {
+    for b in this.bodies {
         if b.path != path { continue; }
         if b.collider_min.len() != 3 { return (); }
         return b.collider_min[1];
@@ -1629,8 +1624,8 @@ fn lowest_y(facts, path) {
 /// turns an attitude change into vertical travel at the contact. Using it keeps
 /// clearance rules SCALE-RELATIVE: the same rule has to serve a 7 m landing strut
 /// and a 0.2 m suspension link, and any absolute margin is wrong for one of them.
-fn reach_of(facts, path) {
-    for b in facts.bodies {
+fn reach_of(path) {
+    for b in this.bodies {
         if b.path != path { continue; }
         if b.collider_min.len() != 3 { return (); }
         let r = b.collider_max[0] - b.collider_min[0];
@@ -1659,7 +1654,7 @@ fn reach_of(facts, path) {
 /// every dialect — URDF lumps a fixed-jointed link into its parent's inertia,
 /// MJCF treats a jointless nested body as welded, and neither has any notion of a
 /// link inside a link attached to nothing.
-fn nested_body_no_joint(facts) {
+fn nested_body_no_joint() {
     // Prims the ENGINE realizes rather than the joint graph. A wheel carrying
     // `PhysxVehicleWheelAPI` is one: in the `physical` drivetrain it gets a
     // revolute joint, and in `raycast` the spawner deliberately gives it neither
@@ -1672,13 +1667,13 @@ fn nested_body_no_joint(facts) {
     let engine_realized = "PhysxVehicleWheelAPI";
 
     let out = [];
-    for b in facts.bodies {
+    for b in this.bodies {
         if b.host_body == "" { continue; }
         if b.jointed { continue; }
         // A disabled body is unmoving collision geometry, not a free body: it
         // cannot fall out of anything, so it is not this rule's business.
         if !b.simulated { continue; }
-        if schemas_of(facts, b.path).contains(engine_realized) { continue; }
+        if this.schemas_of(b.path).contains(engine_realized) { continue; }
         // Built by successive `+=`: rhai caps EXPRESSION complexity, and one long
         // concatenation chain fails to COMPILE — which would take the whole
         // policy down, not just this rule.
@@ -1697,9 +1692,9 @@ fn nested_body_no_joint(facts) {
 ///
 /// UsdPhysics counts only enabled colliders toward a body's implicit mass, so
 /// this mass is silently absent from the vehicle.
-fn mass_without_collider(facts) {
+fn mass_without_collider() {
     let out = [];
-    for part in facts.mass_parts {
+    for part in this.mass_parts {
         if part.point_mass || part.enabled_colliders > 0 { continue; }
         let m = "authors physics:mass = " + part.mass + " inside the body <" + part.body + ">";
         m += " but has no enabled collider beneath it. UsdPhysics counts only enabled";
@@ -1717,9 +1712,9 @@ fn mass_without_collider(facts) {
 /// Its authored mass, inertia and centre of mass describe the whole point
 /// mass, so colliders beneath it have no consistent share; the physics owner
 /// faults the body at load.
-fn mass_contribution_with_collider(facts) {
+fn mass_contribution_with_collider() {
     let out = [];
-    for part in facts.mass_parts {
+    for part in this.mass_parts {
         if !part.point_mass || part.enabled_colliders == 0 { continue; }
         let m = "is a LunCoMassContributionAPI point mass inside the body <" + part.body + ">";
         m += " but contains " + part.enabled_colliders + " enabled collider(s). A point mass";
@@ -1735,9 +1730,9 @@ fn mass_contribution_with_collider(facts) {
 ///
 /// The joint is dropped at load and the mechanism silently becomes rigid (or
 /// free). The symptom appears in the vehicle's behaviour, far from the typo.
-fn joint_target_not_a_body(facts) {
+fn joint_target_not_a_body() {
     let out = [];
-    for j in facts.joints {
+    for j in this.joints {
         for m in j.missing {
             let msg = "names <" + m + "> as one of its bodies, but that prim applies";
             msg += " no PhysicsRigidBodyAPI and hangs under nothing that does";
@@ -1757,9 +1752,9 @@ fn joint_target_not_a_body(facts) {
 /// A WARN, not an ERROR — a body held entirely by joints, or driven by a program,
 /// is a legitimate if rare construction, and a linter that cries wolf is one
 /// nobody reads.
-fn dynamic_body_no_collider(facts) {
+fn dynamic_body_no_collider() {
     let out = [];
-    for b in facts.bodies {
+    for b in this.bodies {
         if !b.simulated || b.kinematic { continue; }
         // A jointed colliderless link is a valid articulated mechanism part. The
         // constraint, not world contact, is what keeps it with its host. This is
@@ -1769,7 +1764,7 @@ fn dynamic_body_no_collider(facts) {
         // Raycast wheels are deliberately not rigid-body/collider shapes: their
         // suspension cast and analytic tyre model provide the contact. The
         // PhysxVehicleWheelAPI is the authored fact that selects that realization.
-        if schemas_of(facts, b.path).contains("PhysxVehicleWheelAPI") { continue; }
+        if this.schemas_of(b.path).contains("PhysxVehicleWheelAPI") { continue; }
         if b.subtree_collider { continue; }
         let m = "is a dynamic body with no PhysicsCollisionAPI in its subtree —";
         m += " it cannot touch anything and will accelerate out of the scene";
@@ -1784,14 +1779,14 @@ fn dynamic_body_no_collider(facts) {
 /// Authored mass that reaches nothing. Written against `facts.prims` — the
 /// generic projection — rather than a bespoke fact, which is the pattern for
 /// every rule after the first three: ask the stage, do not ask for new Rust.
-fn mass_outside_any_body(facts) {
+fn mass_outside_any_body() {
     // Path prefixes of every body, so "inside a body" is a string test rather
     // than a second projection.
     let body_paths = [];
-    for b in facts.bodies { body_paths.push(b.path); }
+    for b in this.bodies { body_paths.push(b.path); }
 
     let out = [];
-    for p in facts.prims {
+    for p in this.prims {
         if !p.schemas.contains("PhysicsMassAPI") { continue; }
         if body_paths.contains(p.path) { continue; }
         let inside = false;
@@ -1814,9 +1809,9 @@ fn mass_outside_any_body(facts) {
 /// as an error. LunCoSim reads a lone inertia along the prim's own axes; another
 /// runtime may drop the tensor and compute one from the colliders. A WARN: the
 /// scene behaves here, and stops being portable.
-fn inertia_principal_axes_unpaired(facts) {
+fn inertia_principal_axes_unpaired() {
     let out = [];
-    for part in facts.mass_inertia {
+    for part in this.mass_inertia {
         if part.diagonal_inertia_authored == part.principal_axes_authored { continue; }
         let m = "";
         if part.diagonal_inertia_authored {
@@ -1845,9 +1840,9 @@ fn inertia_principal_axes_unpaired(facts) {
 ///
 /// Reported ONCE per outer shape, on that shape: one Xform above it repairs
 /// every shape inside.
-fn shape_under_shape(facts) {
+fn shape_under_shape() {
     let outer = #{};
-    for shape in facts.nested_gprims {
+    for shape in this.nested_gprims {
         if !outer.contains(shape.ancestor) {
             let entry = #{};
             entry.type = shape.ancestor_type;
@@ -1880,9 +1875,9 @@ fn shape_under_shape(facts) {
 /// Reported ONCE per prim that breaks the chain, on that prim, because that is
 /// where the repair is. An inner prim whose parent is a group kind is not
 /// reported: its hierarchy breaks higher up, and that prim says so.
-fn kind_outside_model_hierarchy(facts) {
+fn kind_outside_model_hierarchy() {
     let breaks = #{};
-    for prim in facts.model_kinds {
+    for prim in this.model_kinds {
         if !prim.model_kind || prim.in_model_hierarchy || prim.parent_group_kind { continue; }
         if !breaks.contains(prim.parent) {
             let entry = #{};
@@ -1919,10 +1914,10 @@ fn kind_outside_model_hierarchy(facts) {
 ///
 /// Three namespaces are keyed by a name the author chooses — a script
 /// parameter, a port — so no schema can list their members.
-fn lunco_property_undeclared(facts) {
+fn lunco_property_undeclared() {
     let keyed = ["lunco:param:", "lunco:factor:", "lunco:offset:"];
     let out = [];
-    for property in facts.unregistered_properties {
+    for property in this.unregistered_properties {
         let open = false;
         for prefix in keyed {
             if property.name.starts_with(prefix) { open = true; }
@@ -2090,16 +2085,16 @@ fn rounded_up(value) {
 /// `AvianShaft`). Not judged: a chain the stage does not state in full, and a
 /// network with an authored `lunco:program:communicationPeriod`, which holds the
 /// torque for longer than a step.
-fn axle_inertia_too_small(facts) {
+fn axle_inertia_too_small() {
     let out = [];
-    let meters = facts.stage.meters_per_unit;
-    if meters == () || facts.stage.fixed_hz <= 0.0 { return out; }
-    let dt = 1.0 / facts.stage.fixed_hz;
+    let meters = this.stage.meters_per_unit;
+    if meters == () || this.stage.fixed_hz <= 0.0 { return out; }
+    let dt = 1.0 / this.stage.fixed_hz;
     // Motor and gear values are SI program parameters; the wheel's inertia is
     // in kg and the stage's length unit squared.
     let si = meters * meters;
     let unit = if meters == 1.0 { " kg m^2" } else { " kg (stage unit)^2" };
-    let wiring = drivetrain_wiring(facts.prims);
+    let wiring = drivetrain_wiring(this.prims);
     for wheel in wiring.wheels {
         let inertia = wheel_axle_inertia(wheel.reals);
         if inertia == () || inertia <= 0.0 { continue; }
@@ -2157,18 +2152,18 @@ fn axle_inertia_too_small(facts) {
 /// and the body that spring's member carries through a further joint is its FOOT.
 /// Raycast wheels have no such joint and revolute-driven wheels are not prismatic,
 /// so this cannot fire on a rover.
-fn sprung_foot_not_lowest(facts) {
+fn sprung_foot_not_lowest() {
     let out = [];
-    for j in facts.joints {
+    for j in this.joints {
         if j.type != "PhysicsPrismaticJoint" { continue; }
-        if !schemas_of(facts, j.path).contains("PhysicsDriveAPI:linear") { continue; }
+        if !this.schemas_of(j.path).contains("PhysicsDriveAPI:linear") { continue; }
         if j.bodies.len() < 2 { continue; }
         let strut = j.bodies[1];
-        let sy = lowest_y(facts, strut);
+        let sy = this.lowest_y(strut);
         if sy == () { continue; }
-        let reach = reach_of(facts, strut);
+        let reach = this.reach_of(strut);
         if reach == () { continue; }
-        for f in feet_of(facts, j.path, strut, sy, reach) { out.push(f); }
+        for f in this.feet_of(j.path, strut, sy, reach) { out.push(f); }
     }
     out
 }
@@ -2177,13 +2172,13 @@ fn sprung_foot_not_lowest(facts) {
 /// expression complexity CUMULATIVELY over a function body: the same code inlined
 /// as a second nested loop fails to COMPILE, which takes the whole policy down and
 /// leaves the linter silently registering nothing.
-fn feet_of(facts, jpath, strut, sy, reach) {
+fn feet_of(jpath, strut, sy, reach) {
     let out = [];
-    for k in facts.joints {
+    for k in this.joints {
         if k.bodies.len() < 2 { continue; }
         if k.bodies[0] != strut { continue; }
         let foot = k.bodies[1];
-        let fy = lowest_y(facts, foot);
+        let fy = this.lowest_y(foot);
         if fy == () { continue; }
         let r = clearance(jpath, strut, foot, sy, fy, reach);
         if r != () { out.push(r); }
@@ -2255,9 +2250,9 @@ fn clearance(jpath, strut, foot, sy, fy, reach) {
 /// harmed by none of this, and a rule that fails a build over a fixture is a rule
 /// people switch off. The consequence that IS always wrong has its own rule —
 /// `sprung-foot-not-lowest`.
-fn body_is_its_own_scaled_mesh(facts) {
+fn body_is_its_own_scaled_mesh() {
     let out = [];
-    for b in facts.bodies {
+    for b in this.bodies {
         if !b.scale_nonuniform { continue; }
         let m = "is a rigid body carrying a non-uniform xformOp:scale, so its frame";
         m += " stretches anything placed in it and no part can be mounted on it.";
@@ -2284,9 +2279,9 @@ fn body_is_its_own_scaled_mesh(facts) {
 ///
 /// All decidable from the stage alone, and all invisible in a screenshot: the
 /// symptom is a vehicle that pushes itself apart, which reads as bad tuning.
-fn filtered_pair_is_inert(facts) {
+fn filtered_pair_is_inert() {
     let out = [];
-    for fp in facts.filtered_pairs {
+    for fp in this.filtered_pairs {
         if fp.targets.is_empty() {
             let m = "applies PhysicsFilteredPairsAPI but names nothing in";
             m += " physics:filteredPairs — the pair it was meant to protect still";
@@ -2322,9 +2317,9 @@ fn filtered_pair_is_inert(facts) {
 /// `filteredGroups` naming a prim that is not itself a `PhysicsCollisionGroup` is
 /// the same mistake one level up: the rel points at the rover, or at the scope
 /// holding the groups, instead of at a group.
-fn collision_group_is_inert(facts) {
+fn collision_group_is_inert() {
     let out = [];
-    for g in facts.collision_groups {
+    for g in this.collision_groups {
         if g.includes.is_empty() {
             let m = "is a PhysicsCollisionGroup whose collection:colliders includes";
             m += " nothing, so no collider is in it and the filters below it do";

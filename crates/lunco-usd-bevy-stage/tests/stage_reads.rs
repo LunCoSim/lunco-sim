@@ -604,6 +604,17 @@ def Xform "World"
     def Xform "Plain"
     {
     }
+    def Xform "Vehicle"
+    {
+        def Xform "Avionics"
+        {
+            def Scope "Controller" (
+                prepend apiSchemas = ["LunCoProgramAPI"]
+            )
+            {
+            }
+        }
+    }
 }
 "#;
         let cs = test_stage_from_recipe(&StageRecipe::from_source("scene.usda", JOINTS));
@@ -625,6 +636,11 @@ def Xform "World"
             super::runtime_port_provider(&view, &plain),
             None,
             "an ordinary prim is not a runtime port provider"
+        );
+        assert_eq!(
+            super::runtime_port_provider(&view, &SdfPath::new("/World/Vehicle").unwrap()),
+            Some("LunCoProgramAPI (descendant)"),
+            "a program at any depth below the prim provides its ports"
         );
         assert_eq!(
             super::runtime_port_provider(&view, &missing),

@@ -417,7 +417,8 @@ value is staler than that interval. `Settings > Interface` selects **Adaptive**
 (default, 30 Hz live values) or **Every frame**, and shows the measured pass rate.
 
 Frame pacing (`frame_pacing` setting, `Settings > Interface > Frame rate`)
-paces the focused window to a target rate, 120 FPS by default. The `FramePace`
+paces the focused window to a target rate. By default there is none, and the
+window renders as fast as it can. With a target, the `FramePace`
 schedule runs after `Last` and waits until the frame's slot with a
 high-resolution sleep and a short final spin; a frame that overruns starts the
 next slot from its own end, so pacing never produces catch-up bursts. Pacing
