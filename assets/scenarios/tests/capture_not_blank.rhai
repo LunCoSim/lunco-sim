@@ -22,7 +22,7 @@ const LIT_SHARE = 0.05;
 fn middle() { [500, 200, 600, 600] }
 
 fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["ReadExposures"], required_inputs: [] }
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["ReadExposures", "GetReadiness"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
@@ -71,6 +71,9 @@ fn on_tick(me, ctx) {
     if this.frames > MAX_PHASE_FRAMES { this.finish("timed out in phase " + this.phase); return; }
     if this.phase == "settle" {
         if this.frames < 60 || find_path("/CaptureNotBlank/Wall") < 0 { return; }
+        // The view is covered until its first complete picture is drawn.
+        let loaded = this.window_query("loaded", "GetReadiness", #{});
+        if loaded == () || loaded.ready != true { this.frames = 60; return; }
         this.enter("lit");
         return;
     }

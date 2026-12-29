@@ -15,7 +15,7 @@ const STEP_M = 0.007;
 const SHADOW_SHARE = 0.119;
 
 fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["ReadExposures"], required_inputs: [] }
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["ReadExposures", "GetReadiness"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
@@ -75,6 +75,9 @@ fn on_tick(me, ctx) {
     if this.frames > MAX_PHASE_FRAMES { this.finish("timed out in phase " + this.phase); return; }
     if this.phase == "settle" {
         if this.waited < 30 || this.frames < 60 || find("/ObjectShadow/Object") < 0 { return; }
+        // The view is covered until its first complete picture is drawn.
+        let loaded = this.window_query("loaded", "GetReadiness", #{});
+        if loaded == () || loaded.ready != true { this.frames = 60; return; }
         this.show("/ObjectShadow/Object/Bar", false);
         this.enter("wall");
         return;

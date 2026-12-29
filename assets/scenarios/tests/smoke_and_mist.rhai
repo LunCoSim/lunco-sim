@@ -17,7 +17,7 @@ fn simulation_dependencies(me, ctx) {
     let models = [];
     for path in ["Cloud/Effect/Growth", "NoThrust/Effect/Growth", "NoAir/Effect/Growth",
         "Vent/Effect/Growth", "Damp/Effect/Fog", "Dry/Effect/Fog"] { models.push(find_path(SCENE + path)); }
-    #{ modelica_entities: models, entity_reads: models, entity_writes: [], query_reads: ["ReadExposures"], required_inputs: [] }
+    #{ modelica_entities: models, entity_reads: models, entity_writes: [], query_reads: ["ReadExposures", "GetReadiness"], required_inputs: [] }
 }
 
 // The fog is thin, so before a black hull it sends back about a hundredth of the sunlight.
@@ -104,6 +104,9 @@ fn on_tick(me, ctx) {
     if this.window_query("frame", "ReadExposures", #{ surface: "engine-health" }) != () { this.frames += 1; }
     if this.phase == "settle" {
         if clock_snapshot().world_sim_s < GROWN_S || this.frames < 60 { return; }
+        // The view is covered until its first complete picture is drawn.
+        let loaded = this.window_query("loaded", "GetReadiness", #{});
+        if loaded == () || loaded.ready != true { this.frames = 60; return; }
         this.read_models();
         this.look();
         return;

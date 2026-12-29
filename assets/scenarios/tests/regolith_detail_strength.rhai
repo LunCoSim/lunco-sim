@@ -21,7 +21,7 @@ const DETAIL_SHARE = 0.10;
 const SAME_LOOK = 0.30;
 
 fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["ReadExposures"], required_inputs: [] }
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["ReadExposures", "GetReadiness"], required_inputs: [] }
 }
 
 // Strengths set on the right panel while the test runs.
@@ -91,6 +91,9 @@ fn on_tick(me, ctx) {
     if this.frames > budget { this.finish("timed out in phase " + this.phase); return; }
     if this.phase == "settle" {
         if this.waited < 30 || this.frames < 60 || find("/RegolithDetailStrength/Default") < 0 { return; }
+        // The view is covered until its first complete picture is drawn.
+        let loaded = this.window_query("loaded", "GetReadiness", #{});
+        if loaded == () || loaded.ready != true { this.frames = 60; return; }
         this.enter("flat");
         return;
     }
