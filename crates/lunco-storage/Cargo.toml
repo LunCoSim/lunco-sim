@@ -33,6 +33,7 @@ wasm-bindgen-test = { workspace = true }
 # Wasm-only: `WebStorage` (localStorage) + `OpfsStorage` (binary assets via
 # OPFS). Native builds use `FileStorage` (std::fs) and pull none of this.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+lunco-wasm-thread = { version = "0.1.0-dev", path = "../lunco-wasm-thread" }
 async-channel = "2.5"
 web-sys = { workspace = true, features = [
     "Window",

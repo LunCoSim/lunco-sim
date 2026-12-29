@@ -311,6 +311,11 @@ static POOL: OnceLock<Mutex<WorkerPool>> = OnceLock::new();
 /// in place (see [`respawn_worker`]). Set once at [`install_worker`].
 static WORKER_URL: OnceLock<String> = OnceLock::new();
 
+/// Whether to seed the secondary Fast-Run workers with the source library at
+/// boot. Off unless the page asks for it — see the rationale in
+/// [`seed_secondary_workers`].
+static PRELOAD_WORKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 // The serialized source library-install wire bytes, retained so a worker can be (re)seeded
 // without re-fetching/parsing the bundle. Reused for crash-respawn re-seed
 // (`pump_worker_respawns`) and secondary-worker boot seeding
@@ -879,7 +884,14 @@ fn route_wire_result(idx: usize, data: JsValue) {
 /// worker. Called once at boot. The pool itself is spawned on first demand by
 /// [`ensure_pool_spawned`] — see its doc for why the diagram must not wait on
 /// the pool's startup.
+///
+/// Call it on the page: `window.__lc_worker_preload`, which a deploy sets before
+/// it boots, says whether every worker gets the source library at once.
 pub fn register_worker_url(worker_url: &str) {
+    let preload = web_sys::window()
+        .and_then(|page| js_sys::Reflect::get(&page, &"__lc_worker_preload".into()).ok())
+        .is_some_and(|preload| preload.is_truthy());
+    PRELOAD_WORKERS.store(preload, std::sync::atomic::Ordering::Relaxed);
     let _ = WORKER_URL.set(worker_url.to_string());
 }
 
@@ -1809,19 +1821,6 @@ pub fn load_library_index_in_worker(compressed: &[u8]) -> usize {
     posted
 }
 
-/// Whether to eagerly preload (source library-seed) the secondary Fast-Run workers at boot.
-/// Off unless the page sets `window.__lc_worker_preload = true` — see the rationale
-/// in [`seed_secondary_workers`]. Reads the flag live (cheap) so a deploy can flip
-/// it without a rebuild.
-fn worker_preload_enabled() -> bool {
-    web_sys::window()
-        .and_then(|w| {
-            js_sys::Reflect::get(&w, &wasm_bindgen::JsValue::from_str("__lc_worker_preload")).ok()
-        })
-        .map(|v| v.is_truthy())
-        .unwrap_or(false)
-}
-
 /// Seed the secondary workers (`1..n`) with the retained `SOURCE_BUNDLE_WIRE` envelope
 /// (`provide_to_main = false` — worker 0 already gave the decoded bytes to
 /// main). Called from worker 0's `LibraryReady` so the pool ramps up to full
@@ -1840,7 +1839,7 @@ fn seed_secondary_workers() {
     // Fast-Run by setting `window.__lc_worker_preload = true` before the app boots
     // (see index.html). Crash-respawn re-seed of an already-Ready worker is a
     // separate path (`pump_worker_respawns`) and is unaffected.
-    if !worker_preload_enabled() {
+    if !PRELOAD_WORKERS.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
     let mut seeded = 0usize;

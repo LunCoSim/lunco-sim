@@ -7,8 +7,9 @@
 use bevy::asset::{AssetMetaCheck, AssetPlugin};
 use bevy::prelude::*;
 use lunco_luncosim_core::AppExit;
+#[cfg(not(target_family = "wasm"))]
 use lunco_luncosim_runtime::{LunCoSimRuntimePlugin, SimulationPresentation};
-use lunco_luncosim_services::ScenePath;
+#[cfg(not(target_family = "wasm"))]
 use lunco_luncosim_simulation::LunCoSimSimulationPlugin;
 
 /// The luncosim's process-start render choice. The binary selects it while
@@ -679,6 +680,7 @@ pub fn run_gui() -> AppExit {
     // visuals, no window/winit/egui — the scene renders into an offscreen target
     // image and the offline recorder captures that. It is only meaningful in a
     // `ui` build because it is provided by this UI package.
+    #[cfg(not(target_family = "wasm"))]
     let offscreen = cfg!(feature = "api-transport") && std::env::args().any(|a| a == "--offscreen");
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg == "--headless-max-speed") {
@@ -699,9 +701,10 @@ pub fn run_gui() -> AppExit {
     }
     #[cfg(target_family = "wasm")]
     lunco_luncosim_core::page_log::install();
+    #[cfg(not(target_family = "wasm"))]
     if offscreen {
         lunco_luncosim_core::log_build_identity("offscreen");
-        return run_single_world(true, options);
+        return run_offscreen(options);
     }
     lunco_luncosim_core::log_build_identity("windowed");
     // Native deep-link single-instance gate. Register the `luncosim://` scheme
@@ -727,13 +730,10 @@ pub fn run_gui() -> AppExit {
     {
         run_split_gui(options, deeplink_inbox)
     }
-    // A browser page has one thread: the window and the simulation share its
-    // World.
     #[cfg(target_family = "wasm")]
     {
-        let () = deeplink_inbox;
         lunco_assets_runtime::web_sources::start_with_engine_sources(move || {
-            run_single_world(false, options);
+            run_split_page(options, deeplink_inbox)
         });
         AppExit::Success
     }
@@ -912,8 +912,9 @@ fn report_model_steps_of_a_take(
 }
 
 /// One World that simulates and renders: the windowless `--offscreen`
-/// recorder, and the browser page, which has no second thread.
-fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
+/// recorder.
+#[cfg(not(target_family = "wasm"))]
+fn run_offscreen(options: GuiOptions) -> AppExit {
     let GuiOptions {
         scene_loading,
         render_profile,
@@ -928,7 +929,7 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
         startup_scene,
         launch_camera,
     } = options;
-    let mut app = match build_gui_app_with_profile(offscreen, render_profile, startup_scene) {
+    let mut app = match build_offscreen_app(render_profile, startup_scene) {
         Ok(app) => app,
         Err(error) => {
             eprintln!("luncosim startup failed: {error}");
@@ -937,11 +938,7 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
     };
     app.insert_resource(scene_loading);
 
-    #[cfg(all(
-        feature = "api-transport",
-        feature = "transport-http",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "api-transport", feature = "transport-http"))]
     if let Some(error) = app
         .world_mut()
         .remove_resource::<lunco_api_transport::transports::HttpServerStartupError>()
@@ -972,31 +969,8 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
     }
     install_launch_camera(launch_camera, &mut app);
 
-    if !offscreen {
-        crate::interface_format::install(&mut app);
-        crate::viewport_readiness::install(&mut app);
-        #[cfg(feature = "package-icons")]
-        app.insert_resource(crate::WindowIconBytes(crate::window_icon_bytes()));
-        app.add_plugins(crate::LunCoSimUiPlugin {
-            config: crate::LunCoSimUiConfig {
-                product_version: lunco_luncosim_core::PRODUCT_VERSION,
-                git_sha: lunco_luncosim_core::GIT_SHA,
-                repository_url: lunco_luncosim_core::REPOSITORY_URL,
-                initial_scene: app.world().resource::<ScenePath>().0.clone(),
-            },
-        });
-        // Lunica's panels, clipboard bridge, autosave and worker. They act on
-        // the Modelica engine, which only the World that simulates installs.
-        // Rhai composes task layouts from these registered capabilities.
-        app.add_plugins(lunco_modelica_ui::ModelicaWorkbenchPlugin);
-        // The single World owns the workspace, so it owns the user's recents.
-        app.add_plugins(lunco_workspace::RecentsPersistencePlugin);
-    }
-
     #[cfg(feature = "api-transport")]
-    if offscreen {
-        app.add_plugins(crate::LunCoSimOffscreenPlugin);
-    }
+    app.add_plugins(crate::LunCoSimOffscreenPlugin);
 
     apply_render_quality_override(&mut app, render_quality);
     crate::render_shutdown::install(&mut app);
@@ -1034,7 +1008,6 @@ fn apply_render_quality_override(app: &mut App, quality: Option<lunco_render::Re
 
 /// How long the window waits for the simulation's first publication,
 /// which follows its startup scene composition.
-#[cfg(not(target_family = "wasm"))]
 const SIMULATION_READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// The deep-link inbox a native networking build hands to the simulation.
@@ -1048,8 +1021,16 @@ type DeepLinkInbox = ();
 /// task pools; the headless simulation then runs on its own thread and feeds
 /// the window through the presentation boundary. The window presents the
 /// mirrored scene with the LunCoSim workbench, renders and records it.
-#[cfg(not(target_family = "wasm"))]
-fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit {
+struct SplitGui {
+    window: App,
+    simulation: lunco_luncosim_runtime::SimulationThread,
+    simulation_ready: lunco_luncosim_runtime::SimulationReady,
+    #[cfg(not(target_family = "wasm"))]
+    settings: lunco_settings::Settings,
+}
+
+/// Build the window `App` and start the simulation.
+fn build_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> Result<SplitGui, String> {
     let GuiOptions {
         scene_loading: scene_loading_cli,
         render_profile,
@@ -1067,13 +1048,8 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
     } = options;
     let (end, link) = lunco_luncosim_runtime::presentation_channel();
     let simulation_ready = link.simulation_ready();
-    let mut app = match build_split_window_app(render_profile, link, startup_scene.clone()) {
-        Ok(app) => app,
-        Err(error) => {
-            eprintln!("luncosim startup failed: {error}");
-            return AppExit::error();
-        }
-    };
+    let mut app = build_split_window_app(render_profile, link, startup_scene.clone())
+        .map_err(|error| format!("startup failed: {error}"))?;
     #[cfg(all(target_os = "linux", feature = "package-icons"))]
     crate::desktop_launcher::register_appimage_launcher();
     // Both Worlds project quality-dependent visuals, and the window presents
@@ -1107,449 +1083,471 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         app.follow_settings_section::<lunco_settings::ProfileSettings>();
     }
     let settings = app.world().resource::<lunco_settings::Settings>().clone();
-    let simulation = match lunco_luncosim_runtime::SimulationThread::spawn(
+    let simulation_settings = settings.shared();
+    let configure = move |app: &mut App| {
+        app.insert_resource(scene_loading_cli);
+        // The simulation samples the recorded signals; the window's
+        // recorder reads the sample of the tick it captures.
+        if let Some(signals) = record_signals {
+            app.insert_resource(signals);
+            app.add_plugins(lunco_capture::signals::RecordSignalsPlugin);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_capture::signals::RecordSignalSample,
+            >(app);
+        }
+        apply_render_quality_override(app, render_quality);
+        // The workspace and document verbs run where the workspace and
+        // document registries live; the window keeps their pickers.
+        app.add_plugins(lunco_workbench_file_ops::document_commands::DocumentCommandsPlugin);
+        // The simulation owns the workspace, so it alone loads and saves
+        // the user's recents; the window shows the mirrored list.
+        app.add_plugins(lunco_workspace::RecentsPersistencePlugin);
+        #[cfg(all(feature = "networking", not(target_family = "wasm")))]
+        app.insert_resource(deeplink_inbox);
+        #[cfg(not(all(feature = "networking", not(target_family = "wasm"))))]
+        let () = deeplink_inbox;
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_environment::Gravity>(app);
+        // The window reports the simulation's scene transitions, faults
+        // and terrain build.
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<
+            lunco_core::SceneTransitionCoordinator,
+        >(app);
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core::RuntimeFaults>(app);
+        // The simulation admits the application and Twin keymaps; the
+        // window, which reads the keyboard, composes the same profiles.
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<
+            lunco_input_core::ApplicationInputBindings,
+        >(app);
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<
+            lunco_input_core::SceneInputBindings,
+        >(app);
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<
+            lunco_terrain_surface::TerrainGenStatus,
+        >(app);
+        lunco_luncosim_runtime::mirror_documents_to_presentation::<
+            lunco_usd_document::document::UsdDocument,
+        >(app);
+        #[cfg(feature = "sysml")]
+        mirror_sysml_to_presentation(app);
+        // Save outcomes release the window's dirty markers and close flows.
+        lunco_luncosim_runtime::forward_event_to_presentation::<lunco_doc_bevy::DocumentSaved>(app);
+        // An opened USD document gets its preview and source tabs in the
+        // window, which draws them.
+        lunco_luncosim_runtime::forward_event_to_presentation::<
+            lunco_usd_core::commands::UsdDocumentReady,
+        >(app);
+        // A restored USD document opens its saved previews in the window
+        // once the simulation names the document that is open for it.
+        lunco_luncosim_runtime::forward_event_to_presentation::<
+            lunco_usd_core::commands::UsdDocumentRestored,
+        >(app);
+        // The workbench panels read each Modelica participant's facts,
+        // clock and variables from its window replica.
+        lunco_luncosim_runtime::mirror_modelica_rows_to_presentation(app);
+        // The window's camera and placement casts query the
+        // simulation's colliders through Avian's trees it keeps.
+        lunco_luncosim_runtime::mirror_query_colliders_to_presentation(app);
+        // Selection, box select and dragging act on selectable and
+        // mobility roots, which the physics projection marks.
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<lunco_core::SelectableRoot>(
+            app,
+        );
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<lunco_core::MobilityRoot>(
+            app,
+        );
+        // The camera follow excludes the followed vessel's joint island
+        // from those casts; the window reads the simulation's joints.
+        lunco_luncosim_runtime::mirror_query_joints_to_presentation(app);
+        // The Inspector, Ports panel and connection canvas read the
+        // simulation's ports and wiring from replicas.
+        lunco_luncosim_runtime::mirror_ports_to_presentation(app);
+        // The window picks the scene, so it needs the authored pointer
+        // policy that lets clicks pass through annotations.
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+            lunco_interaction_core::ScenePointerPolicy,
+        >(app);
+        // Scripts read the view objects and the selection the window holds.
+        lunco_luncosim_runtime::receive_window_reports(app);
+        // The window's Recent events lists what the simulation records:
+        // its runtime errors, telemetry warnings and command notices.
+        app.add_plugins(lunco_status_core::status_bus::StatusBusPlugin);
+        lunco_luncosim_runtime::mirror_status_history_to_presentation(app);
+        app.add_observer(crate::ui::offer_twin_uuid);
+        // A retired script instance releases its HUD card, scene-view
+        // leases and runtime markers in the window.
+        lunco_luncosim_runtime::forward_event_to_presentation::<
+            lunco_scripting_bridge_core::ScriptInstanceRetired,
+        >(app);
+        // A repaired scene source offers its reload in the window.
+        lunco_luncosim_runtime::forward_event_to_presentation::<
+            lunco_usd_bevy_runtime_core::SceneSourceRepairReady,
+        >(app);
+        lunco_luncosim_runtime::forward_event_to_presentation::<lunco_doc_bevy::DocumentSaveFailed>(
+            app,
+        );
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<
+            lunco_usd_core::edit_session::UsdEditSessions,
+        >(app);
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<
+            lunco_usd_core::commands::EmptyViewportReason,
+        >(app);
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_readiness::SceneLoading>(
+            app,
+        );
+        // The window's scene-loading notice names the load and the
+        // preparation that holds the simulation.
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<
+            lunco_usd_bevy_runtime_core::scene::ScenePreparation,
+        >(app);
+        // Port writes from the window are sent as this session.
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core_session::LocalSession>(
+            app,
+        );
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<
+            lunco_core_session::SessionRegistry,
+        >(app);
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<
+            lunco_core_session::SessionProfiles,
+        >(app);
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core_session::FollowedUser>(
+            app,
+        );
+        // The status bar and the Network menu show the session this
+        // process hosts or has joined; the simulation runs it.
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core_session::NetStatus>(
+            app,
+        );
+        // The Network menu shows the saved user name; edits return
+        // through `SetUserProfile`.
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_settings::ProfileSettings>(
+            app,
+        );
+        // The window publishes the presentation facts (frame health and
+        // camera selection) with the physics and Modelica health it
+        // mirrors; the simulation publishes the rest.
+        app.insert_resource(lunco_luncosim_exposures::PresentationExposuresDelegated);
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<
+            lunco_core_runtime::PhysicsHealthSnapshot,
+        >(app);
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<
+            lunco_core_runtime::ModelicaHealthSnapshot,
+        >(app);
+        lunco_luncosim_runtime::mirror_exposures_to_presentation(app);
+        // The runtime UI reports a missing producer only once the scene
+        // has settled, which includes the simulation's pending work.
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_readiness::ReadinessRegistry>(
+            app,
+        );
+        // Datasets are provisioned in the simulation; the window's
+        // provisioning surface reads the registry, the data the scene
+        // needs, and the scope edges. The scene root the requirements name
+        // is the simulation's: the window only tells one scene from
+        // another by it.
+        lunco_luncosim_runtime::install_dataset_provisioning(app);
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<
+            lunco_assets_datasets::DatasetRegistry,
+        >(app);
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<
+            lunco_assets_datasets::SceneDatasetRequirements,
+        >(app);
+        lunco_luncosim_runtime::forward_event_to_presentation::<
+            lunco_assets_datasets::DatasetScopeReady,
+        >(app);
+        lunco_luncosim_runtime::forward_event_to_presentation::<
+            lunco_assets_datasets::DatasetScopeRemoved,
+        >(app);
+        // Asset-lifecycle menus and script context menus are composed by
+        // the simulation's Rhai and drawn by the window's workbench.
+        lunco_luncosim_runtime::forward_event_to_presentation::<
+            lunco_scripting_rhai_core::ui_bridge::ScriptUiRequest,
+        >(app);
+        // The simulation owns the Twins and documents the window lists.
+        lunco_luncosim_runtime::mirror_workspace_to_presentation(app);
+        // The simulation reads the active Twin's globe limits; the window
+        // draws the globe within them.
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<
+            lunco_celestial_spatial::GlobeLodBudget,
+        >(app);
+        // Only the simulation indexes an open Twin's JSON assets. Its
+        // scope snapshots give the window's consumers (the runtime UI
+        // manifest, input profiles) the Twin's files, and its closing
+        // retires them there. The engine library is indexed by the window
+        // itself, so its scope is not sent.
+        lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+            lunco_assets_runtime::JsonAssetScopeChanged,
+            lunco_assets_runtime::JsonAssetScopeChanged,
+        >(
+            app,
+            |event, _| event.twin_id.is_some().then(|| event.clone()),
+            |world, event| world.trigger(event),
+        );
+        lunco_luncosim_runtime::forward_event_to_presentation::<lunco_workspace::TwinClosed>(app);
+        // SetSceneView and SetSceneParticipation run in the simulation,
+        // where scripts read the values back; their view writes are
+        // presentation and land on the window's entities too.
+        lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+            lunco_scene_commands::scene_view::SceneViewsApplied,
+            PresentedSceneViews,
+        >(app, project_scene_views, apply_scene_views);
+        // Runtime object groups (drafts, generated cuboids) are native
+        // simulation entities; the window draws the same cuboids.
+        lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+            lunco_scene_commands::runtime_objects::RuntimeObjectsReplaced,
+            lunco_scene_commands::runtime_objects::PresentedRuntimeObjects,
+        >(
+            app,
+            lunco_scene_commands::runtime_objects::project_runtime_objects,
+            lunco_scene_commands::runtime_objects::present_runtime_objects,
+        );
+        // Runtime markers (live route points) are native simulation
+        // entities too.
+        lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+            lunco_scene_commands::runtime_markers::RuntimeMarkerChanged,
+            lunco_scene_commands::runtime_markers::RuntimeMarkerChanged,
+        >(
+            app,
+            |change, _| Some(change.clone()),
+            lunco_scene_commands::runtime_markers::present_runtime_marker,
+        );
+        // Live poses of things that are not rigid bodies (people, bins,
+        // a dragged machine) are not in the physics snapshot.
+        lunco_luncosim_runtime::forward_live_pose_to_presentation(
+            app,
+            |applied: &lunco_scene_commands::commands::RuntimePoseApplied| {
+                lunco_luncosim_runtime::LivePose {
+                    target: applied.target,
+                    position: applied.position,
+                    rotation: applied.rotation,
+                }
+            },
+        );
+        // A model's orbit is computed in the simulation. The window places
+        // the spacecraft on it from the clock it follows.
+        lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+            lunco_celestial_spatial::orbit_state::ModelledOrbitChanged,
+            (
+                lunco_core::GlobalEntityId,
+                lunco_celestial::kepler::KeplerOrbit,
+            ),
+        >(
+            app,
+            |change, world| {
+                let id = world.get::<lunco_core::GlobalEntityId>(change.entity)?;
+                Some((*id, change.orbit))
+            },
+            |world, (id, orbit)| {
+                // States that arrive before the prim is shown are followed
+                // by newer ones.
+                if let Some(entity) = world
+                    .resource::<lunco_api::ApiEntityRegistry>()
+                    .resolve(&id)
+                {
+                    lunco_celestial_spatial::orbit_state::present_modelled_orbit(
+                        world,
+                        lunco_celestial_spatial::orbit_state::ModelledOrbitChanged {
+                            entity,
+                            orbit,
+                        },
+                    );
+                }
+            },
+        );
+        // SetEnvironmentLight runs in the simulation, which owns the
+        // lighting document its persistent edits change. Its live part
+        // (sun, fill, exposure, ambient, bloom) is presentation: the
+        // window applies the same update to the lights it draws, once it
+        // has projected them.
+        lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+            lunco_environment::SetEnvironmentLight,
+            lunco_environment::SetEnvironmentLight,
+        >(
+            app,
+            |command, _| Some(command.clone()),
+            |world, command| {
+                world.resource_mut::<WindowLightUpdates>().0.push(command);
+            },
+        );
+        // The window plays authored animation on playheads of its own, so
+        // the transport moves those as it moves the simulation's.
+        lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+            lunco_time::ControlAnimation,
+            (
+                Option<lunco_core::GlobalEntityId>,
+                lunco_time::ControlAnimation,
+            ),
+        >(
+            app,
+            |command, world| {
+                let target = match command.target {
+                    Some(target) => Some(*world.get::<lunco_core::GlobalEntityId>(target)?),
+                    None => None,
+                };
+                Some((target, command.clone()))
+            },
+            present_animation_control,
+        );
+        // The Environment panel shows the field the simulation generates.
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<
+            lunco_obstacle_field::ObstacleFieldSpec,
+        >(app);
+        // The window loads a Twin's theme and scene catalog entries
+        // through the mount's source authority; process-wide TwinRoots
+        // resolve it there too.
+        lunco_luncosim_runtime::forward_event_to_presentation::<
+            lunco_assets_runtime::TwinAssetMounted,
+        >(app);
+        // Window surfaces bind authored actions to the simulation's
+        // script tools; the handle shares its registry.
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_tools::ToolRegistry>(app);
+        // Window consumers such as the workbench's Twin perspectives
+        // invoke the hooks the simulation's Twin policies installed.
+        lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_hooks::TwinHookRegistry>(
+            app,
+        );
+        // The Behaviour Editor presents the simulation's scripts.
+        lunco_luncosim_runtime::mirror_scripts_to_presentation(app);
+        // The window's plots read the histories the simulation records.
+        lunco_luncosim_runtime::mirror_signals_to_presentation(app);
+        // The window draws the terrain surfaces the simulation built.
+        lunco_luncosim_runtime::mirror_component_to_presentation(
+            app,
+            lunco_terrain_surface::TerrainVisualSource::of,
+            lunco_terrain_surface::TerrainVisualSource::apply,
+        );
+        // ...and the runtime imagery draped on terrains and prims.
+        lunco_luncosim_runtime::mirror_component_to_presentation(
+            app,
+            lunco_terrain_surface::imagery::MirroredTerrainImagery::of,
+            lunco_terrain_surface::imagery::MirroredTerrainImagery::apply,
+        );
+        // ...and scatters the rocks the simulation scattered.
+        lunco_luncosim_runtime::mirror_component_to_presentation(
+            app,
+            lunco_terrain_surface::TerrainScatterSource::of,
+            lunco_terrain_surface::TerrainScatterSource::apply,
+        );
+        lunco_luncosim_runtime::mirror_component_to_presentation(
+            app,
+            lunco_usd_sim_shader::ports::MirroredShaderLive::of,
+            lunco_usd_sim_shader::ports::MirroredShaderLive::apply,
+        );
+        // ...and the looks that live edits gave its entities.
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+            lunco_usd_sim_shader::live_look::LiveLook,
+        >(app);
+        // The window draws the labels and markers the simulation projected.
+        // The window's camera policy seats the view on the authored
+        // avatar the simulation's USD projection assigns the local role.
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+            lunco_embodiment_core::roles::Embodiment,
+        >(app);
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+            lunco_embodiment_core::roles::LocalEmbodiment,
+        >(app);
+        // The window's camera locomotion flies the local avatar from the
+        // command ports the simulation resolves from the presented intents.
+        lunco_luncosim_runtime::mirror_component_to_presentation(
+            app,
+            lunco_controller::MirroredLocalEmbodimentPorts::of,
+            lunco_controller::MirroredLocalEmbodimentPorts::apply,
+        );
+        // The window poses a physical wheel body from the simulation and
+        // mounts its generated mesh on the same geometry-basis child.
+        lunco_luncosim_runtime::mirror_component_to_presentation(
+            app,
+            lunco_usd_sim::MirroredWheelVisual::of,
+            lunco_usd_sim::MirroredWheelVisual::apply,
+        );
+        // A raycast wheel has no body: the window poses the wheel's parts
+        // as the simulation does, from the snapshot's axle rows.
+        lunco_luncosim_runtime::mirror_component_to_presentation(
+            app,
+            lunco_usd_sim::MirroredRaycastWheelVisual::of,
+            lunco_usd_sim::MirroredRaycastWheelVisual::apply,
+        );
+        // Scene clicks resolve to the possession roles the simulation
+        // derives, the HUD lists the authored control profile, and the
+        // window binds its own avatar camera to the subject the
+        // simulation binds.
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<lunco_avatar::PossessionRole>(
+            app,
+        );
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+            lunco_control_core::ControlBinding,
+        >(app);
+        crate::camera::present_camera_bindings(app);
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+            lunco_usd_bevy_scene::billboard::UsdBillboard,
+        >(app);
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+            lunco_usd_bevy_scene::billboard::BillboardViewText,
+        >(app);
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+            lunco_render::ScreenConstantMarker,
+        >(app);
+        // Program drivers that draw (link beams, contact markers, the
+        // altimeter's beam) run in the window, on the prims, parameters
+        // and readings the simulation resolved.
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+            lunco_core::programs::ProgramDriverId,
+        >(app);
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<lunco_core::ScriptParams>(
+            app,
+        );
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+            lunco_physics::raycast::RaycastObservation,
+        >(app);
+        // ...and the beams between the endpoints the simulation links.
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+            lunco_celestial_spatial_core::LinkNode,
+        >(app);
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+            lunco_celestial_spatial_core::LinkState,
+        >(app);
+        // The Modelica workbench presents the engine's documents, source
+        // library, experiments and run edges.
+        mirror_modelica_engine_to_presentation(app);
+    };
+    #[cfg(not(target_family = "wasm"))]
+    let simulation = lunco_luncosim_runtime::SimulationThread::spawn(
         startup_scene,
         twin_roots,
-        settings.shared(),
+        simulation_settings,
         end,
-        move |app| {
-            app.insert_resource(scene_loading_cli);
-            // The simulation samples the recorded signals; the window's
-            // recorder reads the sample of the tick it captures.
-            if let Some(signals) = record_signals {
-                app.insert_resource(signals);
-                app.add_plugins(lunco_capture::signals::RecordSignalsPlugin);
-                lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                    lunco_capture::signals::RecordSignalSample,
-                >(app);
-            }
-            apply_render_quality_override(app, render_quality);
-            // The workspace and document verbs run where the workspace and
-            // document registries live; the window keeps their pickers.
-            app.add_plugins(lunco_workbench_file_ops::document_commands::DocumentCommandsPlugin);
-            // The simulation owns the workspace, so it alone loads and saves
-            // the user's recents; the window shows the mirrored list.
-            app.add_plugins(lunco_workspace::RecentsPersistencePlugin);
-            #[cfg(all(feature = "networking", not(target_family = "wasm")))]
-            app.insert_resource(deeplink_inbox);
-            #[cfg(not(all(feature = "networking", not(target_family = "wasm"))))]
-            let () = deeplink_inbox;
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_environment::Gravity>(
-                app,
-            );
-            // The window reports the simulation's scene transitions, faults
-            // and terrain build.
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_core::SceneTransitionCoordinator,
-            >(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core::RuntimeFaults>(
-                app,
-            );
-            // The simulation admits the application and Twin keymaps; the
-            // window, which reads the keyboard, composes the same profiles.
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_input_core::ApplicationInputBindings,
-            >(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_input_core::SceneInputBindings,
-            >(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_terrain_surface::TerrainGenStatus,
-            >(app);
-            lunco_luncosim_runtime::mirror_documents_to_presentation::<
-                lunco_usd_document::document::UsdDocument,
-            >(app);
-            #[cfg(feature = "sysml")]
-            mirror_sysml_to_presentation(app);
-            // Save outcomes release the window's dirty markers and close flows.
-            lunco_luncosim_runtime::forward_event_to_presentation::<lunco_doc_bevy::DocumentSaved>(
-                app,
-            );
-            // An opened USD document gets its preview and source tabs in the
-            // window, which draws them.
-            lunco_luncosim_runtime::forward_event_to_presentation::<
-                lunco_usd_core::commands::UsdDocumentReady,
-            >(app);
-            // A restored USD document opens its saved previews in the window
-            // once the simulation names the document that is open for it.
-            lunco_luncosim_runtime::forward_event_to_presentation::<
-                lunco_usd_core::commands::UsdDocumentRestored,
-            >(app);
-            // The workbench panels read each Modelica participant's facts,
-            // clock and variables from its window replica.
-            lunco_luncosim_runtime::mirror_modelica_rows_to_presentation(app);
-            // The window's camera and placement casts query the
-            // simulation's colliders through Avian's trees it keeps.
-            lunco_luncosim_runtime::mirror_query_colliders_to_presentation(app);
-            // Selection, box select and dragging act on selectable and
-            // mobility roots, which the physics projection marks.
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
-                lunco_core::SelectableRoot,
-            >(app);
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<lunco_core::MobilityRoot>(
-                app,
-            );
-            // The camera follow excludes the followed vessel's joint island
-            // from those casts; the window reads the simulation's joints.
-            lunco_luncosim_runtime::mirror_query_joints_to_presentation(app);
-            // The Inspector, Ports panel and connection canvas read the
-            // simulation's ports and wiring from replicas.
-            lunco_luncosim_runtime::mirror_ports_to_presentation(app);
-            // The window picks the scene, so it needs the authored pointer
-            // policy that lets clicks pass through annotations.
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
-                lunco_interaction_core::ScenePointerPolicy,
-            >(app);
-            // Scripts read the view objects and the selection the window holds.
-            lunco_luncosim_runtime::receive_window_reports(app);
-            // The window's Recent events lists what the simulation records:
-            // its runtime errors, telemetry warnings and command notices.
-            app.add_plugins(lunco_status_core::status_bus::StatusBusPlugin);
-            lunco_luncosim_runtime::mirror_status_history_to_presentation(app);
-            app.add_observer(crate::ui::offer_twin_uuid);
-            // A retired script instance releases its HUD card, scene-view
-            // leases and runtime markers in the window.
-            lunco_luncosim_runtime::forward_event_to_presentation::<
-                lunco_scripting_bridge_core::ScriptInstanceRetired,
-            >(app);
-            // A repaired scene source offers its reload in the window.
-            lunco_luncosim_runtime::forward_event_to_presentation::<
-                lunco_usd_bevy_runtime_core::SceneSourceRepairReady,
-            >(app);
-            lunco_luncosim_runtime::forward_event_to_presentation::<
-                lunco_doc_bevy::DocumentSaveFailed,
-            >(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_usd_core::edit_session::UsdEditSessions,
-            >(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_usd_core::commands::EmptyViewportReason,
-            >(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_readiness::SceneLoading>(
-                app,
-            );
-            // The window's scene-loading notice names the load and the
-            // preparation that holds the simulation.
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_usd_bevy_runtime_core::scene::ScenePreparation,
-            >(app);
-            // Port writes from the window are sent as this session.
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_core_session::LocalSession,
-            >(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_core_session::SessionRegistry,
-            >(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_core_session::SessionProfiles,
-            >(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_core_session::FollowedUser,
-            >(app);
-            // The status bar and the Network menu show the session this
-            // process hosts or has joined; the simulation runs it.
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core_session::NetStatus>(
-                app,
-            );
-            // The Network menu shows the saved user name; edits return
-            // through `SetUserProfile`.
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_settings::ProfileSettings,
-            >(app);
-            // The window publishes the presentation facts (frame health and
-            // camera selection) with the physics and Modelica health it
-            // mirrors; the simulation publishes the rest.
-            app.insert_resource(lunco_luncosim_exposures::PresentationExposuresDelegated);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_core_runtime::PhysicsHealthSnapshot,
-            >(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_core_runtime::ModelicaHealthSnapshot,
-            >(app);
-            lunco_luncosim_runtime::mirror_exposures_to_presentation(app);
-            // The runtime UI reports a missing producer only once the scene
-            // has settled, which includes the simulation's pending work.
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_readiness::ReadinessRegistry,
-            >(app);
-            // Datasets are provisioned in the simulation; the window's
-            // provisioning surface reads the registry, the data the scene
-            // needs, and the scope edges. The scene root the requirements name
-            // is the simulation's: the window only tells one scene from
-            // another by it.
-            lunco_luncosim_runtime::install_dataset_provisioning(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_assets_datasets::DatasetRegistry,
-            >(app);
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_assets_datasets::SceneDatasetRequirements,
-            >(app);
-            lunco_luncosim_runtime::forward_event_to_presentation::<
-                lunco_assets_datasets::DatasetScopeReady,
-            >(app);
-            lunco_luncosim_runtime::forward_event_to_presentation::<
-                lunco_assets_datasets::DatasetScopeRemoved,
-            >(app);
-            // Asset-lifecycle menus and script context menus are composed by
-            // the simulation's Rhai and drawn by the window's workbench.
-            lunco_luncosim_runtime::forward_event_to_presentation::<
-                lunco_scripting_rhai_core::ui_bridge::ScriptUiRequest,
-            >(app);
-            // The simulation owns the Twins and documents the window lists.
-            lunco_luncosim_runtime::mirror_workspace_to_presentation(app);
-            // The simulation reads the active Twin's globe limits; the window
-            // draws the globe within them.
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_celestial_spatial::GlobeLodBudget,
-            >(app);
-            // Only the simulation indexes an open Twin's JSON assets. Its
-            // scope snapshots give the window's consumers (the runtime UI
-            // manifest, input profiles) the Twin's files, and its closing
-            // retires them there. The engine library is indexed by the window
-            // itself, so its scope is not sent.
-            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
-                lunco_assets_runtime::JsonAssetScopeChanged,
-                lunco_assets_runtime::JsonAssetScopeChanged,
-            >(
-                app,
-                |event, _| event.twin_id.is_some().then(|| event.clone()),
-                |world, event| world.trigger(event),
-            );
-            lunco_luncosim_runtime::forward_event_to_presentation::<lunco_workspace::TwinClosed>(
-                app,
-            );
-            // SetSceneView and SetSceneParticipation run in the simulation,
-            // where scripts read the values back; their view writes are
-            // presentation and land on the window's entities too.
-            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
-                lunco_scene_commands::scene_view::SceneViewsApplied,
-                PresentedSceneViews,
-            >(app, project_scene_views, apply_scene_views);
-            // Runtime object groups (drafts, generated cuboids) are native
-            // simulation entities; the window draws the same cuboids.
-            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
-                lunco_scene_commands::runtime_objects::RuntimeObjectsReplaced,
-                lunco_scene_commands::runtime_objects::PresentedRuntimeObjects,
-            >(
-                app,
-                lunco_scene_commands::runtime_objects::project_runtime_objects,
-                lunco_scene_commands::runtime_objects::present_runtime_objects,
-            );
-            // Runtime markers (live route points) are native simulation
-            // entities too.
-            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
-                lunco_scene_commands::runtime_markers::RuntimeMarkerChanged,
-                lunco_scene_commands::runtime_markers::RuntimeMarkerChanged,
-            >(
-                app,
-                |change, _| Some(change.clone()),
-                lunco_scene_commands::runtime_markers::present_runtime_marker,
-            );
-            // Live poses of things that are not rigid bodies (people, bins,
-            // a dragged machine) are not in the physics snapshot.
-            lunco_luncosim_runtime::forward_live_pose_to_presentation(
-                app,
-                |applied: &lunco_scene_commands::commands::RuntimePoseApplied| {
-                    lunco_luncosim_runtime::LivePose {
-                        target: applied.target,
-                        position: applied.position,
-                        rotation: applied.rotation,
-                    }
-                },
-            );
-            // A model's orbit is computed in the simulation. The window places
-            // the spacecraft on it from the clock it follows.
-            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
-                lunco_celestial_spatial::orbit_state::ModelledOrbitChanged,
-                (
-                    lunco_core::GlobalEntityId,
-                    lunco_celestial::kepler::KeplerOrbit,
-                ),
-            >(
-                app,
-                |change, world| {
-                    let id = world.get::<lunco_core::GlobalEntityId>(change.entity)?;
-                    Some((*id, change.orbit))
-                },
-                |world, (id, orbit)| {
-                    // States that arrive before the prim is shown are followed
-                    // by newer ones.
-                    if let Some(entity) = world
-                        .resource::<lunco_api::ApiEntityRegistry>()
-                        .resolve(&id)
-                    {
-                        lunco_celestial_spatial::orbit_state::present_modelled_orbit(
-                            world,
-                            lunco_celestial_spatial::orbit_state::ModelledOrbitChanged {
-                                entity,
-                                orbit,
-                            },
-                        );
-                    }
-                },
-            );
-            // SetEnvironmentLight runs in the simulation, which owns the
-            // lighting document its persistent edits change. Its live part
-            // (sun, fill, exposure, ambient, bloom) is presentation: the
-            // window applies the same update to the lights it draws, once it
-            // has projected them.
-            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
-                lunco_environment::SetEnvironmentLight,
-                lunco_environment::SetEnvironmentLight,
-            >(
-                app,
-                |command, _| Some(command.clone()),
-                |world, command| {
-                    world.resource_mut::<WindowLightUpdates>().0.push(command);
-                },
-            );
-            // The window plays authored animation on playheads of its own, so
-            // the transport moves those as it moves the simulation's.
-            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
-                lunco_time::ControlAnimation,
-                (
-                    Option<lunco_core::GlobalEntityId>,
-                    lunco_time::ControlAnimation,
-                ),
-            >(
-                app,
-                |command, world| {
-                    let target = match command.target {
-                        Some(target) => Some(*world.get::<lunco_core::GlobalEntityId>(target)?),
-                        None => None,
-                    };
-                    Some((target, command.clone()))
-                },
-                present_animation_control,
-            );
-            // The Environment panel shows the field the simulation generates.
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<
-                lunco_obstacle_field::ObstacleFieldSpec,
-            >(app);
-            // The window loads a Twin's theme and scene catalog entries
-            // through the mount's source authority; process-wide TwinRoots
-            // resolve it there too.
-            lunco_luncosim_runtime::forward_event_to_presentation::<
-                lunco_assets_runtime::TwinAssetMounted,
-            >(app);
-            // Window surfaces bind authored actions to the simulation's
-            // script tools; the handle shares its registry.
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_tools::ToolRegistry>(
-                app,
-            );
-            // Window consumers such as the workbench's Twin perspectives
-            // invoke the hooks the simulation's Twin policies installed.
-            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_hooks::TwinHookRegistry>(
-                app,
-            );
-            // The Behaviour Editor presents the simulation's scripts.
-            lunco_luncosim_runtime::mirror_scripts_to_presentation(app);
-            // The window's plots read the histories the simulation records.
-            lunco_luncosim_runtime::mirror_signals_to_presentation(app);
-            // The window draws the terrain surfaces the simulation built.
-            lunco_luncosim_runtime::mirror_component_to_presentation(
-                app,
-                lunco_terrain_surface::TerrainVisualSource::of,
-                lunco_terrain_surface::TerrainVisualSource::apply,
-            );
-            // ...and the runtime imagery draped on terrains and prims.
-            lunco_luncosim_runtime::mirror_component_to_presentation(
-                app,
-                lunco_terrain_surface::imagery::MirroredTerrainImagery::of,
-                lunco_terrain_surface::imagery::MirroredTerrainImagery::apply,
-            );
-            // ...and scatters the rocks the simulation scattered.
-            lunco_luncosim_runtime::mirror_component_to_presentation(
-                app,
-                lunco_terrain_surface::TerrainScatterSource::of,
-                lunco_terrain_surface::TerrainScatterSource::apply,
-            );
-            lunco_luncosim_runtime::mirror_component_to_presentation(
-                app,
-                lunco_usd_sim_shader::ports::MirroredShaderLive::of,
-                lunco_usd_sim_shader::ports::MirroredShaderLive::apply,
-            );
-            // ...and the looks that live edits gave its entities.
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
-                lunco_usd_sim_shader::live_look::LiveLook,
-            >(app);
-            // The window draws the labels and markers the simulation projected.
-            // The window's camera policy seats the view on the authored
-            // avatar the simulation's USD projection assigns the local role.
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
-                lunco_embodiment_core::roles::Embodiment,
-            >(app);
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
-                lunco_embodiment_core::roles::LocalEmbodiment,
-            >(app);
-            // The window's camera locomotion flies the local avatar from the
-            // command ports the simulation resolves from the presented intents.
-            lunco_luncosim_runtime::mirror_component_to_presentation(
-                app,
-                lunco_controller::MirroredLocalEmbodimentPorts::of,
-                lunco_controller::MirroredLocalEmbodimentPorts::apply,
-            );
-            // The window poses a physical wheel body from the simulation and
-            // mounts its generated mesh on the same geometry-basis child.
-            lunco_luncosim_runtime::mirror_component_to_presentation(
-                app,
-                lunco_usd_sim::MirroredWheelVisual::of,
-                lunco_usd_sim::MirroredWheelVisual::apply,
-            );
-            // A raycast wheel has no body: the window poses the wheel's parts
-            // as the simulation does, from the snapshot's axle rows.
-            lunco_luncosim_runtime::mirror_component_to_presentation(
-                app,
-                lunco_usd_sim::MirroredRaycastWheelVisual::of,
-                lunco_usd_sim::MirroredRaycastWheelVisual::apply,
-            );
-            // Scene clicks resolve to the possession roles the simulation
-            // derives, the HUD lists the authored control profile, and the
-            // window binds its own avatar camera to the subject the
-            // simulation binds.
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
-                lunco_avatar::PossessionRole,
-            >(app);
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
-                lunco_control_core::ControlBinding,
-            >(app);
-            crate::camera::present_camera_bindings(app);
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
-                lunco_usd_bevy_scene::billboard::UsdBillboard,
-            >(app);
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
-                lunco_usd_bevy_scene::billboard::BillboardViewText,
-            >(app);
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
-                lunco_render::ScreenConstantMarker,
-            >(app);
-            // Program drivers that draw (link beams, contact markers, the
-            // altimeter's beam) run in the window, on the prims, parameters
-            // and readings the simulation resolved.
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
-                lunco_core::programs::ProgramDriverId,
-            >(app);
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<lunco_core::ScriptParams>(
-                app,
-            );
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
-                lunco_physics::raycast::RaycastObservation,
-            >(app);
-            // ...and the beams between the endpoints the simulation links.
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
-                lunco_celestial_spatial_core::LinkNode,
-            >(app);
-            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
-                lunco_celestial_spatial_core::LinkState,
-            >(app);
-            // The Modelica workbench presents the engine's documents, source
-            // library, experiments and run edges.
-            mirror_modelica_engine_to_presentation(app);
-        },
-    ) {
-        Ok(simulation) => simulation,
+        configure,
+    );
+    #[cfg(target_family = "wasm")]
+    let simulation = lunco_luncosim_runtime::SimulationThread::spawn(
+        startup_scene,
+        twin_roots,
+        simulation_settings,
+        end,
+        configure,
+        page_failed,
+    );
+    let simulation =
+        simulation.map_err(|error| format!("the simulation did not start: {error}"))?;
+    Ok(SplitGui {
+        window: app,
+        simulation,
+        simulation_ready,
+        #[cfg(not(target_family = "wasm"))]
+        settings,
+    })
+}
+
+/// Run the window on this thread until either `App` ends.
+#[cfg(not(target_family = "wasm"))]
+fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit {
+    let SplitGui {
+        mut window,
+        simulation,
+        simulation_ready,
+        settings,
+    } = match build_split_gui(options, deeplink_inbox) {
+        Ok(gui) => gui,
         Err(error) => {
-            eprintln!("luncosim: the simulation did not start: {error}");
+            eprintln!("luncosim: {error}");
             return AppExit::error();
         }
     };
@@ -1560,7 +1558,7 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
     }
     // The process fails when either World fails: a simulation that exits with
     // an error (such as an unresolvable startup scene) ends the window too.
-    let window = lunco_assets_runtime::run_asset_app(&mut app);
+    let window = lunco_assets_runtime::run_asset_app(&mut window);
     let simulation = simulation.join();
     // Settings the simulation changed after the window's last frame.
     settings.flush();
@@ -1571,9 +1569,89 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
     }
 }
 
+/// Say on the page why the application cannot start or go on.
+#[cfg(target_family = "wasm")]
+fn page_failed(reason: String) {
+    error!("[window] {reason}");
+    lunco_assets_runtime::web_sources::show_failure(&reason);
+}
+
+/// Holds the window's start on the page until the simulation has published. The
+/// page cannot wait for the simulation, so it serves its other events meanwhile.
+#[cfg(target_family = "wasm")]
+struct SimulationStart {
+    ready: lunco_luncosim_runtime::SimulationReady,
+    deadline: bevy::platform::time::Instant,
+    /// Set once: the simulation has published, or the page says why it cannot.
+    published: std::sync::OnceLock<bool>,
+}
+
+#[cfg(target_family = "wasm")]
+impl SimulationStart {
+    fn poll(&self, app: &App) -> Result<bool, String> {
+        if let Some(error) = app
+            .world()
+            .get_non_send::<lunco_luncosim_runtime::SimulationThread>()
+            .and_then(lunco_luncosim_runtime::SimulationThread::build_error)
+        {
+            return Err(format!("the simulation did not start: {error}"));
+        }
+        let published = self.ready.poll()?;
+        if !published && bevy::platform::time::Instant::now() >= self.deadline {
+            return Err(format!(
+                "the simulation did not publish within {SIMULATION_READY_TIMEOUT:?}"
+            ));
+        }
+        Ok(published)
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl Plugin for SimulationStart {
+    fn build(&self, _app: &mut App) {}
+
+    fn ready(&self, app: &App) -> bool {
+        if let Some(published) = self.published.get() {
+            return *published;
+        }
+        let published = match self.poll(app) {
+            Ok(false) => return false,
+            Ok(true) => true,
+            Err(reason) => {
+                page_failed(reason);
+                false
+            }
+        };
+        *self.published.get_or_init(|| published)
+    }
+}
+
+/// Run the window on the page. The page's event loop keeps the window `App`,
+/// which keeps the simulation's thread.
+#[cfg(target_family = "wasm")]
+fn run_split_page(options: GuiOptions, deeplink_inbox: DeepLinkInbox) {
+    let SplitGui {
+        mut window,
+        simulation,
+        simulation_ready,
+    } = match build_split_gui(options, deeplink_inbox) {
+        Ok(gui) => gui,
+        Err(reason) => return page_failed(reason),
+    };
+    window.insert_non_send(simulation);
+    window.add_plugins(SimulationStart {
+        ready: simulation_ready,
+        deadline: bevy::platform::time::Instant::now() + SIMULATION_READY_TIMEOUT,
+        published: std::sync::OnceLock::new(),
+    });
+    // The renderer looks for the canvas in the page's next turn, so the App
+    // runs, and creates its window, in this one.
+    lunco_assets_runtime::run_asset_app(&mut window);
+}
+
 /// Feed the window's SysML panels from the simulation, which analyses the sources
 /// of a Twin, holds their documents and runs the checks of a scene.
-#[cfg(all(feature = "sysml", not(target_family = "wasm")))]
+#[cfg(feature = "sysml")]
 fn mirror_sysml_to_presentation(app: &mut App) {
     use lunco_telemetry_core::{StampedTelemetryEvent, TelemetryEvent};
     lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_sysml::TwinSysmlAnalyses>(app);
@@ -1592,7 +1670,6 @@ fn mirror_sysml_to_presentation(app: &mut App) {
 /// document replica, source-library, source-root load and resource state, the
 /// experiment registry run results are read from, the engine's session, run and
 /// notice messages, and the source-root events diagram projections wait on.
-#[cfg(not(target_family = "wasm"))]
 fn mirror_modelica_engine_to_presentation(app: &mut App) {
     use lunco_luncosim_runtime::{
         forward_message_to_presentation, mirror_documents_to_presentation,
@@ -1645,7 +1722,6 @@ fn mirror_modelica_engine_to_presentation(app: &mut App) {
 
 /// Move the window's playhead as `ControlAnimation` moved the simulation's: the
 /// shared animation preview, or the clock of one object.
-#[cfg(not(target_family = "wasm"))]
 fn present_animation_control(
     world: &mut World,
     (target, command): (
@@ -1673,14 +1749,11 @@ fn present_animation_control(
 /// Light updates the simulation received, in order. One that writes the
 /// scene's lights waits until the window has projected them; the scene's
 /// teardown retires it.
-#[cfg(not(target_family = "wasm"))]
 #[derive(Resource, Default)]
 struct WindowLightUpdates(Vec<lunco_environment::SetEnvironmentLight>);
 
-#[cfg(not(target_family = "wasm"))]
 impl lunco_core::SceneResource for WindowLightUpdates {}
 
-#[cfg(not(target_family = "wasm"))]
 fn apply_window_light_updates(world: &mut World) {
     let settled = match world.run_system_cached(lunco_environment::scene_lighting_settled) {
         Ok(settled) => settled,
@@ -1703,7 +1776,6 @@ fn apply_window_light_updates(world: &mut World) {
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn build_split_window_app(
     render_profile: LunCoSimRenderProfile,
     mut link: lunco_luncosim_runtime::PresentationLink,
@@ -1828,6 +1900,8 @@ fn build_split_window_app(
     // The Behaviour Editor reads a replica of the simulation's scripts.
     app.init_resource::<lunco_scripting::ScriptRegistry>()
         .init_resource::<lunco_doc_bevy::DocumentDiagnostics>();
+    // The browser page hides its loading card once this window has drawn.
+    app.add_plugins(lunco_web::WebReadyPlugin);
     // The workbench, which also sets the window's presentation contract.
     app.add_plugins(crate::LunCoSimUiPlugin {
         config: crate::LunCoSimUiConfig {
@@ -1890,8 +1964,8 @@ fn build_split_window_app(
     Ok(app)
 }
 
-fn build_gui_app_with_profile(
-    offscreen: bool,
+#[cfg(not(target_family = "wasm"))]
+fn build_offscreen_app(
     render_profile: LunCoSimRenderProfile,
     startup_scene: Option<String>,
 ) -> std::io::Result<App> {
@@ -1904,7 +1978,7 @@ fn build_gui_app_with_profile(
         &mut app,
         lunco_assets_core::TwinRoots::default(),
     )?;
-    let plugins = default_plugins_with_profile(offscreen, render_profile)?;
+    let plugins = default_plugins_with_profile(true, render_profile)?;
     app.add_plugins(plugins);
     lunco_assets_runtime::register_lunco_asset_types(&mut app);
     // Flushes the WARN/ERROR dedup counters the `LogPlugin` filter accumulates.
@@ -1934,21 +2008,11 @@ fn build_gui_app_with_profile(
     app.insert_resource(lunco_usd_bevy_runtime_core::DocumentProjectionScope::Scenes);
     app.add_plugins(LunCoSimRuntimePlugin {
         headless: false,
-        presentation: if offscreen {
-            SimulationPresentation::None
-        } else {
-            SimulationPresentation::Window
-        },
+        presentation: SimulationPresentation::None,
         startup_scene,
     });
     app.add_plugins(lunco_controller::WindowInputPlugin);
     crate::render_settings::register(&mut app);
-    if !offscreen {
-        crate::camera::install_interactive_camera(&mut app);
-    }
-    // The browser boot-screen handshake is an application-shell concern. Keep
-    // it at the UI edge so headless/server compositions do not carry web glue.
-    app.add_plugins(lunco_web::WebReadyPlugin);
     // Provisioning is an explicit application capability. The shared core
     // installs only the lightweight registry/discovery plugin, so headless and
     // server compositions do not inherit native HTTP/archive/image workers

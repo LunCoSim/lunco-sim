@@ -5,7 +5,7 @@
 //   import init, * as wasm from './lunica.js';
 //   import { boot } from './lunco-boot.js';
 //   const __LC_WASM_SIZE__ = 0;            // injected by build_web.sh
-//   boot({ init, wasmUrl: './lunica_bg.wasm', wasmSize: __LC_WASM_SIZE__, title: 'Lunica' });
+//   boot({ init, bundleUrl: './lunica.js', wasmUrl: './lunica_bg.wasm', wasmSize: __LC_WASM_SIZE__, title: 'Lunica' });
 //
 // `boot` injects the loader card, streams the wasm with a progress bar,
 // runs `init()`, and leaves the loader up until Bevy's WebReadyPlugin
@@ -112,12 +112,13 @@ export async function mountRhaiTool({ htmlUrl, cssUrl, root = document.body } = 
 /**
  * @param {object} cfg
  * @param {(opts:{module_or_path:Response})=>Promise<any>} cfg.init  wasm-bindgen init
+ * @param {string} cfg.bundleUrl   origin-relative URL of the bundle's JavaScript, for its threads
  * @param {string} cfg.wasmUrl     origin-relative URL of the `*_bg.wasm`
  * @param {number} [cfg.wasmSize]  uncompressed wasm bytes (accurate progress under gzip_static)
  * @param {string} [cfg.title]     loader card title
  * @param {string} [cfg.accent]    CSS colour override for --lc-accent
  */
-export async function boot({ init, wasmUrl, wasmSize = 0, title = 'LunCoSim', accent, onReady } = {}) {
+export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, title = 'LunCoSim', accent, onReady } = {}) {
     if (accent) document.documentElement.style.setProperty('--lc-accent', accent);
 
     // Build the loader card once — its markup lives here, not in each
@@ -153,12 +154,23 @@ export async function boot({ init, wasmUrl, wasmSize = 0, title = 'LunCoSim', ac
     };
     const setIndeterminate = () => root.classList.add('indeterminate');
     const setError = (msg) => {
+        // Threads share the memory of the page, which a browser allows only to
+        // an isolated page.
+        if (!window.crossOriginIsolated && msg.includes('SharedArrayBuffer')) {
+            msg = 'This page needs HTTPS (or localhost) and the headers'
+                + ' Cross-Origin-Opener-Policy: same-origin and'
+                + ' Cross-Origin-Embedder-Policy: require-corp.';
+        }
         root.classList.add('error');
         root.classList.remove('indeterminate');
+        root.classList.remove('hidden');
         setPhase('Failed');
         setDetail(msg);
         fillE.style.width = '100%';
     };
+
+    // Each thread of the application imports the bundle again.
+    window.__lc_bundle_url = new URL(bundleUrl, location.href).href;
 
     // Called by the wasm side when it cannot start.
     window.__lc_app_failed = setError;
@@ -168,7 +180,6 @@ export async function boot({ init, wasmUrl, wasmSize = 0, title = 'LunCoSim', ac
     // so the page says so and starts again when the user asks.
     document.getElementById('bevy').addEventListener('webglcontextlost', () => {
         console.error('[boot] the browser lost the graphics context');
-        root.classList.remove('hidden');
         setError('The graphics driver restarted and the picture is lost.');
         setPhase('Graphics stopped');
         const reload = document.createElement('button');

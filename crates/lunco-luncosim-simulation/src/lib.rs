@@ -1117,21 +1117,63 @@ mod ground_collider_gate_tests {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub struct LunCoSimHeadlessPlugin {
     /// Host execution policy. Max-speed mode uses an explicit fixed duration
     /// and a zero-wait runner; realtime mode remains wall-clock paced.
     pub execution_mode: lunco_core_runtime::SimulationExecutionMode,
 }
 
-/// Install a headless runner whose wait is read after every update.
+/// The wall-clock pacing of a headless host, read after every update.
 ///
 /// The command surface can therefore switch `SimulationExecutionMode` without
-/// restarting the process. The runner owns only wall-clock waiting; the time
+/// restarting the host. The runner owns only wall-clock waiting; the time
 /// spine and any deterministic recorder still own the duration fed to Bevy's
-/// clock. In headless max-speed mode this runner also installs the fixed
+/// clock. In headless max-speed mode this pacing also installs the fixed
 /// duration that the mode promises. Realtime restores automatic wall-clock
 /// sampling when a live command switches back.
+#[derive(Default)]
+struct HeadlessPacing(
+    Option<(
+        lunco_core_runtime::SimulationExecutionMode,
+        std::time::Duration,
+    )>,
+);
+
+impl HeadlessPacing {
+    /// How long after its start an update is followed by the next one.
+    fn cadence(&mut self, world: &mut World) -> std::time::Duration {
+        use lunco_core_runtime::SimulationExecutionMode::{MaxSpeed, Realtime};
+        let mode = world
+            .get_resource::<lunco_core_runtime::SimulationExecutionMode>()
+            .copied()
+            .unwrap_or_default();
+        // The tick duration follows `SetSimulationRate`; max-speed steps and
+        // the realtime cadence are re-derived whenever it changes.
+        let step = std::time::Duration::from_secs_f64(
+            world
+                .resource::<lunco_core_runtime::SimulationTimeline>()
+                .secs_per_tick(),
+        );
+        if self.0 != Some((mode, step)) {
+            match mode {
+                Realtime => lunco_time::set_time_update_strategy(
+                    world,
+                    bevy::time::TimeUpdateStrategy::Automatic,
+                ),
+                MaxSpeed => {
+                    world.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(step));
+                }
+            }
+            self.0 = Some((mode, step));
+        }
+        match mode {
+            Realtime => step,
+            MaxSpeed => std::time::Duration::ZERO,
+        }
+    }
+}
+
+/// Install the headless runner of a thread that may wait.
 #[cfg(not(target_arch = "wasm32"))]
 fn install_dynamic_headless_runner(app: &mut App) {
     // A headless host waits for receipts within the ordinary service deadline
@@ -1140,7 +1182,7 @@ fn install_dynamic_headless_runner(app: &mut App) {
     app.init_resource::<HostAwaitsReceipts>();
     app.set_runner(|mut app| {
         use bevy::app::PluginsState;
-        use std::time::{Duration, Instant};
+        use std::time::Instant;
 
         let plugins_state = app.plugins_state();
         if plugins_state != PluginsState::Cleaned {
@@ -1151,7 +1193,7 @@ fn install_dynamic_headless_runner(app: &mut App) {
             app.cleanup();
         }
 
-        let mut previous_pacing = None;
+        let mut pacing = HeadlessPacing::default();
         loop {
             let started = Instant::now();
             app.update();
@@ -1160,38 +1202,7 @@ fn install_dynamic_headless_runner(app: &mut App) {
                 return exit;
             }
 
-            let mode = app
-                .world()
-                .get_resource::<lunco_core_runtime::SimulationExecutionMode>()
-                .copied()
-                .unwrap_or_default();
-            // The tick duration follows `SetSimulationRate`; max-speed steps and
-            // the realtime cadence are re-derived whenever it changes.
-            let step = Duration::from_secs_f64(
-                app.world()
-                    .resource::<lunco_core_runtime::SimulationTimeline>()
-                    .secs_per_tick(),
-            );
-            if previous_pacing != Some((mode, step)) {
-                match mode {
-                    lunco_core_runtime::SimulationExecutionMode::Realtime => {
-                        lunco_time::set_time_update_strategy(
-                            app.world_mut(),
-                            bevy::time::TimeUpdateStrategy::Automatic,
-                        );
-                    }
-                    lunco_core_runtime::SimulationExecutionMode::MaxSpeed => {
-                        app.world_mut()
-                            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(step));
-                    }
-                }
-                previous_pacing = Some((mode, step));
-            }
-
-            let cadence = match mode {
-                lunco_core_runtime::SimulationExecutionMode::Realtime => step,
-                lunco_core_runtime::SimulationExecutionMode::MaxSpeed => Duration::ZERO,
-            };
+            let cadence = pacing.cadence(app.world_mut());
             if !cadence.is_zero() {
                 loop {
                     let deadline = lunco_time::next_fixed_deadline(app.world(), started + cadence);
@@ -1211,13 +1222,69 @@ fn install_dynamic_headless_runner(app: &mut App) {
     });
 }
 
+/// Longest time a browser thread waits before it looks for the receipt of
+/// a co-simulated model that holds the next step.
+#[cfg(target_arch = "wasm32")]
+const RECEIPT_POLL: std::time::Duration = std::time::Duration::from_millis(1);
+
+/// Install the headless runner of a browser thread. Receipts, fetches and
+/// sockets reach the thread through its event loop, so the runner is a future
+/// that serves the events between two updates.
+#[cfg(target_arch = "wasm32")]
+fn install_dynamic_headless_runner(app: &mut App) {
+    app.set_runner(|mut app| {
+        use bevy::app::PluginsState;
+        use bevy::platform::time::Instant;
+
+        wasm_bindgen_futures::spawn_local(async move {
+            while app.plugins_state() == PluginsState::Adding {
+                lunco_wasm_thread::pause(Instant::now()).await;
+            }
+            app.finish();
+            app.cleanup();
+
+            let mut pacing = HeadlessPacing::default();
+            loop {
+                let started = Instant::now();
+                app.update();
+                if let Some(exit) = app.should_exit() {
+                    if exit.is_error() {
+                        error!("[luncosim] the headless App exited with {exit:?}");
+                    }
+                    return;
+                }
+                let next = started + pacing.cadence(app.world_mut());
+                loop {
+                    let deadline = lunco_time::next_fixed_deadline(app.world(), next);
+                    let held = app
+                        .world()
+                        .get_resource::<lunco_core_runtime::SimulationBarrier>()
+                        .is_some_and(|barrier| barrier.held);
+                    let turn = if held {
+                        deadline.min(Instant::now() + RECEIPT_POLL)
+                    } else {
+                        deadline
+                    };
+                    lunco_wasm_thread::pause(turn).await;
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                    lunco_core_runtime::admit_simulation_completions(app.world_mut());
+                }
+            }
+        });
+        AppExit::Success
+    });
+}
+
 /// This host has no interactive frame to keep: its update may wait, within
 /// the service slice, for the receipt of a co-simulated model.
 ///
-/// Set by the hosts without a window of their own: the headless host, which
-/// is also the simulation thread of a windowed run, and the offscreen
-/// recorder. A World that draws an interactive window does not set it; its
-/// main thread services ready work only.
+/// Set by the native hosts without a window of their own: the headless host,
+/// which is also the simulation thread of a windowed run, and the offscreen
+/// recorder. A browser thread gets receipts between its updates only. A World
+/// that draws an interactive window does not set it; its main thread services
+/// ready work only.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Resource, Default)]
 pub struct HostAwaitsReceipts;
@@ -1268,7 +1335,6 @@ fn service_admitted_simulation(world: &mut World) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Default for LunCoSimHeadlessPlugin {
     fn default() -> Self {
         Self {
@@ -1277,7 +1343,6 @@ impl Default for LunCoSimHeadlessPlugin {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Plugin for LunCoSimHeadlessPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(self.execution_mode);

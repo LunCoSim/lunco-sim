@@ -24,6 +24,15 @@ version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3b7f7f85a7e5f68090000ed7622545829afd484d210358702ae4cb97dd0c320"
 dependencies = [
+ "uuid",
+]
+
+[[package]]
+name = "accesskit"
+version = "0.25.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e883d1d28c5fd5568c79ed2d2bd48d9f2fd3945c8974ed0f53690ceddb051be"
+dependencies = [
  "enumn",
  "serde",
  "uuid",
@@ -31,37 +40,37 @@ dependencies = [
 
 [[package]]
 name = "accesskit_atspi_common"
-version = "0.19.1"
+version = "0.21.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "023da0e5097f46df7092d5280b02efb9bbf8d93298daeced42652463e357d636"
+checksum = "49d8189d4f4ea662799d2ecfc5274643d6c00ae0537f3b117e59cb71674ebb0a"
 dependencies = [
- "accesskit",
+ "accesskit 0.25.2",
  "accesskit_consumer",
  "atspi-common",
- "phf",
+ "phf 0.14.0",
  "serde",
  "zvariant",
 ]
 
 [[package]]
 name = "accesskit_consumer"
-version = "0.38.0"
+version = "0.39.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d10a236f96f87d70732e44520046785431ef01d5bcd6b041317bfadd2f88245"
+checksum = "d3c24cf7f7bebc256ccf27aa3a1e41a3bac8c3ceb8f6a6a61ec987f9f0fca43d"
 dependencies = [
- "accesskit",
- "hashbrown 0.16.1",
+ "accesskit 0.25.2",
+ "hashbrown 0.17.1",
 ]
 
 [[package]]
 name = "accesskit_ios"
-version = "0.1.2"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "750c4e9f6ce888dfe8a10c0f1b5ceb646a7854fd46579d74919219d1bb314083"
+checksum = "148b2c5cfd95dda1e5206d1b992125edfbb2a22e01d760ef82ff27a0271e718f"
 dependencies = [
- "accesskit",
+ "accesskit 0.25.2",
  "accesskit_consumer",
- "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
  "objc2 0.5.2",
  "objc2-foundation 0.2.2",
  "objc2-ui-kit",
@@ -69,13 +78,13 @@ dependencies = [
 
 [[package]]
 name = "accesskit_macos"
-version = "0.26.3"
+version = "0.27.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce02dc63b43f0c9296af9ac946312a2dc8814427d7a64d2d600971dac55b6076"
+checksum = "1b39619ee890fc2143aea1eb3463c27a7bbf345c8d26d3e95ccb7493f1fa70e8"
 dependencies = [
- "accesskit",
+ "accesskit 0.25.2",
  "accesskit_consumer",
- "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
  "objc2 0.5.2",
  "objc2-app-kit 0.2.2",
  "objc2-foundation 0.2.2",
@@ -83,11 +92,11 @@ dependencies = [
 
 [[package]]
 name = "accesskit_unix"
-version = "0.22.1"
+version = "0.24.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03e156ed3802e35eefe894ef2671bc6c889303d8a7e110b5e1b48f504b91362f"
+checksum = "f3306042385f495780540ed0689c8caf3b976b13a6caccda93be9b745417060e"
 dependencies = [
- "accesskit",
+ "accesskit 0.25.2",
  "accesskit_atspi_common",
  "async-channel",
  "async-executor",
@@ -101,13 +110,13 @@ dependencies = [
 
 [[package]]
 name = "accesskit_windows"
-version = "0.34.0"
+version = "0.35.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "106c2b961215864d1c2e703ee63269c25c4e80a577ffb2c1017b9c17dcdf83a1"
+checksum = "2cf48dbd04039df6029473f97881c7302010896ff48fa1d967422f312f44a12c"
 dependencies = [
- "accesskit",
+ "accesskit 0.25.2",
  "accesskit_consumer",
- "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
  "static_assertions",
  "windows",
  "windows-core",
@@ -115,11 +124,11 @@ dependencies = [
 
 [[package]]
 name = "accesskit_winit"
-version = "0.33.2"
+version = "0.34.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5b41e63a69f36d9f1f41e70464c7e5f72eee485ef26aab19f0b4f86e6c0a84c"
+checksum = "0f40e0334712f85951a788509caa660b37a55fe92fd497efc5ce246174d74964"
 dependencies = [
- "accesskit",
+ "accesskit 0.25.2",
  "accesskit_ios",
  "accesskit_macos",
  "accesskit_unix",
@@ -477,7 +486,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -1113,10 +1122,9 @@ dependencies = [
 [[package]]
 name = "bevy_a11y"
 version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1070b9b7f087a5073be2da713367f29a831c85cd3391afcfc95bc0498125704"
+source = "git+https://github.com/LunCoSim/bevy?rev=8434e3065badf47d3591589581f1026f3c1adb9e#8434e3065badf47d3591589581f1026f3c1adb9e"
 dependencies = [
- "accesskit",
+ "accesskit 0.25.2",
  "bevy_app",
  "bevy_derive",
  "bevy_ecs",
@@ -1299,7 +1307,7 @@ dependencies = [
 [[package]]
 name = "bevy_camera"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=78db1b031fdbc830d2290454d4faad5cc7d49ada#78db1b031fdbc830d2290454d4faad5cc7d49ada"
+source = "git+https://github.com/LunCoSim/bevy?rev=8434e3065badf47d3591589581f1026f3c1adb9e#8434e3065badf47d3591589581f1026f3c1adb9e"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1525,9 +1533,8 @@ dependencies = [
 
 [[package]]
 name = "bevy_egui"
-version = "0.43.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cee91f48e697b0fd853713f81e95299a3f337f4623b1445df5e3da91284f30a3"
+version = "0.43.2"
+source = "git+https://github.com/LunCoSim/bevy_egui?rev=6e4db5e74b54a3622a1470e2bc36616679839e1e#6e4db5e74b54a3622a1470e2bc36616679839e1e"
 dependencies = [
  "arboard",
  "bevy_a11y",
@@ -1645,7 +1652,7 @@ version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c4566f226580b5d852e3fa4fdb821e45367f598c0c6090896d686e446fa91f4"
 dependencies = [
- "accesskit",
+ "accesskit 0.24.1",
  "bevy_a11y",
  "bevy_app",
  "bevy_asset",
@@ -2062,7 +2069,7 @@ dependencies = [
 [[package]]
 name = "bevy_light"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=78db1b031fdbc830d2290454d4faad5cc7d49ada#78db1b031fdbc830d2290454d4faad5cc7d49ada"
+source = "git+https://github.com/LunCoSim/bevy?rev=8434e3065badf47d3591589581f1026f3c1adb9e#8434e3065badf47d3591589581f1026f3c1adb9e"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2208,7 +2215,7 @@ checksum = "bff34eb29ff4b8a8688bc7299f14fb6b597461ca80fec03ed7d22939ab33e48f"
 [[package]]
 name = "bevy_pbr"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=78db1b031fdbc830d2290454d4faad5cc7d49ada#78db1b031fdbc830d2290454d4faad5cc7d49ada"
+source = "git+https://github.com/LunCoSim/bevy?rev=8434e3065badf47d3591589581f1026f3c1adb9e#8434e3065badf47d3591589581f1026f3c1adb9e"
 dependencies = [
  "arrayvec",
  "bevy_app",
@@ -2253,7 +2260,7 @@ dependencies = [
 [[package]]
 name = "bevy_picking"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=78db1b031fdbc830d2290454d4faad5cc7d49ada#78db1b031fdbc830d2290454d4faad5cc7d49ada"
+source = "git+https://github.com/LunCoSim/bevy?rev=8434e3065badf47d3591589581f1026f3c1adb9e#8434e3065badf47d3591589581f1026f3c1adb9e"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2295,7 +2302,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-time",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2377,7 +2384,7 @@ dependencies = [
 [[package]]
 name = "bevy_render"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=78db1b031fdbc830d2290454d4faad5cc7d49ada#78db1b031fdbc830d2290454d4faad5cc7d49ada"
+source = "git+https://github.com/LunCoSim/bevy?rev=8434e3065badf47d3591589581f1026f3c1adb9e#8434e3065badf47d3591589581f1026f3c1adb9e"
 dependencies = [
  "async-channel",
  "bevy_app",
@@ -2504,7 +2511,7 @@ dependencies = [
 [[package]]
 name = "bevy_shader"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=78db1b031fdbc830d2290454d4faad5cc7d49ada#78db1b031fdbc830d2290454d4faad5cc7d49ada"
+source = "git+https://github.com/LunCoSim/bevy?rev=8434e3065badf47d3591589581f1026f3c1adb9e#8434e3065badf47d3591589581f1026f3c1adb9e"
 dependencies = [
  "bevy_asset",
  "bevy_platform",
@@ -2537,7 +2544,7 @@ dependencies = [
 [[package]]
 name = "bevy_solari"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=78db1b031fdbc830d2290454d4faad5cc7d49ada#78db1b031fdbc830d2290454d4faad5cc7d49ada"
+source = "git+https://github.com/LunCoSim/bevy?rev=8434e3065badf47d3591589581f1026f3c1adb9e#8434e3065badf47d3591589581f1026f3c1adb9e"
 dependencies = [
  "bevy_anti_alias",
  "bevy_app",
@@ -2593,7 +2600,7 @@ dependencies = [
 [[package]]
 name = "bevy_sprite_render"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=78db1b031fdbc830d2290454d4faad5cc7d49ada#78db1b031fdbc830d2290454d4faad5cc7d49ada"
+source = "git+https://github.com/LunCoSim/bevy?rev=8434e3065badf47d3591589581f1026f3c1adb9e#8434e3065badf47d3591589581f1026f3c1adb9e"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2656,8 +2663,7 @@ dependencies = [
 [[package]]
 name = "bevy_tasks"
 version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fbd8116f12dc50bde3758a72fba85e1f4c00e6c66d0ad58bdc46c0c0690829a8"
+source = "git+https://github.com/LunCoSim/bevy?rev=8434e3065badf47d3591589581f1026f3c1adb9e#8434e3065badf47d3591589581f1026f3c1adb9e"
 dependencies = [
  "async-channel",
  "async-executor",
@@ -2669,13 +2675,14 @@ dependencies = [
  "derive_more",
  "futures-lite",
  "heapless 0.9.3",
+ "wasm-bindgen-futures",
  "web-task",
 ]
 
 [[package]]
 name = "bevy_text"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=78db1b031fdbc830d2290454d4faad5cc7d49ada#78db1b031fdbc830d2290454d4faad5cc7d49ada"
+source = "git+https://github.com/LunCoSim/bevy?rev=8434e3065badf47d3591589581f1026f3c1adb9e#8434e3065badf47d3591589581f1026f3c1adb9e"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2746,9 +2753,9 @@ dependencies = [
 [[package]]
 name = "bevy_ui"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=78db1b031fdbc830d2290454d4faad5cc7d49ada#78db1b031fdbc830d2290454d4faad5cc7d49ada"
+source = "git+https://github.com/LunCoSim/bevy?rev=8434e3065badf47d3591589581f1026f3c1adb9e#8434e3065badf47d3591589581f1026f3c1adb9e"
 dependencies = [
- "accesskit",
+ "accesskit 0.25.2",
  "bevy_a11y",
  "bevy_app",
  "bevy_asset",
@@ -2784,7 +2791,7 @@ dependencies = [
 [[package]]
 name = "bevy_ui_render"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=78db1b031fdbc830d2290454d4faad5cc7d49ada#78db1b031fdbc830d2290454d4faad5cc7d49ada"
+source = "git+https://github.com/LunCoSim/bevy?rev=8434e3065badf47d3591589581f1026f3c1adb9e#8434e3065badf47d3591589581f1026f3c1adb9e"
 dependencies = [
  "bevy_a11y",
  "bevy_app",
@@ -2819,10 +2826,9 @@ dependencies = [
 [[package]]
 name = "bevy_ui_widgets"
 version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6442cd402df6a54f0e51ed8c1bd004c8f9c6715d0f8045e33c68ea9aebb1ce16"
+source = "git+https://github.com/LunCoSim/bevy?rev=8434e3065badf47d3591589581f1026f3c1adb9e#8434e3065badf47d3591589581f1026f3c1adb9e"
 dependencies = [
- "accesskit",
+ "accesskit 0.25.2",
  "bevy_a11y",
  "bevy_app",
  "bevy_camera",
@@ -2879,10 +2885,9 @@ dependencies = [
 [[package]]
 name = "bevy_winit"
 version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ef0a5a55524e793ab13536ef244229fa66a4839fae6564df2aa4b3c13956a82"
+source = "git+https://github.com/LunCoSim/bevy?rev=8434e3065badf47d3591589581f1026f3c1adb9e#8434e3065badf47d3591589581f1026f3c1adb9e"
 dependencies = [
- "accesskit",
+ "accesskit 0.25.2",
  "accesskit_winit",
  "approx 0.5.1",
  "bevy_a11y",
@@ -3598,7 +3603,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4162,7 +4167,7 @@ dependencies = [
  "cssparser-macros",
  "dtoa-short",
  "itoa",
- "phf",
+ "phf 0.13.1",
  "smallvec",
 ]
 
@@ -4746,22 +4751,31 @@ version = "0.36.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0656a7530b9e2841ee7a5f983965bdd9840c32f4012f759cfd44b912cced6b34"
 dependencies = [
+ "emath 0.36.2",
+]
+
+[[package]]
+name = "ecolor"
+version = "0.37.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31bcbef0d4263a63eb32c4834e5d711613035ce1333468e107d928923e21e6e2"
+dependencies = [
  "bytemuck",
- "emath",
+ "emath 0.37.0",
  "serde",
 ]
 
 [[package]]
 name = "egui"
-version = "0.36.2"
+version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc938cc27cd911415e1e4d151bc56ff9df063d8db081374e87aeb805ea74b2ba"
+checksum = "bec9144f49b7a28b5f395d3147e325b4fe3e77ba686eac11d1bdf0a7da3f375f"
 dependencies = [
- "accesskit",
+ "accesskit 0.25.2",
  "ahash",
  "bitflags 2.13.0",
- "emath",
- "epaint",
+ "emath 0.37.0",
+ "epaint 0.37.0",
  "itertools 0.15.0",
  "log",
  "nohash-hasher",
@@ -4769,14 +4783,13 @@ dependencies = [
  "serde",
  "smallvec",
  "unicode-segmentation",
- "web-sys",
 ]
 
 [[package]]
 name = "egui_dock"
-version = "0.21.1"
+version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d9f668eb59ff0ab130c8bce71a513135e1d3017fb3103fb8758e9eea99d759f"
+checksum = "96c26ec38a0fa7191158a6917ccccb1d1d53a39f3b916500f8df4a8c7b75d7dd"
 dependencies = [
  "duplicate",
  "egui",
@@ -4796,6 +4809,12 @@ name = "emath"
 version = "0.36.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "52c8d4141cf0f60fb2f7aefaf352d3ffa5171ef0ab09731c64391801e95e48f1"
+
+[[package]]
+name = "emath"
+version = "0.37.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e73ce90f54750be8672c02be0743fe47530e6f251e066f0ee2869b59eb297af5"
 dependencies = [
  "bytemuck",
  "serde",
@@ -4972,10 +4991,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a0ec0308dc23130fc1a7d4623a8534c2ed069c6dc84e258ee4f3de99615aa1a3"
 dependencies = [
  "ahash",
+ "ecolor 0.36.2",
+ "emath 0.36.2",
+ "epaint_default_fonts 0.36.2",
+ "font-types 0.12.7",
+ "harfrust",
+ "log",
+ "nohash-hasher",
+ "parking_lot",
+ "profiling",
+ "self_cell",
+ "skrifa 0.44.0",
+ "smallvec",
+ "unicode-general-category",
+ "unicode-segmentation",
+ "vello_cpu 0.1.0",
+]
+
+[[package]]
+name = "epaint"
+version = "0.37.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "97bac86ae3dde93fc3951e790951caea739ff39a6c89d909cdaf1d9278dbb1bd"
+dependencies = [
+ "ahash",
  "bytemuck",
- "ecolor",
- "emath",
- "epaint_default_fonts",
+ "ecolor 0.37.0",
+ "emath 0.37.0",
+ "epaint_default_fonts 0.37.0",
  "font-types 0.12.7",
  "harfrust",
  "log",
@@ -4987,8 +5030,9 @@ dependencies = [
  "skrifa 0.44.0",
  "smallvec",
  "unicode-general-category",
+ "unicode-properties",
  "unicode-segmentation",
- "vello_cpu",
+ "vello_cpu 0.2.0",
 ]
 
 [[package]]
@@ -4996,6 +5040,12 @@ name = "epaint_default_fonts"
 version = "0.36.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773fa9c96dd0dbef887e39d0ed6177f141cce4d68e6041df77570aa3702dfa13"
+
+[[package]]
+name = "epaint_default_fonts"
+version = "0.37.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cfc1cc505827f4c23eedc297975a0fd038268d41293f389dd8ff3b574aefab19"
 
 [[package]]
 name = "equator"
@@ -5076,7 +5126,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6013,7 +6063,23 @@ dependencies = [
  "peniko",
  "skrifa 0.44.0",
  "smallvec",
- "vello_common",
+ "vello_common 0.1.0",
+]
+
+[[package]]
+name = "glifo"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "282a26c1e23de04bdab3e34a21b6f877a479b96737792516b9b8b8f69b6661be"
+dependencies = [
+ "bytemuck",
+ "foldhash 0.2.0",
+ "hashbrown 0.17.1",
+ "log",
+ "peniko",
+ "skrifa 0.44.0",
+ "smallvec",
+ "vello_common 0.2.0",
 ]
 
 [[package]]
@@ -6198,6 +6264,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
 dependencies = [
  "foldhash 0.1.5",
+ "serde",
 ]
 
 [[package]]
@@ -6291,7 +6358,7 @@ checksum = "7eee9b00ee2e599b4f86507157e3db786e7a3319fc225f0e9584151dbea2291d"
 dependencies = [
  "html5ever",
  "markup5ever_rcdom",
- "phf",
+ "phf 0.13.1",
 ]
 
 [[package]]
@@ -6753,7 +6820,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi",
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7944,9 +8011,9 @@ dependencies = [
 
 [[package]]
 name = "log"
-version = "0.4.33"
+version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
+checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "logos"
@@ -8820,11 +8887,11 @@ dependencies = [
  "crossbeam-channel",
  "lunco-hash",
  "lunco-settings",
+ "lunco-wasm-thread",
  "lunco-workspace",
  "serde",
  "serde_json",
  "uuid",
- "web-sys",
  "web-time",
  "workspace-hack",
 ]
@@ -9078,6 +9145,7 @@ dependencies = [
  "lunco-updater",
  "lunco-usd-bevy-runtime",
  "lunco-usd-bevy-scene",
+ "lunco-wasm-thread",
  "lunco-workspace",
  "mimalloc",
  "serde_json",
@@ -9439,6 +9507,7 @@ dependencies = [
  "lunco-usd-document",
  "lunco-usd-sim-core",
  "lunco-usd-sim-domain",
+ "lunco-wasm-thread",
  "lunco-workspace",
  "openusd",
  "workspace-hack",
@@ -9550,8 +9619,10 @@ dependencies = [
  "lunco-usd-sim-celestial",
  "lunco-usd-sim-core",
  "lunco-usd-terrain",
+ "lunco-wasm-thread",
  "lunco-workspace",
  "serde_json",
+ "wasm-bindgen-futures",
  "workspace-hack",
 ]
 
@@ -9875,6 +9946,7 @@ dependencies = [
  "lunco-port-core",
  "lunco-storage",
  "lunco-twin-journal",
+ "lunco-wasm-thread",
  "lunco-workspace",
  "rumoca-compile",
  "rumoca-core",
@@ -9882,7 +9954,6 @@ dependencies = [
  "rumoca-tool-lint",
  "serde",
  "serde_json",
- "web-sys",
  "web-time",
 ]
 
@@ -10261,6 +10332,7 @@ dependencies = [
  "getrandom 0.2.17",
  "getrandom 0.4.3",
  "interprocess",
+ "js-sys",
  "lightyear",
  "lightyear_aeronet",
  "lunco-api-transport",
@@ -10282,12 +10354,12 @@ dependencies = [
  "lunco-twin",
  "lunco-twin-journal",
  "lunco-usd-compose",
+ "lunco-wasm-thread",
  "lunco-workspace",
  "rustls-pemfile",
  "serde",
  "tempfile",
  "url",
- "web-sys",
  "wtransport",
 ]
 
@@ -11143,6 +11215,7 @@ dependencies = [
  "futures-lite",
  "js-sys",
  "libc",
+ "lunco-wasm-thread",
  "serde",
  "tempfile",
  "thiserror 2.0.18",
@@ -11490,7 +11563,7 @@ dependencies = [
 name = "lunco-ui"
 version = "0.1.0-dev"
 dependencies = [
- "accesskit",
+ "accesskit 0.25.2",
  "bevy",
  "bevy_egui",
  "bevy_flair",
@@ -12622,6 +12695,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "lunco-wasm-thread"
+version = "0.1.0-dev"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-encoder",
+ "wasmparser",
+ "web-sys",
+ "web-time",
+]
+
+[[package]]
 name = "lunco-web"
 version = "0.1.0"
 dependencies = [
@@ -13666,7 +13752,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -14316,7 +14402,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.45.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -14717,8 +14803,19 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf"
 dependencies = [
- "phf_macros",
- "phf_shared",
+ "phf_macros 0.13.1",
+ "phf_shared 0.13.1",
+ "serde",
+]
+
+[[package]]
+name = "phf"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "010378780309880b08997fae13be7834dba947d36393bd372f2b1556deb2a2f6"
+dependencies = [
+ "phf_macros 0.14.0",
+ "phf_shared 0.14.0",
  "serde",
 ]
 
@@ -14728,8 +14825,8 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "49aa7f9d80421bca176ca8dbfebe668cc7a2684708594ec9f3c0db0805d5d6e1"
 dependencies = [
- "phf_generator",
- "phf_shared",
+ "phf_generator 0.13.1",
+ "phf_shared 0.13.1",
 ]
 
 [[package]]
@@ -14739,7 +14836,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "135ace3a761e564ec88c03a77317a7c6b80bb7f7135ef2544dbe054243b89737"
 dependencies = [
  "fastrand",
- "phf_shared",
+ "phf_shared 0.13.1",
+]
+
+[[package]]
+name = "phf_generator"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aeb62e0959d5a1bebc965f4d15d9e2b7cea002b6b0f5ba8cde6cc26738467100"
+dependencies = [
+ "fastrand",
+ "phf_shared 0.14.0",
 ]
 
 [[package]]
@@ -14748,8 +14855,21 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "812f032b54b1e759ccd5f8b6677695d5268c588701effba24601f6932f8269ef"
 dependencies = [
- "phf_generator",
- "phf_shared",
+ "phf_generator 0.13.1",
+ "phf_shared 0.13.1",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.118",
+]
+
+[[package]]
+name = "phf_macros"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5fa8d0ca26d424d27630da600c6624696e7dec8bf7b3b492b383c5dc49e5e085"
+dependencies = [
+ "phf_generator 0.14.0",
+ "phf_shared 0.14.0",
  "proc-macro2",
  "quote",
  "syn 2.0.118",
@@ -14760,6 +14880,15 @@ name = "phf_shared"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266"
+dependencies = [
+ "siphasher",
+]
+
+[[package]]
+name = "phf_shared"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89"
 dependencies = [
  "siphasher",
 ]
@@ -15339,7 +15468,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -16460,7 +16589,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -16528,7 +16657,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -16731,7 +16860,7 @@ dependencies = [
  "derive_more",
  "log",
  "new_debug_unreachable",
- "phf",
+ "phf 0.13.1",
  "phf_codegen",
  "precomputed-hash",
  "rustc-hash 2.1.3",
@@ -17112,9 +17241,9 @@ checksum = "9b0e903ee191d8f7a8fbf0d712c3a1699d19e04ceba5ad1eb673053c7d938a09"
 
 [[package]]
 name = "smallvec"
-version = "1.15.2"
+version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8ed6a63f02c8539c91a8685a86f4099661ba3da017932f6ebbea6de3f0fa7c90"
+checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 dependencies = [
  "serde",
 ]
@@ -17356,7 +17485,7 @@ checksum = "a18596f8c785a729f2819c0f6a7eae6ebeebdfffbfe4214ae6b087f690e31901"
 dependencies = [
  "new_debug_unreachable",
  "parking_lot",
- "phf_shared",
+ "phf_shared 0.13.1",
  "precomputed-hash",
  "serde",
 ]
@@ -17367,8 +17496,8 @@ version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "585635e46db231059f76c5849798146164652513eb9e8ab2685939dd90f29b69"
 dependencies = [
- "phf_generator",
- "phf_shared",
+ "phf_generator 0.13.1",
+ "phf_shared 0.13.1",
  "proc-macro2",
  "quote",
 ]
@@ -17639,7 +17768,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.4",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -17667,7 +17796,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
 dependencies = [
  "rustix 1.1.4",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -18253,11 +18382,11 @@ version = "0.9.0"
 source = "git+https://github.com/LunCoSim/mitchty-transform-gizmo?rev=6d87d6c28ed1ad3bd134c444e8367ce8cf8d7e41#6d87d6c28ed1ad3bd134c444e8367ce8cf8d7e41"
 dependencies = [
  "ahash",
- "ecolor",
- "emath",
+ "ecolor 0.36.2",
+ "emath 0.36.2",
  "enum_dispatch",
  "enumset",
- "epaint",
+ "epaint 0.36.2",
  "glam 0.33.12",
  "mint",
 ]
@@ -18745,15 +18874,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "vello_common"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbb2141a2bca6e6d598e471fd4d1d7eed8e020aad6a28187edda07f091a325dd"
+dependencies = [
+ "bytemuck",
+ "fearless_simd",
+ "guillotiere",
+ "log",
+ "peniko",
+ "smallvec",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "vello_cpu"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac7349e1f55f6b801c7c277958df4ea53e7f20f21e8014910ad888b2ecda93ea"
 dependencies = [
  "bytemuck",
- "glifo",
+ "glifo 0.2.0",
  "hashbrown 0.17.1",
- "vello_common",
+ "vello_common 0.1.0",
+]
+
+[[package]]
+name = "vello_cpu"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace506ca414548966fcf3c283be94eb1cad8254de488791ee698bf438b0890a9"
+dependencies = [
+ "bytemuck",
+ "glifo 0.3.0",
+ "hashbrown 0.17.1",
+ "vello_common 0.2.0",
 ]
 
 [[package]]
@@ -18965,8 +19121,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "46d90019b1afd4b808c263e428de644f3003691f243387d30d673211ee0cb8e8"
 dependencies = [
  "bitflags 2.13.0",
+ "hashbrown 0.15.5",
  "indexmap",
  "semver",
+ "serde",
 ]
 
 [[package]]
@@ -19212,7 +19370,7 @@ version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "075474b12bcb3d2e3d4546580e9de478eeeead668a1761e2a8860c836b7ef297"
 dependencies = [
- "phf",
+ "phf 0.13.1",
  "phf_codegen",
  "string_cache",
  "string_cache_codegen",
@@ -19545,7 +19703,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -20144,11 +20302,11 @@ dependencies = [
  "digest 0.11.3",
  "disqualified",
  "downcast-rs 2.0.2",
- "ecolor",
+ "ecolor 0.37.0",
  "egui",
  "either",
- "emath",
- "epaint",
+ "emath 0.37.0",
+ "epaint 0.37.0",
  "erased-serde",
  "event-listener",
  "event-listener-strategy",
@@ -20176,6 +20334,7 @@ dependencies = [
  "glam 0.33.12",
  "half",
  "harfrust",
+ "hashbrown 0.15.5",
  "hashbrown 0.16.1",
  "hashbrown 0.17.1",
  "http",
@@ -20203,7 +20362,7 @@ dependencies = [
  "once_cell",
  "openusd",
  "percent-encoding",
- "phf_shared",
+ "phf_shared 0.13.1",
  "potential_utf",
  "private-gemm-x86",
  "proc-macro2",
@@ -20220,6 +20379,7 @@ dependencies = [
  "rustc-hash 1.1.0",
  "rustix 1.1.4",
  "scopeguard",
+ "semver",
  "serde",
  "serde_core",
  "serde_json",
@@ -20247,6 +20407,7 @@ dependencies = [
  "ttf-parser",
  "twox-hash 2.1.2",
  "typenum",
+ "unicode-properties",
  "ureq",
  "url",
  "uuid",

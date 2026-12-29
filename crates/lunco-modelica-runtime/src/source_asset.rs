@@ -51,7 +51,7 @@ impl AssetLoader for ModelicaSourceLoader {
         let source = AsyncComputeTaskPool::get()
             .spawn(async move { ModelicaSource::prepare(text) })
             .await;
-        // Bevy's wasm task pools use the browser main thread. Keep this single
+        // Bevy's wasm task pools use the thread of their `App`. Keep this single
         // source-boundary parse shared by consumers; routing it through the
         // Modelica Web Worker remains necessary for fully non-blocking web loads.
         #[cfg(target_arch = "wasm32")]

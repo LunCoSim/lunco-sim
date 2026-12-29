@@ -18,9 +18,7 @@ use lunco_usd_bevy_stage::read::UsdReadObject;
 
 mod logged_warnings;
 mod presentation_world;
-#[cfg(not(target_arch = "wasm32"))]
 mod simulation_thread;
-#[cfg(not(target_arch = "wasm32"))]
 pub use simulation_thread::SimulationThread;
 mod save_scenario;
 #[cfg(not(target_arch = "wasm32"))]
@@ -570,7 +568,6 @@ pub fn build_headless_app_with_scene(
 /// owns the logger, the panic hook, the task pools and the Twin mount
 /// registry `twin_roots`, and presents it. `settings` is the window's
 /// [`lunco_settings::Settings::shared`] handle.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn build_secondary_headless_app(
     startup_scene: Option<String>,
     twin_roots: lunco_assets_core::TwinRoots,
@@ -582,7 +579,6 @@ pub fn build_secondary_headless_app(
     Ok(app)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn add_headless_simulation(
     app: &mut App,
     startup_scene: Option<String>,

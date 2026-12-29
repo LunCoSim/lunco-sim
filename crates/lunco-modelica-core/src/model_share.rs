@@ -52,10 +52,11 @@ pub fn decode(token: &str) -> Option<String> {
 /// falls back to [`PUBLIC_BASE`].
 #[cfg(target_arch = "wasm32")]
 pub fn share_url(source: &str) -> String {
-    let base = web_sys::window()
-        .map(|w| w.location())
-        .and_then(|loc| Some(format!("{}{}", loc.origin().ok()?, loc.pathname().ok()?)))
-        .unwrap_or_else(|| PUBLIC_BASE.to_string());
+    let page = lunco_wasm_thread::page_url();
+    let base = page
+        .as_deref()
+        .and_then(|url| url.split(['?', '#']).next())
+        .unwrap_or(PUBLIC_BASE);
     format!("{base}#{FRAGMENT_KEY}={}", encode(source))
 }
 

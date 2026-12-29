@@ -222,6 +222,7 @@ members = [
     "crates/lunco-physics",
     "crates/lunco-readiness",
     "crates/lunco-lint",
+    "crates/lunco-wasm-thread",
     "crates/lunco-worker-transport",
     "crates/lunco-terrain-bake",
     "crates/lunco-terrain-surface",
@@ -314,16 +315,16 @@ avian3d = { version = "0.8.0", default-features = false, features = ["3d", "f64"
 # Bevy 0.20 support with native mixed-child transform propagation fixed.
 big_space = { git = "https://github.com/LunCoSim/big_space", rev = "581295f909ddddad138a876b497dbc1fdff389b6" }
 leafwing-input-manager = "0.22.0"
-# bevy_egui 0.43 uses egui 0.36. The whole egui ecosystem must
+# bevy_egui (the LunCoSim fork below) uses egui 0.37. The whole egui ecosystem must
 # agree on the egui minor or it dual-links. Keep the workspace integration
 # baseline to rendering; the concrete workbench host opts into picking,
 # Bevy-UI ordering, clipboard, external links, and default fonts where those
 # behaviors are actually owned.
-bevy_egui = { version = "0.43.1", default-features = false, features = ["serde"] }
+bevy_egui = { version = "0.43.2", default-features = false, features = ["serde"] }
 # UI component crates that only exchange egui values should not depend on the
 # Bevy integration. Bevy hosts opt into `bevy_egui` separately.
-accesskit = "0.24"
-egui = "0.36"
+accesskit = "0.25"
+egui = "0.37"
 # Runtime-authored View HUD templates. Both target Bevy 0.20; they are optional
 # so the headless luncosim server does not link Bevy UI/text presentation.
 bevy_hui = "0.8"
@@ -729,17 +730,25 @@ strip = "none"
 # - render, shader, sprite_render, picking: retained instance buffers, exact picking reuse
 # - pbr: retained uniforms and shadow layers (also with morphing ground), maps of spot lights by need, the air of a planet before every surface
 # - solari: the path tracer with media, local lights and air
-bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "78db1b031fdbc830d2290454d4faad5cc7d49ada" }
-bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "78db1b031fdbc830d2290454d4faad5cc7d49ada" }
-bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "78db1b031fdbc830d2290454d4faad5cc7d49ada" }
-bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "78db1b031fdbc830d2290454d4faad5cc7d49ada" }
-bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "78db1b031fdbc830d2290454d4faad5cc7d49ada" }
-bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "78db1b031fdbc830d2290454d4faad5cc7d49ada" }
-bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "78db1b031fdbc830d2290454d4faad5cc7d49ada" }
-bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "78db1b031fdbc830d2290454d4faad5cc7d49ada" }
-bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "78db1b031fdbc830d2290454d4faad5cc7d49ada" }
-bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "78db1b031fdbc830d2290454d4faad5cc7d49ada" }
-bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "78db1b031fdbc830d2290454d4faad5cc7d49ada" }
+# - a11y, ui, ui_widgets, winit: AccessKit 0.25, the release egui 0.37 uses
+# - render, tasks, winit: a browser page with threads, and one whose tab is hidden
+bevy_a11y = { git = "https://github.com/LunCoSim/bevy", rev = "8434e3065badf47d3591589581f1026f3c1adb9e" }
+bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "8434e3065badf47d3591589581f1026f3c1adb9e" }
+bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "8434e3065badf47d3591589581f1026f3c1adb9e" }
+bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "8434e3065badf47d3591589581f1026f3c1adb9e" }
+bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "8434e3065badf47d3591589581f1026f3c1adb9e" }
+bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "8434e3065badf47d3591589581f1026f3c1adb9e" }
+bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "8434e3065badf47d3591589581f1026f3c1adb9e" }
+bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "8434e3065badf47d3591589581f1026f3c1adb9e" }
+bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "8434e3065badf47d3591589581f1026f3c1adb9e" }
+bevy_tasks = { git = "https://github.com/LunCoSim/bevy", rev = "8434e3065badf47d3591589581f1026f3c1adb9e" }
+bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "8434e3065badf47d3591589581f1026f3c1adb9e" }
+bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "8434e3065badf47d3591589581f1026f3c1adb9e" }
+bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "8434e3065badf47d3591589581f1026f3c1adb9e" }
+bevy_ui_widgets = { git = "https://github.com/LunCoSim/bevy", rev = "8434e3065badf47d3591589581f1026f3c1adb9e" }
+bevy_winit = { git = "https://github.com/LunCoSim/bevy", rev = "8434e3065badf47d3591589581f1026f3c1adb9e" }
+# egui 0.37, whose handles of dropped files may cross threads in a browser.
+bevy_egui = { git = "https://github.com/LunCoSim/bevy_egui", rev = "6e4db5e74b54a3622a1470e2bc36616679839e1e" }
 # `TaffyTree` resolves `calc()` lengths through a caller-supplied function.
 taffy = { git = "https://github.com/LunCoSim/taffy", rev = "367f9e9efe2db88c966d79d548a9569358a7df8f" }
 openusd = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797eadfdb5e8759cb060b7733b7fc962747e" }

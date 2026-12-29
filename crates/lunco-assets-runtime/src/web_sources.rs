@@ -34,13 +34,17 @@ pub fn start_with_engine_sources(run: impl FnOnce() + 'static) {
         match install_engine_sources().await {
             Ok(()) => run(),
             Err(reason) => {
-                let reason = format!("The application files cannot be loaded: {reason}");
-                if show_start_failure(&reason).is_err() {
-                    wasm_bindgen::throw_str(&reason);
-                }
+                show_failure(&format!("The application files cannot be loaded: {reason}"))
             }
         }
     });
+}
+
+/// Show on the page why the application cannot run.
+pub fn show_failure(reason: &str) {
+    if show_start_failure(reason).is_err() {
+        wasm_bindgen::throw_str(reason);
+    }
 }
 
 async fn install_engine_sources() -> Result<(), String> {

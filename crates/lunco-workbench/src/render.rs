@@ -425,7 +425,7 @@ impl<'a> TabViewer for PanelTabViewer<'a> {
     }
 
     fn id(&mut self, tab: &mut Self::Tab) -> egui::Id {
-        egui::Id::new(("lunco_workbench_tab", tab.debug_id()))
+        egui::Id::unique(("lunco_workbench_tab", tab.debug_id()))
     }
 
     /// Disable egui_dock's per-tab ScrollArea wrapper. Panels that
@@ -1123,31 +1123,17 @@ pub(crate) fn render_status_bar_inner(
                     });
                 });
                 ui.separator();
-                let history_scroll = egui::ScrollArea::vertical()
+                egui::ScrollArea::vertical()
                     .id_salt("recent_status_history")
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         if history.is_empty() {
                             ui.label(egui::RichText::new("(no events yet)").weak());
-                            return None;
+                            return;
                         }
-                        Some(render_status_history_log(
-                            ui,
-                            &history_text,
-                            &history,
-                            theme,
-                        ))
+                        let log = render_status_history_log(ui, &history_text, &history, theme);
+                        autoscroll_status_history_selection(ui, log.id);
                     });
-                if let Some(log_response) = history_scroll.inner.as_ref() {
-                    autoscroll_status_history_selection(
-                        ui.ctx(),
-                        log_response.id,
-                        history_scroll.id,
-                        history_scroll.state,
-                        history_scroll.inner_rect,
-                        history_scroll.content_size,
-                    );
-                }
             });
         if let Some(progress) = primary_progress.as_ref()
             && !history_surface_open
@@ -1600,14 +1586,10 @@ fn status_history_drag_scroll_delta(pointer_y: f32, viewport: egui::Rect, stable
     direction * speed * stable_dt.clamp(0.0, STATUS_HISTORY_DRAG_MAX_FRAME_DT)
 }
 
-fn autoscroll_status_history_selection(
-    ctx: &egui::Context,
-    log_widget_id: egui::Id,
-    scroll_id: egui::Id,
-    mut scroll_state: egui::scroll_area::State,
-    viewport: egui::Rect,
-    content_size: egui::Vec2,
-) {
+/// While a selection is dragged to the edge of the log, scroll the log. Call it
+/// inside the scroll area, after the log.
+fn autoscroll_status_history_selection(ui: &egui::Ui, log_widget_id: egui::Id) {
+    let ctx = ui.ctx();
     if !ctx.is_being_dragged(log_widget_id) || !ctx.input(|input| input.pointer.primary_down()) {
         return;
     }
@@ -1617,14 +1599,15 @@ fn autoscroll_status_history_selection(
 
     let delta = status_history_drag_scroll_delta(
         pointer_pos.y,
-        viewport,
+        ui.clip_rect(),
         ctx.input(|input| input.stable_dt),
     );
-    let max_offset = (content_size.y - viewport.height()).max(0.0);
-    let next_offset = (scroll_state.offset.y + delta).clamp(0.0, max_offset);
-    if next_offset != scroll_state.offset.y {
-        scroll_state.offset.y = next_offset;
-        scroll_state.store(ctx, scroll_id);
+    if delta != 0.0 {
+        // egui's delta moves the content, not the view.
+        ui.scroll_with_delta_animation(
+            egui::vec2(0.0, -delta),
+            egui::style::ScrollAnimation::none(),
+        );
         ctx.request_repaint();
     }
 }
@@ -2388,26 +2371,11 @@ mod tests {
                         .id_salt("recent_history_autoscroll_test")
                         .max_height(80.0)
                         .show(ui, |ui| {
-                            render_status_history_log(ui, &history_text, &history, &theme)
+                            let log =
+                                render_status_history_log(ui, &history_text, &history, &theme);
+                            autoscroll_status_history_selection(ui, log.id);
                         });
-                    snapshot = Some((
-                        scroll.inner_rect,
-                        scroll.inner.id,
-                        scroll.id,
-                        scroll.state,
-                        scroll.content_size,
-                        scroll.state.offset.y,
-                    ));
-                    let (viewport, log_widget_id, scroll_id, state, content_size, _) =
-                        snapshot.expect("history log was rendered");
-                    autoscroll_status_history_selection(
-                        ui.ctx(),
-                        log_widget_id,
-                        scroll_id,
-                        state,
-                        viewport,
-                        content_size,
-                    );
+                    snapshot = Some((scroll.inner_rect, scroll.state.offset().y));
                 },
             );
             output.textures_delta.clear();
@@ -2430,7 +2398,7 @@ mod tests {
         let mut offset_while_selecting = 0.0;
         for _ in 0..240 {
             let state = frame(vec![egui::Event::PointerMoved(edge)]);
-            offset_while_selecting = state.5;
+            offset_while_selecting = state.1;
         }
         frame(vec![egui::Event::PointerButton {
             pos: edge,

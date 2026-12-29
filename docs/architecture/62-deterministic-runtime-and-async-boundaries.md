@@ -1032,11 +1032,12 @@ are cloned after runtime-overlay restoration and serialized away from the main
 schedule; the owner commits the Twin overlay only if the document generation
 still matches. Runtime sidecar reads/parsing remain synchronous.
 
-A page has one thread, and the queue is the same there: admission, priorities,
-fences and commits do not change. Its jobs run on the page's thread between two
-frames, and a finished job leaves the next ones to the next frame, so the page
-keeps drawing. One long job still delays the frame it runs in. Modelica
-compilation and stepping run in Web Workers.
+In a browser the queue is the same: admission, priorities, fences and commits do
+not change. There are no pool threads, so the jobs of an `App` run on its own
+thread, between two frames of the page or two updates of the simulation. A
+finished job leaves the next ones to the next frame, so the page keeps drawing.
+One long job still delays the frame or the steps of the thread it runs on.
+Modelica compilation and stepping run in Web Workers.
 Modelica parsing derives simulation demand from exact document-registry links
 to non-editor participants. Those documents use `SimulationRequired`, the
 focused editor document uses `Interactive`, and other documents use

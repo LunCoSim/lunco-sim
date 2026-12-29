@@ -6,8 +6,9 @@ How the browser build keeps the UI responsive while rumoca compiles a model.
 
 ## Why
 
-`wasm32-unknown-unknown` has no native thread API available to the runtime.
-The Modelica worker therefore runs in a dedicated Web Worker. Native already
+A compile takes seconds, so the Modelica worker runs in a dedicated Web Worker.
+(The simulation of the LunCoSim page has a thread too, on the page's own memory:
+see [63](63-simulation-thread-ownership.md).) Native already
 has the same ownership boundary — `lunco_modelica_worker::worker::modelica_worker` on a
 `std::thread` exchanging crossbeam messages — and the web transport mirrors
 that boundary without nightly Rust, atomics, or `SharedArrayBuffer`.
@@ -304,8 +305,8 @@ rustup target add wasm32-unknown-unknown
 # The build script installs the wasm-bindgen CLI itself, in .cargo-bin, in the
 # version that Cargo.lock names.
 
-# Optional: Node.js http-server (recommended, fallback to python3)
-npm install -g http-server
+# `serve` needs python3. It sends the isolation headers that a page with threads
+# needs, as the deploy's nginx does.
 ```
 
 ## Browser clock ownership
@@ -324,12 +325,13 @@ single immutable dependency revision selected by the root manifest and lockfile.
 ./scripts/build_web.sh build lunica
 
 # Serve locally
-./scripts/build_web.sh serve            # or: cd dist/lunica && http-server -p 8080 -c-1 --cors
-# Fallback: python3 -m http.server 8080  (won't serve pre-compressed siblings)
+./scripts/build_web.sh serve lunica
 # Open http://localhost:8080/index.html
 ```
 
-Manual equivalent of the build:
+Manual equivalent of the build of `lunica`, which has no threads. The page of
+`luncosim` needs the shared-memory options and the `page_thread_waits` step that
+`build_web.sh` adds:
 
 ```bash
 RUSTFLAGS='--cfg=web_sys_unstable_apis --cfg=getrandom_backend="wasm_js"' \
@@ -343,8 +345,10 @@ wasm-bindgen target/wasm32-unknown-unknown/web-release/lunica.wasm \
 `crates/lunco-modelica-ui/web/pkg/`.
 
 **Browser requirements:** Chrome/Edge 113+ or Safari 16.4+ with WebGPU
-(`chrome://gpu`); falls back to WebGL2. Must be served over HTTP —
-`file://` won't load wasm.
+(`chrome://gpu`); falls back to WebGL2. Every module uses the vector
+instructions of WebAssembly (`simd128`), and the page of `luncosim` shares its
+memory with its simulation thread; the browsers above have both. Must be served
+over HTTP — `file://` won't load wasm.
 
 ### Output layout
 

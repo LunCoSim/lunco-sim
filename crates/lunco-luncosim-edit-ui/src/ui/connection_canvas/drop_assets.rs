@@ -373,7 +373,7 @@ fn show_target(
     target: Option<&lunco_canvas::Node>,
     rect: Rect,
 ) {
-    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("connection_drop"));
+    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("connection_drop"));
     if let Some(node) = target {
         let bounds = state.canvas.viewport.world_rect_to_screen(node.rect, rect);
         let corner = |at: Pos| egui::pos2(at.x, at.y);
@@ -396,7 +396,7 @@ fn show_target(
     egui::Tooltip::always_open(
         ctx.clone(),
         layer,
-        egui::Id::new("connection_drop_text"),
+        egui::Id::unique("connection_drop_text"),
         egui::PopupAnchor::Pointer,
     )
     .show(|ui| ui.label(text));

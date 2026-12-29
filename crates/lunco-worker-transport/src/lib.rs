@@ -2,8 +2,8 @@
 //! the Modelica Fast-Run workers (`lunco-modelica-execution::worker_transport`) and the
 //! DEM bake worker (`lunco-terrain-bake::worker_client`).
 //!
-//! wasm32 has no OS threads, so multi-second companion work (a Modelica compile,
-//! a DEM decode + crater stamp) would freeze the page. Each pool member is a JS
+//! Multi-second companion work (a Modelica compile, a DEM decode + crater stamp)
+//! would stop the frames or the steps of the thread that asks for it. Each pool member is a JS
 //! `Worker` running a *second* wasm instance with its own linear memory; work is
 //! posted as bytes (bincode) or Transferable `ArrayBuffer`s (zero-copy) and
 //! results come back through a caller-registered [`Callbacks::on_message`].
@@ -24,7 +24,7 @@ use web_sys::{ErrorEvent, MessageEvent, Worker, WorkerOptions, WorkerType};
 
 /// Caller-supplied event handlers. All are `Rc<dyn Fn>` so the pool can keep them
 /// alive across respawns and share them into every worker's `onmessage` closure.
-/// They run on the main thread. The caller must release its pool borrow before
+/// They run on the thread that owns the pool. The caller must release its pool borrow before
 /// dispatching an event that can call one of these handlers.
 #[derive(Clone)]
 pub struct Callbacks {
@@ -59,11 +59,11 @@ impl Callbacks {
 /// executing owned closure until its invocation returns, so replacement from a
 /// callback does not require leaking that callback.
 ///
-/// `Worker` (a `JsValue`) and the `Rc` handlers are `!Send`, but
-/// wasm32-unknown-unknown is single-threaded and the pool is only ever touched
-/// from the main thread — so it's `unsafe impl Send + Sync` to live in a caller's
-/// `OnceLock<Mutex<_>>`.
+/// `Worker` (a `JsValue`) and the `Rc` handlers belong to the thread that made
+/// the pool. The pool is `Send + Sync` so it can live in a caller's
+/// `OnceLock<Mutex<_>>`; every use on another thread panics.
 pub struct WorkerPool {
+    owner: std::thread::ThreadId,
     url: String,
     /// Expected wire-build id the worker announces on boot; `None` = no handshake
     /// (the worker need not send one). Guards against a stale companion wasm.
@@ -73,8 +73,9 @@ pub struct WorkerPool {
     cbs: Callbacks,
 }
 
-// SAFETY: wasm32-unknown-unknown has no threads; the pool never leaves the main
-// thread. The Send/Sync bounds only exist to satisfy a static `Mutex`.
+// SAFETY: `slots` and `cbs`, the parts that belong to one thread, are reached
+// through `own`, which refuses every other thread. A pool lives in a static, so
+// it is not dropped on another thread either.
 unsafe impl Send for WorkerPool {}
 unsafe impl Sync for WorkerPool {}
 
@@ -101,12 +102,23 @@ impl WorkerPool {
         cbs: Callbacks,
     ) -> Self {
         Self {
+            owner: std::thread::current().id(),
             url: url.into(),
             wire_id,
             handshake_prefix: handshake_prefix.into(),
             slots: Vec::new(),
             cbs,
         }
+    }
+
+    /// # Panics
+    ///
+    /// On a thread that did not make the pool.
+    fn own(&self) {
+        assert!(
+            std::thread::current().id() == self.owner,
+            "a worker pool was used outside its thread"
+        );
     }
 
     /// Number of worker slots (spawned or reserved).
@@ -120,6 +132,7 @@ impl WorkerPool {
 
     /// The live `Worker` at `idx`, if spawned.
     pub fn worker(&self, idx: usize) -> Option<&Worker> {
+        self.own();
         self.slots
             .get(idx)
             .and_then(|slot| slot.as_ref())
@@ -130,6 +143,7 @@ impl WorkerPool {
     /// slots are left untouched). Worker 0 spawning is fatal (returns `Err`);
     /// later workers that fail just leave a smaller pool.
     pub fn ensure(&mut self, n: usize) -> Result<(), JsValue> {
+        self.own();
         for idx in 0..n {
             if self.slots.get(idx).and_then(|s| s.as_ref()).is_some() {
                 continue;
@@ -156,6 +170,7 @@ impl WorkerPool {
     /// before spawning, so a failed replacement leaves no terminated live slot.
     /// An executing owned callback remains valid until its invocation returns.
     pub fn respawn(&mut self, idx: usize) -> Result<(), JsValue> {
+        self.own();
         if let Some(slot) = self.slots.get_mut(idx) {
             slot.take();
         }

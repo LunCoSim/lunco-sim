@@ -73,6 +73,12 @@ class Page(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(self.start)
 
+    def end_headers(self) -> None:
+        # What the deployment sends: the page shares its memory with its threads.
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+        super().end_headers()
+
     def log_message(self, *_args) -> None:
         pass
 
@@ -86,7 +92,7 @@ class Browser:
         self.console: list[str] = []
         self._next = 0
         self._answers: dict[int, dict] = {}
-        self._changed = threading.Condition()
+        self._changed = threading.Condition(threading.RLock())
 
     def __enter__(self) -> "Browser":
         to_chrome, self._write = os.pipe()
@@ -113,6 +119,8 @@ class Browser:
         self.target = self.call("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
         for domain in ("Runtime", "Log", "Page"):
             self.call(f"{domain}.enable")
+        # The page's threads print to consoles of their own.
+        self.call("Target.setAutoAttach", autoAttach=True, waitForDebuggerOnStart=False, flatten=True)
         # A panic's caller is deeper than the ten frames Chrome keeps.
         self.call("Page.addScriptToEvaluateOnNewDocument", source=f"Error.stackTraceLimit = 60; {LONG_TASKS}")
         self.call("Page.navigate", url=self.url)
@@ -140,6 +148,8 @@ class Browser:
                 with self._changed:
                     if "id" in message:
                         self._answers[message["id"]] = message
+                    elif message.get("method") == "Target.attachedToTarget" and hasattr(self, "target"):
+                        self._send("Runtime.enable", message["params"]["sessionId"], {})
                     elif message.get("method") == "Runtime.consoleAPICalled":
                         self.console.append(" ".join(
                             str(arg.get("value", arg.get("description", ""))) for arg in message["params"]["args"]))
@@ -150,15 +160,18 @@ class Browser:
                         self.console.append(f"{entry['level']}: {entry['text']} {entry.get('url', '')}")
                     self._changed.notify_all()
 
+    def _send(self, method: str, session: str | None, params: dict) -> int:
+        """Send one command while holding `_changed`; its answer carries the number."""
+        self._next += 1
+        message = {"id": self._next, "method": method, "params": params}
+        if session:
+            message["sessionId"] = session
+        os.write(self._write, json.dumps(message).encode() + b"\0")
+        return self._next
+
     def call(self, method: str, timeout_s: float = 60, **params) -> dict:
         with self._changed:
-            self._next += 1
-            number = self._next
-        message = {"id": number, "method": method, "params": params}
-        if hasattr(self, "target"):
-            message["sessionId"] = self.target
-        os.write(self._write, json.dumps(message).encode() + b"\0")
-        with self._changed:
+            number = self._send(method, getattr(self, "target", None), params)
             if not self._changed.wait_for(lambda: number in self._answers, timeout_s):
                 raise RuntimeError(f"Chrome did not answer {method} within {timeout_s:g}s")
             answer = self._answers.pop(number)

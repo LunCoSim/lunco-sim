@@ -141,7 +141,7 @@ pub struct SceneHost;
 
 impl SceneHost {
     fn key(ui: &Ui) -> egui::Id {
-        egui::Id::new("lunco.scene_host").with(ui.layer_id())
+        egui::Id::unique("lunco.scene_host").with(ui.layer_id())
     }
 
     /// Say that the layer `ui` draws in is such a host.

@@ -162,12 +162,8 @@ impl NetworkMode {
     /// query parameter. Empty, duplicate or malformed overrides reject.
     #[cfg(target_family = "wasm")]
     pub fn from_url() -> Result<Option<Self>, NetworkConfigError> {
-        let window = web_sys::window()
-            .ok_or_else(|| NetworkConfigError::PageUrl("browser window unavailable".into()))?;
-        let href = window
-            .location()
-            .href()
-            .map_err(|_| NetworkConfigError::PageUrl("cannot read browser URL".into()))?;
+        let href = lunco_wasm_thread::page_url()
+            .ok_or_else(|| NetworkConfigError::PageUrl("cannot read browser URL".into()))?;
         Self::from_page_url(&href)
     }
 
@@ -351,9 +347,9 @@ pub fn default_connect_host() -> String {
     #[cfg(target_family = "wasm")]
     {
         use lunco_core_session::DEFAULT_HOST_PORT;
-        web_sys::window()
-            .and_then(|w| w.location().hostname().ok())
-            .filter(|h| !h.is_empty())
+        lunco_wasm_thread::page_url()
+            .and_then(|url| url::Url::parse(&url).ok())
+            .and_then(|url| url.host_str().map(str::to_owned))
             .map(|h| format!("{h}:{DEFAULT_HOST_PORT}"))
             .unwrap_or_else(|| format!("127.0.0.1:{DEFAULT_HOST_PORT}"))
     }
@@ -363,15 +359,10 @@ pub fn default_connect_host() -> String {
     }
 }
 
-/// A per-tab client id for browser sessions. `performance.now()` is
-/// sub-millisecond and differs per page load, so concurrent tabs get distinct
-/// sessions.
+/// A random client id, so that every browser tab has a session of its own.
 #[cfg(target_family = "wasm")]
 fn browser_client_id() -> u64 {
-    web_sys::window()
-        .and_then(|w| w.performance())
-        .map(|p| p.now().to_bits())
-        .unwrap_or(1)
+    js_sys::Math::random().to_bits()
 }
 
 /// Plugin that wires the lightyear WebTransport adapter.

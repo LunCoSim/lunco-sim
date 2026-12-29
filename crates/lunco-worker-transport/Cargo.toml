@@ -5,7 +5,7 @@ edition = "2024"
 license.workspace = true
 description = "Generic Web Worker pool transport (spawn / boot handshake / byte + Transferable-ArrayBuffer post / crash respawn) shared by the Modelica Fast-Run workers and the DEM bake worker. wasm-only."
 
-# Browser-only: wasm32 has no OS threads, so companion work runs in Web Workers
+# Browser-only: a browser has no pool threads, so companion work runs in Web Workers
 # (separate wasm instances). The whole crate is `#![cfg(target_arch = "wasm32")]`;
 # on native it compiles to nothing (callers use real `std::thread` instead).
 [dependencies]

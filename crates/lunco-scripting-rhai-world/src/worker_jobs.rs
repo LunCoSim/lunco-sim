@@ -74,7 +74,7 @@ pub(crate) fn calling_twin(noun: &str) -> Result<u64, String> {
 }
 
 /// Run `work` on a worker thread for `twin` and return its handle. A browser
-/// page has no threads to run it on.
+/// has no thread to run it on.
 #[allow(clippy::disallowed_methods, reason = "a page is refused above")]
 pub(crate) fn start<R: Send + Sync + 'static>(
     world: &mut World,

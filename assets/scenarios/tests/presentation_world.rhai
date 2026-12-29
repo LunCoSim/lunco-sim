@@ -49,7 +49,7 @@ fn following(status, generation) {
         && status.pose_error_m < POSE_TOLERANCE_M
         && status.ease_alpha != ()
         && status.ease_alpha >= 0.0 && status.ease_alpha <= 1.0
-        && status.eased_bodies == status.mirrored_bodies
+        && status.eased_bodies + status.resting_bodies == status.mirrored_bodies
 }
 
 // Every forwarded scene transition that started has completed, none failed,

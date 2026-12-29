@@ -424,7 +424,7 @@ fn draw_guided_recovery(
 
     // This scrim is interactive so clicks cannot leak into the scene or the
     // underlying workbench while the learner chooses a recovery action.
-    egui::Area::new(egui::Id::new("lunco_guided_recovery_scrim"))
+    egui::Area::new(egui::Id::unique("lunco_guided_recovery_scrim"))
         .order(GUIDED_SCRIM_ORDER)
         .interactable(true)
         .fixed_pos(screen.min)
@@ -437,7 +437,7 @@ fn draw_guided_recovery(
     let mut continue_guidance = false;
     let mut retry = false;
     let mut stop = false;
-    egui::Area::new(egui::Id::new("lunco_guided_recovery_card"))
+    egui::Area::new(egui::Id::unique("lunco_guided_recovery_card"))
         .order(GUIDED_OVERLAY_ORDER)
         .interactable(true)
         .fixed_pos(card_pos)
@@ -626,7 +626,7 @@ fn draw_spotlight(
         // intercept menu, tab, or window-control input.
         let painter = ctx.layer_painter(egui::LayerId::new(
             GUIDED_SCRIM_ORDER,
-            egui::Id::new("lunco_spotlight_scrim"),
+            egui::Id::unique("lunco_spotlight_scrim"),
         ));
         paint_scrim(
             &painter,
@@ -639,7 +639,7 @@ fn draw_spotlight(
         if let (Some(target), None) = (target, target_in_content) {
             let painter = ctx.layer_painter(egui::LayerId::new(
                 GUIDED_OVERLAY_ORDER,
-                egui::Id::new("lunco_spotlight_menu_anchor_ring"),
+                egui::Id::unique("lunco_spotlight_menu_anchor_ring"),
             ));
             paint_ring(&painter, ctx, target, theme.tokens.accent);
         }
@@ -664,7 +664,7 @@ fn draw_spotlight(
         }
         None => egui::pos2(screen.center().x - card_w * 0.5, screen.center().y - 40.0),
     };
-    egui::Area::new(egui::Id::new("lunco_spotlight_caption"))
+    egui::Area::new(egui::Id::unique("lunco_spotlight_caption"))
         .order(GUIDED_OVERLAY_ORDER)
         .interactable(false)
         .fixed_pos(pos)
@@ -925,7 +925,7 @@ fn draw_tour(
         // remain usable while the coach card owns its own buttons.
         let painter = ctx.layer_painter(egui::LayerId::new(
             GUIDED_SCRIM_ORDER,
-            egui::Id::new("lunco_tour_scrim"),
+            egui::Id::unique("lunco_tour_scrim"),
         ));
         if show_scrim {
             paint_scrim(
@@ -958,7 +958,7 @@ fn draw_tour(
     if let (Some(target), None) = (target, target_in_content) {
         let painter = ctx.layer_painter(egui::LayerId::new(
             GUIDED_OVERLAY_ORDER,
-            egui::Id::new("lunco_tour_menu_anchor_ring"),
+            egui::Id::unique("lunco_tour_menu_anchor_ring"),
         ));
         paint_ring(&painter, ctx, target, accent);
     }
@@ -971,7 +971,7 @@ fn draw_tour(
     let mut stop = false;
     let mut goto: Option<usize> = None;
 
-    egui::Area::new(egui::Id::new("lunco_tour_card"))
+    egui::Area::new(egui::Id::unique("lunco_tour_card"))
         .order(GUIDED_OVERLAY_ORDER)
         .interactable(true)
         .fixed_pos(card_pos)

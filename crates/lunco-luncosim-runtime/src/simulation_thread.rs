@@ -8,13 +8,33 @@
 //! share nothing but the presentation boundary. [`SimulationThread::join`]
 //! (or dropping the handle) stops the simulation and joins its thread, and the
 //! simulation dropping its feed ends the presentation `App`.
+//!
+//! In a browser the thread is a Web Worker on the memory of the page
+//! ([`lunco_wasm_thread`]). The page cannot wait, so it asks
+//! `SimulationThread::build_error` and `SimulationReady::poll` between its other
+//! events, and dropping the handle ends the worker where it is.
 
 use bevy::prelude::*;
 use crossbeam_channel::{Receiver, TryRecvError};
 
 use crate::presentation_world::{SimulationEnd, install_presentation_feed};
 
+/// The stack of the simulation's browser thread, as large as the stack of the
+/// main thread of a desktop program.
+#[cfg(target_arch = "wasm32")]
+const BROWSER_STACK_BYTES: u32 = 8 * 1024 * 1024;
+
 /// The simulation `App` running on its own thread.
+#[cfg(target_arch = "wasm32")]
+pub struct SimulationThread {
+    started: Receiver<std::io::Result<()>>,
+    /// Closing it stops the simulation.
+    _stop: crossbeam_channel::Sender<()>,
+    _thread: lunco_wasm_thread::Thread,
+}
+
+/// The simulation `App` running on its own thread.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct SimulationThread {
     stop: Option<crossbeam_channel::Sender<()>>,
     handle: Option<std::thread::JoinHandle<AppExit>>,
@@ -24,6 +44,48 @@ pub struct SimulationThread {
 #[derive(Resource)]
 struct SimulationStop(Receiver<()>);
 
+#[cfg(target_arch = "wasm32")]
+impl SimulationThread {
+    /// Start a browser thread that builds the headless simulation, as the
+    /// desktop's `spawn` does, and runs it. `failed` hears on the page when the
+    /// thread cannot start or stops with an error.
+    pub fn spawn(
+        startup_scene: Option<String>,
+        twin_roots: lunco_assets_core::TwinRoots,
+        settings: lunco_settings::Settings,
+        end: SimulationEnd,
+        configure: impl FnOnce(&mut App) + Send + 'static,
+        failed: impl Fn(String) + 'static,
+    ) -> std::io::Result<Self> {
+        let (stop, stopped) = crossbeam_channel::bounded::<()>(0);
+        let (startup, started) = crossbeam_channel::bounded(1);
+        let run = move || match build(startup_scene, twin_roots, settings, end, stopped, configure)
+        {
+            Ok(mut app) => {
+                let _ = startup.send(Ok(()));
+                // The runner goes on in the thread's event loop.
+                lunco_assets_runtime::run_asset_app(&mut app);
+            }
+            Err(error) => {
+                let _ = startup.send(Err(error));
+            }
+        };
+        let thread = lunco_wasm_thread::spawn("simulation", BROWSER_STACK_BYTES, run, failed)
+            .map_err(|error| std::io::Error::other(format!("{error:?}")))?;
+        Ok(Self {
+            started,
+            _stop: stop,
+            _thread: thread,
+        })
+    }
+
+    /// Why the simulation `App` could not be built, told once.
+    pub fn build_error(&self) -> Option<std::io::Error> {
+        self.started.try_recv().ok()?.err()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl SimulationThread {
     /// Build the headless simulation on a new thread with `startup_scene` and
     /// the window's Twin mount registry `twin_roots`, so both Worlds read the
@@ -111,6 +173,7 @@ fn stop_when_window_closes(stop: Res<SimulationStop>, mut exit: MessageWriter<Ap
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl SimulationThread {
     /// Stop the simulation, join its thread and return how its `App`
     /// exited; a panicked thread is an error exit.
@@ -130,6 +193,7 @@ impl SimulationThread {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for SimulationThread {
     fn drop(&mut self) {
         self.stop_and_join();

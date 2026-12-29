@@ -65,6 +65,9 @@ lunco-twin-journal = { path = "../lunco-twin-journal", optional = true }
 lunco-workspace = { path = "../lunco-workspace", optional = true }
 serde_json = { workspace = true, optional = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+lunco-wasm-thread = { version = "0.1.0-dev", path = "../lunco-wasm-thread" }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 mimalloc = "0.1"
 lunco-assets = { path = "../lunco-assets", optional = true }

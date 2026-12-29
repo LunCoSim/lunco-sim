@@ -211,7 +211,7 @@ pub fn draw_scene_context_menu(
 
     let mut selected: Option<(Entity, ScriptMenuItem)> = None;
     let mut painted_centers = Vec::with_capacity(menu.items.len());
-    let response = egui::Area::new(egui::Id::new(("lunco_scene_context_menu", menu.root)))
+    let response = egui::Area::new(egui::Id::unique(("lunco_scene_context_menu", menu.root)))
         .order(egui::Order::Foreground)
         .fixed_pos(egui::pos2(menu.screen_position[0], menu.screen_position[1]))
         .show(ctx, |ui| {

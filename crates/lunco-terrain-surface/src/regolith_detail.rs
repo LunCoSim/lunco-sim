@@ -5,7 +5,7 @@
 //! regolith statistics and the Graphics quality resolution, never on a scene.
 //! The bake runs on a worker during loading and is persisted in the shared
 //! content-addressed cache (`terrain/regolith`), so later launches only read it.
-//! A browser page has one thread, so there a web worker bakes and stores it.
+//! A browser has no pool threads, so there a web worker bakes and stores it.
 //!
 //! The uploaded result is published as [`lunco_materials::RegolithDetail`]. The
 //! render binder fills the repeatable detail roles of every shader that

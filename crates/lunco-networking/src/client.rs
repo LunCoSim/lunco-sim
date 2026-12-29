@@ -412,13 +412,10 @@ fn client_cert_digest() -> Result<Option<[u8; 32]>, String> {
     }
     #[cfg(target_family = "wasm")]
     {
-        let window = web_sys::window()
-            .ok_or_else(|| "certificate pin requires a browser window".to_string())?;
-        let hash = window
-            .location()
-            .hash()
-            .map_err(|_| "cannot read browser certificate pin".to_string())?;
-        crate::wt_client::parse_certificate_digest(hash.trim_start_matches('#'))
+        let url = lunco_wasm_thread::page_url()
+            .ok_or_else(|| "cannot read browser certificate pin".to_string())?;
+        let pin = url.split_once('#').map_or("", |(_, fragment)| fragment);
+        crate::wt_client::parse_certificate_digest(pin)
     }
 }
 
