@@ -14,6 +14,10 @@ lunco-hash = { path = "../lunco-hash" }
 lunco-storage = { path = "../lunco-storage" }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
+# Blob compression. The browser tier stores through `lunco_storage::opfs_blob`.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+zstd.workspace = true
+
 [features]
 default = []
 # Cross-peer content addressing for baked blobs that go on the wire (scenario

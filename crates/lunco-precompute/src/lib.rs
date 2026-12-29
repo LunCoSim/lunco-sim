@@ -35,9 +35,16 @@
 //! Entries live at `<root>/<namespace>/<key-hex>/…`, where `root` is the app's
 //! machine-global cache directory (`lunco_assets_core::cache_dir()`, passed in so this crate stays
 //! runtime-agnostic) and `namespace` is a `/`-separated subpath like
-//! `"terrain/derived"`. An entry may hold one or several named blobs.
+//! `"terrain/derived"`. An entry may hold one or several named blobs. Each blob is
+//! one zstd frame with a checksum, so a damaged file reads as a miss.
+//!
+//! The owner of the namespaces bounds their total size with
+//! [`retention::set_cache_limit`].
 
 use std::path::{Path, PathBuf};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod retention;
 
 pub use lunco_hash::{Fnv1a, fnv1a64};
 pub use lunco_storage::{StorageError, StorageResult};
@@ -63,6 +70,12 @@ pub trait Bake {
     /// Cache subdir, `/`-separated, e.g. `"terrain/derived"`. Groups an entry
     /// family so they can be reasoned about / evicted together.
     const NAMESPACE: &'static str;
+
+    /// A bake that took less time than this is not stored, because loading it
+    /// back would save nothing worth the write and the space. The default stores
+    /// every bake. The time decides only whether an entry exists: a hit and a
+    /// bake have the same output.
+    const WORTH_STORING: std::time::Duration = std::time::Duration::ZERO;
 
     /// Fold the content + parameters into the entry key via [`Fnv1a`]. MUST
     /// include everything the bake reads, and should fold a format version first
@@ -95,7 +108,13 @@ pub fn bake_or_load<B: Bake>(bake: &B, root: &Path) -> B::Output {
     if let Some(out) = bake.load(&dir) {
         return out;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    let started = std::time::Instant::now();
     let out = bake.bake();
+    #[cfg(not(target_arch = "wasm32"))]
+    if started.elapsed() < B::WORTH_STORING {
+        return out;
+    }
     // Best-effort: a failed write just means we rebake next time — never fail the
     // caller for a cache miss we *did* satisfy by baking.
     let _ = B::store(&dir, &out);
@@ -109,12 +128,35 @@ pub fn key_hex(key: u64) -> String {
 
 /// Resolve an entry directory: `<root>/<namespace segments…>/<key-hex>`.
 pub fn entry_dir(root: &Path, namespace: &str, key: u64) -> PathBuf {
+    namespace_dir(root, namespace).join(key_hex(key))
+}
+
+/// Resolve the directory that holds a namespace's entries.
+pub(crate) fn namespace_dir(root: &Path, namespace: &str) -> PathBuf {
     let mut dir = root.to_path_buf();
-    for seg in namespace.split('/').filter(|s| !s.is_empty()) {
-        dir.push(seg);
-    }
-    dir.push(key_hex(key));
+    dir.extend(namespace.split('/').filter(|s| !s.is_empty()));
     dir
+}
+
+/// The zstd level of stored blobs. Terrain tiles gain little from a higher one,
+/// and a bake waits for its store.
+#[cfg(not(target_arch = "wasm32"))]
+const COMPRESSION_LEVEL: i32 = 1;
+
+/// The file of one named blob. The suffix states the encoding.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn blob_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.zst"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn compress(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+    use std::io::Write as _;
+    let mut encoder = zstd::stream::Encoder::new(Vec::new(), COMPRESSION_LEVEL)?;
+    encoder.include_checksum(true)?;
+    encoder.set_pledged_src_size(Some(bytes.len() as u64))?;
+    encoder.write_all(bytes)?;
+    encoder.finish()
 }
 
 /// Write one named blob into an entry directory (through the Storage API, which
@@ -127,7 +169,10 @@ pub fn entry_dir(root: &Path, namespace: &str, key: u64) -> PathBuf {
 pub fn store_blob(dir: &Path, name: &str, bytes: &[u8]) -> StorageResult<()> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        lunco_storage::write_file_sync(&dir.join(name), bytes)
+        let stored = compress(bytes)?;
+        lunco_storage::FileStorage::new().write_cache_file(&blob_path(dir, name), &stored)?;
+        retention::note_stored(stored.len() as u64);
+        Ok(())
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -143,7 +188,11 @@ pub fn store_blob(dir: &Path, name: &str, bytes: &[u8]) -> StorageResult<()> {
 pub fn load_blob(dir: &Path, name: &str) -> Option<Vec<u8>> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        lunco_storage::read_file_sync(&dir.join(name)).ok()
+        let path = blob_path(dir, name);
+        let stored = lunco_storage::read_file_sync(&path).ok()?;
+        let bytes = zstd::stream::decode_all(stored.as_slice()).ok()?;
+        retention::note_used(&path);
+        Some(bytes)
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -189,6 +238,55 @@ mod tests {
     fn entry_dir_is_namespaced_and_keyed() {
         let d = entry_dir(Path::new("/cache"), "terrain/derived", 0xabcd);
         assert_eq!(d, Path::new("/cache/terrain/derived/000000000000abcd"));
+    }
+
+    #[test]
+    fn only_a_bake_worth_its_storage_is_stored() {
+        const WORTH: std::time::Duration = std::time::Duration::from_millis(200);
+        struct Timed(std::time::Duration);
+        impl Bake for Timed {
+            type Output = Vec<u8>;
+            const NAMESPACE: &'static str = "test/timed";
+            const WORTH_STORING: std::time::Duration = WORTH;
+            fn key(&self) -> u64 {
+                self.0.as_millis() as u64
+            }
+            fn bake(&self) -> Vec<u8> {
+                std::thread::sleep(self.0);
+                vec![1]
+            }
+            fn store(dir: &Path, out: &Vec<u8>) -> StorageResult<()> {
+                store_blob(dir, "x", out)
+            }
+            fn load(&self, dir: &Path) -> Option<Vec<u8>> {
+                load_blob(dir, "x")
+            }
+        }
+        let temp = tempfile::tempdir().expect("precompute test directory");
+        for (bake, stored) in [(Timed(WORTH), true), (Timed(Default::default()), false)] {
+            assert_eq!(bake_or_load(&bake, temp.path()), vec![1]);
+            let dir = entry_dir(temp.path(), Timed::NAMESPACE, bake.key());
+            assert_eq!(dir.exists(), stored);
+        }
+    }
+
+    #[test]
+    fn a_damaged_blob_is_a_miss() {
+        let temp = tempfile::tempdir().expect("precompute test directory");
+        let bytes: Vec<u8> = (0..4096_u32).flat_map(u32::to_le_bytes).collect();
+        store_blob(temp.path(), "x", &bytes).unwrap();
+        assert_eq!(load_blob(temp.path(), "x"), Some(bytes));
+        assert_eq!(load_blob(temp.path(), "y"), None);
+        let path = blob_path(temp.path(), "x");
+        let stored = std::fs::read(&path).unwrap();
+        for position in [stored.len() / 2, stored.len() - 1] {
+            let mut damaged = stored.clone();
+            damaged[position] ^= 1;
+            std::fs::write(&path, damaged).unwrap();
+            assert_eq!(load_blob(temp.path(), "x"), None);
+        }
+        std::fs::write(&path, &stored[..stored.len() - 5]).unwrap();
+        assert_eq!(load_blob(temp.path(), "x"), None);
     }
 
     #[test]

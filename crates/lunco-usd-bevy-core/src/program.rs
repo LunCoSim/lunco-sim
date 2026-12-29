@@ -674,6 +674,12 @@ impl<'a> ModelicaNetworkBoundaryIndex<'a> {
 
     /// Whether a root output is sourced by a component and does not collide
     /// with a same-named generated network input.
+    ///
+    /// A vehicle root may carry ordinary output ports such as `drive_left` while
+    /// it also owns a `CollectionAPI:components` network; those are not outputs of
+    /// the generated model. Modelica has one identifier namespace, so of an input
+    /// and an output with one name the input is the network's boundary, and the
+    /// output stays a runtime port fed by the promoted member output.
     pub fn is_network_boundary_output(&self, view: &dyn UsdReadObject, attr: &str) -> bool {
         let Some(name) = attr
             .strip_prefix("outputs:")
@@ -743,42 +749,6 @@ impl<'a> ModelicaNetworkBoundaryIndex<'a> {
             .contains(member)
             .then(|| member_output.to_string())
     }
-}
-
-/// Whether an authored root output is a Modelica network boundary.
-///
-/// A vehicle root may carry ordinary output ports such as `drive_left` and
-/// `steering` while also owning a `CollectionAPI:components` network. Those
-/// ports are not generated-model outputs unless their authored connection
-/// names a member of the collection. A USD root may also have an input and an
-/// output with the same name: the input is the generated network's internal
-/// boundary, while the output is the external actuator surface. Modelica has
-/// one identifier namespace, so the colliding output remains a runtime port
-/// fed by the promoted member output rather than becoming a second generated
-/// boundary. Keeping this distinction in the shared USD contract prevents the
-/// linter and projector from treating an actuator command surface as an
-/// unsourced or duplicate Modelica boundary.
-pub fn is_network_boundary_output(view: &dyn UsdReadObject, root: &SdfPath, attr: &str) -> bool {
-    let root_attributes = view.attr_names(root);
-    let Some(name) = attr
-        .strip_prefix("outputs:")
-        .map(|name| name.strip_suffix(".connect").unwrap_or(name))
-    else {
-        return false;
-    };
-    if root_attributes.iter().any(|candidate| {
-        candidate
-            .strip_prefix("inputs:")
-            .map(|name| name.strip_suffix(".connect").unwrap_or(name))
-            == Some(name)
-    }) {
-        return false;
-    }
-    let Ok(members) = view.collection_members(root, "components") else {
-        return false;
-    };
-    ModelicaNetworkBoundaryIndex::new(root, &root_attributes, &members)
-        .is_network_boundary_output(view, attr)
 }
 
 /// Resolve a root input that is internally fed by a member output.
@@ -1209,7 +1179,10 @@ def Scope \"Program\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{\n\
                 ("bins".to_string(), ModelicaParameterValue::Integer(24)),
                 ("crew".to_string(), ModelicaParameterValue::Integer(1)),
                 ("guided".to_string(), ModelicaParameterValue::Boolean(true)),
-                ("label".to_string(), ModelicaParameterValue::String("assumed".into())),
+                (
+                    "label".to_string(),
+                    ModelicaParameterValue::String("assumed".into())
+                ),
                 ("rate".to_string(), ModelicaParameterValue::Real(0.02)),
                 ("spread".to_string(), ModelicaParameterValue::Real(0.5)),
             ])
@@ -1224,9 +1197,8 @@ def Scope \"Program\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{\n\
 
     #[test]
     fn authored_parameters_refuse_ports_arrays_tokens_and_input_names() {
-        let connected = parameter_issues(
-            "    double parameters:rate.connect = </Program.outputs:y>\n",
-        );
+        let connected =
+            parameter_issues("    double parameters:rate.connect = </Program.outputs:y>\n");
         assert!(
             connected[0].contains("cannot be connected"),
             "{connected:?}"
@@ -1243,9 +1215,8 @@ def Scope \"Program\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{\n\
         let range = parameter_issues("    int64 parameters:big = 5000000000\n");
         assert!(range[0].contains("Integer range"), "{range:?}");
         // Every problem is reported at once.
-        let several = parameter_issues(
-            "    double parameters:u = 2\n    token parameters:mode = \"fast\"\n",
-        );
+        let several =
+            parameter_issues("    double parameters:u = 2\n    token parameters:mode = \"fast\"\n");
         assert_eq!(several.len(), 2, "{several:?}");
     }
 

@@ -26,6 +26,8 @@ use uuid::Uuid;
 /// The resolved dependency graph of one Twin.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TwinDependencies {
+    /// The declaring Twin's own name; `None` for a folder without a manifest.
+    name: Option<String>,
     names: BTreeMap<String, PathBuf>,
     twins: BTreeMap<PathBuf, DependencyTwin>,
     problems: Vec<TwinDependencyProblem>,
@@ -247,6 +249,7 @@ impl TwinDependencies {
             Ok(active) => Self::resolve_with(root, manifest, &active),
             // Without its overrides the Twin would silently use other folders.
             Err(error) => Self {
+                name: Some(manifest.name.clone()),
                 problems: vec![TwinDependencyProblem {
                     owner: manifest.name.clone(),
                     dependency: overrides::DEPENDENCY_OVERRIDES_FIELD.to_owned(),
@@ -265,6 +268,7 @@ impl TwinDependencies {
         active: &DependencyOverrides,
     ) -> Self {
         let mut graph = Self {
+            name: Some(manifest.name.clone()),
             root: root.to_path_buf(),
             ..Self::default()
         };
@@ -312,6 +316,11 @@ impl TwinDependencies {
             return Ok(Self::default());
         }
         Ok(Self::resolve(&root, &TwinManifest::read(&manifest)?))
+    }
+
+    /// The name of the declaring Twin, which its own files may also use.
+    pub fn own_name(&self) -> Option<&str> {
+        self.name.as_deref()
     }
 
     /// The names the Twin itself declares and the roots they stand for.

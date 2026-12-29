@@ -102,6 +102,62 @@ pub struct DirectoryCacheFile {
     pub modified: std::time::SystemTime,
 }
 
+/// One cache entry that is a directory of files.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug)]
+pub struct CacheEntryDirectory {
+    pub path: std::path::PathBuf,
+    /// Total length of its files, unfinished writes included.
+    pub bytes: u64,
+    /// The newest publication or recorded use among its files. An entry
+    /// without files has the time of its directory.
+    pub modified: std::time::SystemTime,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl CacheEntryDirectory {
+    /// `None` when the entry is gone.
+    fn measure(path: std::path::PathBuf) -> StorageResult<Option<Self>> {
+        let Some(files) = present(std::fs::read_dir(&path))? else {
+            return Ok(None);
+        };
+        let mut bytes = 0;
+        let mut newest = None;
+        for file in files {
+            // DirEntry::metadata does not traverse a symlink on Unix or Windows.
+            let Some(metadata) = present(file.and_then(|file| file.metadata()))? else {
+                continue;
+            };
+            if metadata.is_file() {
+                bytes += metadata.len();
+                newest = newest.max(Some(metadata.modified()?));
+            }
+        }
+        let modified = match newest {
+            Some(modified) => modified,
+            None => match present(std::fs::metadata(&path))? {
+                Some(metadata) => metadata.modified()?,
+                None => return Ok(None),
+            },
+        };
+        Ok(Some(Self {
+            path,
+            bytes,
+            modified,
+        }))
+    }
+}
+
+/// `None` for something another process removed first.
+#[cfg(not(target_arch = "wasm32"))]
+fn present<T>(result: std::io::Result<T>) -> StorageResult<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl DirectoryCacheTransaction {
     /// Canonical directory identity shared by aliases of the same cache root.
@@ -199,6 +255,15 @@ impl FileStorage {
         }))
     }
 
+    /// Replace a cache file atomically for other readers without waiting for the
+    /// disk. A power loss can leave it empty or damaged, so its reader must be
+    /// able to detect that and to compute the contents again.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn write_cache_file(&self, path: &std::path::Path, bytes: &[u8]) -> StorageResult<()> {
+        replace_with(path, stage_atomic_write(path, bytes, false)?)?;
+        Ok(())
+    }
+
     /// Record a use of a native cache file by advancing its modification time,
     /// so recency-bounded cache owners retain recently read entries.
     #[cfg(not(target_arch = "wasm32"))]
@@ -213,6 +278,68 @@ impl FileStorage {
             .open(path)?
             .set_modified(std::time::SystemTime::now())?;
         Ok(())
+    }
+
+    /// [`Self::mark_cache_file_used`] when the recorded use is older than
+    /// `resolution`, so a cache that is read often is not also written often.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn mark_cache_file_used_after(
+        &self,
+        handle: &StorageHandle,
+        resolution: std::time::Duration,
+    ) -> StorageResult<()> {
+        let StorageHandle::File(path) = handle else {
+            return Err(StorageError::Unsupported(
+                "cache use marking requires a native File handle".into(),
+            ));
+        };
+        let modified = std::fs::metadata(path)?.modified()?;
+        // A time in the future is no use that happened: replace it as well.
+        if modified.elapsed().is_ok_and(|age| age < resolution) {
+            return Ok(());
+        }
+        self.mark_cache_file_used(handle)
+    }
+
+    /// Append the entries of a cache that keeps each one in its own directory
+    /// directly under `directory`: the real directories whose name `admit`
+    /// accepts. Links are not followed, an absent `directory` has no entries,
+    /// and an entry that disappears meanwhile is left out.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn cache_entry_directories(
+        &self,
+        directory: &std::path::Path,
+        admit: impl Fn(&str) -> bool,
+        entries: &mut Vec<CacheEntryDirectory>,
+    ) -> StorageResult<()> {
+        let Some(children) = present(std::fs::read_dir(directory))? else {
+            return Ok(());
+        };
+        for child in children {
+            let child = child?;
+            if !child.file_name().to_str().is_some_and(&admit) {
+                continue;
+            }
+            if !present(child.file_type())?.is_some_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            entries.extend(CacheEntryDirectory::measure(child.path())?);
+        }
+        Ok(())
+    }
+
+    /// Remove an entry that was not stored or used since it was measured.
+    /// Returns whether it is gone.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn remove_unused_cache_entry(&self, entry: &CacheEntryDirectory) -> StorageResult<bool> {
+        let Some(current) = CacheEntryDirectory::measure(entry.path.clone())? else {
+            return Ok(true);
+        };
+        if current.modified > entry.modified {
+            return Ok(false);
+        }
+        present(std::fs::remove_dir_all(&entry.path))?;
+        Ok(true)
     }
 
     /// Read at most the caller's byte budget, rejecting oversized contents
@@ -479,7 +606,12 @@ static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 /// filesystem and won't collide with a concurrent writer's temp.
 #[cfg(not(target_arch = "wasm32"))]
 fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let temporary = stage_atomic_write(path, bytes)?;
+    replace_with(path, stage_atomic_write(path, bytes, true)?)
+}
+
+/// Move a complete staged file into place.
+#[cfg(not(target_arch = "wasm32"))]
+fn replace_with(path: &std::path::Path, temporary: std::path::PathBuf) -> std::io::Result<()> {
     if let Err(error) = std::fs::rename(&temporary, path) {
         let _ = std::fs::remove_file(&temporary);
         return Err(error);
@@ -491,7 +623,7 @@ fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 /// commits atomically and fails instead of replacing an existing destination.
 #[cfg(not(target_arch = "wasm32"))]
 fn atomic_write_new(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let temporary = stage_atomic_write(path, bytes)?;
+    let temporary = stage_atomic_write(path, bytes, true)?;
     let commit = std::fs::hard_link(&temporary, path);
     let cleanup = std::fs::remove_file(&temporary);
     commit?;
@@ -520,8 +652,13 @@ fn is_staging_name(name: &std::ffi::OsStr) -> bool {
 
 /// Reserve one unique sibling per write and finish its bytes before publishing.
 /// Both replacement and create-only commits share this staging boundary.
+/// `durable` waits until the bytes are on the disk.
 #[cfg(not(target_arch = "wasm32"))]
-fn stage_atomic_write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+fn stage_atomic_write(
+    path: &std::path::Path,
+    bytes: &[u8],
+    durable: bool,
+) -> std::io::Result<std::path::PathBuf> {
     use std::io::Write as _;
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -545,7 +682,9 @@ fn stage_atomic_write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<s
             .open(&temporary)
         {
             Ok(mut file) => {
-                let staged_result = file.write_all(bytes).and_then(|()| file.sync_all());
+                let staged_result = file
+                    .write_all(bytes)
+                    .and_then(|()| if durable { file.sync_all() } else { Ok(()) });
                 drop(file);
                 if let Err(error) = staged_result {
                     let _ = std::fs::remove_file(&temporary);
@@ -1322,7 +1461,7 @@ mod tests {
             std::fs::write(&path, b"kept").unwrap();
             StorageHandle::File(path)
         });
-        stage_atomic_write(&root.path().join("scene.usda"), b"unfinished").unwrap();
+        stage_atomic_write(&root.path().join("scene.usda"), b"unfinished", true).unwrap();
 
         assert_eq!(storage.read_directory_sync(&folder).unwrap(), kept);
         let bounded = block_on(storage.read_directory_bounded(&folder, 8)).unwrap();

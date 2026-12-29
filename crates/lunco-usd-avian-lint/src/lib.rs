@@ -91,7 +91,7 @@ use std::collections::{HashMap, HashSet};
 use bevy::math::Vec3;
 use lunco_hooks::HookValue as H;
 use lunco_usd_bevy_core::program::ProgramGraph;
-use lunco_usd_bevy_stage::read::has_runtime_port_surface;
+use lunco_usd_bevy_stage::read::runtime_port_provider;
 use lunco_usd_bevy_stage::{MaterialTerminal, StageView, UsdRead};
 use openusd::sdf::Path as SdfPath;
 use openusd_schemas::physics::tokens as ptok;
@@ -1299,10 +1299,15 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
             let mut invalid_program_sources = Vec::new();
             let mut invalid_causal_properties = Vec::new();
             let mut boundary_sources: HashMap<String, Vec<String>> = HashMap::new();
-            for attr in reader.attr_names(p) {
-                let connections = reader.connections(p, &attr);
-                if (lunco_usd_bevy_core::program::is_network_boundary_output(reader, p, &attr)
-                    && connections.len() != 1)
+            let root_attributes = reader.attr_names(p);
+            let boundary = lunco_usd_bevy_core::program::ModelicaNetworkBoundaryIndex::new(
+                p,
+                &root_attributes,
+                &members,
+            );
+            for attr in &root_attributes {
+                let connections = reader.connections(p, attr);
+                if (boundary.is_network_boundary_output(reader, attr) && connections.len() != 1)
                     || (attr.starts_with("inputs:") && connections.len() > 1)
                 {
                     invalid_causal_properties.push(format!("{p}.{attr}"));
@@ -1587,17 +1592,11 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
                                 .attr_names(&source_prim)
                                 .iter()
                                 .any(|name| name == &source_name);
-                        let runtime_provider =
-                            prim_exists && has_runtime_port_surface(reader, &source_prim);
-                        let runtime_provider_name = prim_exists
-                            .then(|| {
-                                lunco_usd_bevy_stage::read::runtime_port_provider(
-                                    reader,
-                                    &source_prim,
-                                )
-                            })
-                            .flatten()
-                            .unwrap_or_default();
+                        let provider = prim_exists
+                            .then(|| runtime_port_provider(reader, &source_prim))
+                            .flatten();
+                        let runtime_provider = provider.is_some();
+                        let runtime_provider_name = provider.unwrap_or_default();
                         let source_type = if property_exists {
                             reader.attr_type_name(&source_prim, &source_name)
                         } else {
