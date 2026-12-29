@@ -190,7 +190,7 @@ Ports and projection are the proof the primitive isn't terrain-specific: they ar
 4. **Integer-node-derived, version-bound keys.** key = quadtree node + LOD + *post-edit*
    content hash + scene/layer version + `FORMAT_VERSION`. Never float world positions.
 5. **Byte-budgeted eviction on every tier.** RAM and VRAM LRU bounded by bytes, not count.
-   No unbounded `cache_dir` growth (today's precompute has *none* — a slow disk leak).
+   No unbounded `cache_dir` growth (`lunco-precompute`'s `retention` bounds the native disk tier).
 6. **Global (cross-queue) WASM main-thread budget.** On wasm all `CpuExec`/`GpuExec` share
    the main thread; the yield/time budget is global across queues, or one queue's burst
    freezes the others.

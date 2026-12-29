@@ -24,6 +24,34 @@ pub enum TerrainSurfaceSet {
     RenderShadowBinding,
 }
 
+/// Hold everything this crate computes into the shared cache within one limit.
+#[cfg(not(target_arch = "wasm32"))]
+fn limit_computed_cache(settings: Res<lunco_settings::CacheSettings>) {
+    use lunco_precompute::retention::{CacheLimit, set_cache_limit};
+    const MIB: u64 = 1024 * 1024;
+    let limit = CacheLimit {
+        root: lunco_assets_core::cache_dir(),
+        namespaces: vec![
+            crate::tile_cache::CACHE_NAMESPACE,
+            crate::relief_pages::CACHE_NAMESPACE,
+            crate::derived_layers::CACHE_NAMESPACE,
+            lunco_terrain_bake::REGOLITH_CACHE_NAMESPACE,
+        ],
+        max_bytes: settings.computed_terrain_max_mib * MIB,
+    };
+    set_cache_limit(limit, |outcome| match outcome {
+        Ok(report) if report.removed_entries > 0 => info!(
+            "[terrain] removed {} unused cache entries ({} MiB) of {} ({} MiB)",
+            report.removed_entries,
+            report.removed_bytes / MIB,
+            report.entries,
+            report.bytes / MIB,
+        ),
+        Ok(_) => {}
+        Err(error) => warn!("[terrain] the cache is over its limit and was not reduced: {error}"),
+    });
+}
+
 /// Authoritative terrain plugin — registers DEM construction, queries, layers,
 /// and collider-ring systems. It is suitable for GUI, headless, and server apps.
 pub struct TerrainSurfacePlugin;
@@ -42,6 +70,14 @@ impl Plugin for TerrainSurfacePlugin {
         lunco_settings::ensure_download_settings(app);
         app.register_settings_section::<lunco_settings::TerrainSettings>();
         app.register_type::<lunco_settings::TerrainSettings>();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            app.register_settings_section::<lunco_settings::CacheSettings>();
+            app.add_systems(
+                Update,
+                limit_computed_cache.run_if(resource_changed::<lunco_settings::CacheSettings>),
+            );
+        }
         app.register_type::<crate::georef::TerrainGeoref>();
         app.register_type::<crate::georef::FlatSiteSurface>();
         // Terrain layer realization uses this shared quality setting in GUI

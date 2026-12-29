@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use lunco_assets_datasets::{DatasetRegistry, DatasetScope, SceneDatasetRequirements};
-use lunco_settings::{AssetProcessingSettings, DownloadSettings};
+use lunco_settings::{AssetProcessingSettings, CacheSettings, DownloadSettings};
 use lunco_telemetry_core::TelemetryValue;
 use lunco_ui::property_panel::{Limits, Rows, change};
 use lunco_workbench_core::PanelCtx;
@@ -22,6 +22,7 @@ pub(super) fn install(app: &mut bevy::prelude::App) {
             asset_rows(rows, ctx);
             transfer_rows(rows, ctx);
             texture_rows(rows, ctx);
+            cache_rows(rows, ctx);
         },
     );
 }
@@ -263,4 +264,29 @@ fn texture_rows(rows: &mut Rows, ctx: &PanelCtx) {
     );
     rows.note("Default: 1024 MiB per decoder. Applies to new preparation jobs; resampling uses additional memory.");
     rows.note("Twin override: assets.texture_decode_max_bytes in Twin settings (bytes). An asset's max_decode_bytes takes precedence.");
+}
+
+fn cache_rows(rows: &mut Rows, ctx: &PanelCtx) {
+    let Some(settings) = ctx.resource::<CacheSettings>() else {
+        return;
+    };
+    if !rows.section("cache", "Disk cache", false) {
+        return;
+    }
+    const MIB_PER_GIB: f64 = 1024.0;
+    let range = CacheSettings::COMPUTED_TERRAIN_MAX_MIB_RANGE;
+    rows.number(
+        "computed_terrain_max_mib",
+        "Computed terrain limit",
+        settings.computed_terrain_max_mib as f64 / MIB_PER_GIB,
+        Limits::range(
+            *range.start() as f64 / MIB_PER_GIB,
+            *range.end() as f64 / MIB_PER_GIB,
+        )
+        .unit("GiB"),
+        change(|settings: &mut CacheSettings, gib: f64| {
+            settings.computed_terrain_max_mib = (gib * MIB_PER_GIB).round() as u64;
+        }),
+    );
+    rows.note("Above the limit, the terrain that was not used for the longest time is removed. It is computed again when a scene needs it. Downloaded assets are not affected.");
 }

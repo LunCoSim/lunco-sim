@@ -196,7 +196,6 @@ pub fn bake_tile_mesh<S: HeightSource, M: HeightSource>(
     let mut morph_targets = Vec::with_capacity(res * res);
     let mut morph_normals = Vec::with_capacity(res * res);
     let mut normals = Vec::with_capacity(res * res);
-    let mut edge_masks = Vec::with_capacity(res * res);
     let mut uvs = Vec::with_capacity(res * res);
     for iz in 0..res {
         for ix in 0..res {
@@ -256,12 +255,6 @@ pub fn bake_tile_mesh<S: HeightSource, M: HeightSource>(
             } else {
                 fine_normal(ix as isize, iz as isize)
             });
-            edge_masks.push([
-                (iz == 0) as u8 as f32,
-                (iz == res - 1) as u8 as f32,
-                (ix == 0) as u8 as f32,
-                (ix == res - 1) as u8 as f32,
-            ]);
             uvs.push([
                 ((wx + dem_half_extent) * inv_uv) as f32,
                 ((wz + dem_half_extent) * inv_uv) as f32,
@@ -280,10 +273,24 @@ pub fn bake_tile_mesh<S: HeightSource, M: HeightSource>(
         morph_targets,
         morph_normals,
         normals,
-        edge_masks,
+        edge_masks: grid_edge_masks(res),
         uvs,
         indices,
     }
+}
+
+/// Perimeter membership of each vertex of a regular `res × res` tile, in the
+/// order of [`TileMesh::edge_masks`].
+pub(crate) fn grid_edge_masks(res: usize) -> Vec<[f32; 4]> {
+    let mut masks = Vec::with_capacity(res * res);
+    for iz in 0..res {
+        for ix in 0..res {
+            masks.push(
+                [iz == 0, iz == res - 1, ix == 0, ix == res - 1].map(|edge| edge as u8 as f32),
+            );
+        }
+    }
+    masks
 }
 
 /// Bake a regular CDLOD tile and replace any DEM perimeter edge with a strip

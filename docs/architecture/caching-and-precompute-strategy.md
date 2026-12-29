@@ -240,6 +240,47 @@ How each layer votes (see §3 for detection detail):
 This table *is* the "way to figure out dynamic/static things in USD/rhai/Modelica"
 the design needs; §3 turns each row into a concrete detector.
 
+### 2.3 Size limit and retention (native)
+
+`lunco-precompute`'s `retention` module bounds everything stored through
+`bake_or_load`. The owner of the namespaces sets one `CacheLimit` over all of
+them; `lunco-terrain-surface` does so for `terrain/tiles`,
+`terrain/relief-chunks`, `terrain/derived` and `terrain/regolith` from the user
+setting `cache.computed_terrain_max_mib` (4 GiB by default; Settings → Data &
+libraries → Disk cache). A new `Bake` namespace must be added to that list.
+
+- **Order.** The least recently used entry goes first. Recency is the newest
+  modification time of an entry's files; a load refreshes it when it is more
+  than an hour old. Access times are not used: mount options and backups change
+  them.
+- **When.** On a background thread at start, when the limit changes, and after
+  this process stored a sixteenth of the limit. No frame or bake waits for it.
+- **How far.** A sweep above the limit removes entries down to 80% of it, so
+  sweeps stay rare.
+- **Sharing.** One process sweeps at a time under the cache root's
+  `.cache-lock`; the others skip. An entry used after it was measured is kept.
+  A process that loses an entry computes it again.
+- **Scope.** Only directories named by an entry key inside the listed
+  namespaces are measured or removed. Downloads in the same tree are not.
+
+**What is stored.** `Bake::WORTH_STORING` leaves out bakes that are as quick as a
+load. For tiles it is 4 ms: plain and cratered ground bakes in 1 to 2 ms, a load
+takes about 0.7 ms, and synthesized detail or regional terrain takes 6 to 18 ms
+(65 × 65 vertices, development build, 2026-12-29). A store does not wait for the
+disk (`FileStorage::write_cache_file`): the flush alone took 4 ms or more, while
+the finished tile waited to be shown.
+
+Entries of an older format or key have no reader, so they age out by the same
+rule; there is no separate migration. Blobs are zstd frames with a checksum,
+which makes a damaged file a miss.
+
+**Keys cover the whole surface.** A tile key folds `SurfaceOracle::surface_key`,
+so an edit gives every tile of that terrain a new key. Measured on a 32 GB
+development cache on 2026-12-29, about 5.5% of the bytes written under one key
+scheme were copies of another entry. Keys that cover only a tile's own inputs
+would save that much and would show stale ground if they missed one input, so
+the whole-surface key stays.
+
 ## 3. Mobility detection — concrete signals per layer
 
 The classifier is a small per-layer analysis feeding one `Mobility` component.
@@ -404,8 +445,7 @@ Live sim feeds client prediction + replication; these constraints are hard:
    fast non-crypto hash for change-detection (§2 two-tier). *Net-new:*
    `CacheKey{domain,content,lod,variant}` (§2.1), an async `bake_or_load` fronted
    by the ECS task-component idiom (**not** a generic cache resource — see the
-   `lunco-cache` retirement note in §1), CID-keyed blob layout for dedup, and the
-   startup LRU/size-budget sweep covering both `precompute/` and `scenarios/`.
+   `lunco-cache` retirement note in §1), and CID-keyed blob layout for dedup.
 2. **`Mobility` component + per-layer detectors** (§2.2, §3) — USD first (reuse
    the animation-flatten `timeSamples` + physics-body signals), then Modelica
    (DAE state count), then rhai write-set. This is the classifier everything
@@ -415,7 +455,7 @@ Live sim feeds client prediction + replication; these constraints are hard:
 5. **`sync_collider` dirty gate** (§5.3) — trivial, per-frame allocation gone.
 6. **LOD tile mesh + flattened USD disk cache** (§4.2, §4.4).
 7. **DAE artifact disk cache** (§5.4) — biggest startup win, most integration work.
-8. Wire a cache-size budget + "clear cache" into `lunco-settings` / UI.
+8. A size limit for the browser's `precompute/` store (§2.3 covers native).
 
 Each step is independently shippable and measurable on the headless server
 (frame-time + startup-time A/B).
