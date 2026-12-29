@@ -47,6 +47,7 @@ mod shadow_range_fit;
 mod shadow_receiver_crop;
 mod shadow_view_schedule;
 mod sky_picture;
+mod sunlit_cameras;
 mod traced_functions;
 mod traced_media;
 mod traced_surfaces;
@@ -255,6 +256,7 @@ impl Plugin for LuncoRenderPlugin {
         local_light_shadow_relevance::build(app);
         shadow_view_schedule::build(app);
         shadow_range_fit::build(app);
+        sunlit_cameras::build(app);
         shadow_receiver_crop::build(app);
         // Shadow filtering is a render policy, not a workbench concern. Attach it
         // when a camera enters the render graph so windowed and offscreen captures
