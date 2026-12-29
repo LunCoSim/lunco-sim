@@ -1104,6 +1104,8 @@ fn task(me, ctx) {
         diagram(|view| view.wires.len() == 1, "undo takes the wire back"),
         control("KeyZ"),
         diagram(|view| near(view.nodes.third.y, -10.0), "and then the move"),
+        answers(60),
+        diagram(|view| near(view.nodes.third.y, -10.0), "which stays once its source is read again"),
         gesture("Secondary", |view| view.wires["first.b > second.a"], |view| view.wires["first.b > second.a"]),
         shows(DIAGRAM, ["Delete"], [], "a right click on a wire opens its menu"),
         shot("diagram_menu"),
