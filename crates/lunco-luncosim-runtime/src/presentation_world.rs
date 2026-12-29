@@ -2767,8 +2767,10 @@ fn solve_mirrored_pose(
 /// positions, the visibility and the shadows of every part below the body.
 const PRESENTED_MOVE_M: f32 = 1.0e-4;
 /// Smallest turn of a body that is presented, as the largest change of a
-/// quaternion component: half the angle in radians.
-const PRESENTED_TURN: f32 = 5.0e-6;
+/// quaternion component: half the angle in radians. A parked vehicle rocks by
+/// up to 4e-5 rad; this angle moves a part two metres away by
+/// [`PRESENTED_MOVE_M`].
+const PRESENTED_TURN: f32 = 2.5e-5;
 
 /// Present `pose` once it differs visibly from the presented one, so a slow
 /// body follows its simulated pose within [`PRESENTED_MOVE_M`].

@@ -16,7 +16,7 @@ const EPOCH_JD = 2460483.0841340744;
 const LATER_JD = 2460483.3341340744;
 
 fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["ReadExposures"], required_inputs: [] }
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["ReadExposures", "GetReadiness"], required_inputs: [] }
 }
 
 fn views(on_earth) {
@@ -91,6 +91,9 @@ fn on_tick(me, ctx) {
     if this.phase == "settle" {
         if this.frames > MAX_PHASE_FRAMES { this.finish("the scene did not settle"); return; }
         if this.frames < 60 || find_path(SCENE + "RenderUp/Ball") < 0 { return; }
+        // The view is covered until its first complete picture is drawn.
+        let loaded = this.window_query("loaded", "GetReadiness", #{});
+        if loaded == () || loaded.ready != true { this.frames = 60; return; }
         this.on_earth = find_path(SCENE + "SolarSystem") >= 0;
         this.views = views(this.on_earth);
         this.look();

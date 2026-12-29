@@ -114,7 +114,7 @@ export async function mountRhaiTool({ htmlUrl, cssUrl, root = document.body } = 
  * @param {(opts:{module_or_path:Response})=>Promise<any>} cfg.init  wasm-bindgen init
  * @param {string} cfg.bundleUrl   origin-relative URL of the bundle's JavaScript, for its threads
  * @param {string} cfg.wasmUrl     origin-relative URL of the `*_bg.wasm`
- * @param {number} [cfg.wasmSize]  uncompressed wasm bytes (accurate progress under gzip_static)
+ * @param {number} [cfg.wasmSize]  unpacked wasm bytes, for the progress of a packed download
  * @param {string} [cfg.title]     loader card title
  * @param {string} [cfg.accent]    CSS colour override for --lc-accent
  */
@@ -229,16 +229,19 @@ export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, title = 'Lu
     // Response to init(). The browser compiles chunks as they arrive
     // (compileStreaming), overlapping download and compile.
     async function streamWasmResponse(url) {
-        setPhase('Loading runtime');
+        setPhase('Downloading');
         setDetail('connecting…');
         setIndeterminate();
         const resp = await fetch(url);
         if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
-        // Prefer the build-time uncompressed size: under gzip_static the
-        // Content-Length is the compressed size but the browser auto-
-        // decompresses, so received bytes would overshoot it.
-        const totalHdr = resp.headers.get('Content-Length');
-        const total = wasmSize > 0 ? wasmSize : (totalHdr ? parseInt(totalHdr, 10) : 0);
+        // The browser unpacks the download before the page sees it, and tells the
+        // size of the packed download in Content-Length. The share of the
+        // unpacked bytes that arrived gives the progress, and with the packed
+        // size the megabytes and the speed of the download itself.
+        const download = parseInt(resp.headers.get('Content-Length') || '0', 10);
+        const packed = resp.headers.has('Content-Encoding');
+        const total = wasmSize > 0 ? wasmSize : (packed ? 0 : download);
+        const packing = !packed ? 1 : (total > 0 ? download / total : 0);
 
         const start = performance.now();
         let lastT = start, lastReceived = 0, received = 0, speed = 0;
@@ -255,18 +258,20 @@ export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, title = 'Lu
                     lastT = now;
                     lastReceived = received;
                 }
-                if (total > 0) {
-                    setProgress((received / total) * 100);
-                    const eta = speed > 0 ? (total - received) / speed : 0;
-                    setDetail([
-                        `${fmtBytes(received)} / ${fmtBytes(total)}`,
-                        fmtRate(speed),
-                        fmtEta(eta),
-                    ].filter(Boolean).join(' · '));
-                } else {
-                    setDetail([fmtBytes(received), fmtRate(speed)].filter(Boolean).join(' · '));
-                }
+                const done = packing > 0 ? fmtBytes(received * packing) : '';
+                const eta = total > 0 && speed > 0 ? (total - received) / speed : 0;
+                if (total > 0) setProgress((received / total) * 100);
+                setDetail([
+                    done && total > 0 ? `${done} / ${fmtBytes(total * packing)}` : done,
+                    fmtRate(speed * packing),
+                    fmtEta(eta),
+                ].filter(Boolean).join(' · '));
                 controller.enqueue(chunk);
+            },
+            flush() {
+                setPhase('Starting');
+                setDetail('initialising…');
+                setIndeterminate();
             },
         });
 
@@ -283,9 +288,6 @@ export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, title = 'Lu
 
     try {
         const wasmResp = await streamWasmResponse(wasmUrl);
-        setPhase('Starting');
-        setDetail('initialising…');
-        setIndeterminate();
         await init({ module_or_path: wasmResp });
         // Loader stays up until the wasm side calls __lc_app_ready().
     } catch (e) {

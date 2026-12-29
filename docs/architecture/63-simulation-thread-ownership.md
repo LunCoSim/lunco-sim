@@ -457,7 +457,8 @@ the stage that moves it.
      the arrival rate; each fixed step takes the next waiting snapshot in tick
      order and poses it, the plugin captures the easing endpoints around that
      step, and its overstep fraction places presented poses between them. A body
-     that moved less than 0.1 mm keeps its presented pose and has no endpoints
+     that moved less than 0.1 mm and turned less than 0.00005 rad, which a parked
+     vehicle rocks by, keeps its presented pose and has no endpoints
      (`rest_unmoved_bodies`): easing writes the `Transform` of every body that
      has them, and each write recomputes the positions, visibility and shadows of
      all parts of the body. The status reports the fraction (`ease_alpha`), the

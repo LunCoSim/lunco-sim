@@ -469,7 +469,10 @@ held and skips the rest, so the verdict arrives at once.
 ## Pixel evidence
 
 When a contract is about what a camera shows, measure the rendered window
-instead of trusting entity poses. `cmd("MeasureScreenshot", #{ threshold,
+instead of trusting entity poses. Before the first picture wait until
+`this.window_query("loaded", "GetReadiness", #{})` answers `ready == true`: the
+view stays covered until its pipelines are compiled, however many frames that
+takes. `cmd("MeasureScreenshot", #{ threshold,
 region, request })` reads back the next frame and publishes
 `viewport.image.measured` (`width`, `height`, `mean_luma`, `mean_rgb`, `max_luma`,
 `lit_count`, `lit_fraction`, `lit_bbox`) or `viewport.image.failed` with the

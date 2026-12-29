@@ -7,7 +7,7 @@ const TEST_KIND = "editor";
 const MAX_PHASE_FRAMES = 900;
 
 fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["ReadExposures"], required_inputs: [] }
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["ReadExposures", "GetReadiness"], required_inputs: [] }
 }
 
 // What to change, and the squares that must be lit afterwards. A step with
@@ -78,6 +78,9 @@ fn on_tick(me, ctx) {
     if this.window_query("frame", "ReadExposures", #{ surface: "engine-health" }) != () { this.frames += 1; }
     if this.phase == "settle" {
         if this.waited < 30 || this.frames < 60 || find("/LiveAppearance/Shaded") < 0 { return; }
+        // The view is covered until its first complete picture is drawn.
+        let loaded = this.window_query("loaded", "GetReadiness", #{});
+        if loaded == () || loaded.ready != true { this.frames = 60; return; }
         this.advance();
     }
     let step = steps()[this.step];

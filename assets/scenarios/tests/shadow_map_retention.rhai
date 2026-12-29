@@ -65,7 +65,7 @@ fn patches() {
 }
 
 fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["ReadExposures", "RenderInventory"], required_inputs: [] }
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["ReadExposures", "GetReadiness", "RenderInventory"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
@@ -174,6 +174,9 @@ fn on_tick(me, ctx) {
     }
     if this.phase == "settle" {
         if this.waited < 30 || this.frames < SETTLE_FRAMES || find(BAR) < 0 { return; }
+        // The view is covered until its first complete picture is drawn.
+        let loaded = this.window_query("loaded", "GetReadiness", #{});
+        if loaded == () || loaded.ready != true { this.frames = SETTLE_FRAMES; return; }
         this.show_bar(false);
         this.enter("change");
         return;
