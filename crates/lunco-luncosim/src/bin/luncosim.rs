@@ -30,11 +30,6 @@ fn main() -> lunco_luncosim_core::AppExit {
     #[cfg(all(feature = "ui", feature = "updates", not(target_arch = "wasm32")))]
     lunco_updater::initialize_velopack();
 
-    #[cfg(not(target_family = "wasm"))]
-    if lunco_luncosim_core::print_version_if_requested() {
-        return lunco_luncosim_core::AppExit::Success;
-    }
-
     // The command line can replace a used Twin for this run. Every mode below
     // reads Twins, so the flags are read before any of them starts.
     #[cfg(not(target_arch = "wasm32"))]
@@ -44,10 +39,16 @@ fn main() -> lunco_luncosim_core::AppExit {
             eprintln!("luncosim: {error}");
             std::process::exit(2);
         }
-        // `luncosim twin …` reads or changes the Twins that a Twin uses.
+        // `luncosim twin …` reads or changes the Twins that a Twin uses. It has a
+        // `--version` of its own, so it comes before the one of the program.
         if args.first().is_some_and(|arg| arg == "twin") {
             std::process::exit(lunco_luncosim_runtime::run_twin_command(&args[1..]));
         }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    if lunco_luncosim_core::print_version_if_requested() {
+        return lunco_luncosim_core::AppExit::Success;
     }
 
     // `luncosim datasets …` downloads, prepares or lists the datasets of a Twin
