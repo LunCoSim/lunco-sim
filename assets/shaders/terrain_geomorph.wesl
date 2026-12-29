@@ -11,7 +11,13 @@ import bevy_pbr::render::forward_io::VertexOutput;
 @if((PREPASS_PIPELINE) && (MOTION_VECTOR_PREPASS))
 import bevy_pbr::prepass::bindings::previous_view_uniforms;
 
+//!@capability lunco.vertex.lod-morph.v1
 //! CDLOD geomorph vertex stage for the canonical terrain material.
+//!
+//! The capability promises the renderer that the place of a vertex depends on
+//! nothing but the mesh, the transform, `stitch_edges`, `morph_floor` and the
+//! distance to the camera between `morph_start` and `morph_end`. Shadow maps with
+//! ground in them are kept on that ground.
 //!
 //! The fragment/material contract is authored by the USD Shader prim through
 //! `info:wesl:sourceAsset` and is normally `terrain_layered.wesl`. This file is

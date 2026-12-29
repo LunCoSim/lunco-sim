@@ -1443,6 +1443,26 @@ fn publish_saved_twin_source(
         .map_err(|error| format!("publish saved USD source: {error}"))
 }
 
+/// Refuse to write a file of a Twin that is only used by the open one: it is
+/// edited in its own Twin.
+pub(crate) fn refuse_dependency_file(
+    roots: Option<&lunco_assets_core::TwinRoots>,
+    path: &std::path::Path,
+) -> Result<(), String> {
+    let owner = roots
+        .map(|roots| roots.dependency_owning(path))
+        .transpose()
+        .map_err(|error| error.to_string())?
+        .flatten();
+    match owner {
+        Some(owner) => Err(format!(
+            "{} belongs to the Twin `{owner}`, which the open Twin only uses; open `{owner}` to change it",
+            path.display()
+        )),
+        None => Ok(()),
+    }
+}
+
 #[on_command(SaveDocument)]
 fn on_save_document(
     trigger: On<SaveDocument>,
@@ -1470,6 +1490,7 @@ fn on_save_document(
                     return Err(format!("USD document {doc_id} is read-only")),
                 DocumentOrigin::Untitled { .. } => return Err(format!("USD document {doc_id} requires Save-As")),
             };
+            refuse_dependency_file(world.get_resource::<lunco_assets_core::TwinRoots>(), &path)?;
             let bytes = doc.export_bytes(path.extension().and_then(|ext| ext.to_str()).unwrap_or(""))
                 .map_err(|error| error.to_string())?;
             validate_saved_source_references(doc, world.get_resource::<lunco_assets_core::TwinRoots>())?;
@@ -1521,6 +1542,7 @@ fn on_save_as_document(
         if target.is_empty() {
             return Err("USD Save-As requires an explicit destination".into());
         }
+        refuse_dependency_file(roots.as_deref(), std::path::Path::new(target))?;
         #[cfg(target_arch = "wasm32")]
         {
             let _ = host;

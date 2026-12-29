@@ -104,6 +104,12 @@ pub struct TwinManifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<TwinChildRef>,
 
+    /// Other Twins whose files this Twin uses (`[[dependencies]]`). Files of
+    /// this Twin address them as `twin://<name>/…`; see
+    /// [`TwinDependencies`](crate::TwinDependencies).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<TwinDependencyRef>,
+
     /// USD domain settings (`[usd]` section). Holds the Twin's starting
     /// scene; absent for Twins with no USD content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -180,6 +186,21 @@ pub struct TwinManifest {
     /// [`Twin::document_declarations`](crate::Twin::document_declarations).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub documents: BTreeMap<String, String>,
+}
+
+/// One `[[dependencies]]` entry: another Twin whose files this Twin uses.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TwinDependencyRef {
+    /// The name this Twin's files use in `twin://<name>/…`. It has a meaning
+    /// only in this Twin and need not be the other Twin's own name.
+    pub name: String,
+    /// The [`uuid`](TwinManifest::uuid) the other Twin must have. Without it
+    /// any Twin in the folder is accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uuid: Option<Uuid>,
+    /// Folder of the other Twin, relative to this `twin.toml`. It may lead
+    /// outside this Twin (`../griffin`).
+    pub path: PathBuf,
 }
 
 /// The `[network]` section of `twin.toml`: the hosts the Twin's scripts may
@@ -530,6 +551,7 @@ impl TwinManifest {
             uuid: Some(Uuid::new_v4()),
             default_perspective: None,
             children: Vec::new(),
+            dependencies: Vec::new(),
             usd: None,
             sysml: None,
             verification: None,
@@ -759,6 +781,7 @@ mod tests {
             uuid: None,
             default_perspective: None,
             children: vec![],
+            dependencies: vec![],
             usd: None,
             sysml: None,
             verification: None,
@@ -784,6 +807,7 @@ mod tests {
             version: "0.1.0".into(),
             uuid: Some(Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap()),
             default_perspective: Some("simulate".into()),
+            dependencies: vec![],
             children: vec![
                 TwinChildRef {
                     name: "rover".into(),
@@ -854,6 +878,7 @@ mod tests {
             uuid: None,
             default_perspective: None,
             children: vec![],
+            dependencies: vec![],
             usd: None,
             sysml: None,
             verification: None,
@@ -1150,6 +1175,7 @@ uuid = "{id}"
             uuid: None,
             default_perspective: None,
             children: vec![],
+            dependencies: vec![],
             usd: None,
             sysml: None,
             verification: None,

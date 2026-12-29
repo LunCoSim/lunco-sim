@@ -61,6 +61,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod dependencies;
 mod document_kind_registry;
 mod documents;
 mod error;
@@ -69,6 +70,9 @@ mod manifest;
 mod requirements;
 mod settings_schema;
 
+pub use dependencies::{
+    DependencyTwin, TwinDependencies, TwinDependencyProblem, TwinDependencyReason,
+};
 #[cfg(feature = "bevy")]
 pub use document_kind_registry::DocumentKindRegistryPlugin;
 pub use document_kind_registry::{DocumentKindId, DocumentKindMeta, DocumentKindRegistry};
@@ -81,8 +85,8 @@ pub use file_kind::{FileEntry, FileKind};
 pub use manifest::{
     ComponentManifest, DEFAULT_SCENE_GLOBS, JournalManifest, MANIFEST_FILENAME, ModelicaExternal,
     ModelicaManifest, NativePluginManifest, NetworkHostList, NetworkManifest, RESULTS_DIR_NAME,
-    SysmlManifest, TwinChildRef, TwinManifest, TwinSettingValue, UsdManifest, VerificationCase,
-    VerificationManifest, glob_matches, https_host,
+    SysmlManifest, TwinChildRef, TwinDependencyRef, TwinManifest, TwinSettingValue, UsdManifest,
+    VerificationCase, VerificationManifest, glob_matches, https_host,
 };
 pub use requirements::{TwinRequirementProblem, check_twin_requirements};
 pub use settings_schema::{
@@ -376,6 +380,7 @@ impl TwinMode {
                 }
             }
 
+            twin.dependencies = TwinDependencies::resolve(&twin.root, &manifest);
             twin.manifest = Some(manifest);
             twin.children = children;
             Ok(TwinMode::Twin(twin))
@@ -437,6 +442,8 @@ pub struct Twin {
     /// Sub-Twins loaded from `[[twin.children]]` with local `path`.
     /// Empty for plain folders and for twins with no children.
     children: Vec<Twin>,
+    /// The Twins declared in `[[dependencies]]`, read when this one opened.
+    dependencies: TwinDependencies,
 }
 
 impl Twin {
@@ -572,6 +579,7 @@ impl Twin {
             manifest_unknown_fields: Vec::new(),
             files,
             children: Vec::new(),
+            dependencies: TwinDependencies::default(),
         })
     }
 
@@ -1049,6 +1057,11 @@ impl Twin {
     /// but not here (not yet followed).
     pub fn children(&self) -> &[Twin] {
         &self.children
+    }
+
+    /// The Twins this one uses, and the entries that cannot be used.
+    pub fn dependencies(&self) -> &TwinDependencies {
+        &self.dependencies
     }
 
     /// Storage handle pointing at this Twin's root folder. Convenience
@@ -1551,6 +1564,7 @@ version = "0.1.0"
             uuid: None,
             default_perspective: None,
             children: vec![],
+            dependencies: vec![],
             usd: None,
             sysml: None,
             verification: None,

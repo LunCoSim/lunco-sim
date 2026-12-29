@@ -38,6 +38,14 @@ missing folders tolerated with warnings). Remote URL children are
 listed on the manifest but not followed yet — reserved for the
 remote-twin milestone.
 
+## Dependencies
+
+`[[dependencies]]` names other Twins, in any folder, whose files this one uses as
+`twin://<name>/…`. `TwinDependencies::resolve` reads the whole graph from the
+manifests when the Twin opens and lists the entries that cannot be used. The
+rules are in
+[`13-twin-and-workflow.md`](../../docs/architecture/13-twin-and-workflow.md#twins-use-other-twins).
+
 ## Core types
 
 | Type | Role |
@@ -47,6 +55,8 @@ remote-twin milestone.
 | [`TwinManifest`] | Serde-backed `twin.toml` (name, version, optional description + default perspective + `children` + SysML/verification/component ownership + project settings + approved native hook providers) |
 | [`NativePluginManifest`] | One explicitly approved Twin-relative shared-library provider entry (`[[native_plugins]]`) |
 | [`ComponentManifest`] | One component-owned SysML/KerML source and qualified verification binding |
+| [`TwinDependencyRef`] | One `[[dependencies]]` entry — `name`, optional `uuid`, `path` |
+| [`TwinDependencies`] | The resolved graph of used Twins, and the entries that cannot be used |
 | [`TwinChildRef`] | One `[[children]]` entry — `name` + (`path` or `url`) |
 | [`FileEntry`] | One discovered file: `relative_path` + `kind` |
 | [`FileKind`] | `Document(DocumentKindId)` / `FileReference` / `Unknown` |
@@ -59,6 +69,7 @@ remote-twin milestone.
 |--------|-------------|
 | `files()` | Flat list of every discovered file (non-recursive). |
 | `documents()` / `file_references()` | Filters over `files()`. |
+| `dependencies()` | The Twins this one uses, read when it opened. |
 | `children()` | Sub-twins loaded from `[[children]]` with local `path`. |
 | `walk()` | Depth-first iterator over self + all descendants. |
 | `root_handle()` | `StorageHandle::File(root)` — bridge to `lunco-storage`. |

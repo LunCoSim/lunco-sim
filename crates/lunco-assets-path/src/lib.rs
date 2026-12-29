@@ -11,6 +11,9 @@ use std::path::{Component, Path, PathBuf};
 pub const LUNCO_SCHEME: &str = "lunco";
 /// Twin namespace; the first URI component identifies the owning mount.
 pub const TWIN_SCHEME: &str = "twin";
+/// Joins an owning Twin and the name it gives one of its dependencies in an
+/// owner-qualified authority: `twin://<owner>+<name>/<path>`.
+pub const TWIN_DEPENDENCY_SEPARATOR: char = '+';
 /// Installed-source namespace; the first component identifies the source store.
 pub const LIBRARY_SCHEME: &str = "library";
 
@@ -258,8 +261,12 @@ pub fn is_safe_relative_components(path: &Path) -> bool {
 /// Resolve `asset_path`, as named inside the document at `anchor`, to a stable
 /// asset-source-relative identifier.
 ///
-/// Three forms:
-///   * `scheme://…` → passthrough; the Bevy `AssetServer` source handles it.
+/// Forms:
+///   * `twin://<name>/…` authored in a Twin → the dependency `<name>` of that
+///     Twin, spelled `twin://<owner>+<name>/…`. The name belongs to the file's
+///     owner, so two Twins may use one name for different Twins; the mount
+///     registry decides what it stands for.
+///   * any other `scheme://…` → passthrough; the Bevy `AssetServer` source handles it.
 ///   * `/…` (absolute-from-assets-root) → strip the leading slash.
 ///   * relative → resolved against the anchor document's directory, KEEPING the
 ///     anchor's scheme.
@@ -292,6 +299,9 @@ pub fn canonicalize(asset_path: &str, anchor: &str) -> String {
             _ => asset_path,
         };
     }
+    if let Some(qualified) = dependency_reference(&asset_path, anchor) {
+        return qualified;
+    }
     if is_anchored(&asset_path) {
         return canonicalize_root(&asset_path);
     }
@@ -323,6 +333,48 @@ pub fn canonicalize(asset_path: &str, anchor: &str) -> String {
         Some(s) => uri(s, &resolved),
         None => resolved,
     }
+}
+
+/// Whether a `twin://` authority already identifies one Twin: a mount lease, a
+/// `uuid-…` identity, or an owner-qualified dependency. Any other authority is
+/// a name, which has a meaning only inside the Twin that authored it.
+pub fn is_twin_identity(authority: &str) -> bool {
+    let hex = authority.strip_prefix("uuid-").unwrap_or(authority);
+    authority.contains(TWIN_DEPENDENCY_SEPARATOR)
+        || (hex.len() == 32 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+/// Whether `name` can name a dependency in `twin.toml`: ASCII letters, digits,
+/// `-` and `_`, starting with a letter or digit, and not a Twin identity.
+pub fn is_twin_dependency_name(name: &str) -> bool {
+    name.starts_with(|first: char| first.is_ascii_alphanumeric())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        && !is_twin_identity(name)
+}
+
+/// The owner-qualified form of a `twin://<name>/…` reference authored at
+/// `anchor`, `None` when the reference names no other Twin or no Twin owns it.
+fn dependency_reference(reference: &str, anchor: &str) -> Option<String> {
+    let twin_parts = |address: &str| {
+        let (scheme, rest) = split_scheme(address)?;
+        if !scheme.eq_ignore_ascii_case(TWIN_SCHEME) {
+            return None;
+        }
+        let rest = slashed(rest);
+        let (authority, path) = rest.split_once('/').unwrap_or((&rest, ""));
+        Some((authority.to_owned(), path.to_owned()))
+    };
+    let (name, path) = twin_parts(reference)?;
+    let (owner, _) = twin_parts(anchor)?;
+    if name.is_empty() || owner.is_empty() || name == owner || is_twin_identity(&name) {
+        return None;
+    }
+    Some(uri(
+        TWIN_SCHEME,
+        &format!("{owner}{TWIN_DEPENDENCY_SEPARATOR}{name}/{path}"),
+    ))
 }
 
 /// The strictly layer-relative reference (`./…` or `../…`) by which the file
@@ -398,19 +450,17 @@ pub fn twin_root_relative(reference: &str) -> Option<&str> {
 }
 
 /// Whether a reference is joined onto its referencing layer's location: no
-/// scheme, no assets-root `/`, and not the Twin-root form. Every other
-/// reference is resolved by [`canonicalize`] alone, whatever its anchor.
+/// scheme, no assets-root `/`, and not the Twin-root form. Of the others, only
+/// the Twin-root form and a dependency name depend on the anchor, and only on
+/// the Twin it belongs to.
 pub fn is_layer_relative(reference: &str) -> bool {
     !is_anchored(reference) && twin_root_relative(reference).is_none()
 }
 
-/// Whether a reference resolves WITHOUT an anchor — either already addressable
-/// (`scheme://…`) or already rooted at the assets root (`/…`).
-///
-/// These are exactly the two [`canonicalize`] branches that ignore their anchor,
-/// so a caller deciding "does this one need anchoring?" must agree with them.
-/// Named here so that agreement is structural rather than two `starts_with`
-/// chains that have to be kept in step by hand.
+/// Whether a reference has its own source: it is addressed (`scheme://…`) or
+/// rooted at the assets root (`/…`). [`canonicalize`] never joins these onto
+/// the anchor's folder; the anchor only tells it which Twin's dependency a
+/// `twin://<name>/…` address means.
 pub fn is_anchored(reference: &str) -> bool {
     has_scheme(reference) || reference.starts_with('/')
 }
@@ -465,6 +515,41 @@ mod twin_root_tests {
         assert_eq!(twin_root_relative("twin:/"), None);
         assert!(!is_search_path("twin:/tools/x.rhai"));
         assert!(!is_anchored("twin:/tools/x.rhai"));
+    }
+
+    #[test]
+    fn dependency_names_belong_to_the_twin_that_authored_them() {
+        let uuid = "uuid-3b7c1d0e52a84f6c9e1ab4d28f60c735";
+        assert_eq!(
+            canonicalize("twin://griffin/lander.usda", "twin://site/scenes/main.usda"),
+            "twin://site+griffin/lander.usda"
+        );
+        // Inside the dependency its own paths and names stay under its address.
+        let inside = "twin://site+griffin/lander.usda";
+        assert_eq!(
+            canonicalize("./leg.usda", inside),
+            "twin://site+griffin/leg.usda"
+        );
+        assert_eq!(
+            canonicalize("twin:/leg.usda", inside),
+            "twin://site+griffin/leg.usda"
+        );
+        assert_eq!(
+            canonicalize("twin://engine/x.usda", inside),
+            "twin://site+griffin+engine/x.usda"
+        );
+        // Identities, the owner's own name and references outside a Twin stand.
+        for (reference, anchor) in [
+            (format!("twin://{uuid}/x.usda"), "twin://site/a.usda"),
+            ("twin://site/x.usda".to_owned(), "twin://site/a.usda"),
+            ("twin://griffin/x.usda".to_owned(), "lunco://a.usda"),
+        ] {
+            assert_eq!(canonicalize(&reference, anchor), reference);
+        }
+        assert!(is_twin_dependency_name("griffin-1"));
+        for name in ["", "-a", "a+b", "a/b", "a b", "é", uuid] {
+            assert!(!is_twin_dependency_name(name), "{name}");
+        }
     }
 
     #[test]

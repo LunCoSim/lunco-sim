@@ -1,0 +1,13 @@
+#usda 1.0
+(
+    defaultPrim = "Engine"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Engine"
+{
+    def Xform "Thruster"
+    {
+    }
+}

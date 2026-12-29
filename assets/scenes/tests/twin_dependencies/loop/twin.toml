@@ -1,0 +1,7 @@
+# Uses the Twin that uses it, which is reported as a cycle.
+name = "loop"
+version = "0.1.0"
+
+[[dependencies]]
+name = "back"
+path = "../site"

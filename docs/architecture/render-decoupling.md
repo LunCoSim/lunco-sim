@@ -1066,22 +1066,39 @@ caster is in it. `RetainedShadowMaps` describes the contents of each layer by
 value: the shadow view, the light's matrices, the scissor rectangle, the identity
 of every pipeline, and a revision of the casters. The revision changes when a
 caster joins or leaves the phase, when an instance gets another transform or mesh
-(compared bit by bit, since change ticks also report equal writes), and when mesh
+(compared by value, since change ticks also report equal writes), and when mesh
 data is uploaded again. A map without casters equals every other empty map, so it
 stays even while the light moves.
 
 A map is drawn in every frame if one of its casters can change without a trace in
 that description: a depth pass that reads the material (alpha masks, a material's own
-vertex stage), a skin, morph targets, a visibility range, occlusion culling, or an
+vertex stage without the declaration below), a skin, morph targets, a visibility range, occlusion culling, or an
 item that is not a mesh. A depth pass of opaque meshes has no fragment stage, so a
 material without a vertex stage of its own is not bound in it, and meshes of
 different materials share one draw. `ShaderMaterial::uses_prepass_vertex_shader`
 reports whether a vertex stage was authored.
 
+Streamed ground has such a vertex stage: it moves a vertex by its distance from the
+camera, but only between `morph_start` and `morph_end`. The shader says so with
+`//!@capability lunco.vertex.lod-morph.v1`. The capability promises that the place of
+a vertex depends on nothing but the mesh, the transform, `stitch_edges`,
+`morph_floor` and that distance. `ShaderMaterial` then reports the band to the
+renderer (`Material::lod_morph`), and a map with ground in it is drawn again only
+when the camera moves while a tile lies in its band, or when one of those values
+changes. A vertex shader that reads anything else for a position must not declare it.
+
+Things at rest in a simulation creep by micrometres. `ShadowMapTolerance` says how
+far a lamp or a caster may move from the place it was drawn at before the map is
+drawn again: 0.02 mm, and for the direction of a lamp 1/64 of a texel. Small motions
+add up, so a slow drift is drawn as soon as it exceeds the limit. The owner is
+`lunco-render-bevy` (`shadow_view_schedule.rs`). While a recorder holds the clock the
+tolerance is zero: a picture of a take must not depend on what was drawn before it.
+
 `RenderInventory.shadow_maps` reports the maps `drawn` and `kept` in the last
 rendered frame. The scene test `shadow_map_retention` holds both sides: all maps
-are kept while nothing moves, and the shadows follow a caster that moves,
-disappears or returns, and a light that moves.
+are kept while nothing moves or a caster only creeps, and the shadows follow a
+caster that moves, disappears or returns, and a light that moves.
+`shadow_map_terrain` does the same for ground under a lamp and a camera that flies.
 
 ## Directional shadow receiver raster bounds
 

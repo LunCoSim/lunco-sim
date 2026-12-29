@@ -60,7 +60,7 @@
 
 use bevy::ecs::system::{SystemParamItem, lifetimeless::SRes};
 use bevy::mesh::MeshVertexBufferLayoutRef;
-use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
+use bevy::pbr::{LodMorph, Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
 use bevy::prelude::*;
 use bevy::render::{
     render_asset::RenderAssets,
@@ -76,9 +76,10 @@ use bevy::render::{
 };
 use bevy::shader::{Shader, ShaderDefVal, ShaderRef, Source as ShaderSource};
 use std::collections::BTreeMap;
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
-use lunco_materials::dyn_params::{self, ParamSchema, ParamValue};
+use lunco_materials::dyn_params::{self, ParamSchema, ParamValue, shader_capabilities};
 use lunco_materials::{
     ATTRIBUTE_GLOBE_DIRECTION, ATTRIBUTE_MORPH_EDGE, ATTRIBUTE_MORPH_NORMAL,
     ATTRIBUTE_MORPH_TARGET, ShaderCatalog, to_snake_case,
@@ -175,6 +176,9 @@ pub struct ShaderMaterial {
     /// packing for both stages. The vertex source must support both native
     /// forward and `PREPASS_PIPELINE` output interfaces.
     pub vertex_shader: Option<Handle<Shader>>,
+    /// The vertex shader declares [`LOD_MORPH`]. The reflection of the shader's
+    /// source keeps this current. Not a bind-group resource.
+    pub(crate) vertex_lod_morph: bool,
     /// Reflected parameter layout for [`shader`](Self::shader). Starts with the
     /// built-in layout and is replaced when the shader source is available.
     /// Cheap shared `Arc`. Not a bind-group resource.
@@ -236,6 +240,7 @@ impl Default for ShaderMaterial {
             shader: Handle::default(),
             volume_stage: None,
             vertex_shader: None,
+            vertex_lod_morph: false,
             schema: empty_schema_arc(),
             values: BTreeMap::new(),
             alpha_mode: AlphaMode::Opaque,
@@ -331,6 +336,12 @@ impl ShaderMaterial {
         }
     }
 }
+
+/// Declared by a vertex shader that moves a vertex by the distance between the
+/// camera and its place in the mesh, from `morph_start` to `morph_end`, and reads
+/// nothing else for its position but `morph_floor`, `stitch_edges`, the mesh and
+/// the transform.
+pub(crate) const LOD_MORPH: &str = "lunco.vertex.lod-morph.v1";
 
 /// Pipeline key carrying the per-instance shader handles into `specialize`.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -623,6 +634,32 @@ impl Material for ShaderMaterial {
         self.vertex_shader.is_some()
     }
 
+    /// The renderer keeps a shadow map with ground in it for as long as the shape
+    /// of the ground does not follow the camera.
+    fn lod_morph(&self) -> Option<LodMorph> {
+        if !self.vertex_lod_morph {
+            return None;
+        }
+        let [start, end, floor] = ["morph_start", "morph_end", "morph_floor"]
+            .map(|name| self.get_scalar(name).unwrap_or_default());
+        let stitch = match self.get("stitch_edges") {
+            Some(ParamValue::Vec4(edges)) => edges,
+            _ => [0.0; 4],
+        };
+        let mut revision = bevy::platform::hash::FixedHasher.build_hasher();
+        for value in stitch.into_iter().chain([floor]) {
+            value.to_bits().hash(&mut revision);
+        }
+        // Without a band the shader ignores the distance.
+        let banded = end > start;
+        banded.hash(&mut revision);
+        Some(LodMorph {
+            start: if banded { start } else { f32::INFINITY },
+            end,
+            revision: revision.finish(),
+        })
+    }
+
     fn specialize(
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
@@ -834,6 +871,8 @@ pub fn set_color_value(m: &mut ShaderMaterial, key: &str, rgb: [f32; 3]) -> bool
 #[derive(Resource, Default)]
 pub struct ShaderSchemas {
     map: std::collections::HashMap<AssetId<Shader>, Arc<ParamSchema>>,
+    /// The vertex shaders that declare [`LOD_MORPH`].
+    lod_morph: std::collections::HashSet<AssetId<Shader>>,
 }
 
 impl ShaderSchemas {
@@ -843,6 +882,11 @@ impl ShaderSchemas {
     /// waiting tile.
     pub(crate) fn get(&self, shader: AssetId<Shader>) -> Option<&Arc<ParamSchema>> {
         self.map.get(&shader)
+    }
+
+    /// Whether a material's vertex shader declares [`LOD_MORPH`].
+    pub(crate) fn morphs_by_distance(&self, vertex: Option<&Handle<Shader>>) -> bool {
+        vertex.is_some_and(|vertex| self.lod_morph.contains(&vertex.id()))
     }
 }
 
@@ -872,10 +916,16 @@ pub(crate) fn reflect_shader_schemas(
     for e in ev.read() {
         if let AssetEvent::Removed { id } | AssetEvent::Unused { id } = e {
             cache_changed |= cache.map.remove(id).is_some();
+            cache_changed |= cache.lod_morph.remove(id);
             continue;
         }
         if let AssetEvent::Added { id } | AssetEvent::Modified { id } = e {
             if let Some(src) = shaders.get(*id).and_then(wesl_source) {
+                if shader_capabilities(src).contains(LOD_MORPH) {
+                    cache.lod_morph.insert(*id);
+                } else {
+                    cache.lod_morph.remove(id);
+                }
                 // Only a shader that draws a surface or a volume has the
                 // parameters of a material. A vertex-only companion is a valid
                 // Shader asset without them.
@@ -914,6 +964,17 @@ pub(crate) fn reflect_shader_schemas(
         .any(|e| matches!(e, AssetEvent::Added { .. } | AssetEvent::Modified { .. }));
     if !cache_changed && !mat_changed {
         return;
+    }
+
+    let todo: Vec<AssetId<ShaderMaterial>> = mats
+        .iter()
+        .filter(|(_, m)| m.vertex_lod_morph != cache.morphs_by_distance(m.vertex_shader.as_ref()))
+        .map(|(id, _)| id)
+        .collect();
+    for id in todo {
+        if let Some(mut m) = mats.get_mut(id) {
+            m.vertex_lod_morph = !m.vertex_lod_morph;
+        }
     }
 
     // Assign reflected schemas to materials that don't yet carry them. Find

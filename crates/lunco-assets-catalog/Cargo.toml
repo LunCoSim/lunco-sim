@@ -9,6 +9,7 @@ description = "Application Rhai catalog bootstrap and typed dataset projection a
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-assets-path = { path = "../lunco-assets-path" }
 lunco-assets-datasets = { path = "../lunco-assets-datasets" }
+lunco-twin = { path = "../lunco-twin" }
 lunco-storage = { path = "../lunco-storage" }
 lunco-hooks = { path = "../lunco-hooks" }
 lunco-hooks-rhai = { path = "../lunco-hooks-rhai" }

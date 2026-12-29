@@ -290,13 +290,24 @@ pub(crate) fn validate_prepared_bytes(
     (report, text)
 }
 
-/// The file of an asset identifier. An address of the Twin is below `twin`.
+/// The file of an asset identifier. An address of the Twin is below `twin`, one
+/// of a Twin it uses below that Twin's folder.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn native_asset_file(identifier: &str, twin: Option<&Path>) -> Result<PathBuf, String> {
     match lunco_assets_core::parse_twin_uri(identifier) {
-        Some((_, relative)) => twin
-            .map(|root| root.join(relative))
-            .ok_or_else(|| format!("`{identifier}` needs its Twin folder")),
+        Some((address, relative)) => {
+            let root = twin.ok_or_else(|| format!("`{identifier}` needs its Twin folder"))?;
+            let Some((_, names)) = address.split_once(lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR)
+            else {
+                return Ok(root.join(relative));
+            };
+            let dependencies =
+                lunco_twin::TwinDependencies::read(root).map_err(|error| error.to_string())?;
+            dependencies
+                .folder(names.split(lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR))
+                .map(|folder| folder.join(relative))
+                .ok_or_else(|| format!("`{identifier}` names no usable Twin dependency"))
+        }
         None => resolve(identifier).map_err(|error| format!("{identifier}: {error}")),
     }
 }
@@ -535,22 +546,14 @@ pub fn validate_twin(
 }
 
 /// The read scope Twin validation composes scenes under, so `twin:/` and
-/// `twin://` references bind to the Twin and its declared asset routes.
+/// `twin://` references bind to the Twin, the Twins it uses, and the asset
+/// routes each of them declares.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn twin_read_scope(
     source_name: &str,
     root: &Path,
 ) -> Result<lunco_assets_core::TwinReadScope, String> {
-    let routes =
-        lunco_assets_catalog::read_twin_asset_routes(&lunco_assets_datasets::DatasetScope::Twin {
-            source_identity: source_name.to_owned(),
-            authority: None,
-            display_name: source_name.to_owned(),
-            root: root.to_path_buf(),
-        })
-        .map_err(|error| error.to_string())?;
-    lunco_assets_core::TwinReadScope::declared_with_routes(source_name, root, routes)
-        .map_err(|error| error.to_string())
+    lunco_assets_catalog::read_twin_scope(source_name, root)
 }
 
 pub(crate) fn finish_twin_report(

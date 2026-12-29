@@ -1,0 +1,39 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Xform "Lander" (
+        prepend references = @twin://lander/lander.usda@
+    )
+    {
+    }
+
+    def Xform "Engine" (
+        prepend references = @twin://engine/engine.usda@
+    )
+    {
+    }
+
+    def Scope "Tank" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @twin://lander/models/LanderTank.mo@
+        uniform bool lunco:program:realtimeSafe = false
+        double outputs:propellant = 0
+    }
+
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @./runner.rhai@
+    }
+}

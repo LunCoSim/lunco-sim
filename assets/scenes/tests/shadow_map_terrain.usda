@@ -1,0 +1,96 @@
+#usda 1.0
+(
+    defaultPrim = "ShadowMapTerrain"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A lamp shines on streamed terrain. Its shadow map is drawn again when the camera changes the shape of the ground in it, and only then."
+)
+
+def Xform "ShadowMapTerrain" (
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    kind = "assembly"
+)
+{
+    def Xform "Terrain" (
+        prepend apiSchemas = ["LunCoTerrainAPI", "MaterialBindingAPI"]
+    )
+    {
+        token lunco:assetMode = "dem"
+        rel material:binding = </ShadowMapTerrain/Looks/LunarTerrain>
+        def Xform "DEM" (
+            prepend apiSchemas = ["LunCoTerrainLayerAPI"]
+        )
+        {
+            token lunco:layer = "dem"
+            asset lunco:layer:demSource = @fixtures/terrain_shader_appearance@
+            float lunco:layer:windowM = 0.0
+            int lunco:layer:targetRes = 0
+            bool lunco:layer:lodViz = true
+            bool lunco:layer:colliderRing = true
+        }
+    }
+    def Scope "Looks"
+    {
+        def Material "LunarTerrain"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </ShadowMapTerrain/Looks/LunarTerrain/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                color3f inputs:albedo = (0.12999999523162842, 0.125, 0.11999999731779099)
+                float inputs:roughness = 0.8799999952316284
+                float inputs:surge_amp = 1.7999999523162842
+                float inputs:surge_width = 0.07150000333786011
+                float inputs:photometry_gain = 1.0
+                token outputs:surface
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/terrain_layered.wesl@
+                uniform asset info:wesl:vertexAsset = @lunco://shaders/terrain_geomorph.wesl@
+            }
+        }
+    }
+    def Camera "Camera" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, -1800.0, 270.0)
+        double3 xformOp:rotateXYZ = (-30.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        float focalLength = 24.0
+        float2 clippingRange = (0.05, 20000)
+    }
+    def SphereLight "Lamp" (
+        prepend apiSchemas = ["ShapingAPI", "ShadowAPI", "LunCoLightAPI"]
+    )
+    {
+        float inputs:intensity = 200000000000.0
+        float inputs:radius = 0.1
+        bool inputs:normalize = true
+        bool inputs:shadow:enable = true
+        float inputs:shaping:cone:angle = 25.0
+        float inputs:shaping:cone:softness = 0.0
+        float lunco:light:range = 600.0
+        double3 xformOp:translate = (0.0, -1800.0, 0.0)
+        double3 xformOp:rotateXYZ = (-90.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Camera",
+        }
+    }
+    def Scope "Scenario"
+    {
+        def Scope "Test" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/shadow_map_terrain.rhai@
+        }
+    }
+}

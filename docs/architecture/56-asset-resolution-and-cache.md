@@ -67,6 +67,7 @@ scheme: naming the mistake legibly would make it permanent.
 |---|---|---|
 | `lunco://` | `assets/`, then the shared global cache | the shipped engine library (rovers, parts, shaders, stock textures) |
 | `twin://<source-identity>/…` | the current mount resolved from that stable source identity | authored content and canonical scene-command addresses |
+| `twin://<name>/…` | a Twin that the authoring Twin declares in `[[dependencies]]` | references to files of other Twins |
 | `twin://<authority>/…` | the exact live mount's authored root, with manifest-declared paths routed to one selected owner | internal reads that carry a mount lease |
 | (none) | no independent asset identity | derived outputs use their owning `lunco://` or `twin://` identity |
 
@@ -235,8 +236,9 @@ binds `twin:/` to the mount that owns the referencing layer or script, so
 USD references, asset attributes such as `info:sourceAsset`, and Rhai imports
 share one rule. A script passing a Twin path to a command outside an authored
 layer uses `twin_address("twin:/…")`, which binds the same way to the calling
-script's Twin. `twin://<identity>/…` remains the form for outside callers and
-other Twins.
+script's Twin. A file of another Twin is `twin://<name>/…`, with the name this
+Twin gives it in [`[[dependencies]]`](13-twin-and-workflow.md#twins-use-other-twins).
+`twin://<identity>/…` remains the form for outside callers.
 
 Named sources keep their scheme, including `twin://`. Scenario roots, imports,
 the source registry, prepared AST cache, and unload events all use this same
@@ -257,7 +259,9 @@ admitted mount authority gets a platform watcher on its canonical root, and its
 events reach the `twin://` source as `<authority>/<rel>`, the same address the
 reader serves. Retiring the mount (`TwinClosed` → `unregister_root`, or
 `unregister_authority`) drops that watcher. A watcher that cannot start logs a
-warning naming the root; the Twin stays readable without hot reload.
+warning naming the root; the Twin stays readable without hot reload. Dependencies
+are watched like opened Twins, except that a script imported by dependency name
+is read again only when the Twin that uses it is opened again.
 
 Engine sources are `AssetManifest::engine_rels`: the library inventory without
 the files of any folder that holds a `twin.toml`. Those belong to that Twin and

@@ -101,21 +101,14 @@ impl DatasetScope {
             (Self::Engine, relative)
         } else if let Some((address, relative)) = lunco_assets_core::parse_twin_uri(uri) {
             let roots = roots.ok_or("Twin asset registry is unavailable")?;
-            let (authority, root) =
-                match roots.root_for(address).map_err(|error| error.to_string())? {
-                    Some(root) => (address.to_owned(), root),
-                    None => {
-                        let authority = roots
-                            .mounted_authority_for_logical(address)
-                            .map_err(|error| error.to_string())?
-                            .ok_or("Referenced Twin source is not mounted")?;
-                        let root = roots
-                            .root_for(&authority)
-                            .map_err(|error| error.to_string())?
-                            .ok_or("Referenced Twin source is not mounted")?;
-                        (authority, root)
-                    }
-                };
+            let authority = roots
+                .authority_for_address(address)
+                .map_err(|error| error.to_string())?
+                .ok_or("Referenced Twin source is not mounted")?;
+            let root = roots
+                .root_for(&authority)
+                .map_err(|error| error.to_string())?
+                .ok_or("Referenced Twin source is not mounted")?;
             let source_identity = roots
                 .logical_identity_for_authority(&authority)
                 .map_err(|error| error.to_string())?;

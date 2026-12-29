@@ -454,17 +454,22 @@ fn sysml_model_from_world(path: &str) -> Result<lunco_sysml_rhai::SysmlModelValu
     Ok(lunco_sysml_rhai::SysmlModelValue::new(path, analysis))
 }
 
-/// Bind a Twin-root path (`twin:/rel`) to the calling script's own Twin and
-/// return the Twin source address commands accept. Other addresses pass
+/// Bind a Twin-root path (`twin:/rel`) or a dependency address
+/// (`twin://<name>/rel`) to the calling script's own Twin and return the Twin source address commands accept. Other addresses pass
 /// through unchanged. Scripts never name their Twin or its mount authority;
 /// binding uses the shared path algebra with the script's Twin as anchor.
 fn script_twin_address(path: &str) -> Result<String, String> {
-    if lunco_assets_path::twin_root_relative(path).is_none() {
+    let own = lunco_assets_path::twin_root_relative(path).is_some();
+    if !own && lunco_assets_core::parse_twin_uri(path).is_none() {
         return Ok(path.to_owned());
     }
     let identity = bridge_core::twin_source_identity();
     if identity.is_empty() {
-        return Err("a `twin:/` path needs a script that belongs to a Twin".to_owned());
+        return if own {
+            Err("a `twin:/` path needs a script that belongs to a Twin".to_owned())
+        } else {
+            Ok(path.to_owned())
+        };
     }
     Ok(lunco_assets_path::canonicalize(
         path,

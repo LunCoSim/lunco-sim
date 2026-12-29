@@ -225,6 +225,7 @@ fn shader_material(
         // A path, not a handle, in the intent — `bevy::shader` pulls naga, so the
         // domain crate cannot hold `Handle<Shader>`. Reuse the admitted handle.
         vertex_shader: handles.vertex.clone(),
+        vertex_lod_morph: schemas.morphs_by_distance(handles.vertex.as_ref()),
         volume_stage: handles.volume_stage.clone(),
         // `live` params are real shader params — they are merely absent from the
         // sharing key, so a freshly-built material still has to carry them.

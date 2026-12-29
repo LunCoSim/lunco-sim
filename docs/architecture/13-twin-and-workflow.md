@@ -100,6 +100,55 @@ are listed on the manifest but not followed today — reserved for the
 remote-twin milestone. Cycles are guarded; missing child folders
 tolerated with a warning.
 
+### Twins use other Twins
+
+`[[dependencies]]` names another Twin whose files this Twin uses, as a Cargo
+crate names another crate:
+
+```toml
+[[dependencies]]
+name = "griffin"
+uuid = "2f6c1c0e-6d0e-4a53-9f0a-7f3f4c1e9b21"  # optional; checked when given
+path = "../griffin"                             # may lead outside this Twin
+```
+
+Every USD layer, Rhai import and script command of this Twin then addresses
+the other one by that name:
+
+```usda
+def Xform "Lander" (prepend references = @twin://griffin/lander.usda@) {}
+```
+
+```rhai
+import "twin://griffin/tools/masses" as masses;
+```
+
+- **A name belongs to the Twin that declares it.** Griffin uses its own names
+  for its own dependencies, so two Twins may call different Twins `engine`. A
+  dependency of a dependency is not reachable by name until this Twin declares
+  it too.
+- **A dependency brings files only.** Its settings, UI, tools, native plugins
+  and default scene do not start with the Twin that uses it. The datasets in
+  its `Assets.toml` are listed and downloaded into its own folder, as when it
+  is open.
+- **It is read-only here.** `SaveDocument`, Save-As and `WriteUsdLayer` refuse
+  its files; open the Twin itself to edit them. A dependency stored inside
+  this Twin's folder is part of it and stays editable.
+- **Problems are visible.** A missing folder, a folder without `twin.toml`,
+  another UUID than declared, a repeated or invalid name, two folders holding
+  the same Twin, and Twins that depend on each other are errors in Recent
+  Events (`TWIN_DEPENDENCY_UNUSABLE`), in `GetDiagnostics` under
+  `twin-dependencies`, and in `ValidateTwin`. The Twin opens and the other
+  dependencies work; a scene that uses the name reports the missing layer and
+  where to declare it.
+- **Not carried yet:** a host refuses a Twin with dependencies, because clients
+  receive the files of its folder only, and `ExportTwin` packs only that folder.
+  The browser build does not read them.
+
+`lunco_twin::TwinDependencies` reads the graph when the Twin opens, and
+[`TwinRoots`](55-scene-addressing-and-roots.md) mounts it. The gate is
+`assets/scenes/tests/twin_dependencies/site/runner.usda`.
+
 A Workspace (the editor-session layer — see
 [`01-ontology.md`](01-ontology.md) § 4e) can have multiple unrelated
 root Twins open at once, each with its own recursive tree. That's how
