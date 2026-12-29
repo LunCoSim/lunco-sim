@@ -264,7 +264,9 @@ typed `unit`, optional `frame`, optional inclusive `range` bounds, the owning
 `writable` and the declared bounds before sending `SetPorts`; the command path
 remains authoritative and rejects undeclared inputs rather than creating them.
 A value that misses a limit only by rounding (at most 10⁻¹² of the larger limit)
-is written as that limit; any larger excess is rejected.
+is written as that limit; any larger excess is rejected. A limit that only marks
+the largest number the solver can hold is no scale for this, so a negative mass
+or damping is always rejected.
 Input writes and fast-path input locators use the same precedence-winning
 declared owner. A selected owner's refusal is terminal; it cannot redirect the
 write to a lower-precedence owner. Live `RunLint` reports duplicate public

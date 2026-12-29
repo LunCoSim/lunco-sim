@@ -1028,13 +1028,18 @@ impl PortMetadata {
 
     /// Largest distance beyond a limit that counts as arithmetic rounding:
     /// `1e-12` of the larger limit, some thousands of `f64` rounding steps. A
-    /// range whose only limit is zero carries no scale and uses the port's unit.
+    /// limit at the edge of what the `f32` solver can hold says nothing about the
+    /// size of the quantity and does not count. A range left with no limit but
+    /// zero carries no scale and uses the port's unit.
     fn round_off(&self) -> f64 {
         const RELATIVE: f64 = 1.0e-12;
+        const SOLVER_EDGE: f64 = 1.0 / f32::MIN_POSITIVE as f64;
         let scale = [self.min, self.max]
             .into_iter()
             .flatten()
-            .fold(0.0, |scale: f64, limit| scale.max(limit.abs()));
+            .map(f64::abs)
+            .filter(|limit| *limit < SOLVER_EDGE)
+            .fold(0.0, f64::max);
         RELATIVE * if scale > 0.0 { scale } else { 1.0 }
     }
 }
@@ -4710,6 +4715,14 @@ mod tests {
         let pressure = range(Some(0.0), None);
         assert_eq!(pressure.validate(-1.0e-14), Ok(0.0));
         assert!(pressure.validate(-1.0e-9).is_err());
+        // The largest number a solver holds is no scale either.
+        let smallest = f64::from(f32::MIN_POSITIVE);
+        let mass = range(Some(smallest), Some(smallest.recip()));
+        assert!(mass.validate(-1.0).is_err());
+        assert!(mass.validate(0.0).is_err());
+        let damping = range(Some(0.0), Some(f64::from(f32::MAX)));
+        assert!(damping.validate(-0.5).is_err());
+        assert_eq!(damping.validate(-1.0e-14), Ok(0.0));
     }
 
     #[test]
