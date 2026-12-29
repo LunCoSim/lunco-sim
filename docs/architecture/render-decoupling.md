@@ -1094,11 +1094,45 @@ add up, so a slow drift is drawn as soon as it exceeds the limit. The owner is
 `lunco-render-bevy` (`shadow_view_schedule.rs`). While a recorder holds the clock the
 tolerance is zero: a picture of a take must not depend on what was drawn before it.
 
+Usually only a few casters move in the light of a lamp. The fork then keeps a copy of
+the map that holds only the casters at rest. The pass starts from that copy and draws
+the moving casters on top; the nearer depth wins, as it does when all are drawn. A
+caster counts as moving from its first motion beyond the tolerance until it has stood
+still for 30 frames. A copy is made once the casters at rest and the lamp have not
+changed for two frames, and dropped when it is no longer of use. A take draws all
+casters in one pass instead. The maps of the Sun have no copies: their cascades follow
+the camera.
+
 `RenderInventory.shadow_maps` reports the maps `drawn` and `kept` in the last
-rendered frame. The scene test `shadow_map_retention` holds both sides: all maps
+rendered frame, how many of the drawn ones began with a copy (`drawn_on_copy`), and
+`spot_sizes`. The scene test `shadow_map_retention` holds both sides: all maps
 are kept while nothing moves or a caster only creeps, and the shadows follow a
 caster that moves, disappears or returns, and a light that moves.
 `shadow_map_terrain` does the same for ground under a lamp and a camera that flies.
+
+## Sizes of the shadow maps of spot lights
+
+Lamps, headlamps and all other spot lights share a texture array with the cascades of
+the Sun, in layers of their own behind the cascades. A map is a square tile in such a
+layer. The Sun's cascades and the shadows of the terrain horizon do not take part in
+this. The owner is `render/spot_shadow_tiles.rs` in `bevy_pbr`.
+
+- **Size.** No texel may cover more than a pixel on any lit point that a view can see.
+  For a point at the distance `a` from the lamp and `b` from the camera this depends on
+  `a / b`, whose largest value over the cone has a closed form. The size is the next
+  power of two, from 512 to `directional_shadow_map_size`; with the camera inside the
+  cone it is the full size. A lamp whose cone no view sees gets the smallest map.
+- **Changes of size.** A map grows at once. It shrinks when 1.25 times the need fits in
+  the smaller size, so it does not flip back and forth. In a take the size follows from
+  the current frame alone.
+- **Place.** Tiles are placed by falling size along a Z-order curve, so they fill the
+  layers without gaps, and the layout is the same for the same sizes. The maps share at
+  most `lunco_render::SPOT_SHADOW_LAYERS` layers; beyond that the largest are halved.
+- **Edges.** Four texels around the cone belong to the tile but not to the cone. The
+  filters reach three texels far and never read the map of another lamp.
+
+`shadow_map_retention` flies the camera away and back: the map becomes as small as
+allowed, then as large as before, and the picture is the same again.
 
 ## Directional shadow receiver raster bounds
 

@@ -18,8 +18,8 @@ use bevy::{
     pbr::{
         EARLY_SHADOW_PASS, GpuMeshPreprocessPlugin, LATE_SHADOW_PASS, LightEntity,
         PreprocessBindGroups, RetainedShadowMaps, Shadow, ShadowMapTolerance, ShadowView,
-        SkipGpuPreprocess, ViewLightEntities, allocate_uniforms, early_gpu_preprocess,
-        early_prepass_build_indirect_parameters, late_gpu_preprocess,
+        SkipGpuPreprocess, SpotLightShadowMaps, ViewLightEntities, allocate_uniforms,
+        early_gpu_preprocess, early_prepass_build_indirect_parameters, late_gpu_preprocess,
         late_prepass_build_indirect_parameters, main_build_indirect_parameters,
         per_view_shadow_pass, prepare_lights, shared_shadow_pass, unpack_bins,
     },
@@ -37,7 +37,7 @@ use bevy::{
         view::{ExtractedView, NoIndirectDrawing},
     },
 };
-use lunco_render::ShadowMapWork;
+use lunco_render::{SPOT_SHADOW_LAYERS, ShadowMapCounts, ShadowMapWork};
 use lunco_time::RecordingClockState;
 
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
@@ -272,7 +272,8 @@ pub(super) fn build(app: &mut App) {
     let work = ShadowMapWork::default();
     render_app
         .init_resource::<ShadowMapTolerance>()
-        .add_systems(ExtractSchedule, extract_shadow_map_tolerance);
+        .init_resource::<SpotLightShadowMaps>()
+        .add_systems(ExtractSchedule, extract_shadow_map_policy);
     render_app.insert_resource(work.clone()).add_systems(
         Render,
         (
@@ -293,11 +294,13 @@ const RESTING: ShadowMapTolerance = ShadowMapTolerance {
     texels: 1.0 / 64.0,
 };
 
-/// A picture of a take must not depend on what was drawn before the take, so a
-/// recorder that holds the clock gets a new map after any change.
-fn extract_shadow_map_tolerance(
+/// A picture of a take must not depend on what was drawn before it. While a recorder
+/// holds the clock, any change gives a new map, the size of a map follows from the
+/// current frame alone, and all casters are drawn in one pass.
+fn extract_shadow_map_policy(
     clock: Extract<Option<Res<RecordingClockState>>>,
     mut tolerance: ResMut<ShadowMapTolerance>,
+    mut spot_maps: ResMut<SpotLightShadowMaps>,
 ) {
     let recorded = clock.as_ref().is_some_and(|clock| clock.held);
     let wanted = if recorded {
@@ -306,12 +309,40 @@ fn extract_shadow_map_tolerance(
         RESTING
     };
     tolerance.set_if_neq(wanted);
+    let live = SpotLightShadowMaps {
+        most_layers: SPOT_SHADOW_LAYERS,
+        ..SpotLightShadowMaps::default()
+    };
+    spot_maps.set_if_neq(if recorded {
+        SpotLightShadowMaps {
+            reluctance: 1.0,
+            copy_resting_casters: false,
+            ..live
+        }
+    } else {
+        live
+    });
 }
 
-fn publish_shadow_map_work(maps: Option<Res<RetainedShadowMaps>>, work: Res<ShadowMapWork>) {
+fn publish_shadow_map_work(
+    maps: Option<Res<RetainedShadowMaps>>,
+    views: Query<(&LightEntity, &ExtractedView)>,
+    work: Res<ShadowMapWork>,
+) {
     if let Some(maps) = maps {
         let (drawn, kept) = maps.counts();
-        work.publish(drawn, kept);
+        let mut spot_sizes: Vec<_> = views
+            .iter()
+            .filter(|(light, _)| matches!(light, LightEntity::Spot { .. }))
+            .map(|(_, view)| view.viewport.z)
+            .collect();
+        spot_sizes.sort_unstable_by(|a, b| b.cmp(a));
+        work.publish(ShadowMapCounts {
+            drawn,
+            kept,
+            drawn_on_copy: maps.drawn_on_copy(),
+            spot_sizes,
+        });
     }
 }
 
