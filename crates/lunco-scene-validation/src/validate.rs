@@ -290,6 +290,34 @@ pub(crate) fn validate_prepared_bytes(
     (report, text)
 }
 
+/// The folder that dependency names lead to from the Twin in `root`. A name can
+/// also be the own name of the Twin that uses it.
+#[cfg(not(target_arch = "wasm32"))]
+fn twin_folder<'a>(
+    root: &Path,
+    names: impl Iterator<Item = &'a str>,
+) -> Result<Option<PathBuf>, String> {
+    let dependencies =
+        lunco_twin::TwinDependencies::read(root).map_err(|error| error.to_string())?;
+    let mut folder = root.to_path_buf();
+    let mut used = Vec::new();
+    for name in names {
+        used.push(name);
+        if let Some(dependency) = dependencies.folder(used.iter().copied()) {
+            folder = dependency.to_path_buf();
+            continue;
+        }
+        used.pop();
+        let own = lunco_twin::TwinManifest::read(&folder.join(lunco_twin::MANIFEST_FILENAME))
+            .map_err(|error| error.to_string())?
+            .name;
+        if lunco_assets_core::twin_source_identity(&own, None) != name {
+            return Ok(None);
+        }
+    }
+    Ok(Some(folder))
+}
+
 /// The file of an asset identifier. An address of the Twin is below `twin`, one
 /// of a Twin it uses below that Twin's folder.
 #[cfg(not(target_arch = "wasm32"))]
@@ -301,12 +329,15 @@ pub(crate) fn native_asset_file(identifier: &str, twin: Option<&Path>) -> Result
             else {
                 return Ok(root.join(relative));
             };
-            let dependencies =
-                lunco_twin::TwinDependencies::read(root).map_err(|error| error.to_string())?;
-            dependencies
-                .folder(names.split(lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR))
+            let names = names.split(lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR);
+            twin_folder(root, names)?
                 .map(|folder| folder.join(relative))
-                .ok_or_else(|| format!("`{identifier}` names no usable Twin dependency"))
+                .ok_or_else(|| {
+                    format!(
+                        "`{identifier}` names neither its own Twin nor a usable dependency; \
+                         `luncosim twin status` lists the names"
+                    )
+                })
         }
         None => resolve(identifier).map_err(|error| format!("{identifier}: {error}")),
     }
@@ -1586,6 +1617,44 @@ mod tests {
         let path = dir.path().join(name);
         lunco_storage::write_file_sync(&path, body.as_bytes()).expect("write temp usda");
         (dir, path)
+    }
+
+    #[test]
+    fn a_script_address_can_use_the_twins_own_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = lunco_storage::canonicalize_file_path(temp.path()).unwrap();
+        for (folder, manifest) in [
+            (
+                "site",
+                "name = \"Moon Site\"\nversion = \"1.0.0\"\n\
+                 [[dependencies]]\nname = \"lander\"\npath = \"../griffin\"\n",
+            ),
+            ("griffin", "name = \"griffin\"\nversion = \"1.0.0\"\n"),
+        ] {
+            std::fs::create_dir(root.join(folder)).unwrap();
+            std::fs::write(root.join(folder).join("twin.toml"), manifest).unwrap();
+        }
+        let file = |names: &str| {
+            native_asset_file(
+                &format!("twin://uuid-1{names}/a.rhai"),
+                Some(&root.join("site")),
+            )
+        };
+        for (names, folder) in [
+            ("", "site"),
+            ("+Moon%20Site", "site"),
+            ("+lander", "griffin"),
+            ("+lander+griffin", "griffin"),
+        ] {
+            assert_eq!(
+                file(names).unwrap(),
+                root.join(folder).join("a.rhai"),
+                "{names}"
+            );
+        }
+        for names in ["+griffin", "+lander+lander"] {
+            assert!(file(names).unwrap_err().contains("luncosim twin status"));
+        }
     }
 
     #[test]
