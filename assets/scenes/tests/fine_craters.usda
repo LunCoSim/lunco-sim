@@ -1,0 +1,82 @@
+#usda 1.0
+(
+    defaultPrim = "FineCratersTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A rover crosses drawn small craters: the contact ground has their shape, and its body and springs feel them."
+)
+
+def Xform "FineCratersTest" (
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    kind = "assembly"
+)
+{
+    uniform bool lunco:spawnable = false
+    def Xform "Terrain" (
+        prepend apiSchemas = ["LunCoTerrainAPI", "LunCoAssetAPI", "MaterialBindingAPI"]
+    )
+    {
+        custom rel material:binding = </FineCratersTest/TerrainMaterial>
+        string lunco:assetMode = "layered"
+        def Xform "Ground" (
+            prepend apiSchemas = ["LunCoTerrainLayerAPI"]
+        )
+        {
+            uniform token lunco:layer = "dem"
+            asset lunco:layer:demSource = @fixtures/camera_flat_terrain@
+            float lunco:layer:windowM = 0.0
+            int lunco:layer:targetRes = 0
+            bool lunco:layer:lodViz = true
+            bool lunco:layer:colliderRing = true
+            int lunco:layer:colliderDepth = 9
+            int lunco:layer:colliderResolution = 65
+        }
+        def Xform "Craters" (
+            prepend apiSchemas = ["LunCoTerrainLayerAPI"]
+        )
+        {
+            uniform token lunco:layer = "fine_craters"
+            float lunco:layer:density = 0.9
+            float lunco:layer:maxFeature = 1.2
+            float lunco:layer:minFeature = 0.3
+            float lunco:layer:depthRatioOld = 0.2
+            float lunco:layer:amplitude = -1
+            int64 lunco:layer:seed = 11
+        }
+    }
+    def Material "TerrainMaterial" (
+        prepend references = @lunco://scenes/tests/terrain_shader_appearance.usda@</TerrainShaderAppearance/Looks/LunarTerrain>
+    )
+    {
+    }
+    def Camera "Avatar" (
+        prepend references = @lunco://components/cameras/lunar_surface_camera.usda@</LunarSurfaceCamera>
+        prepend apiSchemas = ["LunCoAvatarAPI"]
+    )
+    {
+        uniform bool lunco:avatar = true
+        custom double3 xformOp:translate = (6.0, -1914.6, 3.0)
+        double3 lunco:cameraLookAt = (0.0, -1918.0, -5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Xform "Rover" (
+        prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+        variants = {
+            string drivetrain = "raycast"
+        }
+    )
+    {
+        double3 xformOp:translate = (0.0, -1916.8, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Scenario"
+    {
+        def Scope "Test" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/fine_craters.rhai@
+        }
+    }
+}

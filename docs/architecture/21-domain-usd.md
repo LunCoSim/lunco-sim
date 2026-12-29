@@ -1250,6 +1250,7 @@ restarting the scene is the recovery boundary.
 | Impact speed | `LunCoStructuralLimitAPI` `lunco:structure:maxImpactSpeed`; otherwise `lunco:physics:crashSpeed` | the closing speed exceeds it |
 | Impact energy | `LunCoStructuralLimitAPI` `lunco:structure:maxImpactEnergy` | ½ μ v² exceeds it, with μ the reduced mass of the jointed body and what it hits |
 | Joint break | `physics:breakForce`, `physics:breakTorque` (UsdPhysics) | the joint's measured reaction (`JointForces`) exceeds it; the joint stays disabled and `physics.joint-broken` is reported |
+| Fastening between two mechanisms | `physics:excludeFromArticulation = true` (UsdPhysics) | the joint holds as usual, but wheels feel the body on its other side: a strapped vehicle stands on its carrier with loaded springs |
 | Contact impulse cap | `physxRigidBody:maxContactImpulse` (PhysX) | always; the stricter body of a contact sets the cap |
 | Contact report | `PhysxContactReportAPI` (PhysX) | the normal force crosses the threshold; `physics.contact-report` once per crossing |
 
@@ -1363,6 +1364,8 @@ avian's one `CollisionHooks` slot (`UsdCollisionFilter`, installed by
 symmetric: one opinion is the whole pair. A body endpoint filters every attached
 collider; a collider endpoint filters only that authored surface. Native hook
 flags propagate to the attached collider proxies before collision detection.
+A raycast wheel follows the pairs of its vehicle's body: its suspension ray
+passes through what the vehicle is authored not to touch.
 
 Two properties worth knowing:
 

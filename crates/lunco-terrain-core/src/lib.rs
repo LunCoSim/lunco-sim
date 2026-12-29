@@ -31,6 +31,7 @@ pub mod crater;
 pub mod derive;
 pub mod error;
 pub mod field;
+pub mod fine_craters;
 pub mod modifier;
 pub mod overzoom;
 pub mod quadtree;
@@ -55,6 +56,7 @@ pub use derive::{
     pack_normal_rgba8, pack_surface_rgba8, roughness_from_slope, slope_map, upsample_bilinear,
 };
 pub use field::{AspectField, ElevationField, SlopeField, SurfaceField, field_map};
+pub use fine_craters::{ClearStrip, FineCrater, FineCraters};
 pub use modifier::{
     BodyCurvature, BrushModifier, FlattenModifier, HeightModifier, LayeredHeightSource,
 };

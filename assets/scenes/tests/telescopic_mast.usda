@@ -1,0 +1,86 @@
+#usda 1.0
+(
+    defaultPrim = "MechanismTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "MechanismTest" (
+    kind = "assembly"
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    doc = "Masts: one raises 100 kg and holds it; 1200 kg are more than its motor lifts."
+    prepend apiSchemas = ["LunCoCatalogAPI"]
+)
+{
+    uniform bool lunco:spawnable = false
+    def Cube "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, -0.5, 0.0)
+        double3 xformOp:scale = (200.0, 1.0, 200.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        color3f[] primvars:displayColor = [(0.55, 0.56, 0.58)]
+    }
+    def Xform "Good" (
+        prepend references = @lunco://components/mechanisms/telescopic_mast.usda@
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cube "GoodLoad" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 3.65, 0.0)
+        double3 xformOp:scale = (0.8, 0.4, 0.8)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        float physics:mass = 100
+        bool physics:collisionEnabled = true
+    }
+    def PhysicsFixedJoint "GoodSeat"
+    {
+        rel physics:body0 = </MechanismTest/Good/Stage5>
+        rel physics:body1 = </MechanismTest/GoodLoad>
+        point3f physics:localPos0 = (0, 3.4, 0)
+        point3f physics:localPos1 = (0, 0, 0)
+    }
+    def Xform "Over" (
+        prepend references = @lunco://components/mechanisms/telescopic_mast.usda@
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.0, 12.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cube "OverLoad" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 3.65, 12.0)
+        double3 xformOp:scale = (0.8, 0.4, 0.8)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        float physics:mass = 1200
+        bool physics:collisionEnabled = true
+    }
+    def PhysicsFixedJoint "OverSeat"
+    {
+        rel physics:body0 = </MechanismTest/Over/Stage5>
+        rel physics:body1 = </MechanismTest/OverLoad>
+        point3f physics:localPos0 = (0, 3.4, 0)
+        point3f physics:localPos1 = (0, 0, 0)
+    }
+    def Scope "Scenario"
+    {
+        def Scope "Test" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/mechanism.rhai@
+        }
+    }
+}

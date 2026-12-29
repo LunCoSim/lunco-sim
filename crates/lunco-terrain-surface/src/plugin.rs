@@ -112,6 +112,7 @@ impl Plugin for TerrainSurfacePlugin {
         // each `lunco:layer` type → a parser; register more with `App::add_terrain_layer`
         // — no changes to the build/scatter/regen systems. See `crate::terrain_layers`.
         app.init_resource::<crate::terrain_layers::TerrainLayerParserRegistry>();
+        app.add_systems(Update, crate::terrain_layers::warn_of_unfelt_relief);
         app.add_plugins(TerrainScatterPlugin {
             products: crate::terrain_layers::TerrainScatterProducts::BodiesAndVisuals,
         });
@@ -337,6 +338,7 @@ impl Plugin for TerrainSurfaceVisualizationPlugin {
             (
                 (
                     crate::stream_viz::cancel_removed_terrain_preparation,
+                    crate::terrain_layers::publish_layer_looks,
                     crate::stream_viz::update_lod_tiles,
                 )
                     .chain(),

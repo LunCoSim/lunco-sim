@@ -13,55 +13,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
-use lunco_port_core::ports::{PortDirection, PortRegistry};
-use lunco_usd_bevy_scene::prim_index::{MountedUsdScope, UsdPrimIndex};
-
-/// One port of one prim.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RecordSignal {
-    /// Full USD prim path.
-    pub prim: String,
-    /// Port name, as the Ports panel spells it.
-    pub port: String,
-}
-
-impl std::fmt::Display for RecordSignal {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{}.{}", self.prim, self.port)
-    }
-}
-
-/// The ports to write beside each take of this run, in column order.
-///
-/// The World that records and the World that simulates both hold it.
-#[derive(Resource, Clone, Debug, PartialEq, Eq)]
-pub struct RecordSignals(Vec<RecordSignal>);
-
-impl RecordSignals {
-    /// Parse `/World/Rover.speed,/World/Engine.thrust`. The prim path ends at
-    /// the first `.`; a port name may hold more of them.
-    pub fn parse(list: &str) -> Result<Self, String> {
-        let mut signals: Vec<RecordSignal> = Vec::new();
-        for part in list.split(',') {
-            let part = part.trim();
-            let signal = part
-                .split_once('.')
-                .filter(|(prim, port)| prim.len() > 1 && prim.starts_with('/') && !port.is_empty())
-                .map(|(prim, port)| RecordSignal {
-                    prim: prim.to_owned(),
-                    port: port.to_owned(),
-                })
-                .ok_or_else(|| {
-                    format!("`{part}` is not a prim path and a port, such as /World/Rover.speed")
-                })?;
-            if signals.contains(&signal) {
-                return Err(format!("`{signal}` is given twice"));
-            }
-            signals.push(signal);
-        }
-        Ok(Self(signals))
-    }
-}
+pub use lunco_usd_bevy_scene::signals::RecordSignals;
 
 /// The requested ports at one simulation tick.
 #[derive(Resource, Clone, Debug, PartialEq)]
@@ -91,46 +43,11 @@ fn sample_signals(world: &mut World) {
         return;
     };
     let tick = tick.0;
-    let scene: &World = world;
-    let values = scene
-        .resource::<RecordSignals>()
-        .0
-        .iter()
-        .map(|signal| read_signal(scene, signal).map_err(|reason| format!("{signal}: {reason}")))
-        .collect::<Result<Vec<_>, _>>();
+    let values = world.resource::<RecordSignals>().read(world);
     let sample = RecordSignalSample { tick, values };
     if world.get_resource::<RecordSignalSample>() != Some(&sample) {
         world.insert_resource(sample);
     }
-}
-
-/// The live entity of a prim of the mounted scene.
-pub(crate) fn scene_prim(world: &World, path: &str) -> Result<Entity, String> {
-    let root = world
-        .get_resource::<lunco_core::SceneMountState>()
-        .and_then(|mount| mount.active_root())
-        .ok_or("no scene is mounted")?;
-    let scope = MountedUsdScope::from_source(world, root)?;
-    world
-        .get_resource::<UsdPrimIndex>()
-        .ok_or("the USD prim index is not installed")?
-        .unique_live_prim(world, scope.stage(), Some(scope.root()), path)?
-        .ok_or_else(|| "the scene has no such prim".to_owned())
-}
-
-fn read_signal(world: &World, signal: &RecordSignal) -> Result<Option<f64>, String> {
-    let entity = scene_prim(world, &signal.prim)?;
-    let infos = world
-        .get_resource::<PortRegistry>()
-        .ok_or("the port registry is not installed")?
-        .entity_port_infos_for_names(world, entity, std::slice::from_ref(&signal.port));
-    // A joint has a commanded and a measured `angle`: the measured one is read.
-    infos
-        .iter()
-        .find(|info| info.direction != PortDirection::In)
-        .or_else(|| infos.first())
-        .map(|info| info.value)
-        .ok_or_else(|| "the prim has no such port".to_owned())
 }
 
 /// The state of one picture.
@@ -192,7 +109,7 @@ impl SignalLog {
             self.written.len(),
             self.path.display()
         );
-        for (column, signal) in self.signals.0.iter().enumerate() {
+        for (column, signal) in self.signals.iter().enumerate() {
             if self.written.iter().all(|row| row.values[column].is_none()) {
                 return Err(format!("{signal}: the port had no value in any picture"));
             }
@@ -208,7 +125,7 @@ impl SignalLog {
             "sim_s".to_owned(),
             "wall_s".to_owned(),
         ];
-        header.extend(self.signals.0.iter().map(ToString::to_string));
+        header.extend(self.signals.iter().map(ToString::to_string));
         writer.write_record(&header).map_err(failed)?;
         for (picture, row) in self.written.iter().enumerate() {
             let mut fields = vec![
@@ -243,35 +160,6 @@ fn signals_path(output: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_list_names_prims_and_ports() {
-        let signals = RecordSignals::parse("/World/Rover.speed, /World/Plant.tank.level").unwrap();
-        assert_eq!(
-            signals.0,
-            [
-                RecordSignal {
-                    prim: "/World/Rover".into(),
-                    port: "speed".into(),
-                },
-                RecordSignal {
-                    prim: "/World/Plant".into(),
-                    port: "tank.level".into(),
-                },
-            ]
-        );
-        for bad in [
-            "",
-            "/World/Rover",
-            "/World/Rover.",
-            "Rover.speed",
-            "/.speed",
-            "/World/Rover.speed,",
-            "/World/Rover.speed,/World/Rover.speed",
-        ] {
-            assert!(RecordSignals::parse(bad).is_err(), "{bad:?}");
-        }
-    }
 
     #[test]
     fn a_signal_the_world_cannot_resolve_is_an_error_that_names_it() {

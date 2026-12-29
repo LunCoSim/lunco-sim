@@ -1,0 +1,102 @@
+#usda 1.0
+(
+    defaultPrim = "MechanismTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "MechanismTest" (
+    kind = "assembly"
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    doc = "Ramps: one folds down to the ground and rests there; one meets a post on the way and says so."
+    prepend apiSchemas = ["LunCoCatalogAPI"]
+)
+{
+    uniform bool lunco:spawnable = false
+    def Cube "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, -0.5, 0.0)
+        double3 xformOp:scale = (200.0, 1.0, 200.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        color3f[] primvars:displayColor = [(0.55, 0.56, 0.58)]
+    }
+    def Cube "GoodSill" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (-0.5, 0.25, 0.0)
+        double3 xformOp:scale = (1.0, 0.5, 2.4)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        color3f[] primvars:displayColor = [(0.2, 0.21, 0.22)]
+    }
+    def Xform "Good" (
+        prepend references = @lunco://components/mechanisms/folding_ramp.usda@
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.5, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        over "Plate" (
+            prepend apiSchemas = ["PhysicsFilteredPairsAPI"]
+        )
+        {
+            rel physics:filteredPairs = [</MechanismTest/GoodSill>]
+        }
+        over "Hinge"
+        {
+            rel physics:body1 = </MechanismTest/GoodSill>
+            point3f physics:localPos1 = (0.5, 0.5, 0)
+        }
+    }
+    def Cube "OverSill" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (-0.5, 0.25, 12.0)
+        double3 xformOp:scale = (1.0, 0.5, 2.4)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        color3f[] primvars:displayColor = [(0.2, 0.21, 0.22)]
+    }
+    def Xform "Over" (
+        prepend references = @lunco://components/mechanisms/folding_ramp.usda@
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.5, 12.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        over "Plate" (
+            prepend apiSchemas = ["PhysicsFilteredPairsAPI"]
+        )
+        {
+            rel physics:filteredPairs = [</MechanismTest/OverSill>]
+        }
+        over "Hinge"
+        {
+            rel physics:body1 = </MechanismTest/OverSill>
+            point3f physics:localPos1 = (0.5, 0.5, 0)
+        }
+    }
+    def Cube "Block" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (1.2, 1.0, 12.0)
+        double3 xformOp:scale = (0.3, 2.0, 1.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        color3f[] primvars:displayColor = [(0.2, 0.21, 0.22)]
+    }
+    def Scope "Scenario"
+    {
+        def Scope "Test" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/mechanism.rhai@
+        }
+    }
+}

@@ -1,0 +1,161 @@
+#usda 1.0
+(
+    defaultPrim = "SlidingDoor"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "SlidingDoor" (
+    kind = "component"
+    doc = "One leaf of a sliding door with its motor. Variant track: straight slides along +X; curved turns about the Y axis through the origin of the part, which is how a leaf slides round a hull (then the travel is in rad and efforts in N.m). For a pair, reference it twice and give the second motor the opposite travel. Attach it: set body0 and localPos0 of Joint to the host. Command: Motor.inputs:command, 0 to 1. A blocked leaf stops the motor and sets Motor.outputs:overload. Mass, size and speed are assumptions; the motor follows the margin of NASA-STD-5017B, equation 4-1. Variant shape: simple has plain shapes and contact shapes; none leaves them to the twin."
+    prepend apiSchemas = ["LunCoCatalogAPI"]
+    variants = {
+        string shape = "simple"
+        string track = "straight"
+    }
+    prepend variantSets = ["shape", "track"]
+)
+{
+    def Xform "Leaf" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        float physics:mass = 250
+        point3f physics:centerOfMass = (0.0, 1.4, 0.0)
+        float3 physics:diagonalInertia = (165.0, 42.0, 205.0)
+        quatf physics:principalAxes = (1, 0, 0, 0)
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    variantSet "track" = {
+        "straight" {
+            def PhysicsPrismaticJoint "Joint" (
+                prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+            )
+            {
+                rel physics:body1 = </SlidingDoor/Leaf>
+                uniform token physics:axis = "X"
+                point3f physics:localPos0 = (0.0, 0.0, 0.0)
+                point3f physics:localPos1 = (0.0, 0.0, 0.0)
+                float physics:lowerLimit = -0.05
+                float physics:upperLimit = 3.0
+                float drive:linear:physics:targetPosition = 0
+                float drive:linear:physics:stiffness = 200000
+                float drive:linear:physics:damping = 40000
+                float drive:linear:physics:maxForce = 1500
+                double inputs:displacement
+                double inputs:displacement.connect = </SlidingDoor/Motor.outputs:target>
+                custom double outputs:displacement = 0
+                custom double outputs:force = 0
+            }
+            def Scope "Motor" (
+                prepend apiSchemas = ["LunCoProgramAPI"]
+            )
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:sourceAsset = @lunco://models/LunCo/Mechanisms/MotorTravel.mo@
+                custom double parameters:travel = 1.5
+                custom double parameters:speed = 0.3
+                custom double parameters:accel = 0.15
+                custom double parameters:rated = 400.0
+                custom double parameters:friction = 100.0
+                custom double parameters:inertia = 250.0
+                double inputs:command = 0.0
+                double inputs:reset = 0.0
+                double inputs:position
+                double inputs:position.connect = </SlidingDoor/Joint.outputs:displacement>
+                double inputs:load
+                double inputs:load.connect = </SlidingDoor/Joint.outputs:force>
+                double outputs:target
+                double outputs:effort
+                double outputs:reached
+                double outputs:overload
+                double outputs:margin
+            }
+        }
+        "curved" {
+            def PhysicsRevoluteJoint "Joint" (
+                prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+            )
+            {
+                rel physics:body1 = </SlidingDoor/Leaf>
+                uniform token physics:axis = "Y"
+                point3f physics:localPos0 = (0.0, 0.0, 0.0)
+                point3f physics:localPos1 = (0.0, 0.0, 0.0)
+                float drive:angular:physics:targetPosition = 0
+                float drive:angular:physics:stiffness = 2000000
+                float drive:angular:physics:damping = 400000
+                float drive:angular:physics:maxForce = 6000
+                double inputs:angle
+                double inputs:angle.connect = </SlidingDoor/Motor.outputs:target>
+                custom double outputs:angle = 0
+                custom double outputs:torque = 0
+            }
+            def Scope "Motor" (
+                prepend apiSchemas = ["LunCoProgramAPI"]
+            )
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:sourceAsset = @lunco://models/LunCo/Mechanisms/MotorTravel.mo@
+                custom double parameters:travel = 0.7
+                custom double parameters:speed = 0.12
+                custom double parameters:accel = 0.06
+                custom double parameters:rated = 2000.0
+                custom double parameters:friction = 450.0
+                custom double parameters:inertia = 5400.0
+                double inputs:command = 0.0
+                double inputs:reset = 0.0
+                double inputs:position
+                double inputs:position.connect = </SlidingDoor/Joint.outputs:angle>
+                double inputs:load
+                double inputs:load.connect = </SlidingDoor/Joint.outputs:torque>
+                double outputs:target
+                double outputs:effort
+                double outputs:reached
+                double outputs:overload
+                double outputs:margin
+            }
+        }
+    }
+    variantSet "shape" = {
+        "none" {
+        }
+        "simple" {
+            over "Leaf"
+            {
+                def Xform "Shape"
+                {
+                    def Cube "Panel"
+                    {
+                        double size = 1.0
+                        double3 xformOp:translate = (0.0, 1.4, 0.0)
+                        double3 xformOp:scale = (1.4, 2.8, 0.06)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                        color3f[] primvars:displayColor = [(0.55, 0.56, 0.58)]
+                        custom bool physics:collisionEnabled = false
+                    }
+                    def Cube "Rim"
+                    {
+                        double size = 1.0
+                        double3 xformOp:translate = (0.0, 1.4, 0.045)
+                        double3 xformOp:scale = (1.2, 2.6, 0.03)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                        color3f[] primvars:displayColor = [(0.2, 0.21, 0.22)]
+                        custom bool physics:collisionEnabled = false
+                    }
+                }
+                def Cube "Contact" (
+                    prepend apiSchemas = ["PhysicsCollisionAPI"]
+                )
+                {
+                    token visibility = "invisible"
+                double size = 1.0
+                    double3 xformOp:translate = (0.0, 1.4, 0.0)
+                    double3 xformOp:scale = (1.4, 2.8, 0.06)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                    color3f[] primvars:displayColor = [(0.55, 0.56, 0.58)]
+                }
+            }
+        }
+    }
+}

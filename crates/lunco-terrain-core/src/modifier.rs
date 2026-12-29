@@ -37,6 +37,12 @@ pub enum SamplingPurpose {
 /// it can add to it (crater, brush) or pull it toward a target (flatten). Must be a
 /// pure, deterministic function of position + input (same everywhere, every run).
 pub trait HeightModifier: Send + Sync {
+    /// The terrain shader shades this modifier's slopes itself, for every pixel. Heights include it; normals that
+    /// are baked for the shader must leave it out, or it would be shaded twice.
+    fn shaded_per_pixel(&self) -> bool {
+        false
+    }
+
     /// Modified height (metres) at world `(x, z)` given the accumulated `h_in`.
     fn apply(&self, x: f64, z: f64, h_in: f64) -> f64;
     /// Conservative composed-height enclosure over `[min_x,min_z,max_x,max_z]`.

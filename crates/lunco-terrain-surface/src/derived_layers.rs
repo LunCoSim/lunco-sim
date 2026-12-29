@@ -1166,6 +1166,8 @@ impl DerivedRasterPlan {
         let reduced_texel = raster_texel_size_m(half, reduced_raster_res(res));
         let ao_radius = half * profile.terrain_derived_ao_radius_fraction;
         // Match the existing normal, half-resolution AO, and wider tone bands.
+        let plain = oracle.for_normals();
+        let oracle = plain.as_ref();
         let normal_source = SurfaceBand::visual(texel).limited_region(oracle, region, 2.0 * texel);
         let ao_source = SurfaceBand::visual(reduced_texel).limited_region(
             oracle,

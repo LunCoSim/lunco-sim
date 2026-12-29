@@ -8,6 +8,7 @@ what they are so the spawn palette and text search expose a stable category:
 - `cameras/` and `lights/` for reusable presentation hardware
 - `collision/` for hidden collider shapes that a part references beside its drawn shape
 - `environment/` for non-spawnable environment source/adaptor prims
+- `mechanisms/` for parts that a motor moves: hoist, sliding door, telescopic mast, folding ramp
 - `mounting/` for plug/socket examples and mounting hardware
 - `interfaces/` for explicit port-contract boundaries, such as the
   double/single precision adapters

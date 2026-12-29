@@ -14,8 +14,8 @@ use avian3d::prelude::{ComputedMass, JointDisabled, RigidBody};
 use bevy::prelude::*;
 
 use crate::{
-    PhysicsJointLink, PhysicsJointPending, PhysicsJointPrepared, PhysicsJointTopologyPending,
-    PhysicsOrderKey,
+    PhysicsJointFastening, PhysicsJointLink, PhysicsJointPending, PhysicsJointPrepared,
+    PhysicsJointTopologyPending, PhysicsOrderKey,
 };
 
 /// Total mass of one live dynamic joint island, repeated for each member body.
@@ -45,6 +45,7 @@ impl DynamicJointIslandMass {
 #[derive(Resource, Debug)]
 pub struct DynamicJointIslandMasses {
     entries: HashMap<Entity, DynamicJointIslandMass>,
+    mechanisms: HashMap<Entity, DynamicJointIslandMass>,
     topology_dirty: bool,
     initial_members: HashMap<Entity, std::sync::Arc<[Entity]>>,
 }
@@ -53,6 +54,7 @@ impl Default for DynamicJointIslandMasses {
     fn default() -> Self {
         Self {
             entries: HashMap::new(),
+            mechanisms: HashMap::new(),
             topology_dirty: true,
             initial_members: HashMap::new(),
         }
@@ -63,6 +65,13 @@ impl DynamicJointIslandMasses {
     /// Read the current island mass for a body.
     pub fn get(&self, body: Entity) -> Option<DynamicJointIslandMass> {
         self.entries.get(&body).copied()
+    }
+
+    /// Read the mass of the mechanism a body belongs to: its island without the
+    /// bodies held only by a [`PhysicsJointFastening`]. A strapped rover and the
+    /// deck under it are one island and two mechanisms.
+    pub fn mechanism(&self, body: Entity) -> Option<DynamicJointIslandMass> {
+        self.mechanisms.get(&body).copied()
     }
 
     /// Complete mechanical topology at the prepared initial coordinate.
@@ -106,6 +115,7 @@ impl Plugin for DynamicJointIslandMassPlugin {
         track!(RigidBody);
         track!(ComputedMass);
         track!(PhysicsJointLink);
+        track!(PhysicsJointFastening);
         track!(JointDisabled);
         track!(FrozenJointForReadiness);
         track!(PhysicsJointPending);
@@ -219,7 +229,7 @@ pub fn refresh_dynamic_joint_island_masses(
         Option<&PhysicsOrderKey>,
     )>,
     links: Query<
-        &PhysicsJointLink,
+        (&PhysicsJointLink, Has<PhysicsJointFastening>),
         (
             Without<JointDisabled>,
             Without<PhysicsJointPending>,
@@ -253,12 +263,24 @@ pub fn refresh_dynamic_joint_island_masses(
         .collect::<HashSet<_>>();
     let active_links = links
         .iter()
-        .filter(|link| {
+        .filter(|(link, _)| {
             dynamic_entities.contains(&link.body0) && dynamic_entities.contains(&link.body1)
         })
-        .map(|link| (link.body0, link.body1))
+        .map(|(link, fastening)| (link.body0, link.body1, fastening))
         .collect::<Vec<_>>();
-    cache.entries = aggregate_dynamic_joint_island_masses(dynamic_bodies, active_links);
+    cache.mechanisms = aggregate_dynamic_joint_island_masses(
+        dynamic_bodies.iter().copied(),
+        active_links
+            .iter()
+            .filter(|(_, _, fastening)| !fastening)
+            .map(|(body0, body1, _)| (*body0, *body1)),
+    );
+    cache.entries = aggregate_dynamic_joint_island_masses(
+        dynamic_bodies,
+        active_links
+            .iter()
+            .map(|(body0, body1, _)| (*body0, *body1)),
+    );
     let mut preparing = HashSet::new();
     let initial_links = all_links
         .iter()
@@ -436,6 +458,53 @@ mod tests {
         assert_native_mass(cache.get(leg).unwrap().mass_kg, 2_180.0);
         assert_eq!(cache.get(ramp).unwrap().mass_kg, Some(32.0));
         assert_eq!(cache.get(detached).unwrap().mass_kg, Some(450.0));
+    }
+
+    #[test]
+    fn a_fastening_joins_two_mechanisms_into_one_island() {
+        let mut app = App::new();
+        app.add_plugins(DynamicJointIslandMassPlugin)
+            .add_systems(Update, refresh_dynamic_joint_island_masses);
+        let mut body = |mass: f32| {
+            app.world_mut()
+                .spawn((RigidBody::Dynamic, ComputedMass::new(mass)))
+                .id()
+        };
+        let (rover, wheel, deck) = (body(900.0), body(25.0), body(400.0));
+        app.world_mut().spawn(PhysicsJointLink {
+            body0: rover,
+            body1: wheel,
+        });
+        let strap = app
+            .world_mut()
+            .spawn((
+                PhysicsJointLink {
+                    body0: rover,
+                    body1: deck,
+                },
+                PhysicsJointFastening,
+            ))
+            .id();
+        app.update();
+
+        let cache = app.world().resource::<DynamicJointIslandMasses>();
+        assert_native_mass(cache.get(rover).unwrap().mass_kg, 1_325.0);
+        assert_native_mass(cache.mechanism(rover).unwrap().mass_kg, 925.0);
+        assert_eq!(
+            cache.mechanism(rover).unwrap().island,
+            cache.mechanism(wheel).unwrap().island
+        );
+        assert_ne!(
+            cache.mechanism(rover).unwrap().island,
+            cache.mechanism(deck).unwrap().island
+        );
+
+        app.world_mut()
+            .entity_mut(strap)
+            .remove::<PhysicsJointFastening>();
+        app.update();
+        let cache = app.world().resource::<DynamicJointIslandMasses>();
+        assert_native_mass(cache.mechanism(rover).unwrap().mass_kg, 1_325.0);
     }
 
     #[test]

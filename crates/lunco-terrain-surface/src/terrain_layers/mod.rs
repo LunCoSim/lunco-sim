@@ -24,6 +24,7 @@
 
 mod craters;
 mod edits;
+mod fine_craters;
 mod overzoom;
 mod rocks;
 
@@ -536,6 +537,15 @@ pub trait TerrainLayer: Send + Sync + 'static {
     fn height_modifier(&self, _half_extent: f32) -> Option<crate::oracle::HeightContribution> {
         None
     }
+    /// Values this layer gives to the terrain's material, for relief that its shader draws itself. Default: none.
+    fn look_params(&self) -> Vec<(&'static str, lunco_materials::ParamValue)> {
+        Vec::new()
+    }
+    /// Radii `[from, below]` (m) that are drawn and large enough for a wheel to feel, but that contacts sampled every
+    /// `step` metres leave out or flatten. Default: none.
+    fn missed_by_contacts(&self, _step: f64) -> Option<[f64; 2]> {
+        None
+    }
     /// Stamp height deltas into the working raster grid (off-thread in the DEM
     /// build). Only for layers that genuinely rasterise — prefer
     /// [`height_modifier`](Self::height_modifier). Default: contributes no height.
@@ -565,6 +575,65 @@ pub trait TerrainLayer: Send + Sync + 'static {
         None
     }
 }
+
+/// Give the terrain's material the values of layers that its shader draws itself.
+pub(crate) fn publish_layer_looks(
+    mut terrains: Query<
+        (&TerrainLayerStack, &mut lunco_materials::ShaderLook),
+        Or<(
+            Changed<TerrainLayerStack>,
+            Changed<lunco_materials::ShaderLook>,
+        )>,
+    >,
+) {
+    for (stack, mut look) in &mut terrains {
+        let mut values: Vec<_> = stack.0.iter().flat_map(|e| e.layer.look_params()).collect();
+        // A layer that was taken away must also leave the picture.
+        if values.is_empty() && look.values().contains_key(FINE_CRATERS_PARAM) {
+            values.push((
+                FINE_CRATERS_PARAM,
+                lunco_materials::ParamValue::Vec4([0.0; 4]),
+            ));
+        }
+        values.retain(|(name, value)| look.values().get(*name) != Some(value));
+        for (name, value) in values {
+            look.set_value(name, value);
+        }
+    }
+}
+
+/// Warn when contacts are too coarse for what is drawn: a rover would cross a crater as if the ground were flat.
+pub(crate) fn warn_of_unfelt_relief(
+    terrains: Query<
+        (
+            &TerrainLayerStack,
+            &crate::collider_ring::TerrainColliderRing,
+        ),
+        Or<(
+            Changed<TerrainLayerStack>,
+            Changed<crate::collider_ring::TerrainColliderRing>,
+        )>,
+    >,
+) {
+    for (stack, ring) in &terrains {
+        // The physics band keeps two samples per wave.
+        let step = 0.5 * ring.physics_band.min_wavelength;
+        for [from, below] in stack
+            .0
+            .iter()
+            .filter_map(|e| e.layer.missed_by_contacts(step))
+        {
+            warn!(
+                "[terrain] craters of {from:.2} to {below:.2} m radius are drawn, but contacts sampled every {step:.3} m \
+                 leave them out or flatten them: wheels cross them as if the ground were flat. Raise \
+                 lunco:layer:colliderDepth by {} on the dem layer, or raise minFeature.",
+                (below / from).log2().ceil().max(1.0)
+            );
+        }
+    }
+}
+
+const FINE_CRATERS_PARAM: &str = "fine_craters";
 
 /// Parses a `lunco:layer` child prim into a layer instance. Returns `None` if the prim
 /// disables the layer (e.g. density 0). USD-free via [`LayerAttrSource`].
@@ -615,6 +684,10 @@ impl Default for TerrainLayerParserRegistry {
         parsers.insert(
             "craters".to_string(),
             craters::parse_crater_layer as TerrainLayerParser,
+        );
+        parsers.insert(
+            "fine_craters".to_string(),
+            fine_craters::parse_fine_craters_layer as TerrainLayerParser,
         );
         parsers.insert(
             "overzoom".to_string(),

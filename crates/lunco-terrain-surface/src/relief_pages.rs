@@ -222,7 +222,7 @@ impl PageBake<'_> {
         let mut region = self.spec.region;
         region.center = region.center.map(|v| v.clamp(-extent, extent));
         SurfaceBand::visual(self.spec.texel()).limited_region(
-            self.source,
+            &self.source.for_normals(),
             region,
             2.0 * self.spec.texel(),
         )

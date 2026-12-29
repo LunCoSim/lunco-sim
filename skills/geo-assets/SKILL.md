@@ -596,6 +596,32 @@ then compare native non-solid downward `Raycast` hits (excluding sensors) with
 `TerrainHeight` in the body-driven ring. A visible crater can outresolve an
 otherwise correctly composed collider band.
 
+### Small craters a wheel can feel: `fine_craters`
+
+Add this child layer when close-up ground needs craters below the DEM's
+resolution. One hash decides place, size, age and shape; the terrain shader
+shades every crater per pixel, and mesh and contacts carry the same heights, so
+a drawn crater is one a rover pitches in. No own shader is needed.
+
+```usda
+uniform token lunco:layer = "fine_craters"
+float lunco:layer:maxFeature = 12.0     # radii, m; 0 or unset takes the default
+float lunco:layer:minFeature = 0.05
+float lunco:layer:density = 0.6         # chance of a crater per cell of a size class
+float lunco:layer:amplitude = 0.05      # steepness of the hummocks between; -1 for none
+double2 lunco:layer:clearFrom = (0, 0)  # a strip without craters above clearMaxFeature
+double2 lunco:layer:clearTo = (40, 0)
+float lunco:layer:clearRadius = 3.0
+float lunco:layer:clearMaxFeature = 0.4
+int64 lunco:layer:seed = 7
+```
+
+Contacts hold a crater fully from a radius of six contact spacings on. When
+craters above 0.15 m radius are drawn but missing there, the log says so and by
+how much to raise `colliderDepth`. `scenes/tests/fine_craters.usda` compares
+drawn and contact heights and drives a rover across. The function lives in
+`fine_craters.rs` and `fine_craters.wesl`; change both together.
+
 Visual CDLOD morph targets sample the parent's indexed triangles for height
 and normal. Preserve that interpolation at interior vertices and stitched
 edges, and advance the visual tile-cache revision when bake math changes.

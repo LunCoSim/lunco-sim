@@ -13,6 +13,7 @@ pub mod collision;
 mod geometry;
 pub mod prim_fact_cache;
 pub mod prim_index;
+pub mod signals;
 pub mod visibility;
 
 use bevy::asset::{AssetEvent, AssetId, AssetLoadFailedEvent};

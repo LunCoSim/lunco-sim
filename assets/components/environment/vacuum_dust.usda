@@ -1,0 +1,92 @@
+#usda 1.0
+(
+    defaultPrim = "VacuumDust"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "VacuumDust" (
+    doc = "Dust that engines blow off the ground where there is no air. Place it on the ground under the vehicle, Y up, and connect Soil's axis_n (thrust on the axis, N) or ring_n (thrust of a ring of engines), their axis_spread or ring_spread, exit_mps (speed of the exhaust) and height_m (feet above the ground). Set axis_above_m or ring_above_m, the nozzles' height above the feet, and in the Shader scale: the engines' height when dust starts, over 35 m. bound_m and top_m of the Shader equal radius and height of Bounds, whose offset is half the height. It starts, thins and stops with the engines and never billows; with air, use ground_cloud. Sources and assumptions are listed in LunCo.Effects.VacuumDust."
+    kind = "component"
+)
+{
+    def Scope "Soil" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Effects/VacuumDust.mo@
+        custom double inputs:axis_n = 0
+        custom double inputs:ring_n = 0
+        custom double inputs:axis_spread = 4
+        custom double inputs:ring_spread = 4
+        custom double inputs:exit_mps = 3000
+        custom double inputs:height_m = 1000
+        custom double outputs:pressure_pa = 0
+        custom double outputs:source_m = 0
+        custom double outputs:erosion_kg_s = 0
+        custom double outputs:eroded_kg = 0
+        custom double outputs:grain_mps = 0
+        custom double outputs:sheet_kg_s = 0
+        custom double outputs:cloud_kg_s = 0
+        custom double outputs:ring_m = 0
+        custom double outputs:base_m = 0
+        custom double outputs:front_m = 0
+        custom double outputs:tail_m = 0
+        custom double outputs:axis_height_m = 0
+        custom double outputs:ring_height_m = 0
+    }
+    def Scope "Looks"
+    {
+        def Material "Gas"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </VacuumDust/Looks/Gas/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/vacuum_dust.wesl@
+                float inputs:bound_m = 60.0
+                float inputs:top_m = 10.0
+                float inputs:sheet_kg_s = 0.0
+                float inputs:cloud_kg_s = 0.0
+                float inputs:front_m = 0.0
+                float inputs:tail_m = 0.0
+                float inputs:ring_m = 0.0
+                float inputs:base_m = 30.0
+                float inputs:scale = 0.35
+                float inputs:grain_mps = 200.0
+                float inputs:steps = 48.0
+                token outputs:volume
+            }
+        }
+    }
+    def Cylinder "Bounds" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token axis = "Y"
+        double radius = 60.0
+        double height = 10.0
+        float3[] extent = [(-60, -5.0, -60), (60, 5.0, 60)]
+        double3 xformOp:translate = (0, 5.0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform token purpose = "render"
+        bool primvars:doNotCastShadows = true
+        rel material:binding = </VacuumDust/Looks/Gas>
+        custom double inputs:sheet_kg_s
+        double inputs:sheet_kg_s.connect = </VacuumDust/Soil.outputs:sheet_kg_s>
+        custom double inputs:cloud_kg_s
+        double inputs:cloud_kg_s.connect = </VacuumDust/Soil.outputs:cloud_kg_s>
+        custom double inputs:front_m
+        double inputs:front_m.connect = </VacuumDust/Soil.outputs:front_m>
+        custom double inputs:tail_m
+        double inputs:tail_m.connect = </VacuumDust/Soil.outputs:tail_m>
+        custom double inputs:ring_m
+        double inputs:ring_m.connect = </VacuumDust/Soil.outputs:ring_m>
+        custom double inputs:base_m
+        double inputs:base_m.connect = </VacuumDust/Soil.outputs:base_m>
+        custom double inputs:grain_mps
+        double inputs:grain_mps.connect = </VacuumDust/Soil.outputs:grain_mps>
+    }
+}

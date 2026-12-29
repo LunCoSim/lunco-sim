@@ -1,0 +1,319 @@
+#usda 1.0
+(
+    defaultPrim = "CargoHoist"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "CargoHoist" (
+    kind = "component"
+    variants = {
+        string shape = "simple"
+    }
+    prepend variantSets = "shape"
+    doc = "Hoist with a gantry that runs out along +X and a platform that hangs from it. Attach it: set body0 and localPos0 of GantryJoint to the host. Command: GantryMotor.inputs:command and HoistMotor.inputs:command, 0 to 1. Size: travel of the motors, limits of the joints, Shape of the bodies. Load: rated of the motors and maxForce of the drives, the brake. Masses, sizes and speeds are assumptions; the motors follow the margin of NASA-STD-5017B, equation 4-1. Variant shape: simple has plain shapes and contact shapes; none leaves them to the twin."
+    prepend apiSchemas = ["LunCoCatalogAPI"]
+)
+{
+    def Xform "Gantry" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        float physics:mass = 1500
+        point3f physics:centerOfMass = (0.0, 0.0, 0.0)
+        float3 physics:diagonalInertia = (1100.0, 3500.0, 2500.0)
+        quatf physics:principalAxes = (1, 0, 0, 0)
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Xform "Platform" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsFilteredPairsAPI"]
+    )
+    {
+        float physics:mass = 1400
+        point3f physics:centerOfMass = (0.0, 0.0, 0.0)
+        float3 physics:diagonalInertia = (1200.0, 2400.0, 1200.0)
+        quatf physics:principalAxes = (1, 0, 0, 0)
+        rel physics:filteredPairs = [</CargoHoist/Gantry>]
+        double3 xformOp:translate = (0.0, -3.3, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def PhysicsPrismaticJoint "GantryJoint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+    )
+    {
+        rel physics:body1 = </CargoHoist/Gantry>
+        uniform token physics:axis = "X"
+        point3f physics:localPos0 = (0.0, 0.0, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        float physics:lowerLimit = -0.3
+        float physics:upperLimit = 6.0
+        float drive:linear:physics:targetPosition = 0
+        float drive:linear:physics:stiffness = 400000
+        float drive:linear:physics:damping = 60000
+        float drive:linear:physics:maxForce = 20000
+        double inputs:displacement
+        double inputs:displacement.connect = </CargoHoist/GantryMotor.outputs:target>
+        custom double outputs:displacement = 0
+        custom double outputs:force = 0
+    }
+    def PhysicsPrismaticJoint "HoistJoint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+    )
+    {
+        rel physics:body0 = </CargoHoist/Gantry>
+        rel physics:body1 = </CargoHoist/Platform>
+        uniform token physics:axis = "Y"
+        point3f physics:localPos0 = (0.0, -3.3, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        float physics:lowerLimit = -30.0
+        float physics:upperLimit = 0.3
+        float drive:linear:physics:targetPosition = 0
+        float drive:linear:physics:stiffness = 400000
+        float drive:linear:physics:damping = 60000
+        float drive:linear:physics:maxForce = 20000
+        double inputs:displacement
+        double inputs:displacement.connect = </CargoHoist/HoistMotor.outputs:target>
+        custom double outputs:displacement = 0
+        custom double outputs:force = 0
+    }
+    def Scope "GantryMotor" (
+        doc = "Moves gantry, platform and load: 3400 kg by default"
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Mechanisms/MotorTravel.mo@
+        custom double parameters:travel = 5.6
+        custom double parameters:speed = 0.8
+        custom double parameters:accel = 0.4
+        custom double parameters:rated = 4000.0
+        custom double parameters:weight = 0.0
+        custom double parameters:friction = 300.0
+        custom double parameters:inertia = 3400.0
+        double inputs:command = 0.0
+        double inputs:reset = 0.0
+        double inputs:position
+        double inputs:position.connect = </CargoHoist/GantryJoint.outputs:displacement>
+        double inputs:load
+        double inputs:load.connect = </CargoHoist/GantryJoint.outputs:force>
+        double outputs:target
+        double outputs:effort
+        double outputs:reached
+        double outputs:overload
+        double outputs:margin
+    }
+    def Scope "HoistMotor" (
+        doc = "Weight on the Moon of the platform with 500 kg on it: 3078 N; set weight and inertia to the real load, and read outputs:margin"
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Mechanisms/MotorTravel.mo@
+        custom double parameters:travel = -26.0
+        custom double parameters:speed = 1.4
+        custom double parameters:accel = 0.5
+        custom double parameters:rated = 7000.0
+        custom double parameters:weight = 3078.0
+        custom double parameters:friction = 300.0
+        custom double parameters:inertia = 1900.0
+        double inputs:command = 0.0
+        double inputs:reset = 0.0
+        double inputs:position
+        double inputs:position.connect = </CargoHoist/HoistJoint.outputs:displacement>
+        double inputs:load
+        double inputs:load.connect = </CargoHoist/HoistJoint.outputs:force>
+        double outputs:target
+        double outputs:effort
+        double outputs:reached
+        double outputs:overload
+        double outputs:margin
+    }
+    def Scope "Ropes" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Mechanisms/RopeLength.mo@
+        custom double parameters:rest_m = 3.3
+        double inputs:position
+        double inputs:position.connect = </CargoHoist/HoistJoint.outputs:displacement>
+        double outputs:length
+    }
+    variantSet "shape" = {
+        "none" {
+        }
+        "simple" {
+            over "Gantry"
+            {
+                def Xform "Shape"
+                {
+                    def Cube "BeamLeft"
+                    {
+                        double size = 1.0
+                        double3 xformOp:translate = (0.0, 0.0, -1.4)
+                        double3 xformOp:scale = (4.4, 0.24, 0.16)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                        color3f[] primvars:displayColor = [(0.55, 0.56, 0.58)]
+                        custom bool physics:collisionEnabled = false
+                    }
+                    def Cube "BeamRight"
+                    {
+                        double size = 1.0
+                        double3 xformOp:translate = (0.0, 0.0, 1.4)
+                        double3 xformOp:scale = (4.4, 0.24, 0.16)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                        color3f[] primvars:displayColor = [(0.55, 0.56, 0.58)]
+                        custom bool physics:collisionEnabled = false
+                    }
+                    def Cube "CrossFront"
+                    {
+                        double size = 1.0
+                        double3 xformOp:translate = (1.4, 0.0, 0.0)
+                        double3 xformOp:scale = (0.16, 0.2, 2.64)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                        color3f[] primvars:displayColor = [(0.55, 0.56, 0.58)]
+                        custom bool physics:collisionEnabled = false
+                    }
+                    def Cube "CrossBack"
+                    {
+                        double size = 1.0
+                        double3 xformOp:translate = (-1.4, 0.0, 0.0)
+                        double3 xformOp:scale = (0.16, 0.2, 2.64)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                        color3f[] primvars:displayColor = [(0.55, 0.56, 0.58)]
+                        custom bool physics:collisionEnabled = false
+                    }
+                }
+            }
+            over "Platform"
+            {
+                def Cube "Deck" (
+                    prepend apiSchemas = ["PhysicsCollisionAPI"]
+                )
+                {
+                    double size = 1.0
+                    double3 xformOp:translate = (0.0, -0.1, 0.0)
+                    double3 xformOp:scale = (3.2, 0.2, 3.2)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                    color3f[] primvars:displayColor = [(0.2, 0.21, 0.22)]
+                    bool physics:collisionEnabled = true
+                }
+                def Xform "Ropes"
+                {
+                    def Xform "Rope0"
+                    {
+                        double inputs:scale_y
+                        double inputs:scale_y.connect = </CargoHoist/Ropes.outputs:length>
+                        double3 xformOp:translate = (-1.4, 0.0, -1.4)
+                        double3 xformOp:scale = (1.0, 1.0, 1.0)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                        def Cylinder "Line"
+                        {
+                            uniform token axis = "Y"
+                            double radius = 0.012
+                            double height = 1.0
+                            double3 xformOp:translate = (0.0, 0.5, 0.0)
+                            uniform token[] xformOpOrder = ["xformOp:translate"]
+                            color3f[] primvars:displayColor = [(0.2, 0.21, 0.22)]
+                            custom bool physics:collisionEnabled = false
+                        }
+                    }
+                    def Xform "Rope1"
+                    {
+                        double inputs:scale_y
+                        double inputs:scale_y.connect = </CargoHoist/Ropes.outputs:length>
+                        double3 xformOp:translate = (1.4, 0.0, -1.4)
+                        double3 xformOp:scale = (1.0, 1.0, 1.0)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                        def Cylinder "Line"
+                        {
+                            uniform token axis = "Y"
+                            double radius = 0.012
+                            double height = 1.0
+                            double3 xformOp:translate = (0.0, 0.5, 0.0)
+                            uniform token[] xformOpOrder = ["xformOp:translate"]
+                            color3f[] primvars:displayColor = [(0.2, 0.21, 0.22)]
+                            custom bool physics:collisionEnabled = false
+                        }
+                    }
+                    def Xform "Rope2"
+                    {
+                        double inputs:scale_y
+                        double inputs:scale_y.connect = </CargoHoist/Ropes.outputs:length>
+                        double3 xformOp:translate = (1.4, 0.0, 1.4)
+                        double3 xformOp:scale = (1.0, 1.0, 1.0)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                        def Cylinder "Line"
+                        {
+                            uniform token axis = "Y"
+                            double radius = 0.012
+                            double height = 1.0
+                            double3 xformOp:translate = (0.0, 0.5, 0.0)
+                            uniform token[] xformOpOrder = ["xformOp:translate"]
+                            color3f[] primvars:displayColor = [(0.2, 0.21, 0.22)]
+                            custom bool physics:collisionEnabled = false
+                        }
+                    }
+                    def Xform "Rope3"
+                    {
+                        double inputs:scale_y
+                        double inputs:scale_y.connect = </CargoHoist/Ropes.outputs:length>
+                        double3 xformOp:translate = (-1.4, 0.0, 1.4)
+                        double3 xformOp:scale = (1.0, 1.0, 1.0)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                        def Cylinder "Line"
+                        {
+                            uniform token axis = "Y"
+                            double radius = 0.012
+                            double height = 1.0
+                            double3 xformOp:translate = (0.0, 0.5, 0.0)
+                            uniform token[] xformOpOrder = ["xformOp:translate"]
+                            color3f[] primvars:displayColor = [(0.2, 0.21, 0.22)]
+                            custom bool physics:collisionEnabled = false
+                        }
+                    }
+                }
+                def Xform "Shape"
+                {
+                    def Cube "Post0"
+                    {
+                        double size = 1.0
+                        double3 xformOp:translate = (-1.4, 0.55, -1.4)
+                        double3 xformOp:scale = (0.1, 1.1, 0.1)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                        color3f[] primvars:displayColor = [(0.75, 0.4, 0.1)]
+                        custom bool physics:collisionEnabled = false
+                    }
+                    def Cube "Post1"
+                    {
+                        double size = 1.0
+                        double3 xformOp:translate = (1.4, 0.55, -1.4)
+                        double3 xformOp:scale = (0.1, 1.1, 0.1)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                        color3f[] primvars:displayColor = [(0.75, 0.4, 0.1)]
+                        custom bool physics:collisionEnabled = false
+                    }
+                    def Cube "Post2"
+                    {
+                        double size = 1.0
+                        double3 xformOp:translate = (1.4, 0.55, 1.4)
+                        double3 xformOp:scale = (0.1, 1.1, 0.1)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                        color3f[] primvars:displayColor = [(0.75, 0.4, 0.1)]
+                        custom bool physics:collisionEnabled = false
+                    }
+                    def Cube "Post3"
+                    {
+                        double size = 1.0
+                        double3 xformOp:translate = (-1.4, 0.55, 1.4)
+                        double3 xformOp:scale = (0.1, 1.1, 0.1)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                        color3f[] primvars:displayColor = [(0.75, 0.4, 0.1)]
+                        custom bool physics:collisionEnabled = false
+                    }
+                }
+            }
+        }
+    }
+}

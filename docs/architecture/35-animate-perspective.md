@@ -57,7 +57,7 @@ the timeline as data.
 | Camera switch (single target) | explicit selection (`SetActiveCamera` for the director, `SetUserCamera`/`ObserveAvatar` for the operator) → `ActivateCamera` → `lunco_viewport_core::SceneViewport::active_camera`, reconciled each frame (`usd-bevy-camera/src/camera_switch.rs`) | one viewport authority |
 | Mounted follower cameras | `def Camera` under a body → `MountFollower`, re-aimed each frame via `lunco:cameraLookAt` (`usd-bevy-camera/src/camera_mount.rs`) | |
 | Event bus (jump-target source) | `TelemetryEvent { name, source, … }`; `SENSOR_ENTER`/`SENSOR_EXIT` carry sensor and body identity; `TriggerZone` adds named geofence pulses; `emit()`/`wait_for()` | |
-| Declarative timeline data | Typed step maps with exactly one operation word (`move_to`, `move_to_entity`, `possess`, `brake`, `cmd`, `emit`, `wait`, or `wait_event`), persisted in `<twin>/timelines/*.json`; `RunTimeline`/`Register`/`List`/`Get` (`lunco-scripting-rhai-runtime/src/commands.rs`) | |
+| Declarative timeline data | Typed step maps with exactly one operation word (`move_to`, `move_to_entity`, `possess`, `brake`, `cmd`, `emit`, `wait`, `wait_event`, `set_ports`, `wait_ports`, or `release`), each with an optional `name` and `timeout`, persisted in `<twin>/timelines/*.json`; `RunTimeline`/`Register`/`List`/`Get` (`lunco-scripting-rhai-runtime/src/commands.rs`) | |
 | 1-D transport widget (the seed) | `animation_transport_section` — play/pause/rewind + scrub slider + rate (`lunco-luncosim-edit-inspector-ui/src/inspector.rs`) | |
 | Reactive multi-instance panel host | `VizPanel`, a tab per plot whose sheet `plot_sheets` publishes (`lunco-viz/src/panel.rs,plot_sheets.rs`) | pattern to copy |
 | Pannable/zoomable 2D paint plane | the `<diagram>` element of `lunco-ui`, with the scene, viewport, selection and tools of `lunco-canvas` | track-canvas base |
@@ -147,6 +147,14 @@ scrubbing shows the correct camera.
 This slice is the highest-value first step: smallest surface, immediately
 visible in the 3D view even before any timeline UI exists, and it converts the
 worst opaque cinematic piece (the `set_camera` calls) into inspectable data.
+
+**As built for missions:** `scripting/lib/shot_list.rhai` keeps both halves as data
+that a scenario passes in. VIEWS names each framing: the prim the camera goes
+with, the prim it looks at, an orbit, a lens, a shake. CUTS says when each is on,
+by mission step, by seconds since that step began, or by port conditions; the
+first that fits wins. `problems(views, cuts)` lists every mistake at the start.
+A shot changes without a change to the mission, because cuts read the step's
+name from `TIMELINE_STEP` and never drive it.
 
 ## Decision 3 — Marker-anchored keys for gated beats
 

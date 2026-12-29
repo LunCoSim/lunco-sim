@@ -86,11 +86,12 @@ pub use structural::{
     MaxContactImpulse, StructuralCrash, StructuralLimits, StructuralLimitsPlugin, break_joint,
 };
 pub use support::{
-    JointHeldByPhysics, PHYSICS_INITIALIZATION_POLICY_HOOK, PhysicsInitializationCheck,
-    PhysicsInitializationDecision, PhysicsInitializationExternalValidator,
-    PhysicsInitializationInvalid, PhysicsInitializationPaused, PhysicsInitializationPending,
-    PhysicsInitializationPolicy, PhysicsInitializationSubject, PhysicsJointDetachRequested,
-    PhysicsJointDetachSet, PhysicsJointLink, PhysicsJointPending, PhysicsJointPrepared,
+    FilteredPairs, JointHeldByPhysics, PHYSICS_INITIALIZATION_POLICY_HOOK,
+    PhysicsInitializationCheck, PhysicsInitializationDecision,
+    PhysicsInitializationExternalValidator, PhysicsInitializationInvalid,
+    PhysicsInitializationPaused, PhysicsInitializationPending, PhysicsInitializationPolicy,
+    PhysicsInitializationSubject, PhysicsJointDetachRequested, PhysicsJointDetachSet,
+    PhysicsJointFastening, PhysicsJointLink, PhysicsJointPending, PhysicsJointPrepared,
     PhysicsJointTopologyPending, PhysicsSupportContact, PhysicsSupportFootprint, PhysicsSupportSet,
     PhysicsSupportState, PhysicsWheelAxle, PhysicsWheelContact, PhysicsWheelRaycastFilter,
     STRICT_AUTHORED_INITIALIZATION_POLICY, evaluate_initialization_policy,

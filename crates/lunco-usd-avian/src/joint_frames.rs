@@ -167,6 +167,7 @@ pub(super) fn refresh_joint_frames(
             world
                 .entity_mut(entity)
                 .remove::<lunco_physics::PhysicsJointLink>()
+                .remove::<lunco_physics::PhysicsJointFastening>()
                 .remove::<JointDamping>()
                 .insert((
                     pending,

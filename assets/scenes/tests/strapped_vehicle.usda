@@ -1,0 +1,61 @@
+#usda 1.0
+(
+    defaultPrim = "StrappedVehicle"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "StrappedVehicle" (
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    kind = "assembly"
+    doc = "A rover on a loose deck, held by a strap: a fixed joint that is excluded from the articulation. Its wheels must carry it before and after the strap opens."
+    prepend apiSchemas = ["LunCoCatalogAPI"]
+)
+{
+    uniform bool lunco:spawnable = false
+    def Cube "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, -0.5, 0.0)
+        double3 xformOp:scale = (200.0, 1.0, 200.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+    def Cube "Deck" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 0.15, 0.0)
+        double3 xformOp:scale = (5.0, 0.3, 7.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        float physics:mass = 4000
+    }
+    def Xform "Rover" (
+        prepend references = @lunco://vessels/rovers/ackermann_rover.usda@</AckermannRover>
+        variants = { string "drivetrain" = "raycast" }
+    )
+    {
+        double3 xformOp:translate = (0.0, 1.2744, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def PhysicsFixedJoint "Strap"
+    {
+        rel physics:body0 = </StrappedVehicle/Deck>
+        rel physics:body1 = </StrappedVehicle/Rover>
+        point3f physics:localPos0 = (0.0, 0.5, 0.0)
+        point3f physics:localPos1 = (0.0, -0.9744, 0.0)
+        uniform bool physics:excludeFromArticulation = true
+    }
+    def Scope "Scenario"
+    {
+        def Scope "Test" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/strapped_vehicle.rhai@
+        }
+    }
+}

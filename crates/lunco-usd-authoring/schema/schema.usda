@@ -273,8 +273,8 @@ class "LunCoTerrainLayerAPI" (
 )
 {
     uniform token lunco:layer = "" (
-        doc = "Which layer kind this prim is: `dem`, `craters`, `rocks`,\n        `overzoom`, plus `rock` (one\n        hand-placed boulder) and `edit` (one brush edit). Uniform: a layer cannot\n        change kind over time."
-        allowedTokens = ["", "dem", "craters", "rocks", "rock", "overzoom", "edit"]
+        doc = "Which layer kind this prim is: `dem`, `craters`, `rocks`,\n        `overzoom`, `fine_craters` (small craters and hummocks that the\n        terrain shader shades for every pixel and that contacts carry), plus `rock` (one\n        hand-placed boulder) and `edit` (one brush edit). Uniform: a layer cannot\n        change kind over time."
+        allowedTokens = ["", "dem", "craters", "rocks", "rock", "overzoom", "fine_craters", "edit"]
     )
     asset lunco:layer:demSource = @@ (
         doc = "Path to the DEM source, resolved against the open document —\n        the `dem` (ground) layer.\n\n        `asset`, not `string`. A DEM source is a genuine asset reference: only an\n        `asset` is seen by USD's resolver and discoverable by anything that walks a\n        layer for the files a scene depends on — asset-sync's reference closure,\n        packaging, `usdzip`. Held as a `string` the DEM travelled nowhere."
@@ -347,6 +347,39 @@ class "LunCoTerrainLayerAPI" (
     )
     float lunco:layer:reliefScale = 0.0 (
         doc = "Vertical relief scale factor."
+    )
+    float lunco:layer:outsideMaxFeature = 0.0 (
+        doc = "fine_craters: largest crater radius outside the local DEM, metres; shaded only."
+    )
+    float lunco:layer:depthRatioOld = 0.0 (
+        doc = "fine_craters: depth of the oldest craters as a fraction of their radius; depthRatio is that of fresh ones."
+    )
+    float lunco:layer:freshness = 0.0 (
+        doc = "fine_craters: exponent of the age draw; higher leaves fewer fresh craters."
+    )
+    double2 lunco:layer:clearFrom (
+        doc = "fine_craters: one end of a strip that stays free of larger craters, terrain-local X and Z in metres."
+    )
+    double2 lunco:layer:clearTo (
+        doc = "fine_craters: the other end of the strip; the same point when absent."
+    )
+    float lunco:layer:clearRadius = 0.0 (
+        doc = "fine_craters: half the width of the strip, metres; 0 for no strip."
+    )
+    float lunco:layer:clearMaxFeature = 0.0 (
+        doc = "fine_craters: largest crater radius left in the strip, metres."
+    )
+    double2 lunco:layer:clear2From (
+        doc = "fine_craters: one end of a strip that stays free of larger craters, terrain-local X and Z in metres."
+    )
+    double2 lunco:layer:clear2To (
+        doc = "fine_craters: the other end of the strip; the same point when absent."
+    )
+    float lunco:layer:clear2Radius = 0.0 (
+        doc = "fine_craters: half the width of the strip, metres; 0 for no strip."
+    )
+    float lunco:layer:clear2MaxFeature = 0.0 (
+        doc = "fine_craters: largest crater radius left in the strip, metres."
     )
     float lunco:layer:dynamicFrac = 0.0 (
         doc = "Fraction of scattered instances that are dynamic rigid bodies."

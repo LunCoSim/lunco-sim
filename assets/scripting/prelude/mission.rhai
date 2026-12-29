@@ -212,8 +212,21 @@ fn __init_mission(me, ctx) {
 //   #{ emit: "NAME", value: v }                   emit a telemetry marker once
 //   #{ wait: 5.0 }                                dwell N seconds
 //   #{ wait_event: "NAME" }                       hold until an event arrives
+//   #{ set_ports: "/path", ports: #{ doors: 1.0 } }  write inputs of one prim together
+//   #{ wait_ports: [["/path.port", ">", 0.5]], hold: 0.0 }
+//                                                 hold until every condition is true, and stays
+//                                                 so for `hold` seconds; < <= > >= are known.
+//                                                 `or_ports` is a second list that is enough too
+//   #{ release: "/path/of/a/Joint" }              open a strap, latch or hitch
+// Every step may add `name: "Doors"`: TIMELINE_STEP is sent with it when the step
+// starts. Every step may add `timeout: 30.0` (simulated seconds): a step that is
+// not done by then sends TIMELINE_TIMEOUT with its name and the timeline ends as
+// failed. A write or release that LunCoSim rejects also ends it, with
+// TIMELINE_REJECTED.
 // Any drive/brake step may add `subject: "/path"` to act on that entity instead
 // of the timeline's host (so one scenario can orchestrate a separate vessel).
+// A timeline may name a `step_port: "/Prim/Path.port"`, an input that receives the
+// number of the running step (from 1), for displays, recordings and other models.
 // Unknown steps are rejected by the Rust command boundary before execution.
 //
 // `RunTimeline` owns progression internally. Scenario rhai supplies declarative
@@ -242,7 +255,104 @@ fn __timeline_operations(s) {
     if s.emit != () { out.push("emit"); }
     if s.wait != () { out.push("wait"); }
     if s.wait_event != () { out.push("wait_event"); }
+    if s.set_ports != () { out.push("set_ports"); }
+    if s.wait_ports != () { out.push("wait_ports"); }
+    if s.release != () { out.push("release"); }
     out
+}
+
+/// Split `/Prim/Path.port` into the prim's path and the port's name.
+fn __timeline_port(text) {
+    let at = if type_of(text) == "string" { text.index_of(".") } else { -1 };
+    if at < 2 { throw "timeline port must be written as /Prim/Path.port, got " + text; }
+    #{ prim: text.sub_string(0, at), port: text.sub_string(at + 1) }
+}
+
+/// The live prim a step reads or writes. A simulation script may only touch what
+/// it has declared; a timeline declares it from its data when it gets there.
+fn __timeline_prim(path, writes) {
+    let id = find_path(path);
+    if id == () || id <= 0 || execution_context().clock != "simulation" { return id; }
+    if writes { track_entity_write(id); } else { track_entity_read(id); }
+    id
+}
+
+/// Value of `"/Prim/Path.port"`, or () while it has none. A joint has a commanded
+/// and a measured `angle`: the measured one counts.
+fn port_value(text) {
+    let at = __timeline_port(text);
+    let id = __timeline_prim(at.prim, false);
+    if id == () || id <= 0 { return (); }
+    let record = read_ports(id, [at.port]);
+    let v = ();
+    if record != () && record.ports != () {
+        for p in record.ports { if v == () || p.direction != "in" { v = p.value; } }
+    }
+    v
+}
+
+/// Does `[ "/Prim/Path.port", ">", value ]` hold now? A port that is not there yet does not.
+fn __timeline_condition(c) {
+    if type_of(c) != "array" || c.len() != 3 { throw "timeline condition must be [port, comparison, value]"; }
+    let v = port_value(c[0]);
+    if v == () { return false; }
+    switch c[1] {
+        "<" => v < c[2], "<=" => v <= c[2], ">" => v > c[2], ">=" => v >= c[2],
+        _ => throw "timeline condition does not know the comparison " + c[1]
+    }
+}
+
+/// True when a command was accepted; else say which one was not, which ends the timeline.
+fn __timeline_accepted(what, reply) {
+    if reply != () && reply.ok == true { return true; }
+    print("timeline: " + what + " was rejected: " + reply);
+    emit("TIMELINE_REJECTED", what);
+    false
+}
+
+/// Say which step starts, and write its number to the timeline's port.
+fn __timeline_announce(name, number, step_port) {
+    emit("TIMELINE_STEP", name);
+    if step_port == () { return; }
+    let at = __timeline_port(step_port);
+    write_ports(__timeline_prim(at.prim, true), [[at.port, number]]);
+}
+
+fn __timeline_late(label, limit) {
+    print("timeline: step '" + label + "' was not done in " + limit + " s");
+    emit("TIMELINE_TIMEOUT", label);
+}
+
+/// End `body` as failed when it takes longer than `limit` seconds. The watch runs
+/// beside it: a parallel group fails as soon as one part fails.
+fn __timeline_limited(label, body, limit) {
+    let finished = false;
+    let begin = once(|m| { finished = false; });
+    let end = once(|m| { finished = true; });
+    let over = par_race([wait(limit), wait_until(|m| finished)]);
+    let verdict = check(|m| { if !finished { __timeline_late(label, limit); } finished });
+    let work = seq([begin, body, end]);
+    let watch = seq([over, verdict]);
+    par_all([work, watch])
+}
+
+/// Give a step its name and its time limit.
+fn __timeline_framed(s, leaf, number, step_port) {
+    let name = s.name;
+    let body = leaf;
+    if name != () {
+        let announce = once(|m| __timeline_announce(name, number, step_port));
+        body = seq([announce, leaf]);
+    }
+    if s.timeout == () { return body; }
+    let label = if name != () { name } else { __timeline_operations(s)[0] };
+    __timeline_limited(label, body, s.timeout)
+}
+
+/// Whether all conditions, each `["/Prim/Path.port", ">", value]`, hold now.
+fn ports_hold(conditions) {
+    for c in conditions { if !__timeline_condition(c) { return false; } }
+    true
 }
 
 /// Lower ONE data step to an explicit task leaf (closures capture its fields).
@@ -298,9 +408,44 @@ fn timeline_step(s) {
     }
     if s.wait != () { return wait(s.wait); }
     if s.wait_event != () { return wait_for(s.wait_event); }
+    if s.set_ports != () {
+        if type_of(s.ports) != "map" { throw "timeline set_ports needs a map `ports`"; }
+        let path = s.set_ports;
+        let ports = s.ports;
+        let writes = [];
+        for name in ports.keys() { writes.push([name, ports[name]]); }
+        return check(|m| __timeline_accepted("set_ports " + path, write_ports(__timeline_prim(path, true), writes)));
+    }
+    if s.wait_ports != () {
+        for c in s.wait_ports { __timeline_port(c[0]); }
+        if s.or_ports != () { for c in s.or_ports { __timeline_port(c[0]); } }
+        let hold = if s.hold != () { s.hold } else { 0.0 };
+        let since = ();
+        return wait_until(|m| {
+            if !ports_hold(s.wait_ports) && (s.or_ports == () || !ports_hold(s.or_ports)) { since = (); return false; }
+            let now = clock_snapshot().world_sim_s;
+            if since == () { since = now; }
+            now - since >= hold
+        });
+    }
+    if s.release != () {
+        return check(|m| __timeline_accepted("release " + s.release,
+            cmd("DetachJoint", #{ target: __timeline_prim(s.release, true), intent: "Interactive" })));
+    }
     throw "timeline step operation is not implemented"
 }
 
 /// Lower a whole data timeline (array of data steps) to task leaves. Call ONCE
 /// in `task(me, ctx)` and return the tree to the native task kernel.
-fn compile_timeline(steps) { steps.map(|s| timeline_step(s)) }
+fn compile_timeline(steps) { compile_timeline(steps, ()) }
+
+/// The same, with an input (`/Prim/Path.port`, or `()`) that receives the number
+/// of the running named step, counted from 1.
+fn compile_timeline(steps, step_port) {
+    let out = []; let number = 0;
+    for s in steps {
+        if s.name != () { number += 1; }
+        out.push(__timeline_framed(s, timeline_step(s), number, step_port));
+    }
+    out
+}

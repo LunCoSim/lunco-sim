@@ -8,8 +8,9 @@
 use avian3d::dynamics::integrator::VelocityIntegrationData;
 use avian3d::dynamics::rigid_body::{RigidBodyQueryReadOnly, forces::AccumulatedLocalAcceleration};
 use avian3d::prelude::{
-    Collider, Forces, Physics, PhysicsSchedule, PhysicsSystems, PhysicsTime, RigidBody,
-    SimpleCollider, SolverSystems, Substeps, WriteRigidBodyForces,
+    Collider, ColliderOf, ColliderTransform, Forces, Physics, PhysicsSchedule, PhysicsStepSystems,
+    PhysicsSystems, PhysicsTime, Position, RigidBody, Rotation, SimpleCollider, SolverSystems,
+    Substeps, WriteRigidBodyForces,
 };
 use bevy::ecs::{
     query::{QueryData, QueryFilter},
@@ -105,6 +106,11 @@ pub(crate) fn install(app: &mut App) {
 
     app.add_systems(
         PhysicsSchedule,
+        place_child_colliders.in_set(PhysicsStepSystems::Finalize),
+    );
+
+    app.add_systems(
+        PhysicsSchedule,
         validate_native_velocity_increments
             .after(IntegrationSystems::UpdateVelocityIncrements)
             .before(SolverSystems::Substep),
@@ -121,6 +127,39 @@ pub(crate) fn install(app: &mut App) {
             SolverSystems::StoreContactImpulses.run_if(crate::physics_is_live),
         ),
     );
+}
+
+type MovedBody = (With<RigidBody>, Or<(Changed<Position>, Changed<Rotation>)>);
+
+/// Carry the colliders below a body to the pose the solver has just given it.
+///
+/// Avian derives their poses at the start of a step only. A ray cast after the
+/// step starts from solved bodies, so it would meet the deck of a moving ship
+/// one step behind: at 100 m/s and 60 Hz that is 1.7 m, and a wheel on that deck
+/// finds nothing under it. Avian recomputes the bounds of moving bodies right
+/// after this set, from the poses written here. The next step starts with the
+/// same values, so contacts do not change.
+fn place_child_colliders(
+    bodies: Query<(&Position, &Rotation), MovedBody>,
+    mut colliders: Query<
+        (
+            &ColliderTransform,
+            &ColliderOf,
+            &mut Position,
+            &mut Rotation,
+        ),
+        Without<RigidBody>,
+    >,
+) {
+    for (local, owner, mut position, mut rotation) in &mut colliders {
+        let Ok((body_position, body_rotation)) = bodies.get(owner.body) else {
+            continue;
+        };
+        position.set_if_neq(Position(
+            body_position.0 + (body_rotation.0 * local.translation).as_dvec3(),
+        ));
+        rotation.set_if_neq(Rotation((body_rotation.0 * local.rotation).normalize()));
+    }
 }
 
 fn begin_native_step(

@@ -32,14 +32,7 @@ const LIGHT_PORTS: [&str; 5] = [
 ];
 
 /// The transform ports, in declaration order.
-const TRANSFORM_PORTS: [&str; 6] = [
-    "translation_x",
-    "translation_y",
-    "translation_z",
-    "scale_x",
-    "scale_y",
-    "scale_z",
-];
+const TRANSFORM_PORTS: [&str; 6] = lunco_port_core::TRANSFORM_INPUTS;
 
 #[repr(u64)]
 #[derive(Clone, Copy)]

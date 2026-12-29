@@ -2643,6 +2643,12 @@ fn build_usd_physics_joints(
                 });
         }
 
+        if attached && pending.fastening {
+            commands
+                .entity(joint_entity)
+                .try_insert(lunco_physics::PhysicsJointFastening);
+        }
+
         // JointDamping must live on the same entity as the Avian joint. The
         // joint itself is still parked until both bodies enter the island graph;
         // inserting this carrier now means the damping is present from the
@@ -4098,6 +4104,40 @@ def Xform \"Host\" ( prepend apiSchemas = [\"PhysicsRigidBodyAPI\"] )\n{\n\
         )
         .expect("a joint mounted on a static body still reads");
         assert_eq!(j.body0_path, "/Host");
+    }
+
+    #[test]
+    fn exclude_from_articulation_makes_a_joint_a_fastening() {
+        let read = |name: &str, authored: &str| {
+            let stage = write_and_compose(
+                name,
+                &MOUNT_FIXTURE.replace(
+                    "physics:axis = \"Y\"\n",
+                    &format!("physics:axis = \"Y\"\n{authored}"),
+                ),
+            );
+            read_joint_spec(
+                &stage.view(),
+                &SdfPath::new("/Host/Mount/YawJoint").unwrap(),
+            )
+            .map(|joint| joint.fastening)
+        };
+        assert_eq!(read("fasten_default.usda", ""), Some(false));
+        assert_eq!(
+            read(
+                "fasten_on.usda",
+                "uniform bool physics:excludeFromArticulation = true\n"
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            read(
+                "fasten_bad.usda",
+                "uniform string physics:excludeFromArticulation = \"yes\"\n"
+            ),
+            None,
+            "a value of the wrong type rejects the joint"
+        );
     }
 
     #[test]
