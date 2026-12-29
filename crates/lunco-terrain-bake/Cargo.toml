@@ -14,6 +14,7 @@ name = "dem_worker"
 path = "src/bin/dem_worker.rs"
 
 [dependencies]
+libm = { workspace = true }
 # The pure `HeightSource` trait (std + serde only) the resampler samples through.
 lunco-terrain-core = { workspace = true }
 # `HeightGrid`, `CraterLayer`/`SizeDist`, `sample_layer`/`Placement`, `MeshData`.

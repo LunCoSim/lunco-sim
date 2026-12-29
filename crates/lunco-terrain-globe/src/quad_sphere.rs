@@ -244,7 +244,7 @@ pub fn subdivide_face(
         let outer_chord_radius = if region.radius_m >= std::f64::consts::PI * body_radius {
             2.0 * body_radius
         } else {
-            2.0 * body_radius * (region.radius_m / (2.0 * body_radius)).sin()
+            2.0 * body_radius * libm::sin(region.radius_m / (2.0 * body_radius))
         };
         let center_distance = tile_center_local.distance(region.center);
         if center_distance > outer_chord_radius + tile_size {

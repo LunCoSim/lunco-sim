@@ -1780,7 +1780,7 @@ fn lead_owned_rover_render(
     // Ease the offset toward its target over ~TAU seconds (frame-rate independent),
     // so tapping/releasing input never leaps or snaps the visual.
     const TAU: f32 = 0.12;
-    let alpha = 1.0 - (-time.delta_secs() / TAU).exp();
+    let alpha = 1.0 - libm::expf(-time.delta_secs() / TAU);
     for (e, gid) in q_rovers.iter() {
         if !reg.owns(local.0, gid.get()) {
             continue;
@@ -2981,7 +2981,7 @@ pub fn drain_pending_corrections(
     timeline: Res<lunco_core_runtime::SimulationTimeline>,
     mut corrected: MessageWriter<lunco_core_session::BodyPoseCorrected>,
 ) {
-    let frac = 1.0 - (-timeline.secs_per_tick() / CORRECTION_TAU).exp(); // per-tick drain fraction
+    let frac = 1.0 - libm::exp(-timeline.secs_per_tick() / CORRECTION_TAU); // per-tick drain fraction
     // Corrected body → the pivot it turned about, its translation and its turn.
     let mut moved = HashMap::new();
     for (e, mut pos, mut rot, mut pc) in q.iter_mut() {

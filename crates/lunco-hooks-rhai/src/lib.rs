@@ -22,14 +22,17 @@ use lunco_hooks::{
 use rhai::{AST, Dynamic, Engine, Scope};
 
 mod integers;
+mod real_math;
 mod strings;
 mod tables;
 
 /// Install value operations shared by hooks and world-bound scripts. Unsigned
-/// ABI values retain their type and compare exactly with signed Rhai literals.
+/// ABI values retain their type and compare exactly with signed Rhai literals;
+/// elementary functions give the same bits on every platform.
 pub fn register_value_functions(engine: &mut Engine) {
     strings::register_string_functions(engine);
     integers::register_integer_functions(engine);
+    real_math::register_real_functions(engine);
     tables::register_table_functions(engine);
     engine.register_fn("parse_toml", parse_toml);
 }

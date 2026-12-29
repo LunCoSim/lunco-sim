@@ -6,6 +6,7 @@ license.workspace = true
 description = "Local high-detail DEM ground terrain (surface scale): heightfield colliders, CDLOD tile streaming, big_space per-tile anchoring. The 'surface' projection of the terrain family; pairs with lunco-terrain-globe over the shared lunco-terrain-core LOD spine."
 
 [dependencies]
+libm = { workspace = true }
 lunco-camera-core = { path = "../lunco-camera-core" }
 lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-cosim-core = { path = "../lunco-cosim-core" }

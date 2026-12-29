@@ -63,7 +63,8 @@ impl FarHorizonProfile {
     /// samples and periodic across azimuth zero.
     pub fn elevation_at(&self, azimuth_rad: f64) -> f64 {
         let n = self.elevations_rad.len();
-        let position = azimuth_rad.rem_euclid(std::f64::consts::TAU) / std::f64::consts::TAU * n as f64;
+        let position =
+            azimuth_rad.rem_euclid(std::f64::consts::TAU) / std::f64::consts::TAU * n as f64;
         let lower = (position.floor() as usize) % n;
         let upper = (lower + 1) % n;
         let t = position - position.floor();
@@ -72,13 +73,13 @@ impl FarHorizonProfile {
 
     /// Whether a ray in the terrain's local frame points below the skyline.
     pub fn blocks(&self, local_direction: DVec3) -> bool {
-        let horizontal = local_direction.x.hypot(local_direction.z);
+        let horizontal = libm::hypot(local_direction.x, local_direction.z);
         if horizontal == 0.0 {
             // Straight up is above any skyline; straight down meets the ground.
             return local_direction.y <= 0.0;
         }
-        let elevation = local_direction.y.atan2(horizontal);
-        let azimuth = local_direction.z.atan2(local_direction.x);
+        let elevation = libm::atan2(local_direction.y, horizontal);
+        let azimuth = libm::atan2(local_direction.z, local_direction.x);
         elevation < self.elevation_at(azimuth)
     }
 }
@@ -114,6 +115,11 @@ mod tests {
         let a = FarHorizonProfile::from_degrees(&[1.0, 2.0, 3.0, 4.0]).unwrap();
         let b = FarHorizonProfile::from_degrees(&[1.0, 2.0, 3.0, 4.5]).unwrap();
         assert_ne!(a.key(), b.key());
-        assert_eq!(a.key(), FarHorizonProfile::from_degrees(&[1.0, 2.0, 3.0, 4.0]).unwrap().key());
+        assert_eq!(
+            a.key(),
+            FarHorizonProfile::from_degrees(&[1.0, 2.0, 3.0, 4.0])
+                .unwrap()
+                .key()
+        );
     }
 }

@@ -946,7 +946,7 @@ pub(crate) fn profile_for_terrain(
 }
 
 /// The content key versions the current sampling math and packed raster layout.
-const CACHE_FORMAT_VERSION: u64 = 10;
+const CACHE_FORMAT_VERSION: u64 = 11;
 
 /// The derived-layer cache identity and serialization contract. Native miss
 /// handling admits row jobs explicitly; the serial web consumer uses the same

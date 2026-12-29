@@ -364,7 +364,7 @@ fn sight_geometry(
                     shapes.bounding_radius(target, centre)
                 }
             };
-            let angular_radius = (radius.max(0.0) / range).min(1.0).asin();
+            let angular_radius = libm::asin((radius.max(0.0) / range).min(1.0));
             Ok(ResolvedSight {
                 direction,
                 range_m: Some(range),

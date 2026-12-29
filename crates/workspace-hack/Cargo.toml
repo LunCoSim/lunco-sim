@@ -109,6 +109,7 @@ image = { version = "0.25", default-features = false, features = ["hdr", "jpeg",
 indexmap = { version = "2", features = ["serde"] }
 itertools = { version = "0.14" }
 kurbo = { version = "0.13" }
+libm = { version = "0.2" }
 linebender_resource_handle = { version = "0.1", default-features = false, features = ["std"] }
 litemap = { version = "0.8", default-features = false, features = ["alloc"] }
 log = { version = "0.4", default-features = false, features = ["max_level_debug", "release_max_level_info", "std"] }
@@ -129,7 +130,7 @@ raw-window-handle = { version = "0.6", default-features = false, features = ["st
 regex-automata = { version = "0.4" }
 regex-syntax = { version = "0.8" }
 rhai = { version = "1", features = ["internals", "metadata", "sync"] }
-rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "141e54bdec6fee209959c161a5d85881513dab38", features = ["wire-replay"] }
+rumoca-eval-solve = { git = "https://github.com/LunCoSim/rumoca", rev = "6e2b83074f0031749daa790de36287507531875f", features = ["wire-replay"] }
 rustc-hash = { version = "1" }
 serde = { version = "1", features = ["alloc", "derive", "rc"] }
 serde_core = { version = "1", features = ["alloc", "rc"] }
@@ -251,6 +252,7 @@ image = { version = "0.25", default-features = false, features = ["hdr", "jpeg",
 indexmap = { version = "2", features = ["serde"] }
 itertools = { version = "0.14" }
 kurbo = { version = "0.13" }
+libm = { version = "0.2" }
 linebender_resource_handle = { version = "0.1", default-features = false, features = ["std"] }
 litemap = { version = "0.8", default-features = false, features = ["alloc"] }
 log = { version = "0.4", default-features = false, features = ["max_level_debug", "release_max_level_info", "std"] }
@@ -271,7 +273,7 @@ raw-window-handle = { version = "0.6", default-features = false, features = ["st
 regex-automata = { version = "0.4" }
 regex-syntax = { version = "0.8" }
 rhai = { version = "1", features = ["internals", "metadata", "sync"] }
-rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "141e54bdec6fee209959c161a5d85881513dab38", features = ["wire-replay"] }
+rumoca-eval-solve = { git = "https://github.com/LunCoSim/rumoca", rev = "6e2b83074f0031749daa790de36287507531875f", features = ["wire-replay"] }
 rustc-hash = { version = "1" }
 serde = { version = "1", features = ["alloc", "derive", "rc"] }
 serde_core = { version = "1", features = ["alloc", "rc"] }
@@ -323,16 +325,8 @@ bumpalo = { version = "3", features = ["allocator-api2"] }
 codespan-reporting = { version = "0.13" }
 data-encoding = { version = "2" }
 digest = { version = "0.11", features = ["alloc", "mac", "oid", "zeroize"] }
-faer = { version = "0.24", default-features = false, features = ["npy", "rand", "rayon", "sparse-linalg"] }
-faer-traits = { version = "0.24" }
 form_urlencoded = { version = "1" }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
-gemm = { version = "0.19", default-features = false, features = ["rayon"] }
-gemm-c32 = { version = "0.19", default-features = false, features = ["rayon"] }
-gemm-c64 = { version = "0.19", default-features = false, features = ["rayon"] }
-gemm-common = { version = "0.19", default-features = false, features = ["rayon"] }
-gemm-f32 = { version = "0.19", default-features = false, features = ["rayon"] }
-gemm-f64 = { version = "0.19", default-features = false, features = ["rayon"] }
 getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
 gimli = { version = "0.32", default-features = false, features = ["read", "std", "write"] }
 http = { version = "1" }
@@ -343,7 +337,6 @@ mio = { version = "1", features = ["net", "os-ext"] }
 nix = { version = "0.31", default-features = false, features = ["event", "ioctl", "signal"] }
 nom = { version = "7" }
 num-complex = { version = "0.4", default-features = false, features = ["rand"] }
-private-gemm-x86 = { version = "0.1", default-features = false, features = ["rayon"] }
 rand-93f6ce9d446188ac = { package = "rand", version = "0.10" }
 rand-c38e5c1d305a1b54 = { package = "rand", version = "0.8" }
 rand_core = { version = "0.6", default-features = false, features = ["std"] }
@@ -377,16 +370,8 @@ cc = { version = "1", default-features = false, features = ["parallel"] }
 codespan-reporting = { version = "0.13" }
 data-encoding = { version = "2" }
 digest = { version = "0.11", features = ["alloc", "mac", "oid", "zeroize"] }
-faer = { version = "0.24", default-features = false, features = ["npy", "rand", "rayon", "sparse-linalg"] }
-faer-traits = { version = "0.24" }
 form_urlencoded = { version = "1" }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
-gemm = { version = "0.19", default-features = false, features = ["rayon"] }
-gemm-c32 = { version = "0.19", default-features = false, features = ["rayon"] }
-gemm-c64 = { version = "0.19", default-features = false, features = ["rayon"] }
-gemm-common = { version = "0.19", default-features = false, features = ["rayon"] }
-gemm-f32 = { version = "0.19", default-features = false, features = ["rayon"] }
-gemm-f64 = { version = "0.19", default-features = false, features = ["rayon"] }
 getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
 gimli = { version = "0.32", default-features = false, features = ["read", "std", "write"] }
 http = { version = "1" }
@@ -397,7 +382,6 @@ mio = { version = "1", features = ["net", "os-ext"] }
 nix = { version = "0.31", default-features = false, features = ["event", "ioctl", "signal"] }
 nom = { version = "7" }
 num-complex = { version = "0.4", default-features = false, features = ["rand"] }
-private-gemm-x86 = { version = "0.1", default-features = false, features = ["rayon"] }
 rand-93f6ce9d446188ac = { package = "rand", version = "0.10" }
 rand-c38e5c1d305a1b54 = { package = "rand", version = "0.8" }
 rand_core = { version = "0.6", default-features = false, features = ["std"] }

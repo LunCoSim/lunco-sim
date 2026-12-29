@@ -121,8 +121,8 @@ pub fn solve_kepler(mean_anomaly_rad: f64, e: f64) -> f64 {
     // High-eccentricity orbits converge better seeded at π.
     let mut ecc_anom = if e > 0.8 { std::f64::consts::PI } else { m };
     for _ in 0..30 {
-        let f = ecc_anom - e * ecc_anom.sin() - m;
-        let fp = 1.0 - e * ecc_anom.cos();
+        let f = ecc_anom - e * libm::sin(ecc_anom) - m;
+        let fp = 1.0 - e * libm::cos(ecc_anom);
         // Near-parabolic eccentricities drive the derivative towards zero at
         // periapsis; taking the step there throws the iterate to infinity and
         // poisons every later pass. Keep the best iterate so far and let the
@@ -136,7 +136,7 @@ pub fn solve_kepler(mean_anomaly_rad: f64, e: f64) -> f64 {
             break;
         }
     }
-    let residual = ecc_anom - e * ecc_anom.sin() - m;
+    let residual = ecc_anom - e * libm::sin(ecc_anom) - m;
     if residual.abs() > 1e-9 {
         warn!("[kepler] Newton solve did not converge (M={m}, e={e}, residual={residual:e})");
     }
@@ -206,21 +206,23 @@ impl KeplerianElements {
         // angles are then counted from +X and from the node.
         let node = DVec3::Z.cross(normal).try_normalize().unwrap_or(DVec3::X);
         let across = normal.cross(node);
-        let in_plane = |v: DVec3| v.dot(across).atan2(v.dot(node));
+        let in_plane = |v: DVec3| libm::atan2(v.dot(across), v.dot(node));
         let arg_periapsis = if e > 0.0 { in_plane(ecc_vector) } else { 0.0 };
         // The angle from the node fixes the position. Taking the anomaly as its
         // difference from the periapsis cancels the periapsis' own uncertainty,
         // which is large on a nearly circular orbit.
         let true_anomaly = in_plane(position_m) - arg_periapsis;
         let ecc_anomaly = 2.0
-            * ((1.0 - e).sqrt() * (0.5 * true_anomaly).sin())
-                .atan2((1.0 + e).sqrt() * (0.5 * true_anomaly).cos());
+            * libm::atan2(
+                (1.0 - e).sqrt() * libm::sin(0.5 * true_anomaly),
+                (1.0 + e).sqrt() * libm::cos(0.5 * true_anomaly),
+            );
         let epoch_jd = lunco_time::J2000_JD + j2000_s / lunco_time::SECS_PER_DAY;
         let mut elements = Self {
             semi_major_axis_m: a,
             eccentricity: e,
-            inclination_deg: normal.z.clamp(-1.0, 1.0).acos().to_degrees(),
-            raan_deg: node.y.atan2(node.x).to_degrees(),
+            inclination_deg: libm::acos(normal.z.clamp(-1.0, 1.0)).to_degrees(),
+            raan_deg: libm::atan2(node.y, node.x).to_degrees(),
             arg_periapsis_deg: arg_periapsis.to_degrees(),
             mean_anomaly_deg: 0.0,
             epoch_jd,
@@ -229,7 +231,7 @@ impl KeplerianElements {
         // moved to the date that was stored.
         let rounding_s = j2000_s - (epoch_jd - lunco_time::J2000_JD) * lunco_time::SECS_PER_DAY;
         let mean_anomaly = ecc_anomaly
-            - e * ecc_anomaly.sin()
+            - e * libm::sin(ecc_anomaly)
             - elements.secular_rates(central).mean_anomaly_rad_s * rounding_s;
         elements.mean_anomaly_deg = mean_anomaly.to_degrees();
         Ok(elements)
@@ -260,7 +262,7 @@ impl KeplerianElements {
         };
         let p = a * (1.0 - e * e);
         let k = 1.5 * zonal.j2 * (zonal.reference_radius_m / p).powi(2) * n;
-        let (sin_i, cos_i) = self.inclination_deg.to_radians().sin_cos();
+        let (sin_i, cos_i) = libm::sincos(self.inclination_deg.to_radians());
         let sin2_i = sin_i * sin_i;
         SecularRates {
             raan_rad_s: -k * cos_i,
@@ -284,7 +286,7 @@ impl KeplerianElements {
         let mean_now = self.mean_anomaly_deg.to_radians()
             + self.secular_rates(central).mean_anomaly_rad_s * dt_s;
         let eccentric_now = solve_kepler(mean_now, e);
-        let mean_at = move |eccentric: f64| eccentric - e * eccentric.sin();
+        let mean_at = move |eccentric: f64| eccentric - e * libm::sin(eccentric);
         let (orbit, central) = (*self, *central);
         (0..=segments).map(move |index| {
             let ahead = TAU * f64::from(index % segments.max(1)) / f64::from(segments.max(1));
@@ -307,14 +309,14 @@ impl KeplerianElements {
         let raan = self.raan_deg.to_radians() + rates.raan_rad_s * dt_s;
         let arg_periapsis = self.arg_periapsis_deg.to_radians() + rates.arg_periapsis_rad_s * dt_s;
         let ecc_anom = solve_kepler(m, e);
-        let (sin_e, cos_e) = ecc_anom.sin_cos();
+        let (sin_e, cos_e) = libm::sincos(ecc_anom);
         // Perifocal (z-up math axes): x toward periapsis, z = orbit normal.
         let x_pf = a * (cos_e - e);
         let y_pf = a * (1.0 - e * e).sqrt() * sin_e;
 
-        let (sin_o, cos_o) = raan.sin_cos();
-        let (sin_i, cos_i) = self.inclination_deg.to_radians().sin_cos();
-        let (sin_w, cos_w) = arg_periapsis.sin_cos();
+        let (sin_o, cos_o) = libm::sincos(raan);
+        let (sin_i, cos_i) = libm::sincos(self.inclination_deg.to_radians());
+        let (sin_w, cos_w) = libm::sincos(arg_periapsis);
 
         // Rz(Ω)·Rx(i)·Rz(ω) applied to (x_pf, y_pf, 0).
         let x1 = cos_w * x_pf - sin_w * y_pf;

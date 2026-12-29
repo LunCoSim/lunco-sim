@@ -6,6 +6,7 @@ license.workspace = true
 description = "Dependency-light UCUM/SI engineering quantities shared by domain adapters"
 
 [dependencies]
+libm = { workspace = true }
 serde = { workspace = true }
 
 [dev-dependencies]

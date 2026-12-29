@@ -191,7 +191,7 @@ pub(crate) fn crater_placements(
     // — the single biggest lever on crater cost, spent on relief no LOD past the
     // leaf ring can even represent.
     let rmin = (craters.size.min as f64).max(ANALYTIC_RADIUS_FLOOR_M);
-    let sfd_scale = (8.0 / rmin).powf(1.8).max(1.0);
+    let sfd_scale = libm::pow(8.0 / rmin, 1.8).max(1.0);
     let hectares = side * side / 10_000.0;
     // Two ceilings: a per-hectare rate (an authored density meant for a sparse
     // field must not become a carpet once the SFD scales it) and an absolute

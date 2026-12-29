@@ -1751,18 +1751,24 @@ The whole-simulation guarantee remains open because:
    mass-property folds use that key order. Missing, duplicate, or empty keys
    raise a runtime fault and hold physics. The production
    `multi_rover_stress.rhai` gate compares selected states directly against
-   the host platform's reference,
-   `scripts/tests/fixtures/deterministic-physics-reference-<os>-<arch>.json`
-   (`<os>-<arch>` as Rust's `std::env::consts` names it). Exact equality is a
-   same-platform promise, so each platform keeps its own reference captured by
-   `scripts/capture_deterministic_physics_reference.py`, which records the
-   platform in the provenance; a host without one fails the gate. The promise
-   includes the C math library: Rust's `f64::sin`, `powf`, `tanh` and the like
-   call the one of the computer, and two builds of it may round the last bit
-   differently. The Linux reference holds for glibc 2.39 as Ubuntu 24.04 builds
-   it, so the nightly scene tests run on that release. The x86-64-v3 build of
-   glibc 2.43 in Ubuntu 26.04 moves a gearbox angle by one unit in the last
-   place at tick 180. The scene-test
+   `scripts/tests/fixtures/deterministic-physics-reference.json`, captured by
+   `scripts/capture_deterministic_physics_reference.py`. There is one reference
+   for every computer, because exact equality is a promise across operating
+   systems, processors and system libraries. Three rules keep it. Simulation
+   code calls the elementary functions of the pure-Rust `libm` crate, because
+   the standard library's `sin`, `powf`, `tanh` and the like belong to the C
+   library of the computer, which rounds the last bit its own way;
+   `scripts/check_portable_math.sh` enforces this for the crates it lists.
+   `scripts/check_same_bits.sh` proves it on a running simulation: it replays the
+   reference with a C mathematics library whose every answer is one unit off in
+   the last place.
+   Compiled Modelica, its constant folding and its interpreters use the same
+   functions through `rumoca-core::real_math`, and Rhai's named functions are
+   replaced by them (`lunco-hooks-rhai`). Linear solves on the live path use
+   scalar kernels in a fixed order, never ones chosen by the processor's vector
+   width. Two things are outside the promise: the BDF solver, which is
+   registered as not usable live, and Rhai's `**` between floating-point
+   values, which is built into the interpreter. The scene-test
    runner decodes that file into typed records at the
    `--determinism-reference PATH` process boundary and exposes one requested
    value through the existing Rhai query bridge. Rhai selects the profile from

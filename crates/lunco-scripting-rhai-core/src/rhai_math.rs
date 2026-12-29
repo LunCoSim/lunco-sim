@@ -322,7 +322,7 @@ fn native_cosine(a: DVec3, b: DVec3) -> Result<f64, Box<EvalAltResult>> {
 
 fn native_angle_rad(a: DVec3, b: DVec3) -> Result<f64, Box<EvalAltResult>> {
     native_cosine(a, b).and_then(|cosine| {
-        let angle = cosine.acos();
+        let angle = libm::acos(cosine);
         angle
             .is_finite()
             .then_some(angle)

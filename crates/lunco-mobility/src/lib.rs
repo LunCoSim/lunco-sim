@@ -1484,7 +1484,7 @@ pub fn tire_patch_force(
         longitudinal_stiffness * (longitudinal_slip_speed / longitudinal_reference_speed);
 
     let lateral_force = if lateral_stiffness_graph.max_stiffness > 0.0 {
-        let slip_angle = (-lateral_speed).atan2(rolling_reference_speed.abs());
+        let slip_angle = libm::atan2(-lateral_speed, rolling_reference_speed.abs());
         lateral_stiffness_graph.stiffness_at_load(normal_force) * slip_angle
     } else {
         0.0
@@ -1498,7 +1498,7 @@ pub fn tire_patch_force(
 }
 
 fn limit_tire_shear(longitudinal_force: f64, lateral_force: f64, cone: f64) -> (f64, f64) {
-    let magnitude = longitudinal_force.hypot(lateral_force);
+    let magnitude = libm::hypot(longitudinal_force, lateral_force);
     if magnitude > cone {
         let scale = cone / magnitude;
         (longitudinal_force * scale, lateral_force * scale)

@@ -93,9 +93,8 @@ SCENE_API_PORT_BASE="${SCENE_API_PORT_BASE:-4900}"
 SCENE_TIMEOUT="${SCENE_TIMEOUT:-900}"
 READINESS_TIMEOUT="${READINESS_TIMEOUT:-420}"
 SCENE_MAX_TICKS="${SCENE_MAX_TICKS:-36000}"
-# shellcheck source=determinism_reference.sh
-source "$REPO_ROOT/scripts/determinism_reference.sh"
-DETERMINISM_REFERENCE="$(resolve_determinism_reference "$REPO_ROOT")" || exit 2
+# One reference for every computer: the simulation has the same bits on all of them.
+DETERMINISM_REFERENCE="${LUNCOSIM_DETERMINISM_REFERENCE:-$REPO_ROOT/scripts/tests/fixtures/deterministic-physics-reference.json}"
 
 # ── Arguments ───────────────────────────────────────────────────────────────
 #
@@ -234,19 +233,11 @@ if [[ ! -x "$BIN" ]]; then
     echo "production binary is missing or not executable: $BIN" >&2
     exit 2
 fi
-# An explicit reference must exist. A host without its own platform reference
-# still runs every scene; the gates that compare against one report FAIL.
-DETERMINISM_ARGS=(--determinism-reference "$DETERMINISM_REFERENCE")
 if [[ ! -f "$DETERMINISM_REFERENCE" ]]; then
-    if [[ -n "${LUNCOSIM_DETERMINISM_REFERENCE:-}" ]]; then
-        echo "determinism reference is missing: $DETERMINISM_REFERENCE" >&2
-        exit 2
-    fi
-    echo "WARNING: no determinism reference for this platform ($DETERMINISM_REFERENCE);" \
-        "capture one with scripts/capture_deterministic_physics_reference.py." \
-        "Determinism gates will fail." >&2
-    DETERMINISM_ARGS=()
+    echo "determinism reference is missing: $DETERMINISM_REFERENCE" >&2
+    exit 2
 fi
+DETERMINISM_ARGS=(--determinism-reference "$DETERMINISM_REFERENCE")
 
 # Classify through the production binary's composed-USD + Rhai discovery. This
 # is the only source of truth for scene-test execution domains.

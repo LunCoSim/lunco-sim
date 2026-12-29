@@ -6,6 +6,7 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
+libm = { workspace = true }
 lunco-telemetry-core = { path = "../lunco-telemetry-core" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
 lunco-api = { path = "../lunco-api" }

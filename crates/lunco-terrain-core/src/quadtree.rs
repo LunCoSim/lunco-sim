@@ -56,7 +56,7 @@ impl Square {
     pub fn distance_to_height_range(&self, p: [f64; 3], heights: [f64; 2]) -> f64 {
         let horizontal = self.distance_to([p[0], p[2]]);
         let vertical = (heights[0] - p[1]).max(p[1] - heights[1]).max(0.0);
-        horizontal.hypot(vertical)
+        libm::hypot(horizontal, vertical)
     }
 
     /// Side length.
@@ -230,7 +230,7 @@ impl Quadtree {
             fov_y_rad.is_finite() && fov_y_rad > 0.0 && fov_y_rad < std::f64::consts::PI,
             "vertical field of view must be finite and in (0, pi)"
         );
-        let sse_denominator = 2.0 * (0.5 * fov_y_rad).tan();
+        let sse_denominator = 2.0 * libm::tan(0.5 * fov_y_rad);
         assert!(
             sse_denominator.is_finite() && sse_denominator > 0.0,
             "vertical field of view must produce a finite positive screen metric"

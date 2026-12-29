@@ -24,18 +24,8 @@ PREFIX = 'LUNCO_SCENE_TEST_EVIDENCE '
 COMPARISON_CHECK = 'physics, Modelica, and articulated states exactly match the selected reference; '
 
 
-def platform_key():
-    """`<os>-<arch>` as Rust's `std::env::consts` names it; references are per platform."""
-    systems = {'linux': 'linux', 'darwin': 'macos', 'win32': 'windows'}
-    machines = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'arm64': 'aarch64', 'aarch64': 'aarch64'}
-    system, machine = systems.get(sys.platform), machines.get(platform.machine().lower())
-    if system is None or machine is None:
-        raise RuntimeError(f'no determinism platform key for {sys.platform}/{platform.machine()}')
-    return f'{system}-{machine}'
-
-
-def platform_reference(key):
-    return ROOT/f'scripts/tests/fixtures/deterministic-physics-reference-{key}.json'
+# One reference for every computer: the simulation has the same bits on all of them.
+REFERENCE = ROOT/'scripts/tests/fixtures/deterministic-physics-reference.json'
 
 
 def value(raw):
@@ -147,9 +137,8 @@ def input_fingerprints():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--reference', type=Path, default=None,
-                        help='Reference that supplies the profile matrix; defaults to the reference for this platform. '
-                             'Name the file of another platform to capture a first reference for this one.')
+    parser.add_argument('--reference', type=Path, default=REFERENCE,
+                        help='Reference that supplies the profile matrix')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--logs', type=Path, required=True)
     parser.add_argument('--port', type=int, required=True)
@@ -157,10 +146,7 @@ def main():
     parser.add_argument('--verify-only', action='store_true', help='Replay each profile once and require every authored check to pass')
     args = parser.parse_args()
     if not BINARY.is_file(): parser.error('build the production LUNCOSIM_BIN before capture')
-    host_platform = platform_key()
-    if args.reference is None:
-        args.reference = platform_reference(host_platform)
-    if not args.reference.is_file(): parser.error(f'reference {args.reference} does not exist; pass --reference')
+    if not args.reference.is_file(): parser.error(f'reference {args.reference} does not exist')
     if args.reference.resolve() == args.output.resolve(): parser.error('candidate output must differ from the maintained reference')
     baseline = json.loads(args.reference.read_text())
     profiles = args.profile or list(baseline['profiles'])
@@ -191,7 +177,7 @@ def main():
         raise RuntimeError('capture inputs changed while the production profiles were running')
     candidate = {key: baseline[key] for key in ('schema', 'comparison')}
     candidate.update(recorded_at_utc=datetime.now(timezone.utc).isoformat(), profiles=captured,
-                     source={'platform': host_platform, 'capture_checkout_revision': checkout_revision, 'integration_parent_revision': integration_parent,
+                     source={'platform': f'{sys.platform}-{platform.machine()}', 'capture_checkout_revision': checkout_revision, 'integration_parent_revision': integration_parent,
                              'binary': {'name': BINARY.name, 'sha256': digest(BINARY)},
                              'input_sha256': inputs, 'paired_log_sha256': receipts,
                              'capture_instrumentation': 'Production Rhai typed evidence through the bounded scene-test evidence wire.',

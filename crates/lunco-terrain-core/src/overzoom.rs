@@ -115,7 +115,7 @@ impl PoissonDistribution {
     fn new(lambda: f64) -> Self {
         Self {
             lambda,
-            initial_probability: (-lambda).exp(),
+            initial_probability: libm::exp(-lambda),
         }
     }
 
@@ -453,9 +453,10 @@ impl Overzoom {
                     if fade <= 0.0 {
                         continue;
                     }
-                    if (center[0] - center[0].clamp(rect[0], rect[2]))
-                        .hypot(center[1] - center[1].clamp(rect[1], rect[3]))
-                        >= radius * CRATER_REACH
+                    if libm::hypot(
+                        center[0] - center[0].clamp(rect[0], rect[2]),
+                        center[1] - center[1].clamp(rect[1], rect[3]),
+                    ) >= radius * CRATER_REACH
                     {
                         continue;
                     }

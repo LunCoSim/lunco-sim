@@ -298,8 +298,8 @@ impl RegisteredRegionalSurface {
             }
         };
         let furthest = |range: [f64; 2]| range[0].abs().max(range[1].abs());
-        let min_distance = nearest(dx).hypot(nearest(dz));
-        let max_distance = furthest(dx).hypot(furthest(dz));
+        let min_distance = libm::hypot(nearest(dx), nearest(dz));
+        let max_distance = libm::hypot(furthest(dx), furthest(dz));
         let regional_grid = &self.source.globe.grid;
         if min_distance >= self.source.blend_m {
             let sampled = grid_bounds(regional_grid, rect, false, plane, remaining_cells)?;

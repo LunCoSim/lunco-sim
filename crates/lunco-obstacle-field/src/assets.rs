@@ -15,13 +15,13 @@ pub fn bucket_sizes(min: f32, max: f32, n: usize) -> Vec<f32> {
     if n == 1 || max <= min {
         return vec![(min + max) * 0.5];
     }
-    let lmin = min.max(1e-4).ln();
-    let lmax = max.max(min + 1e-4).ln();
+    let lmin = libm::logf(min.max(1e-4));
+    let lmax = libm::logf(max.max(min + 1e-4));
     (0..n)
         .map(|i| {
             // Bucket representative = geometric midpoint of the i-th sub-interval.
             let t = (i as f32 + 0.5) / n as f32;
-            (lmin + (lmax - lmin) * t).exp()
+            libm::expf(lmin + (lmax - lmin) * t)
         })
         .collect()
 }
@@ -31,7 +31,7 @@ pub fn bucket_index(size: f32, buckets: &[f32]) -> usize {
     let mut best = 0;
     let mut best_d = f32::INFINITY;
     for (i, &b) in buckets.iter().enumerate() {
-        let d = (b.ln() - size.max(1e-4).ln()).abs();
+        let d = (libm::logf(b) - libm::logf(size.max(1e-4))).abs();
         if d < best_d {
             best_d = d;
             best = i;

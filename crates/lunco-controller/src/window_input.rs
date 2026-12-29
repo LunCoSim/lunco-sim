@@ -160,7 +160,7 @@ fn validate_window_input(
         }
         WindowInputEvent::Scroll { x, y } => finite_scroll(*x, *y)?,
         WindowInputEvent::Pinch { delta } => {
-            if !delta.is_finite() || !delta.exp().is_finite() || delta.exp() <= 0.0 {
+            if !delta.is_finite() || !libm::expf(*delta).is_finite() || libm::expf(*delta) <= 0.0 {
                 return Err("pinch delta must produce a finite positive zoom factor".into());
             }
         }

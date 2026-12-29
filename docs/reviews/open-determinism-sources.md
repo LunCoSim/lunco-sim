@@ -86,19 +86,15 @@ order, so the number of threads is not a source by itself.
 
 ## C. Floating-point results that differ between machines
 
-These do not break the guarantee of doc 62 on one machine. They matter because
-the nightly gate compares exact rows recorded on another machine.
+The same bits on every computer are a promise (doc 62). Simulation code, compiled
+Modelica and Rhai's named functions use `libm`, and Avian does under
+`enhanced-determinism`; its other operations are basic arithmetic. Open:
 
 | # | Place | What can differ | Owner | Wanted contract |
 |---|---|---|---|---|
-| C1 | `crates/lunco-mobility/src/lib.rs:1533`, `crates/lunco-mobility/src/jointed_tire.rs:991,1144`, `crates/lunco-mobility/src/wheel_spin.rs:273`, `crates/lunco-mobility/src/soil_tire.rs:106,410,477`, `crates/lunco-physics/src/joint.rs:293` | `atan2`, `tan`, `sin`, `cos` and `powf` of the standard library use the mathematics library of the platform. It can choose its code by processor and system version | `lunco-mobility`, `lunco-physics` | authoritative code uses the pure-Rust `libm` functions that Avian uses under `enhanced-determinism` |
-| C2 | Rumoca `crates/rumoca-exec-cranelift/src/emit/host_runtime.rs:217,247` | compiled Modelica equations call the same platform functions | Rumoca; LunCoSim pins it | an option of the compiled model for `libm` functions, on for LunCoSim |
-| C3 | Rumoca `crates/rumoca-solver-diffsol/src/lib.rs:16-21` | the BDF solver uses `faer`, which chooses its vector instructions at run time | Rumoca | BDF stays outside exact comparison. LunCoSim registers it as not usable live (`crates/lunco-modelica-solver/src/solver_backends.rs:26`) |
-| C4 | Avian solver state | solver values are `f32`, positions `f64`. The operations are basic arithmetic, which gives the same result on each processor for the same binary | `LunCoSim/avian` | no change; a new non-basic operation goes through `libm` |
-
-The choice to make first: either exact comparison between machines becomes a
-promise, and C1 and C2 are needed, or it does not, and the references carry the
-processor they were recorded on. Doc 62 makes no such promise.
+| C1 | Rhai `src/func/builtin.rs`, the operator `**` between floating-point values | it calls `powf` of the C library. The interpreter evaluates it before a registered function, and a custom operator would lose its right-to-left grouping | Rhai | the operator uses `libm::pow`; no production script uses it |
+| C2 | Rumoca `crates/rumoca-solver-diffsol/src/lib.rs:16-21` | the BDF solver uses `faer`, which chooses its vector instructions at run time | Rumoca | BDF stays outside exact comparison. LunCoSim registers it as not usable live (`crates/lunco-modelica-solver/src/solver_backends.rs:26`) |
+| C3 | Windows, macOS and ARM | the reference has been replayed on Linux x86_64 only | release acceptance | one replay of `multi_rover_stress_8` on each |
 
 ## D. Identity, clock and random values
 
@@ -121,8 +117,8 @@ authored seed (`crates/lunco-obstacle-field/src/sampler.rs`).
 
 ## Tests that exist
 
-- `multi_rover_stress_4`, `_8`, `_20` compare 780 ticks with an exact reference
-  per platform (Linux and Windows x86_64) and reject an altered row.
+- `multi_rover_stress_4`, `_8`, `_20` compare 780 ticks with one exact reference
+  for every platform and reject an altered row.
 - `scripts/test-deterministic-physics-profiles.sh` runs ten profiles: three
   sizes, serial and default threads, four frame jitter seeds. No workflow runs it.
 - `scripts/compare_deterministic_startup_dependencies.py` compares the
@@ -149,9 +145,7 @@ In the order of value for the open difference:
    gate fail. Without it, a pass does not show that the gate can see disorder.
 6. **Equal-distance ground hits**: a wheel on the seam of two colliders, spawned in
    both orders (B2, B3).
-7. **Another mathematics library or processor**: the result of the functions in
-   C1 for a fixed list of inputs, compared between machines. It is
-   small, needs no scene, and answers whether C1 can explain the nightly failure.
+7. **Another processor**: a replay of the reference on ARM.
 8. **Snapshot and restore** against a continuous run.
 9. **Other domains**: a rover on regolith, a rocket with plume, many sleeping and
    contacting bodies, a scene with an FMU. The references cover rigid rovers on

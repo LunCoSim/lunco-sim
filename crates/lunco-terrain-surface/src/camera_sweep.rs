@@ -274,7 +274,7 @@ fn plane_entry(
     radius: f64,
 ) -> Result<Option<f64>, String> {
     let [gx, gz] = plane.gradient;
-    let normal_length = gx.hypot(gz).hypot(1.0);
+    let normal_length = libm::hypot(libm::hypot(gx, gz), 1.0);
     let height = a.y
         - plane.height
         - residual_top

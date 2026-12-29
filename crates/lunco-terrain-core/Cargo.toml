@@ -6,6 +6,7 @@ license.workspace = true
 description = "Projection-agnostic terrain LOD spine: quadtree-CDLOD selection, tile-grid math, and the HeightSource trait. Pure (std + serde only), no bevy/avian/DEM/sphere — shared by both the planar DEM streamer and the cube-sphere planetary tiler."
 
 [dependencies]
+libm = { workspace = true }
 # The whole point of this crate is to stay a pure leaf: std + serde, nothing else.
 # No bevy, no avian, no big_space, no DEM/GeoTIFF, no sphere projection — those
 # live in lunco-terrain-surface / lunco-terrain-globe (the two scales). That is

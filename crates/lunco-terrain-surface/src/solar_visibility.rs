@@ -354,7 +354,7 @@ fn terrain_edge(
     cache: &mut crate::SurfaceOcclusionCache,
 ) -> Result<f64, String> {
     use std::f64::consts::FRAC_PI_2;
-    let elevation = target.y.clamp(-1.0, 1.0).asin();
+    let elevation = libm::asin(target.y.clamp(-1.0, 1.0));
     // Straight overhead every heading is the target's own.
     let heading = DVec3::new(target.x, 0.0, target.z)
         .try_normalize()
@@ -363,7 +363,7 @@ fn terrain_edge(
         if angle >= FRAC_PI_2 {
             f64::INFINITY
         } else {
-            angle.max(-FRAC_PI_2 + 1.0e-9).tan()
+            libm::tan(angle.max(-FRAC_PI_2 + 1.0e-9))
         }
     };
     let range = [
@@ -383,7 +383,7 @@ fn terrain_edge(
     let skyline =
         surface.skyline_slope(origin, heading, range, tolerance, budget, remaining, cache)?;
     Ok(if skyline.is_finite() {
-        skyline.atan() - elevation
+        libm::atan(skyline) - elevation
     } else {
         skyline
     })
@@ -747,10 +747,11 @@ pub(crate) fn publish_probe_visibility(
                 }
                 let geometry_revision = memo.geometry_index.revision();
                 // Elevation is measured in the physical frame, which is Y-up.
-                let elevation = physical_direction.y.clamp(-1.0, 1.0).asin();
+                let elevation = libm::asin(physical_direction.y.clamp(-1.0, 1.0));
                 let horizontal =
                     DVec3::new(physical_direction.x, 0.0, physical_direction.z).normalize_or_zero();
-                let at_elevation = |angle: f64| horizontal * angle.cos() + DVec3::Y * angle.sin();
+                let at_elevation =
+                    |angle: f64| horizontal * libm::cos(angle) + DVec3::Y * libm::sin(angle);
                 let disc = angular_radius > 0.0 && horizontal != DVec3::ZERO;
                 let VisibilityMemo {
                     geometry_index,

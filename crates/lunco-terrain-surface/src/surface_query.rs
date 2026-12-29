@@ -293,7 +293,7 @@ impl PosedTerrain<'_> {
         }
         // Steep relief on a tilted terrain can meet the vertical more than once.
         // The topmost point is the ground; the certified ray finds it.
-        let above = half * 4.0 / up.x.hypot(up.z);
+        let above = half * 4.0 / libm::hypot(up.x, up.z);
         crate::oracle::raycast_surface(self.oracle, base + up * above, -up, f64::INFINITY)
             .ok()
             .flatten()
@@ -684,7 +684,7 @@ impl GridSurfaceQuery<'_, '_> {
     /// view/LOD dependent and are not suitable for a measured grade.
     pub fn slope_at(&self, p: GridPos, eps: f64) -> Option<f64> {
         self.sample_surface(p, eps)
-            .map(|sample| sample.normal.dot(DVec3::Y).clamp(-1.0, 1.0).acos())
+            .map(|sample| libm::acos(sample.normal.dot(DVec3::Y).clamp(-1.0, 1.0)))
     }
 
     /// [`Self::height_at`] plus which terrain answered.

@@ -42,7 +42,7 @@ pub fn sync_collider(
                 if matches!(last, Some(l) if l.0 == volume) {
                     continue;
                 }
-                let radius = ((3.0 * volume) / (4.0 * std::f64::consts::PI)).cbrt();
+                let radius = libm::cbrt((3.0 * volume) / (4.0 * std::f64::consts::PI));
                 if let Ok(mut collider) = q_colliders.get_mut(entity) {
                     *collider = Collider::from(avian3d::parry::shape::SharedShape::ball(radius));
                     // `try_insert`, not `insert`: a `LoadScene` scene-reload or

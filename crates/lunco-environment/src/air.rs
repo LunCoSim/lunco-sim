@@ -55,14 +55,14 @@ struct Density {
 fn density(air: &Air, height_m: f64) -> Density {
     let height = height_m.max(0.0);
     Density {
-        gas: (-height / air.rayleigh_scale_height_m).exp(),
-        aerosol: (-height / air.aerosol_scale_height_m).exp(),
+        gas: libm::exp(-height / air.rayleigh_scale_height_m),
+        aerosol: libm::exp(-height / air.aerosol_scale_height_m),
         ozone: (1.0 - (height - air.ozone_centre_m).abs() / air.ozone_half_width_m).max(0.0),
     }
 }
 
 fn exp3(v: DVec3) -> DVec3 {
-    DVec3::new(v.x.exp(), v.y.exp(), v.z.exp())
+    DVec3::new(libm::exp(v.x), libm::exp(v.y), libm::exp(v.z))
 }
 
 /// The integral of `exp(-extinction * s)` over a step.
@@ -72,7 +72,7 @@ fn attenuated_length(extinction: DVec3, length: f64) -> DVec3 {
         if depth < 1e-9 {
             length
         } else {
-            -(-depth).exp_m1() / extinction
+            -libm::expm1(-depth) / extinction
         }
     };
     DVec3::new(
@@ -90,7 +90,7 @@ fn gas_phase(cosine: f64) -> f64 {
 fn aerosol_phase(g: f64, cosine: f64) -> f64 {
     let g2 = g * g;
     3.0 / (8.0 * PI) * (1.0 - g2) * (1.0 + cosine * cosine)
-        / ((2.0 + g2) * (1.0 + g2 - 2.0 * g * cosine).powf(1.5))
+        / ((2.0 + g2) * libm::pow(1.0 + g2 - 2.0 * g * cosine, 1.5))
 }
 
 fn bilinear(table: &[DVec3], width: usize, height: usize, x: f64, y: f64) -> DVec3 {
@@ -283,7 +283,7 @@ impl AirTables {
 
     /// Radiance of the zenith per unit of solar illuminance.
     pub fn zenith_radiance(&self, height_m: f64, sun_elevation_rad: f64) -> DVec3 {
-        let sun = sun_elevation_rad.sin();
+        let sun = libm::sin(sun_elevation_rad);
         self.march(
             self.ground_radius_m + height_m.max(0.0),
             1.0,
@@ -336,7 +336,7 @@ impl AirTables {
     pub fn sunlight(&self, height_m: f64, sun_elevation_rad: f64) -> DVec3 {
         self.sunlight_at(
             self.ground_radius_m + height_m.max(0.0),
-            sun_elevation_rad.sin(),
+            libm::sin(sun_elevation_rad),
         )
     }
 
@@ -360,7 +360,7 @@ impl AirTables {
                 let k = k as f64 + 0.5;
                 let cosine = 1.0 - 2.0 * k / MULTIPLE_DIRECTIONS as f64;
                 let azimuth = k * PI * (1.0 + 5f64.sqrt());
-                (cosine, (1.0 - cosine * cosine).sqrt() * azimuth.cos())
+                (cosine, (1.0 - cosine * cosine).sqrt() * libm::cos(azimuth))
             })
             .collect();
         let mut table = Vec::with_capacity(MULTIPLE_SIDE * MULTIPLE_SIDE);
@@ -420,7 +420,7 @@ impl AirTables {
     pub fn sky_illuminance(&self, height_m: f64, sun_elevation_rad: f64) -> DVec3 {
         self.sky_illuminance_at(
             self.ground_radius_m + height_m.max(1.0),
-            sun_elevation_rad.sin(),
+            libm::sin(sun_elevation_rad),
             RAY_STEPS,
         )
     }
@@ -442,7 +442,7 @@ impl AirTables {
                         cosine,
                         false,
                         sun,
-                        cosine * sun + sine * sun_sine * azimuth.cos(),
+                        cosine * sun + sine * sun_sine * libm::cos(azimuth),
                         steps,
                         Scattering::Phased,
                     )
@@ -559,18 +559,18 @@ pub struct SkyView {
 impl SkyView {
     pub fn new(tables: &AirTables, height_m: f64, sun_elevation_rad: f64) -> Self {
         let radius = tables.ground_radius_m + height_m.max(0.0);
-        let horizon = PI - (tables.ground_radius_m / radius).min(1.0).asin();
+        let horizon = PI - libm::asin((tables.ground_radius_m / radius).min(1.0));
         let edge = if radius > tables.top_radius_m {
-            PI - (tables.top_radius_m / radius).asin()
+            PI - libm::asin(tables.top_radius_m / radius)
         } else {
             0.0
         };
-        let (sun, sun_sine) = (sun_elevation_rad.sin(), sun_elevation_rad.cos());
+        let (sun, sun_sine) = (libm::sin(sun_elevation_rad), libm::cos(sun_elevation_rad));
         let row = |zenith: f64, ground: bool, out: &mut Vec<DVec3>| {
-            let (sine, cosine) = zenith.sin_cos();
+            let (sine, cosine) = libm::sincos(zenith);
             for i in 0..VIEW_AZIMUTHS {
                 let part = i as f64 / (VIEW_AZIMUTHS - 1) as f64;
-                let toward_sun = cosine * sun + sine * sun_sine * (PI * part * part).cos();
+                let toward_sun = cosine * sun + sine * sun_sine * libm::cos(PI * part * part);
                 out.push(
                     tables
                         .march(
@@ -631,8 +631,8 @@ impl SkyView {
     /// Radiance per unit of solar illuminance from a unit direction.
     pub fn radiance(&self, direction: DVec3) -> DVec3 {
         let across = (direction.x * direction.x + direction.z * direction.z).sqrt();
-        let zenith = across.atan2(direction.y);
-        let azimuth = direction.z.abs().atan2(direction.x);
+        let zenith = libm::atan2(across, direction.y);
+        let azimuth = libm::atan2(direction.z.abs(), direction.x);
         let x = (azimuth / PI).sqrt() * (VIEW_AZIMUTHS - 1) as f64;
         if zenith > self.horizon {
             let part = ((zenith - self.horizon) / (PI - self.horizon)).sqrt();
@@ -651,8 +651,8 @@ impl SkyView {
 /// Unit direction at a zenith angle and an azimuth from the Sun, in the axes of
 /// a [`SkyView`].
 pub fn sky_direction(zenith_rad: f64, azimuth_rad: f64) -> DVec3 {
-    let (sine, cosine) = zenith_rad.sin_cos();
-    let (z, x) = azimuth_rad.rem_euclid(TAU).sin_cos();
+    let (sine, cosine) = libm::sincos(zenith_rad);
+    let (z, x) = libm::sincos(azimuth_rad.rem_euclid(TAU));
     DVec3::new(sine * x, cosine, sine * z)
 }
 

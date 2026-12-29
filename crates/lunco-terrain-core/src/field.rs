@@ -96,7 +96,7 @@ impl SurfaceField for AspectField {
         if dx.abs() < 1e-12 && dz.abs() < 1e-12 {
             return 0.0; // flat → aspect undefined
         }
-        let a = dx.atan2(dz); // [−π, π] from +Z toward +X
+        let a = libm::atan2(dx, dz); // [−π, π] from +Z toward +X
         (if a < 0.0 {
             a + std::f64::consts::TAU
         } else {

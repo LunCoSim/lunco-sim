@@ -1149,7 +1149,7 @@ impl Quantity {
             return Err(UnitError::FractionalDimension);
         }
         Self::with_conversion_exactness(
-            self.si_value()?.powf(exponent),
+            libm::pow(self.si_value()?, exponent),
             Unit::coherent_si(dimension).with_angle_power(angle as i32),
             self.conversion_exactness,
         )

@@ -363,7 +363,7 @@ impl bevy::ecs::system::Command for ApplyRockVisualBatch {
 /// tuning. The cache stores only XZ/size/yaw data, never ECS entities or meshes.
 const MAX_CACHED_ROCK_FIELDS: usize = 32;
 /// Bump when the deterministic sampler or placement interpretation changes.
-const ROCK_SCATTER_CACHE_VERSION: u64 = 1;
+const ROCK_SCATTER_CACHE_VERSION: u64 = 2;
 // Distance-LOD cross-fade for rocks, via bevy's `VisibilityRange`. Native only:
 // WebGL2 does not provide the same visibility-range binding contract, so the
 // authored rock population remains visible there rather than being silently
@@ -382,12 +382,12 @@ fn rock_visibility_range(start_distance: f32, fade_distance: f32) -> VisibilityR
 /// [`SharedRockAssets`], so any two rocks of near-equal size draw the same mesh.
 fn size_bucket(r: f32) -> u32 {
     // Eighth-log steps, biased by +64 so sub-metre radii (ln < 0) stay positive.
-    ((r.max(0.02).ln() * 8.0).round() + 64.0).clamp(0.0, 255.0) as u32
+    ((libm::logf(r.max(0.02)) * 8.0).round() + 64.0).clamp(0.0, 255.0) as u32
 }
 
 /// The representative radius of a bucket (the inverse of [`size_bucket`]).
 fn bucket_radius_of(bucket: u32) -> f32 {
-    ((bucket as f32 - 64.0) / 8.0).exp()
+    libm::expf((bucket as f32 - 64.0) / 8.0)
 }
 
 /// Shared boulder appearance uses linear reflectance, brighter than mature soil.

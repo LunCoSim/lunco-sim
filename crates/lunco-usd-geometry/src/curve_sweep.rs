@@ -201,7 +201,7 @@ pub fn sweep_tube(points: &[Vec3], radii: &[f32], sides: usize, closed: bool) ->
         let v = i as f32 / (n - 1).max(1) as f32;
         for s in 0..=sides {
             let a = (s % sides) as f32 / sides as f32 * std::f32::consts::TAU;
-            let dir = f.normal * a.cos() + b * a.sin();
+            let dir = f.normal * libm::cosf(a) + b * libm::sinf(a);
             positions.push((points[i] + dir * r).to_array());
             normals.push(dir.to_array());
             uvs.push(Vec2::new(s as f32 / sides as f32, v).to_array());

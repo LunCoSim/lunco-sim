@@ -231,17 +231,17 @@ pub fn geodetic_to_body_fixed(geo: &Geodetic, radius_m: f64) -> DVec3 {
     let lon = geo.lon_deg.to_radians();
     let r = radius_m + geo.height_m;
     DVec3::new(
-        r * lat.cos() * lon.cos(),
-        r * lat.sin(),
-        -r * lat.cos() * lon.sin(),
+        r * libm::cos(lat) * libm::cos(lon),
+        r * libm::sin(lat),
+        -r * libm::cos(lat) * libm::sin(lon),
     )
 }
 
 /// Inverse of [`geodetic_to_body_fixed`] (exact on the sphere).
 pub fn body_fixed_to_geodetic(p: DVec3, radius_m: f64) -> Geodetic {
     let r = p.length();
-    let lat = (p.y / r.max(1e-9)).clamp(-1.0, 1.0).asin();
-    let lon = (-p.z).atan2(p.x);
+    let lat = libm::asin((p.y / r.max(1e-9)).clamp(-1.0, 1.0));
+    let lon = libm::atan2(-p.z, p.x);
     Geodetic {
         lat_deg: lat.to_degrees(),
         lon_deg: lon.to_degrees(),
@@ -275,8 +275,8 @@ impl LocalTangentFrame {
     /// engine axis.
     pub fn from_body_fixed_position(origin: DVec3) -> Self {
         let up = origin.normalize_or_zero();
-        let lon = (-up.z).atan2(up.x);
-        let east_at_equator = DVec3::new(-lon.sin(), 0.0, -lon.cos());
+        let lon = libm::atan2(-up.z, up.x);
+        let east_at_equator = DVec3::new(-libm::sin(lon), 0.0, -libm::cos(lon));
         let north = up.cross(east_at_equator).normalize_or_zero();
         // Re-orthogonalize east (up is not exactly perpendicular to the
         // equatorial east direction off the equator).
@@ -365,7 +365,7 @@ pub fn local_to_geodetic(anchor: &Geodetic, radius_m: f64, local: DVec3) -> Geod
     let d_east = local.x;
 
     let lat_deg = anchor.lat_deg + (d_north / r).to_degrees();
-    let cos_lat = lat_deg.to_radians().cos();
+    let cos_lat = libm::cos(lat_deg.to_radians());
     // At a pole an east offset is degenerate — every longitude meets there — so
     // hold the anchor's rather than dividing by ~0 and reporting a wild one.
     let lon_deg = if cos_lat.abs() < 1e-9 {
@@ -391,7 +391,7 @@ pub fn geodetic_to_local(anchor: &Geodetic, radius_m: f64, geo: &Geodetic) -> DV
     let r = radius_m.max(1.0);
     let d_lat = (geo.lat_deg - anchor.lat_deg).to_radians();
     let d_lon = wrap_lon_deg(geo.lon_deg - anchor.lon_deg).to_radians();
-    let cos_lat = geo.lat_deg.to_radians().cos();
+    let cos_lat = libm::cos(geo.lat_deg.to_radians());
 
     DVec3::new(
         d_lon * r * cos_lat,
@@ -409,7 +409,7 @@ pub fn great_circle_distance_m(a: &Geodetic, b: &Geodetic, radius_m: f64) -> f64
     let unit =
         |g: &Geodetic| geodetic_to_body_fixed(&Geodetic::new(g.lat_deg, g.lon_deg, 0.0), 1.0);
     let (a, b) = (unit(a), unit(b));
-    radius_m * a.cross(b).length().atan2(a.dot(b))
+    radius_m * libm::atan2(a.cross(b).length(), a.dot(b))
 }
 
 /// Normalize a longitude to (−180, 180].
@@ -479,12 +479,10 @@ pub fn site_direction_to_body(
 /// east, in `0..360`; elevation is the angle above the local horizon.
 pub fn site_direction_azimuth_elevation_deg(direction: DVec3) -> (f64, f64) {
     (
-        direction
-            .x
-            .atan2(-direction.z)
+        libm::atan2(direction.x, -direction.z)
             .to_degrees()
             .rem_euclid(360.0),
-        direction.y.clamp(-1.0, 1.0).asin().to_degrees(),
+        libm::asin(direction.y.clamp(-1.0, 1.0)).to_degrees(),
     )
 }
 

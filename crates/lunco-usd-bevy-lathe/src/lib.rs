@@ -276,7 +276,7 @@ impl LatheProfile {
                 length,
                 contour,
             } => {
-                let t = s.powf(contour);
+                let t = libm::powf(s, contour);
                 (
                     throat_radius + (exit_radius - throat_radius) * t,
                     -length * s,

@@ -157,7 +157,7 @@ pub(crate) fn kepler_max_rate_rad_per_day(
     // The fastest angular motion is at periapsis; J2 adds the turning of the
     // periapsis and of the orbit plane on top of it.
     let rates = orbit.elements.secular_rates(central);
-    let periapsis_factor = (1.0 + e).sqrt() / (1.0 - e).powf(1.5);
+    let periapsis_factor = (1.0 + e).sqrt() / libm::pow(1.0 - e, 1.5);
     (rates.mean_anomaly_rad_s.abs() * periapsis_factor
         + rates.arg_periapsis_rad_s.abs()
         + rates.raan_rad_s.abs())

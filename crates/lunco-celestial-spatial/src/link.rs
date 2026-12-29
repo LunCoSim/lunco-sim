@@ -526,7 +526,7 @@ pub(crate) fn update_links(
             // it is unmeasured, and a mask has nothing to compare against.
             let elev = |h: crate::pose::Horizon, dir: DVec3| -> Option<f64> {
                 h.up()
-                    .map(|up| up.dot(dir).clamp(-1.0, 1.0).asin().to_degrees())
+                    .map(|up| libm::asin(up.dot(dir).clamp(-1.0, 1.0)).to_degrees())
             };
             let elev_a = elev(a.pose.horizon, dir);
             let elev_b = elev(b.pose.horizon, -dir);

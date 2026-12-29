@@ -5,6 +5,7 @@ edition = "2024"
 license.workspace = true
 
 [dependencies]
+libm = { workspace = true }
 bevy = { workspace = true }
 lunco-celestial = { path = "../lunco-celestial", default-features = false }
 celestial-ephemeris = { workspace = true }
