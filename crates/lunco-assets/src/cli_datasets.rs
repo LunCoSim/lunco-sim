@@ -104,8 +104,14 @@ impl DatasetsCommand {
     }
 }
 
-/// Download and prepare every dataset that the Twin in `root` declares.
+/// Download and prepare every dataset that the Twin in `root` declares. A Twin
+/// without a catalog needs none.
 pub fn fetch_all(root: &Path) -> Result<(), String> {
+    if let Err(error) = lunco_assets_catalog::load_twin(root)
+        && error.kind() == std::io::ErrorKind::NotFound
+    {
+        return Ok(());
+    }
     fetch(
         root,
         &[],
@@ -386,6 +392,24 @@ mod tests {
         server.join().unwrap();
         assert!(twin_registry(&root).unwrap().entries()[0].available());
         fetch(&root, &["input".to_owned()], &one_attempt()).unwrap();
+    }
+
+    #[test]
+    fn datasets_of_a_downloaded_twin_stay_out_of_its_files() {
+        let (twin, server) = served_twin(
+            "3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7",
+            1,
+        );
+        let cache = lunco_storage::canonicalize_file_path(twin.path()).unwrap();
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let root = lunco_twin::downloads::commit_folder(&cache, commit);
+        std::fs::create_dir_all(&root).unwrap();
+        assert_eq!(fetch_all(&root), Ok(()));
+        std::fs::rename(cache.join("Assets.toml"), root.join("Assets.toml")).unwrap();
+        fetch(&root, &[], &one_attempt()).unwrap();
+        server.join().unwrap();
+        assert!(twin_registry(&root).unwrap().entries()[0].available());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
     }
 
     #[test]

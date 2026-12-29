@@ -196,9 +196,11 @@ fn execute(
         }
         Command::Fetch { accept_new, data } => {
             let root = find_twin_root(twin)?;
-            let fetched = fetch(&root, &lunco_storage::cache_dir(), accept_new)?;
+            let fetched = fetch(&root, &lunco_storage::cache_dir(), accept_new, |request| {
+                println!("Downloading {request} …");
+            })?;
             for (request, commit, left_out) in &fetched.downloaded {
-                println!("Downloaded {request}, commit {commit}");
+                println!("Downloaded  {request}, commit {commit}");
                 if !left_out.is_empty() {
                     println!(
                         "  Left out, because links and submodules are not followed: {}",

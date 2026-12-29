@@ -32,8 +32,14 @@ pub struct Fetched {
 
 /// Lock and download every repository that the Twin in `root` uses, directly or
 /// through another Twin. A commit that `twin.lock` names stays. A repository
-/// that it does not name yet is an error unless `accept_new`.
-pub fn fetch(root: &Path, cache: &Path, accept_new: bool) -> Result<Fetched, Fault> {
+/// that it does not name yet is an error unless `accept_new`. `starting` hears of
+/// each download before it begins.
+pub fn fetch(
+    root: &Path,
+    cache: &Path,
+    accept_new: bool,
+    mut starting: impl FnMut(&GitRequest),
+) -> Result<Fetched, Fault> {
     let root = find_twin_root(root)?;
     let manifest = TwinManifest::read(&root.join(MANIFEST_FILENAME))
         .map_err(|error| refused("twin-unreadable", error))?;
@@ -79,6 +85,7 @@ pub fn fetch(root: &Path, cache: &Path, accept_new: bool) -> Result<Fetched, Fau
             if folder.is_dir() && !locked.hash.is_empty() {
                 continue;
             }
+            starting(request);
             let (hash, left_out) = download(request, &locked.commit, &folder)?;
             if !locked.hash.is_empty() && locked.hash != hash {
                 remove_download(&folder);
@@ -586,7 +593,7 @@ mod tests {
         }
 
         fn fetch(&self, accept_new: bool) -> Result<Fetched, Fault> {
-            fetch(&self.path("site"), &self.path("cache"), accept_new)
+            fetch(&self.path("site"), &self.path("cache"), accept_new, |_| {})
         }
 
         /// What opening the Twin sees, with the lock file as it is.
