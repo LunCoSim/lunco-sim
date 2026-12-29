@@ -360,53 +360,34 @@ pub(super) fn install(app: &mut App) {
         .init_resource::<lunco_workbench_core::WorkbenchMenuRegistry>();
     app.world_mut()
         .resource_mut::<lunco_workbench_core::WorkbenchMenuRegistry>()
-        .register_hud_controls_menu(|ui, ctx| {
+        .register_hud_controls_menu(|menu, ctx| {
             let mut controls: Vec<_> = ctx
                 .resource::<AccessibleControls>()
-                .map(|catalogue| {
-                    catalogue
-                        .0
-                        .iter()
-                        .filter(|(_, control)| !control.label.trim().is_empty())
-                        .map(|(entity, control)| (*entity, control.clone()))
-                        .collect()
+                .into_iter()
+                .flat_map(|catalogue| &catalogue.0)
+                .filter(|(_, control)| !control.label.trim().is_empty())
+                .collect();
+            if controls.is_empty() {
+                menu.note("No HUD buttons are on screen.");
+            }
+            controls.sort_by_key(|(entity, control)| (&control.hud, &control.label, **entity));
+            let mut hud = None;
+            for (entity, control) in controls {
+                if hud != Some(&control.hud) {
+                    menu.separator();
+                    menu.note(&control.hud);
+                    hud = Some(&control.hud);
+                }
+                let entity = *entity;
+                let id =
+                    lunco_workbench_core::menu_id(&format!("{} {}", control.hud, control.label));
+                menu.item(&id, &control.label, move |ctx| {
+                    ctx.trigger(ActivateControl(entity));
                 })
-                .unwrap_or_default();
-            controls.sort_by(|(a_entity, a), (b_entity, b)| {
-                a.hud
-                    .cmp(&b.hud)
-                    .then_with(|| a.label.cmp(&b.label))
-                    .then_with(|| a_entity.cmp(b_entity))
-            });
-            // Rows share the width of the widest entry and keep their text left-aligned.
-            ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
-                if controls.is_empty() {
-                    ui.weak("No HUD buttons are on screen.");
-                } else {
-                    ui.weak("Press a button of a HUD on screen.");
-                }
-                let mut hud = None;
-                for (entity, control) in controls {
-                    if hud.as_ref() != Some(&control.hud) {
-                        ui.separator();
-                        ui.label(egui::RichText::new(&control.hud).strong());
-                        hud = Some(control.hud.clone());
-                    }
-                    let row = egui::Button::new(&control.label)
-                        .right_text(egui::Atom::grow())
-                        .min_size(egui::vec2(0.0, ui.spacing().interact_size.y));
-                    if ui
-                        .add_enabled(control.enabled, row)
-                        .on_disabled_hover_text("Not available right now")
-                        .clicked()
-                    {
-                        ctx.trigger(ActivateControl(entity));
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                ui.weak("Tab moves between HUD buttons; Enter or Space presses.");
-            });
+                .enabled(control.enabled, "Not available right now");
+            }
+            menu.separator();
+            menu.note("Tab moves between HUD buttons; Enter or Space presses.");
         });
     app.init_resource::<bevy::a11y::ManageAccessibilityUpdates>()
         .add_message::<ActionRequest>()

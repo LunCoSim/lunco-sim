@@ -200,6 +200,13 @@ impl<'w> PanelCtx<'w> {
         self.world.get::<T>(entity)
     }
 
+    /// Check whether any entity has a component of the requested type.
+    pub fn has_component<T: Component>(&self) -> bool {
+        self.world
+            .try_query::<&T>()
+            .is_some_and(|mut query| query.iter(self.world).next().is_some())
+    }
+
     /// Fill for the standard panel content surface.
     pub fn panel_content_fill(&self) -> Color32 {
         self.surface.fill

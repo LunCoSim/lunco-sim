@@ -1,4 +1,4 @@
-//! Data of the Twin settings panel, and the General and Project settings menus.
+//! Data of the Twin settings panel, and the General and Project settings pages.
 //!
 //! `assets/ui/twin_settings.html` shows the `lunco.workbench.twin_settings`
 //! namespace that [`publish_twin_settings`] fills. Its controls edit the
@@ -6,22 +6,26 @@
 //! an edit into [`EditTwinSetting`] or `ResetTwinSetting`.
 
 use bevy::prelude::*;
-use bevy_egui::egui;
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{CommandOutcome, CommandResults};
 use lunco_exposure_core::{EngineExposures, ExposureValue};
 use lunco_hooks::HookValue;
+use lunco_render::camera::ViewportExposureSettings;
+use lunco_telemetry::TelemetrySettings;
 use lunco_twin::{TwinManifest, TwinSettingValue};
 use lunco_ui::RuntimeUiForms;
-use lunco_workbench_core::commands::ResetTwinViewLayout;
+use lunco_ui::property_panel::{Limits, Rows, change};
+use lunco_ui::settings_panel::register_settings_page;
+use lunco_workbench_core::PanelCtx;
+use lunco_workbench_core::commands::{FocusPanel, ResetTwinViewLayout};
 use lunco_workspace::{
-    FINITE_WORLD_ESCAPE_GUARD_KEY, PhysicsEscapeGuardSettings, SceneLoadingCli,
-    SceneLoadingSettings, SetProjectPhysicsEscapeGuard, SetProjectSceneLoading,
+    ContinuousCollisionSettings, FINITE_WORLD_ESCAPE_GUARD_KEY, PhysicsEscapeGuardSettings,
+    SceneLoadingCli, SceneLoadingSettings, SetProjectPhysicsEscapeGuard, SetProjectSceneLoading,
     SetProjectTelemetryChannelLimit, SetProjectViewStateRestoration, TELEMETRY_MAX_CHANNELS_KEY,
     TwinId, WorkspaceResource, scene_settings::SCENE_LOAD_DEFAULT_KEY,
 };
 
-use crate::{MenuCtx, PanelId, WorkbenchMenuRegistry, WorkbenchSnapshot};
+use crate::{PanelId, WorkbenchSnapshot};
 
 /// Panel id, exposure namespace and form id.
 const TWIN_SETTINGS: &str = "lunco.workbench.twin_settings";
@@ -406,421 +410,274 @@ pub(crate) fn install(app: &mut App) {
             )
                 .chain()
                 .after(crate::WorkbenchSnapshotPublishSet),
-        )
-        .add_systems(Startup, register_workspace_settings_menu);
+        );
+    register_settings_page(app, "general", "General", general_rows);
+    register_settings_page(app, "project", "Project", project_rows);
 }
 
-/// Register system-wide and project settings under their settings submenus.
-fn register_workspace_settings_menu(world: &mut World) {
-    if let Some(mut menus) = world.get_resource_mut::<WorkbenchMenuRegistry>() {
-        menus.register_settings_submenu("General", render_global_settings);
-        menus.register_settings_submenu("Project", render_project_settings);
-    }
-}
-
-/// Both Settings menus edit the same live viewport override, not the scene calibration.
-pub(crate) fn render_viewport_exposure(ui: &mut egui::Ui, ctx: &mut MenuCtx) {
-    if let Some(mut exposure) = ctx
-        .resource::<lunco_render::camera::ViewportExposureSettings>()
-        .copied()
-    {
-        let active_camera = ctx
-            .resource::<lunco_viewport_core::SceneViewport>()
-            .and_then(|viewport| viewport.active_camera);
-        let inherited = active_camera
+/// The fixed exposure of the 3D view, not the calibration of the scene. The
+/// General and Graphics pages both show it.
+pub(crate) fn exposure_rows(rows: &mut Rows, ctx: &PanelCtx) {
+    let Some(settings) = ctx.resource::<ViewportExposureSettings>() else {
+        return;
+    };
+    let camera = ctx
+        .resource::<lunco_viewport_core::SceneViewport>()
+        .and_then(|viewport| viewport.active_camera);
+    let inherited = f64::from(
+        camera
             .and_then(|camera| ctx.get::<bevy::camera::Exposure>(camera))
-            .map_or_else(
-                || bevy::camera::Exposure::default().ev100,
-                |exposure| exposure.ev100,
+            .copied()
+            .unwrap_or_default()
+            .ev100,
+    );
+    rows.flag(
+        "fixed_exposure",
+        "Fixed viewport exposure",
+        settings.ev100.is_some(),
+        change(move |settings: &mut ViewportExposureSettings, on: bool| {
+            settings.ev100 = on.then_some(inherited);
+        }),
+    );
+    if let Some(ev100) = settings.ev100 {
+        rows.hint("Lower EV100 brightens the image. Higher EV100 darkens it.")
+            .number(
+                "ev100",
+                "Exposure",
+                ev100,
+                Limits::free(0.1)
+                    .within(Some(-100.0), Some(100.0))
+                    .unit("EV100"),
+                change(|settings: &mut ViewportExposureSettings, ev100| {
+                    settings.ev100 = Some(ev100);
+                }),
             );
-        if lunco_workbench_widgets::fixed_exposure_ev100(
-            ui,
-            "Fixed viewport exposure",
-            &mut exposure.ev100,
-            f64::from(inherited),
-        ) {
-            match lunco_render::camera::exposure_multiplier(exposure.ev100) {
-                Ok(_) => ctx.set_resource(exposure),
-                Err(reason) => {
-                    ui.colored_label(ui.visuals().error_fg_color, reason);
-                }
-            }
+        if ev100 != inherited {
+            rows.action(
+                "reset_exposure",
+                &format!("Reset to the inherited {inherited:.1} EV100"),
+                move |ctx| {
+                    ctx.set_resource(ViewportExposureSettings {
+                        ev100: Some(inherited),
+                    })
+                },
+            );
         }
-        if let Some(ev100) = active_camera
-            .and_then(|camera| ctx.get::<lunco_render::camera_image::CameraImageEffects>(camera))
-            .and_then(|effects| effects.exposure_ev100)
-        {
-            ui.weak(format!("The active camera has its own fixed exposure ({ev100} EV100). Turn it off in Image controls… to use this setting."));
-        }
+    }
+    if let Some(ev100) = camera
+        .and_then(|camera| ctx.get::<lunco_render::camera_image::CameraImageEffects>(camera))
+        .and_then(|effects| effects.exposure_ev100)
+    {
+        rows.note(format!("The active camera has its own fixed exposure ({ev100} EV100). Turn it off in Image controls… to use this setting."));
     }
 }
 
-fn render_global_settings(ui: &mut egui::Ui, ctx: &mut MenuCtx) {
-    render_viewport_exposure(ui, ctx);
-    let Some(mut settings) = ctx.resource::<SceneLoadingSettings>().cloned() else {
-        return;
-    };
-    if ui
-        .checkbox(
-            &mut settings.load_default,
+fn general_rows(rows: &mut Rows, ctx: &mut PanelCtx) {
+    exposure_rows(rows, ctx);
+    if let Some(settings) = ctx.resource::<SceneLoadingSettings>() {
+        rows.flag(
+            "load_default",
             "Load the default scene when opening a Twin",
-        )
-        .changed()
-    {
-        ctx.set_resource(settings);
+            settings.load_default,
+            change(|settings: &mut SceneLoadingSettings, on| settings.load_default = on),
+        );
     }
-    let Some(mut physics) = ctx.resource::<PhysicsEscapeGuardSettings>().cloned() else {
-        return;
-    };
-    if ui
-        .checkbox(
-            &mut physics.finite_world_escape_guard,
-            "Contain bodies outside finite physics worlds",
-        )
-        .on_hover_text(
-            "By default, dynamic bodies may fly beyond bounds inferred from static colliders. Non-finite physics state is always contained.",
-        )
-        .changed()
-    {
-        ctx.set_resource(physics);
+    if let Some(settings) = ctx.resource::<PhysicsEscapeGuardSettings>() {
+        rows.hint("By default, dynamic bodies may fly beyond bounds inferred from static colliders. Non-finite physics state is always contained.")
+            .flag(
+                "finite_world_escape_guard",
+                "Contain bodies outside finite physics worlds",
+                settings.finite_world_escape_guard,
+                change(|settings: &mut PhysicsEscapeGuardSettings, on| {
+                    settings.finite_world_escape_guard = on;
+                }),
+            );
     }
-    let Some(mut collision) = ctx
-        .resource::<lunco_workspace::ContinuousCollisionSettings>()
-        .copied()
-    else {
-        return;
-    };
-    let speculative = ui
-        .checkbox(
-            &mut collision.speculative_contacts,
-            "Speculative contacts for every moving body",
-        )
-        .on_hover_text(
-            "Applies to bodies and scenes that author no choice. A body's physxRigidBody:enableSpeculativeCCD and its scene's lunco:physics:speculativeByDefault win.",
-        )
-        .changed();
-    let swept = ui
-        .checkbox(&mut collision.swept_ccd, "Swept CCD for every moving body")
-        .on_hover_text(
-            "Applies to bodies that author no choice. A body's physxRigidBody:enableCCD wins, and a scene's physxScene:enableCCD = false disables every sweep.",
-        )
-        .changed();
-    if speculative || swept {
-        ctx.set_resource(collision);
+    if let Some(settings) = ctx.resource::<ContinuousCollisionSettings>() {
+        rows.hint("Applies to bodies and scenes that author no choice. A body's physxRigidBody:enableSpeculativeCCD and its scene's lunco:physics:speculativeByDefault win.")
+            .flag(
+                "speculative_contacts",
+                "Speculative contacts for every moving body",
+                settings.speculative_contacts,
+                change(|settings: &mut ContinuousCollisionSettings, on| {
+                    settings.speculative_contacts = on;
+                }),
+            );
+        rows.hint("Applies to bodies that author no choice. A body's physxRigidBody:enableCCD wins, and a scene's physxScene:enableCCD = false disables every sweep.")
+            .flag(
+                "swept_ccd",
+                "Swept CCD for every moving body",
+                settings.swept_ccd,
+                change(|settings: &mut ContinuousCollisionSettings, on| settings.swept_ccd = on),
+            );
     }
-    let Some(mut telemetry) = ctx
-        .resource::<lunco_telemetry::TelemetrySettings>()
-        .copied()
-    else {
-        return;
-    };
-    ui.horizontal(|ui| {
-        ui.label("Telemetry channel limit");
-        if ui
-            .add(egui::DragValue::new(&mut telemetry.max_channels).range(0..=usize::MAX))
-            .on_hover_text(
-                "Maximum number of live telemetry channels retained. A project or Twin may override it.",
-            )
-            .changed()
-        {
-            ctx.set_resource(telemetry);
+    if let Some(settings) = ctx.resource::<TelemetrySettings>() {
+        rows.hint("Maximum number of live telemetry channels retained. A project or Twin may override it.")
+            .number(
+                "max_channels",
+                "Telemetry channel limit",
+                settings.max_channels,
+                Limits::free(1.0),
+                change(|settings: &mut TelemetrySettings, limit| settings.max_channels = limit),
+            );
+    }
+}
+
+/// Say that the shared Twin setting wins, with the way to it.
+fn twin_override<T>(
+    rows: &mut Rows,
+    name: &str,
+    shared: Result<Option<T>, String>,
+    describe: impl Fn(T) -> String,
+) {
+    match shared {
+        Ok(Some(value)) => {
+            let value = describe(value);
+            rows.note(format!(
+                "The shared Twin setting overrides this project: {value}."
+            ));
+            rows.action(name, "Edit Twin setting…", |ctx| {
+                ctx.trigger(FocusPanel {
+                    id: TWIN_SETTINGS.into(),
+                });
+            });
         }
-    });
+        Ok(None) => {}
+        Err(error) => rows.problem(error),
+    }
 }
 
-/// Edit an optional channel-limit override. Returns the value to commit when
-/// the user applies a new limit (`Some(Some(n))`) or restores inheritance
-/// (`Some(None)`).
-fn channel_limit_override(
-    ui: &mut egui::Ui,
-    salt: &str,
-    current: Option<usize>,
-    inherited: usize,
-    inherit_label: &str,
-    enabled: bool,
-) -> Option<Option<usize>> {
-    let id = ui.id().with(salt);
-    let stored: Option<(Option<usize>, usize)> = ui.data(|data| data.get_temp(id));
-    let mut draft = match stored {
-        Some((seen, draft)) if seen == current => draft,
-        _ => current.unwrap_or(inherited),
-    };
-    let mut commit = None;
-    ui.add_enabled_ui(enabled, |ui| {
-        ui.horizontal(|ui| {
-            // Twin settings store a signed integer, which bounds every scope.
-            ui.add(egui::DragValue::new(&mut draft).range(1..=i64::MAX as usize));
-            if ui
-                .add_enabled(Some(draft) != current, egui::Button::new("Apply"))
-                .on_disabled_hover_text("This value is already applied")
-                .clicked()
-            {
-                commit = Some(Some(draft));
-            }
-            if current.is_some() && ui.button(inherit_label).clicked() {
-                commit = Some(None);
-            }
-        });
-    });
-    ui.data_mut(|data| data.insert_temp(id, (current, draft)));
-    commit
-}
-
-fn render_project_settings(ui: &mut egui::Ui, ctx: &mut MenuCtx) {
+fn project_rows(rows: &mut Rows, ctx: &mut PanelCtx) {
     let Some(workspace) = ctx.resource::<WorkspaceResource>() else {
         return;
     };
     let Some(id) = workspace.active_twin else {
-        ui.label("Open a project to change its settings.");
+        rows.note("Open a project to change its settings.");
         return;
     };
-    let Some(twin) = workspace.twin(id) else {
+    let Some(manifest) = workspace.twin(id).and_then(|twin| twin.manifest.as_ref()) else {
+        rows.note("No project is open.");
         return;
     };
-    if twin.manifest.is_none() {
-        ui.label("No project is open.");
-        return;
+    rows.note(&manifest.name);
+    if workspace.project_settings_pending(id) {
+        rows.note("Saving…");
     }
-    let name = twin
-        .manifest
-        .as_ref()
-        .map(|manifest| manifest.name.as_str())
-        .or_else(|| twin.root.file_name().and_then(|name| name.to_str()))
-        .unwrap_or("Project")
-        .to_owned();
-    let shared =
-        lunco_workspace::scene_settings::twin_scene_loading_setting(twin.manifest.as_ref());
-    let Some(project) = workspace.project_scene_settings(id).cloned() else {
-        ui.label("Project settings are unavailable.");
-        return;
-    };
-    let Some(project_physics) = workspace.project_physics_escape_settings(id).cloned() else {
-        ui.label("Project physics settings are unavailable.");
-        return;
-    };
-    let Some(project_ui) = workspace.project_ui_settings(id).cloned() else {
-        ui.label("Project UI settings are unavailable.");
-        return;
-    };
-    let twin_physics = lunco_workspace::twin_physics_escape_guard_setting(twin.manifest.as_ref());
-    let Some(project_telemetry) = workspace.project_telemetry_settings(id).cloned() else {
-        ui.label("Project telemetry settings are unavailable.");
-        return;
-    };
-    let twin_telemetry = lunco_workspace::twin_telemetry_max_channels(twin.manifest.as_ref());
-    let pending = workspace.project_settings_pending(id);
-    let error = workspace.project_settings_error(id).map(str::to_owned);
-    let Some(global) = ctx.resource::<SceneLoadingSettings>().cloned() else {
-        return;
-    };
-    let Some(cli) = ctx.resource::<SceneLoadingCli>().copied() else {
-        return;
-    };
-    ui.label(egui::RichText::new(name).weak());
-    let inherited = format!(
-        "Use app setting ({})",
-        scene_choice_label(global.load_default)
-    );
-    let selected = match project.load_default {
-        None => inherited.as_str(),
-        Some(value) => scene_choice_label(value),
-    };
-    let mut value = project.load_default;
-    let changed = ui
-        .add_enabled_ui(!pending, |ui| {
-            crate::render::settings_choice_menu(
-                ui,
-                format!("Default scene on open: {selected}"),
-                &mut value,
-                [
-                    (None, inherited.clone()),
-                    (Some(true), "Load default scene".into()),
-                    (Some(false), "Start empty".into()),
-                ],
-            )
-        })
-        .inner;
-    if changed {
-        ctx.trigger_command(
-            SetProjectSceneLoading {
-                twin: id.raw(),
-                value,
-            },
-            local_user(),
-        );
+    if let Some(error) = workspace.project_settings_error(id) {
+        rows.problem(format!("Could not save project setting: {error}"));
     }
-    match shared {
-        Ok(Some(value)) => {
-            ui.label(format!(
-                "The shared Twin setting overrides this project: {}.",
-                scene_choice_label(value)
-            ));
-            if ui.button("Edit Twin setting…").clicked() {
-                ctx.trigger(lunco_workbench_core::commands::FocusPanel {
-                    id: TWIN_SETTINGS_PANEL_ID.as_str().into(),
-                });
-                ui.close();
-            }
-        }
-        Ok(None) => {}
-        Err(error) => {
-            ui.label(error);
-        }
-    }
-    if let Some(value) = cli.0 {
-        ui.label(format!("A command-line flag controls scene loading for this run: {}. The saved project scene setting applies when higher-priority overrides are absent.", scene_choice_label(value)));
-    }
-    if pending {
-        ui.label("Saving…");
-    }
-    if let Some(error) = error.as_deref() {
-        ui.label(format!("Could not save project setting: {error}"));
-    }
-    ui.separator();
-    let save_view_layout_selected = match project_ui.restore_view_state {
-        None => "On (default)",
-        Some(true) => "On",
-        Some(false) => "Off",
-    };
-    let mut save_view_layout = project_ui.restore_view_state;
-    let save_view_layout_changed = ui
-        .add_enabled_ui(!pending, |ui| {
-            crate::render::settings_choice_menu(
-                ui,
-                format!("Save and restore View layout: {save_view_layout_selected}"),
-                &mut save_view_layout,
-                [
-                    (None, "On (default)".into()),
-                    (Some(true), "On".into()),
-                    (Some(false), "Off".into()),
-                ],
-            )
-        })
-        .inner;
-    if save_view_layout_changed {
-        ctx.trigger_command(
-            SetProjectViewStateRestoration {
-                twin: id.raw(),
-                value: save_view_layout,
-            },
-            local_user(),
-        );
-    }
-    ui.label("View layout is saved in this Twin's .lunco folder. Camera views and telemetry graphs reopen with their saved selection and window layout.");
-    if ui
-        .add_enabled(!pending, egui::Button::new("Reset saved View layout"))
-        .on_hover_text(
-            "Restore the authored View dock and clear camera, graph, and surface positions.",
-        )
-        .on_disabled_hover_text("Wait for the pending settings save to finish")
-        .clicked()
-    {
-        ctx.trigger_command(ResetTwinViewLayout { twin: id.raw() }, local_user());
-    }
-    ui.separator();
-    ui.label("Finite world escape containment");
-    let Some(system_physics) = ctx.resource::<PhysicsEscapeGuardSettings>() else {
-        return;
-    };
-    let inherited_physics = format!(
-        "Use system setting ({})",
-        physics_escape_choice_label(system_physics.finite_world_escape_guard)
-    );
-    let selected_physics = match project_physics.finite_world_escape_guard {
-        None => inherited_physics.as_str(),
-        Some(value) => physics_escape_choice_label(value),
-    };
-    let mut physics_value = project_physics.finite_world_escape_guard;
-    let physics_changed = ui
-        .add_enabled_ui(!pending, |ui| {
-            crate::render::settings_choice_menu(
-                ui,
-                format!("Contain escaped bodies: {selected_physics}"),
-                &mut physics_value,
-                [
-                    (None, inherited_physics.clone()),
-                    (Some(true), "Pause escaped objects".into()),
-                    (Some(false), "Allow flight beyond finite bounds".into()),
-                ],
-            )
-        })
-        .inner;
-    if physics_changed {
-        ctx.trigger_command(
-            SetProjectPhysicsEscapeGuard {
-                twin: id.raw(),
-                value: physics_value,
-            },
-            local_user(),
-        );
-    }
-    match twin_physics {
-        Ok(Some(value)) => {
-            ui.label(format!(
-                "The shared Twin setting overrides this project: {}.",
-                physics_escape_choice_label(value)
-            ));
-            if ui.button("Edit Twin physics setting...").clicked() {
-                ctx.trigger(lunco_workbench_core::commands::FocusPanel {
-                    id: TWIN_SETTINGS_PANEL_ID.as_str().into(),
-                });
-                ui.close();
-            }
-        }
-        Ok(None) => {}
-        Err(error) => {
-            ui.label(error);
-        }
-    }
-    ui.separator();
-    ui.label("Telemetry channel limit");
-    let Some(system_telemetry) = ctx
-        .resource::<lunco_telemetry::TelemetrySettings>()
-        .copied()
-    else {
-        return;
-    };
-    let project_limit = project_telemetry.max_channels;
-    match project_limit {
-        Some(limit) => ui.weak(format!("This project retains up to {limit} live channels.")),
-        None => ui.weak(format!(
-            "Using the system setting ({}).",
-            system_telemetry.max_channels
-        )),
-    };
-    if let Some(value) = channel_limit_override(
-        ui,
-        "project_telemetry_channel_limit",
-        project_limit,
-        system_telemetry.max_channels,
-        "Use system setting",
-        !pending,
+    let twin = id.raw();
+    if let (Some(project), Some(app)) = (
+        workspace.project_scene_settings(id),
+        ctx.resource::<SceneLoadingSettings>(),
     ) {
-        ctx.trigger_command(
-            SetProjectTelemetryChannelLimit {
-                twin: id.raw(),
-                value: value.map(|limit| limit as u64),
+        rows.pick(
+            "load_default",
+            "Default scene on open",
+            &project.load_default,
+            inheritable("Use app setting", app.load_default, scene_choice_label),
+            move |ctx, value| {
+                ctx.trigger_command(SetProjectSceneLoading { twin, value }, local_user());
             },
-            local_user(),
         );
-    }
-    match twin_telemetry {
-        Ok(Some(limit)) => {
-            ui.label(format!(
-                "The shared Twin setting overrides this project: {limit} channels."
-            ));
-            if ui.button("Edit Twin telemetry setting...").clicked() {
-                ctx.trigger(lunco_workbench_core::commands::FocusPanel {
-                    id: TWIN_SETTINGS_PANEL_ID.as_str().into(),
-                });
-                ui.close();
-            }
-        }
-        Ok(None) => {}
-        Err(error) => {
-            ui.label(error);
+        let shared = lunco_workspace::scene_settings::twin_scene_loading_setting(Some(manifest));
+        twin_override(rows, "edit_twin_scene", shared, |value| {
+            scene_choice_label(value).to_owned()
+        });
+        if let Some(value) = ctx.resource::<SceneLoadingCli>().and_then(|cli| cli.0) {
+            rows.note(format!("A command-line flag controls scene loading for this run: {}. The saved project scene setting applies when higher-priority overrides are absent.", scene_choice_label(value)));
         }
     }
+    if let Some(project) = workspace.project_ui_settings(id) {
+        rows.pick(
+            "restore_view_state",
+            "Save and restore View layout",
+            &project.restore_view_state,
+            [
+                (None, "On (default)".to_owned()),
+                (Some(true), "On".to_owned()),
+                (Some(false), "Off".to_owned()),
+            ],
+            move |ctx, value| {
+                ctx.trigger_command(SetProjectViewStateRestoration { twin, value }, local_user());
+            },
+        );
+        rows.note("View layout is saved in this Twin's .lunco folder. Camera views and telemetry graphs reopen with their saved selection and window layout.");
+        rows.hint("Restore the authored View dock and clear camera, graph, and surface positions.")
+            .action("reset_view_layout", "Reset saved View layout", move |ctx| {
+                ctx.trigger_command(ResetTwinViewLayout { twin }, local_user());
+            });
+    }
+    if let (Some(project), Some(app)) = (
+        workspace.project_physics_escape_settings(id),
+        ctx.resource::<PhysicsEscapeGuardSettings>(),
+    ) {
+        rows.pick(
+            "escape_guard",
+            "Bodies that leave a finite world",
+            &project.finite_world_escape_guard,
+            inheritable(
+                "Use system setting",
+                app.finite_world_escape_guard,
+                physics_escape_choice_label,
+            ),
+            move |ctx, value| {
+                ctx.trigger_command(SetProjectPhysicsEscapeGuard { twin, value }, local_user());
+            },
+        );
+        let shared = lunco_workspace::twin_physics_escape_guard_setting(Some(manifest));
+        twin_override(rows, "edit_twin_physics", shared, |value| {
+            physics_escape_choice_label(value).to_owned()
+        });
+    }
+    if let (Some(project), Some(app)) = (
+        workspace.project_telemetry_settings(id),
+        ctx.resource::<TelemetrySettings>(),
+    ) {
+        // Twin settings store a signed integer, which bounds every scope.
+        rows.number(
+            "max_channels",
+            "Telemetry channel limit",
+            project.max_channels.unwrap_or(app.max_channels),
+            Limits::free(1.0).within(Some(1.0), Some(i64::MAX as f64)),
+            move |ctx, limit| {
+                let value = Some(limit as u64);
+                ctx.trigger_command(
+                    SetProjectTelemetryChannelLimit { twin, value },
+                    local_user(),
+                );
+            },
+        );
+        if project.max_channels.is_some() {
+            let label = format!("Use system setting ({})", app.max_channels);
+            rows.action("inherit_max_channels", &label, move |ctx| {
+                let value = None;
+                ctx.trigger_command(
+                    SetProjectTelemetryChannelLimit { twin, value },
+                    local_user(),
+                );
+            });
+        } else {
+            rows.note("This is the system setting.");
+        }
+        let shared = lunco_workspace::twin_telemetry_max_channels(Some(manifest));
+        twin_override(rows, "edit_twin_telemetry", shared, |limit| {
+            format!("{limit} channels")
+        });
+    }
+}
+
+/// The three choices of a project: the wider setting, on and off.
+fn inheritable(
+    inherit: &str,
+    inherited: bool,
+    label: fn(bool) -> &'static str,
+) -> [(Option<bool>, String); 3] {
+    [
+        (None, format!("{inherit} ({})", label(inherited))),
+        (Some(true), label(true).to_owned()),
+        (Some(false), label(false).to_owned()),
+    ]
 }
 
 fn scene_choice_label(value: bool) -> &'static str {

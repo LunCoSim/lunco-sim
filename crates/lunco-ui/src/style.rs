@@ -167,6 +167,7 @@ fn runtime_theme_values(theme: &lunco_theme::Theme) -> Vec<(&'static str, String
         ("--space-panel", spacing.window_padding),
         ("--button-padding-x", spacing.button_padding.x),
         ("--button-padding-y", spacing.button_padding.y),
+        ("--titlebar-height", spacing.titlebar_height),
         ("--radius-window", rounding.window),
         ("--radius-button", rounding.button),
         ("--radius-panel", rounding.panel),

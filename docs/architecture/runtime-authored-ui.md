@@ -712,8 +712,8 @@ uses its native application preference.
 Scene-local overrides retire with the scene and never persist into another Twin.
 `SetRuntimeHudVisibility {id, visible}` applies the same scene-scoped display choice to a dismissible surface. Omit `visible` to restore automatic behavior. A capture can retain the initial `override` value and restore it after the take.
 `InspectRuntimeHuds` reports the user permission, authored eligibility, actual
-retained root visibility, group, actual rectangle and measured menu controls for each
-dismissible surface. A window placement may opt into `"region":"scene_viewport"`;
+retained root visibility, group, and actual rectangle for each
+dismissible surface. `ChooseMenuEntry {entry}` makes the menu choices. A window placement may opt into `"region":"scene_viewport"`;
 its authored anchor and saved user override then stay within the measured
 main viewport leaf, or the full render target in a scene-only layout. Camera
 status and the celestial view switcher use this region so their HTML input
@@ -1091,6 +1091,17 @@ edit it makes. `EditPropertyRow` carries an answer back by the panel and the row
 key and refuses an
 unknown row, text the row cannot hold and a number outside its limits. A pressed
 section title closes or opens the section; a closed one publishes no rows.
+`Rows::number` takes any number type and refuses what the type cannot hold,
+`Rows::pick` offers typed values, `Rows::task` puts a button beside a value, and
+`property_panel::change` makes the edit of one field of a resource.
+
+The Settings panel (`settings`) is a property panel with one page for each area. A
+crate adds rows with `lunco_ui::settings_panel::register_settings_page(app, id,
+title, describe)`; pages with the same id are one page. An area with a panel of its
+own, such as Modelica, is listed by `register_settings_link`. The Settings menu and
+the page chooser show the same list, `OpenSettings { page }` opens a page and refuses
+an unknown one with the ids there are, and `EditPropertyRow` on the panel
+`settings` changes a row.
 
 A dock panel with an HTML body cannot be dragged out into its own window: the
 body lies behind egui, and the fill of a dock window would hide it.
@@ -1174,7 +1185,7 @@ retained nodes, so the surface's stylesheet styles them. They are built on the
 |---|---|---|---|---|
 | `<checkbox>` | Enter, Space | `true` or `false` | `value`, a boolean | `checkbox`, `checked`, `checkbox-box`, `checkbox-mark`, `checkbox-label` |
 | `<slider>` | Left, Right, Home, End | the number, as text | `value`, a float | `slider`, `slider-track`, `slider-fill`, `slider-thumb` |
-| `<menu>` | Enter, Space or an arrow opens; Up, Down, Home, End move; Enter or Space choose; Escape closes | nothing | `key` of the chosen row, and `choice`, its published fields as text | `menu`, `menu-label`, `menu-popup`, `menu-item`, `menu-item-label`, `focused`, `disabled` |
+| `<menu>` | Enter, Space or an arrow opens; Up, Down, Home, End move; Enter or Space choose; Escape closes | nothing | `key` of the chosen row, and `choice`, its published fields as text | `menu`, `menu-label`, `menu-popup`, `menu-item`, `menu-item-label`, `menu-shortcut`, `menu-opens`, `menu-mark`, `menu-mark-on`, `menu-note`, `menu-separator`, `focused`, `disabled` |
 | `tag:ui_tooltip` | shown while the element has keyboard focus | nothing | none | `tooltip` |
 
 - **Form values are text; actions are typed.** `fields` in an action and
@@ -1190,6 +1201,15 @@ retained nodes, so the surface's stylesheet styles them. They are built on the
   shown but cannot be chosen. `tag:ui_empty` is shown when there are no rows.
   A row with `opens` shows the rows whose `list` is that name instead, below one
   that leads back; rows with a `list` appear nowhere else.
+  Further fields: `shortcut` and `hint` (text beside the label and in a tooltip),
+  `mark` (`check`, `checked`, `radio` or `chosen`), `stays` (`true` leaves the menu
+  open), `kind` (`note` for text, `separator` for a line) and `anchor` (a landmark).
+  Changed rows show at once in an open menu.
+- **A bar of menus**: give its menus the same `tag:ui_menu_group`. While one is open,
+  resting on another opens that, and Left and Right go to the next.
+- **Rows made on demand**: `tag:ui_list` names the list a menu starts with, and with
+  `tag:ui_rows="on_open"` a press raises `lunco_ui::MenuOpening`. The application
+  publishes the rows and answers with `ShowMenu`.
 - **Tooltips** appear after the pointer has rested on the element for half a
   second. They are plain text and take no input.
 - Style both states of a class such as `checked`: a property that no rule sets
@@ -1738,7 +1758,7 @@ surface subset includes:
 Keep the outer rectangle in the manifest and use CSS for the contents of that
 rectangle. Size the contents from the theme: `apply_runtime_theme` writes the
 `lunco-theme` colours, spacing (`--space-item`, `--space-panel`,
-`--button-padding-x/y`), radii (`--radius-window`, `--radius-button`,
+`--button-padding-x/y`, `--titlebar-height`), radii (`--radius-window`, `--radius-button`,
 `--radius-panel`) and text sizes (`--font-display` … `--font-code`) into each
 surface root when it mounts and when the theme changes, and
 `sync_runtime_rem_size` sets Bevy's `RemSize` to the theme's body text size, so
@@ -1965,6 +1985,10 @@ an actual resize, or a style rebuild — not a per-frame placement loop. During
 startup, a zero-sized target is ignored until the primary window has valid
 dimensions; this prevents top-center surfaces from appearing at a temporary
 negative position.
+
+The root of a collection's row template takes no `tag:` values of its row. Put
+the element that has them in a plain `<node>`, as `assets/ui/menu_bar_tab.html`
+does.
 
 ### HTML dock panels
 
@@ -2215,11 +2239,11 @@ include:
   explicit LunCo owner and acceptance tests before they can replace egui
   editors or dialogs.
 
-Use the bundled font through `@import "ui/runtime_fonts.css"`. Bevy's minimal
-`default_font` does not cover the full Unicode range needed by telemetry and
-status glyphs; relying on it produces tofu on some platforms. If a surface
-needs a new glyph set, bundle and explicitly author the font asset rather than
-assuming a host-installed font.
+Use the bundled font through `@import "ui/runtime_fonts.css"`. It has letters and
+punctuation. Characters it lacks, such as the icons in perspective titles, come
+from DejaVu Sans, which `lunco-ui` gives every text as the fallback font. A
+character that neither has shows as a box; bundle a font for it rather than
+assuming one that the host has installed.
 
 ## Surface diagnostics
 
@@ -2263,7 +2287,8 @@ does not declare, and a `{name}` the template uses without declaring it (see
   binding source name matches exactly. Mapped values are exact strings.
 - Button does nothing: check the same callback spelling in HTML and manifest,
   then confirm a host observer handles the semantic action.
-- Tofu: inspect `runtime_fonts.css` and the bundled font path.
+- Boxes for characters: inspect `runtime_fonts.css`, and whether DejaVu Sans has
+  the character and is installed.
 - Surface jumps on startup or resize: keep placement in the manifest and
   preserve the change-detected post-style placement boundary; do not add a
   per-frame compensation system.

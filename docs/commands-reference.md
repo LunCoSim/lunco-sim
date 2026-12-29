@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**479 commands** across **65** crates. All documented.
+**482 commands** across **65** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -51,8 +51,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Workbench UI & panels**
 
-- [`lunco-ui`](#lunco-ui) (26 commands)
-- [`lunco-workbench`](#lunco-workbench) (15 commands)
+- [`lunco-ui`](#lunco-ui) (27 commands)
+- [`lunco-workbench`](#lunco-workbench) (17 commands)
 
 **Scripting & scenarios**
 
@@ -121,7 +121,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-telemetry`](#lunco-telemetry) (1 command)
 - [`lunco-usd-bevy-camera`](#lunco-usd-bevy-camera) (6 commands)
 - [`lunco-usd-bevy-runtime-core`](#lunco-usd-bevy-runtime-core) (6 commands)
-- [`lunco-usd-core`](#lunco-usd-core) (12 commands)
+- [`lunco-usd-core`](#lunco-usd-core) (13 commands)
 - [`lunco-usd-viewport-core`](#lunco-usd-viewport-core) (18 commands)
 - [`lunco-viz`](#lunco-viz) (9 commands)
 - [`lunco-workbench-browser`](#lunco-workbench-browser) (2 commands)
@@ -132,7 +132,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-workbench-perf-ui`](#lunco-workbench-perf-ui) (1 command)
 - [`lunco-workbench-text-editor`](#lunco-workbench-text-editor) (1 command)
 - [`lunco-workbench-window`](#lunco-workbench-window) (4 commands)
-- [`lunco-workspace`](#lunco-workspace) (18 commands)
+- [`lunco-workspace`](#lunco-workspace) (17 commands)
 
 ---
 
@@ -1775,6 +1775,17 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `namespace` | `String` |   |
 
+#### `OpenSettings`
+
+ Open the settings of one area, such as `graphics`. An unknown page is refused
+ with the ids there are.
+
+- *defined in:* `crates/lunco-ui/src/settings_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `page` | `String` |  Id of the page; empty for the page shown last. |
+
 #### `PressRuntimeUiNode`
 
  Press a button, select, checkbox, slider, menu or colour by element `id` or exact
@@ -1943,6 +1954,18 @@ actually call, with the fields the deserializer actually accepts. See the
 - *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
 - *fields:* none — call with `AddKeybindingParameter` (no params)
 
+#### `ChooseMenuEntry`
+
+ Choose a row of a menu of the title bar, such as `file.save_all`. No menu has
+ to be open. `InspectMenus` lists the rows; one that is not offered now is
+ refused with the reason.
+
+- *defined in:* `crates/lunco-workbench/src/menu_bar.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `entry` | `String` |  The row's `key`. |
+
 #### `ChooseTabMenuItem`
 
  Run an entry of the context menu of a dock tab. An entry the tab does not
@@ -1993,6 +2016,17 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `key` | `String` |  The key in `[settings]` of `twin.toml`. |
 | `value` | `String` |  The new value as text: `true`, `12`, `0.5` or any text. |
+
+#### `InspectMenus`
+
+ List the rows of a menu of the title bar as they are now, with the reason why
+ a row is disabled.
+
+- *defined in:* `crates/lunco-workbench/src/menu_bar.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `menu` | `String` |  A menu, such as `view`, or one of its rows, such as `view.huds`; empty for the menus themselves. |
 
 #### `PostRecentEvent`
 
@@ -5517,6 +5551,20 @@ actually call, with the fields the deserializer actually accepts. See the
 | `doc_id` | `DocumentId` |  Target document. |
 | `spec` | `crate :: attach :: DetachSpec` |  Exact component attachment to remove. |
 
+#### `ExportScene`
+
+ Pack one scene of the active Twin, with every file it depends on and with
+ relative asset paths, into the zip archive `path` for other USD tools.
+ Empty `path` asks the windowed workbench where to save it.
+
+- *defined in:* `crates/lunco-usd-core/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `scene` | `String` |  Twin-relative USD layer. Empty means the Twin's default scene. |
+| `path` | `String` |  Destination `.zip` file. |
+| `replace` | `bool` |  Overwrite an existing file at `path`. |
+
 #### `OpenUsdSourceDocument`
 
  Open an addressable USD source as an editable document without loading a scene.
@@ -6566,20 +6614,6 @@ actually call, with the fields the deserializer actually accepts. See the
 | `name` | `String` |  Human-readable name. Empty uses the target folder name. |
 | `default_scene` | `String` |  Optional Twin-relative USD stage opened when the Twin is admitted. |
 | `starter` | `String` |  Optional starter to copy into the new folder: the name of a folder  under the engine's `assets/starters/`. Its `twin.toml` is kept, with  this Twin's name, a new uuid and the current `[requires]` versions.  Empty writes only a minimal `twin.toml`. |
-
-#### `ExportScene`
-
- Pack one scene of the active Twin, with every file it depends on and with
- relative asset paths, into the zip archive `path` for other USD tools.
- Empty `path` asks the windowed workbench where to save it.
-
-- *defined in:* `crates/lunco-workspace/src/export.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `scene` | `String` |  Twin-relative USD layer. Empty means the Twin's default scene. |
-| `path` | `String` |  Destination `.zip` file. |
-| `replace` | `bool` |  Overwrite an existing file at `path`. |
 
 #### `ExportTwin`
 

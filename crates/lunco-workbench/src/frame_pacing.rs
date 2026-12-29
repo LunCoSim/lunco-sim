@@ -22,11 +22,12 @@ use bevy::platform::time::Instant;
 use std::time::Duration;
 
 use bevy::prelude::*;
-use bevy_egui::egui;
+use lunco_ui::property_panel::{Rows, change};
 use lunco_viewport_core::SceneViewport;
+use lunco_workbench_core::PanelCtx;
 use serde::{Deserialize, Serialize};
 
-/// Frame-rate targets offered in the Settings menu; `None` is uncapped.
+/// Frame-rate targets offered in the Settings panel; `None` is uncapped.
 pub const FRAME_RATE_CHOICES: [Option<u16>; 5] = [None, Some(60), Some(90), Some(120), Some(144)];
 
 /// Accepted frame-rate targets, in frames per second.
@@ -91,6 +92,7 @@ pub struct FramePace;
 
 /// Install frame pacing.
 pub(crate) fn install(app: &mut App) {
+    lunco_ui::settings_panel::register_settings_page(app, "interface", "Interface", frame_rate_row);
     use lunco_settings::AppSettingsExt;
     app.register_settings_section::<FramePacingSettings>();
     app.init_resource::<FrameSlot>()
@@ -165,38 +167,26 @@ fn pace_frame(world: &mut World) {
     world.resource_mut::<FrameSlot>().last_end = Some(end);
 }
 
-/// Settings > Interface: the focused window's frame-rate target.
-pub(crate) fn register_settings_submenu(world: &mut World) {
-    let Some(mut menus) = world.get_resource_mut::<lunco_workbench_core::WorkbenchMenuRegistry>()
-    else {
+/// The frame rate, on the Interface page of the Settings panel.
+fn frame_rate_row(rows: &mut Rows, ctx: &mut PanelCtx) {
+    let Some(settings) = ctx.resource::<FramePacingSettings>() else {
         return;
     };
-    menus.register_settings_submenu("Interface", |ui, ctx| {
-        let Some(current) = ctx.resource::<FramePacingSettings>().copied() else {
-            return;
-        };
-        ui.label(
-            egui::RichText::new("Frame rate")
-                .text_style(lunco_theme::TypographyRole::Label.text_style())
-                .weak(),
+    let mut choices = FRAME_RATE_CHOICES.to_vec();
+    if !choices.contains(&settings.target_fps) {
+        choices.push(settings.target_fps);
+    }
+    rows.hint("Render evenly spaced frames at this rate while the window is focused. Uncapped renders as fast as possible, and frame intervals vary with load.")
+        .pick(
+            "target_fps",
+            "Frame rate",
+            &settings.target_fps,
+            choices.into_iter().map(|choice| {
+                let label = choice.map_or("Uncapped".to_owned(), |fps| format!("{fps} fps"));
+                (choice, label)
+            }),
+            change(|settings: &mut FramePacingSettings, fps| settings.target_fps = fps),
         );
-        let mut next = current;
-        ui.horizontal(|ui| {
-            for choice in FRAME_RATE_CHOICES {
-                let label = choice.map_or_else(|| "Uncapped".to_owned(), |fps| format!("{fps}"));
-                ui.selectable_value(&mut next.target_fps, choice, label)
-                    .on_hover_text(match choice {
-                        None => "Render as fast as possible; frame intervals vary with load.",
-                        Some(_) => {
-                            "Render evenly spaced frames at this rate while the window is focused."
-                        }
-                    });
-            }
-        });
-        if next != current {
-            ctx.set_resource(next);
-        }
-    });
 }
 
 #[cfg(test)]

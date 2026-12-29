@@ -1,7 +1,8 @@
 //! Places in an HTML surface that something outside it needs to know.
 //!
 //! `tag:ui_anchor="key"` makes an element a landmark of the workbench under that
-//! key, so a lesson can point its spotlight at it. `tag:ui_tab_strip="true"`
+//! key, so a lesson can point its spotlight at it. Several keys are parted by
+//! spaces. `tag:ui_tab_strip="true"`
 //! marks the content of a strip above the page of a tab: the dock leaves as much
 //! height as the content takes, see [`tab_page::leave_strip`].
 
@@ -12,7 +13,7 @@ use lunco_workbench_core::presentation::HelpAnchors;
 use lunco_workbench_core::{ApplicationOverlayRenderSet, WorkbenchRenderSet};
 
 #[derive(Component)]
-struct Anchor(String);
+pub(super) struct Anchor(pub(super) String);
 
 #[derive(Component)]
 struct StripContent;
@@ -35,7 +36,11 @@ pub(super) fn install(app: &mut App) {
 
 fn mark_elements(
     mut commands: Commands,
-    elements: Query<(Entity, &Tags, Has<Anchor>, Has<StripContent>), Changed<Tags>>,
+    elements: Query<
+        (Entity, &Tags, Has<Anchor>, Has<StripContent>),
+        // A menu row brings its landmark along.
+        (Changed<Tags>, Without<bevy_ui_widgets::MenuItem>),
+    >,
 ) {
     for (entity, tags, anchored, strip) in &elements {
         match tags.tags().get("ui_anchor") {
@@ -67,7 +72,9 @@ fn publish_anchors(
         if visible.get()
             && let Some(rect) = runtime_ui_input_rect(node, transform)
         {
-            landmarks.set(anchor.0.as_str(), rect);
+            for key in anchor.0.split_whitespace() {
+                landmarks.set(key, rect);
+            }
         }
     }
 }

@@ -43,27 +43,21 @@ pub(crate) fn install(app: &mut App) {
     app.register_settings_section::<DebugConsoleSettings>();
     register_all_commands(app);
     if cfg!(windows) {
-        app.add_systems(Startup, register_debug_menu);
+        lunco_ui::settings_panel::register_settings_page(app, "debug", "Debug", debug_rows);
     }
 }
 
-fn register_debug_menu(mut menus: ResMut<lunco_workbench_core::WorkbenchMenuRegistry>) {
-    menus.register_settings_submenu("Debug", |ui, ctx| {
-        let Some(settings) = ctx.resource::<DebugConsoleSettings>() else {
-            return;
-        };
-        let mut enabled = settings.show_on_startup;
-        if ui
-            .checkbox(&mut enabled, "Show console on next start")
-            .on_hover_text(
-                "Show startup logs in a Windows console. Restart to apply; \
-                 the console stays enabled until you turn this off.",
-            )
-            .changed()
-        {
-            ctx.trigger(SetDebugConsoleStartup { enabled });
-        }
-    });
+fn debug_rows(rows: &mut lunco_ui::property_panel::Rows, ctx: &mut lunco_workbench_core::PanelCtx) {
+    let Some(settings) = ctx.resource::<DebugConsoleSettings>() else {
+        return;
+    };
+    rows.hint("Show startup logs in a Windows console. Restart to apply; the console stays enabled until you turn this off.")
+        .flag(
+            "console",
+            "Show console on next start",
+            settings.show_on_startup,
+            |ctx, enabled| ctx.trigger(SetDebugConsoleStartup { enabled }),
+        );
 }
 
 /// Set up Windows standard streams before any CLI output or Bevy logging.

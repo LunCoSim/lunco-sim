@@ -251,7 +251,9 @@ fn on_tick(me, ctx) {
         let at = number(view.focused);
         this.checks.push(t_true(at < ROWS - 5 && at > ROWS - 20 && view.visible_rows.contains(view.focused), "Page Up moves focus by a page: " + view.focused));
         this.expected = view.focused;
-        // Scroll the focused row far out of view.
+        // Scroll the focused row far out of view. Another window may have taken the pointer.
+        let body = view.body_rect;
+        cmd("InjectWindowInput", #{ event: #{ PointerMove: #{ x: body[0] + body[2] / 2.0, y: body[1] + body[3] / 2.0 } } });
         this.next("away");
         return;
     }

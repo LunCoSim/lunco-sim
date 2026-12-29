@@ -24,6 +24,7 @@ const JOINTS = "sandbox_joint_state";
 const DECK = "command_deck";
 const CONSOLE = "modelica_console";
 const DIAGNOSTICS = "modelica_diagnostics";
+const PAGES = "settings";
 const HISTORY = "modelica_journal";
 const WORKSPACE = "modelica_workspace";
 const WELCOME = "modelica_welcome";
@@ -306,6 +307,25 @@ fn press_part(surface, part) {
             let result = this.window_command("act", "PressRuntimeUiNode", #{ surface: surface, label: this.label });
             if result == () { return false; }
             this.checks.push(t_true(result.ok == true, "pressed " + this.label));
+            true
+        }),
+    ])
+}
+
+// Wait until the panel's own form shows `value` in a row.
+fn row_reads(panel, row, value) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let form = this.window_command("form", "InspectRuntimeUiForm", #{ form_id: panel });
+            if form == () { return false; }
+            let shown = ();
+            if form.ok == true {
+                for key in form.data.fields.keys() { if key.ends_with(row) { shown = form.data.fields[key].to_string(); } }
+            }
+            this.answers += 1;
+            if shown != value && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(shown == value, panel + " shows " + value + " in " + row + ": " + shown));
             true
         }),
     ])
@@ -999,6 +1019,44 @@ fn task(me, ctx) {
         refused("EditModelicaSetting", #{ setting: "colour", value: "red" }, "no Modelica setting"),
         act("ChooseTabMenuItem", #{ kind: SETTINGS, item: "workbench.close" }),
         gone(SETTINGS, "the menu's Close closes a panel"),
+
+        // The pages of the Settings panel.
+        act("OpenSettings", #{ page: "general" }),
+        shows(PAGES, ["Load the default scene when opening a Twin", "Fixed viewport exposure"], ["Exposure"], "the General settings are a page"),
+        set_row(PAGES, "/fixed_exposure", "true", ""),
+        shows(PAGES, ["Exposure", "EV100"], [], "a fixed exposure has a value to set"),
+        set_row(PAGES, "/ev100", "500", "outside -100 to 100"),
+        set_row(PAGES, "/fixed_exposure", "false", ""),
+        shot("settings_general"),
+        act("OpenSettings", #{ page: "graphics" }),
+        shows(PAGES, ["Renderer", "Rendering quality", "+ Terrain LOD"], ["Max depth", "Load the default scene when opening a Twin"], "Graphics replaces the page"),
+        press(PAGES, "+ Terrain LOD"),
+        shows(PAGES, ["– Terrain LOD", "Max depth"], [], "a pressed heading opens its numbers"),
+        set_row(PAGES, "/terrain_lod_max_depth", "99", "outside 1 to 20"),
+        set_row(PAGES, "/terrain_lod_max_depth", "2.5", "not a whole number"),
+        shot("settings_graphics"),
+        press(PAGES, "– Terrain LOD"),
+        act("OpenSettings", #{ page: "entity_list" }),
+        set_row(PAGES, "/show_system", "true", ""),
+        row_reads(PAGES, "/show_system", "true"),
+        set_row(PAGES, "/show_system", "false", ""),
+        row_reads(PAGES, "/show_system", "false"),
+        act("OpenSettings", #{ page: "data" }),
+        shows(PAGES, ["Assets", "Find an asset", "+ Transfer settings"], ["Dataset registry is not installed."], "the data page lists the assets"),
+        shot("settings_data"),
+        act("OpenSettings", #{ page: "appearance" }),
+        shows(PAGES, ["Interface scale", "Diagram hover values"], [], "so is the appearance"),
+        act("OpenSettings", #{ page: "interface" }),
+        shows(PAGES, ["Frame rate", "Interface refresh"], [], "two owners share the Interface page"),
+        act("OpenSettings", #{ page: "project" }),
+        shows(PAGES, ["Settings for"], ["Frame rate"], "the Project page follows the open Twin"),
+        shot("settings_project"),
+        act("OpenSettings", #{ page: "modelica" }),
+        shows(SETTINGS, ["Code editor"], [], "a page can be a panel of its own"),
+        refused("OpenSettings", #{ page: "colours" }, "there is no settings page"),
+        act("ChooseTabMenuItem", #{ kind: SETTINGS, item: "workbench.close" }),
+        act("ChooseTabMenuItem", #{ kind: PAGES, item: "workbench.close" }),
+        gone(PAGES, "the Settings panel closes"),
         act("CreateNewScratchModel", #{ name: "Bare", source: "model Bare Real x = 1; end Bare;" }),
         answers(40),
         act("SetViewMode", #{ mode: "icon" }),

@@ -28,6 +28,7 @@
 
 mod authoring_preparation;
 mod camera_prim;
+mod scene_export;
 mod write_layer;
 pub use camera_prim::AddCameraPrim;
 
@@ -315,6 +316,7 @@ impl Plugin for UsdCommandsPlugin {
         );
         camera_prim::register(app);
         write_layer::install(app);
+        scene_export::install(app);
         app.register_deferred_command::<ApplyUsdOp>()
             .register_deferred_command::<ApplyUsdOps>()
             .register_deferred_command::<AttachComponent>()

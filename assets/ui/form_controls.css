@@ -117,3 +117,14 @@
 .choice-option:hover, .choice-option:focus { border-color: var(--accent-color); }
 .choice-option.selected { background-color: var(--highlight-color); border-color: var(--accent-color); }
 .choice-option-label { font-size: var(--font-button); color: var(--text-color); }
+
+/* The rows of a menu that is open. */
+.menu-item { background-color: transparent; }
+.menu-item.focused, .menu-item:hover { background-color: var(--highlight-color); }
+.menu-item-label { font-size: var(--font-button); color: var(--text-color); }
+.menu-shortcut, .menu-opens { font-size: var(--font-label); color: var(--muted-color); }
+.menu-note .menu-item-label { font-size: var(--font-label); color: var(--muted-color); }
+.menu-item.menu-note:hover { background-color: transparent; }
+.menu-separator { background-color: var(--button-border); }
+.menu-mark { border-color: var(--muted-color); }
+.menu-mark-on { background-color: var(--accent-color); }

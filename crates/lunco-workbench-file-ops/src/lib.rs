@@ -57,7 +57,7 @@ use lunco_workbench_file_dialog::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lunco_workspace::FileRenamed;
-use lunco_workspace::export::{ExportScene, ExportTwin};
+use lunco_workspace::export::ExportTwin;
 use lunco_workspace::open::{AddFolderToWorkspace, AddTwin, CreateTwin, OpenFolder, OpenTwin};
 use lunco_workspace::{WorkspaceResource, rename::RenameTwinEntry};
 
@@ -191,45 +191,10 @@ fn on_export_twin_pick(
         .file_name()
         .and_then(|part| part.to_str())
         .unwrap_or("twin");
-    pick_archive(&mut commands, folder, PickFollowUp::ExportTwin);
-}
-
-/// Empty path means "ask where to save the archive", offering the scene's name.
-fn on_export_scene_pick(
-    trigger: On<ExportScene>,
-    workspace: Res<WorkspaceResource>,
-    mut commands: Commands,
-) {
-    let event = trigger.event();
-    // Without a Twin the workspace observer rejects the command.
-    if !event.path.is_empty() || workspace.active_twin.is_none() {
-        return;
-    }
-    let name = std::path::Path::new(&event.scene)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or("scene");
-    pick_archive(
-        &mut commands,
-        name,
-        PickFollowUp::ExportScene {
-            scene: event.scene.clone(),
-        },
-    );
-}
-
-fn pick_archive(commands: &mut Commands, name: &str, follow_up: PickFollowUp) {
     request_pick(
-        commands,
-        PickMode::SaveFile(lunco_workbench_file_dialog::SaveHint {
-            suggested_name: Some(format!("{name}.zip")),
-            start_dir: None,
-            filters: vec![lunco_workbench_file_dialog::OpenFilter {
-                name: "Zip archive".into(),
-                extensions: vec!["zip".into()],
-            }],
-        }),
-        follow_up,
+        &mut commands,
+        PickMode::SaveFile(lunco_workbench_file_dialog::SaveHint::zip_archive(folder)),
+        PickFollowUp::ExportTwin,
         (),
     );
 }
@@ -1316,7 +1281,11 @@ fn on_pick_resolved(
     mut commands: Commands,
 ) {
     let event = trigger.event();
-    if event.follow_up == PickFollowUp::ExportText {
+    // These exports consume their own results.
+    if matches!(
+        event.follow_up,
+        PickFollowUp::ExportText | PickFollowUp::ExportScene { .. }
+    ) {
         return;
     }
     let Ok((in_flight, promotion, source)) = requests.get(event.request) else {
@@ -1379,13 +1348,10 @@ fn on_pick_resolved(
     let replication =
         lunco_core_session::current_replication_owner(connection.as_deref(), replica.as_deref());
     match &event.follow_up {
-        PickFollowUp::ExportText => unreachable!("export has its own snapshot consumer"),
+        PickFollowUp::ExportText | PickFollowUp::ExportScene { .. } => {
+            unreachable!("this export has its own consumer")
+        }
         PickFollowUp::ExportTwin => commands.trigger(ExportTwin {
-            path,
-            replace: true,
-        }),
-        PickFollowUp::ExportScene { scene } => commands.trigger(ExportScene {
-            scene: scene.clone(),
             path,
             replace: true,
         }),
@@ -1538,7 +1504,6 @@ impl Plugin for FileOpsPlugin {
         // commands themselves belong to the workspace.
         app.add_observer(on_create_twin_pick)
             .add_observer(on_export_twin_pick)
-            .add_observer(on_export_scene_pick)
             .add_observer(on_open_twin_pick)
             .add_observer(on_add_folder_to_workspace_pick)
             .add_observer(on_add_twin_pick);

@@ -336,7 +336,7 @@ fn register_hud_menu(world: &mut World) {
     else {
         return;
     };
-    menus.register_hud_menu(lunco_workbench_core::HudMenuGroup::Twin, |ui, ctx| {
+    menus.register_hud_menu(lunco_workbench_core::HudMenuGroup::Twin, |menu, ctx| {
         let Some(huds) = ctx.resource::<GuidedHuds>() else {
             return;
         };
@@ -347,42 +347,20 @@ fn register_hud_menu(world: &mut World) {
         let active = ctx
             .resource::<WorkbenchSnapshot>()
             .and_then(|s| s.active_perspective());
-        let rows: Vec<_> = huds
-            .cards
-            .iter()
-            .map(|(owner, card)| {
-                (
-                    owner.clone(),
-                    card_label(card),
-                    card.visibility(&defaults, active.as_ref()),
-                    card.visibility_override,
-                )
-            })
-            .collect();
-        if rows.is_empty() {
-            return;
-        }
-        ui.label("Guidance");
-        for (owner, label, visibility, preference) in rows {
-            let row = ui.push_id(&owner, |ui| visibility.menu_row(ui, label, preference));
-            let rect = row.response.rect.intersect(ui.clip_rect());
-            if let Some(key) = card_anchor(&owner, "menu").filter(|_| rect.is_positive()) {
-                ctx.landmark(key, rect);
-            }
-            for (key, rect) in [
-                ("menu.auto", row.inner.automatic),
-                ("menu.show", row.inner.show),
-                ("menu.hide", row.inner.hide),
-            ] {
-                if let Some(anchor) = card_anchor(&owner, key)
-                    .filter(|_| rect.intersect(ui.clip_rect()).is_positive())
-                {
-                    ctx.landmark(anchor, rect.intersect(ui.clip_rect()));
-                }
-            }
-            if let Some(visible) = row.inner.choice {
-                ctx.trigger(SetCardVisibility { owner, visible });
-            }
+        for (owner, card) in &huds.cards {
+            let chosen = owner.clone();
+            menu.hud(
+                &lunco_workbench_core::menu_id(&owner.key()),
+                card_label(card),
+                card.visibility(&defaults, active.as_ref()),
+                card.visibility_override,
+                move |ctx, visible| {
+                    ctx.trigger(SetCardVisibility {
+                        owner: chosen.clone(),
+                        visible,
+                    });
+                },
+            );
         }
     });
 }
@@ -788,20 +766,6 @@ fn on_inspect_guided_hud(
             .and_then(|a| a.get(key))
             .map(|r| [r.min.x, r.min.y, r.width(), r.height()])
     };
-    let menus: BTreeMap<_, _> = [
-        "menu.file",
-        "menu.network",
-        "menu.network.name",
-        "menu.view",
-        "menu.huds",
-        "menu.huds.show_all",
-        "menu.huds.hide_all",
-        "menu.huds.builtin",
-        "menu.huds.twin",
-    ]
-    .into_iter()
-    .filter_map(|key| rect_for(key).map(|rect| (key, rect)))
-    .collect();
     let regions: BTreeMap<_, _> = [
         ("viewport", "panel.workbench::viewport"),
         ("guidance", "panel.tutorial_guidance"),
@@ -852,22 +816,14 @@ fn on_inspect_guided_hud(
                 interactive: visible,
                 title: card_label(card),
                 docked,
-                controls: [
-                    "collapse",
-                    "dock",
-                    "hide",
-                    "menu",
-                    "menu.auto",
-                    "menu.show",
-                    "menu.hide",
-                ]
-                .into_iter()
-                .filter_map(|key| {
-                    card_anchor(owner, key)
-                        .and_then(|name| rect_for(&name))
-                        .map(|rect| (key, rect))
-                })
-                .collect(),
+                controls: ["collapse", "dock", "hide"]
+                    .into_iter()
+                    .filter_map(|key| {
+                        card_anchor(owner, key)
+                            .and_then(|name| rect_for(&name))
+                            .map(|rect| (key, rect))
+                    })
+                    .collect(),
                 layout: &card.layout,
                 user_hidden: !card.visibility_override.unwrap_or(true),
                 collapsed: card.collapsed,
@@ -880,7 +836,6 @@ fn on_inspect_guided_hud(
             "active_perspective": active.as_ref().map(|id| id.as_str()),
             "default_perspective": defaults.visible_in_perspective.as_ref().map(|id| id.as_str()),
             "regions": lunco_api_core::api_value_from_serializable(&regions).map_err(|e| e.to_string())?,
-            "menus": lunco_api_core::api_value_from_serializable(&menus).map_err(|e| e.to_string())?,
             "cards": lunco_api_core::api_value_from_serializable(&cards).map_err(|e| e.to_string())?,
             "tour": lunco_api_core::api_value_from_serializable(&overlay.tour.as_ref().map(|tour| TourReport {
                 twin: overlay.owner_twin.map(|id| id.raw()),

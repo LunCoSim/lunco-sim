@@ -196,13 +196,16 @@ fn compare() {
     }
     steps.push(show("blank"));
     for round in 0..ROUNDS {
-        steps += [ show("command_deck"), measure("deck"), show("port_inspector"), measure("ports"),
-                   show("blank_left"), measure("left"),
-                   show("telemetry_browser"), signals_shown(), measure("signals"),
-                   // A search opens every group: every channel with an "e" in its name is listed.
-                   act("SetTelemetryBrowserView", #{ filter: "e" }), wait(SETTLE_S), measure("signals_all"),
-                   act("SetTelemetryBrowserView", #{ filter: "" }),
-                   show("sandbox_environment"), measure("environment"),
+        steps += [ show("command_deck"), measure("deck"), show("port_inspector"), measure("ports") ];
+        // Signals is close to its limit, so it is read twice as often.
+        for again in 0..2 {
+            steps += [ show("blank_left"), measure("left"),
+                       show("telemetry_browser"), signals_shown(), measure("signals"),
+                       // A search opens every group: every channel with an "e" in its name is listed.
+                       act("SetTelemetryBrowserView", #{ filter: "e" }), wait(SETTLE_S), measure("signals_all"),
+                       act("SetTelemetryBrowserView", #{ filter: "" }) ];
+        }
+        steps += [ show("sandbox_environment"), measure("environment"),
                    show("sandbox_inspector"), measure("inspector") ];
     }
     seq(steps)
@@ -285,12 +288,23 @@ fn many_channels() {
 fn middle(values) {
     let sorted = values.map(|value| value.to_float());
     sorted.sort();
-    sorted[sorted.len() / 2]
+    let half = sorted.len() / 2;
+    if sorted.len() % 2 == 1 { sorted[half] } else { (sorted[half - 1] + sorted[half]) / 2.0 }
 }
 
 // The middle round of one number.
 fn typical(key, name, field) {
     middle(this.read[key].map(|round| round[name][field]))
+}
+
+// The frame time a panel adds. The frame time drifts during the test, so each
+// reading is compared with the baseline read in the same round.
+fn added_by(key, baseline) {
+    let added = [];
+    for round in 0..this.read[key].len() {
+        added.push(this.read[key][round].frame.mean_ms - this.read[baseline][round].frame.mean_ms);
+    }
+    middle(added)
 }
 
 fn say(line) { print("INTERFACE COST: " + line); }
@@ -335,7 +349,7 @@ fn verdict() {
     for pair in [["blank", "blank"], ["guidance", "blank"], ["joints", "blank"], ["plot", "blank"], ["deck", "deck"], ["ports", "deck"], ["left", "left"], ["signals", "left"], ["signals_all", "left"], ["environment", "deck"], ["inspector", "deck"], ["left_many", "left_many"], ["signals_many", "left_many"]] {
         let key = pair[0];
         let mean = this.typical(key, "frame", "mean_ms");
-        added[key] = mean - this.typical(pair[1], "frame", "mean_ms");
+        added[key] = this.added_by(key, pair[1]);
         say("dock slot, " + key + " | frame mean " + mean.dec(3) + " ms (" + added[key].dec(3) + " more than " + pair[1] + "), p95 "
             + this.typical(key, "frame", "p95_ms").dec(3) + " | egui pass mean " + this.typical(key, "pass", "mean_ms").dec(3)
             + " | rounds " + this.read[key].map(|round| round.frame.mean_ms));
