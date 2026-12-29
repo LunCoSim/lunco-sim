@@ -22,11 +22,11 @@ usage: luncosim twin add FOLDER [--name NAME] [--add-uuid] [--twin DIR]
 add       Declare the Twin in FOLDER in twin.toml. Its files are then
           twin://NAME/… for this Twin. --add-uuid gives a Twin without a
           UUID one, in its own twin.toml.
-fetch     Download the Twins that come from Git repositories, those they use
-          in turn, and their datasets. twin.lock then names every commit, so
-          everybody gets the same files; keep it in version control. After
-          this the Twin opens without a network. A repository that twin.lock
-          does not name yet is listed and needs --yes. --no-data leaves the
+fetch     Download the Twins that come from Git repositories or zip archives,
+          those they use in turn, and their datasets. twin.lock then names
+          every commit and archive, so everybody gets the same files; keep it
+          in version control. After this the Twin opens without a network. An
+          address that twin.lock does not name yet is listed and needs --yes. --no-data leaves the
           datasets out.
 status    Print every Twin in use, its folder and what is wrong with it.
           --json prints the same for programs. With the flags for one run
@@ -199,12 +199,12 @@ fn execute(
             let fetched = fetch(&root, &lunco_storage::cache_dir(), accept_new, |request| {
                 println!("Downloading {request} …");
             })?;
-            for (request, commit, left_out) in &fetched.downloaded {
-                println!("Downloaded  {request}, commit {commit}");
-                if !left_out.is_empty() {
+            for (request, download) in &fetched.downloaded {
+                println!("Downloaded  {request}, {}", download.id);
+                if !download.left_out.is_empty() {
                     println!(
                         "  Left out, because links and submodules are not followed: {}",
-                        left_out.join(", ")
+                        download.left_out.join(", ")
                     );
                 }
             }
@@ -311,8 +311,8 @@ fn status_line(row: &DependencyStatus) -> String {
                 row.version.as_deref().unwrap_or_default(),
                 folder.as_deref().unwrap_or(Path::new("")).display()
             );
-            if let (Some(git), Some(commit)) = (&row.git, &row.commit) {
-                line.push_str(&format!("  ({git}, commit {commit})"));
+            if let (Some(source), Some(revision)) = (&row.source, &row.revision) {
+                line.push_str(&format!("  ({source}, {revision})"));
             }
             if let Some(source) = row.overridden_by {
                 line.push_str(&format!("  (override: {source})"));

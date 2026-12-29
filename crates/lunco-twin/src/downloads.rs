@@ -1,11 +1,12 @@
-//! Twins downloaded from Git, and `twin.lock`, which says which commit of a
-//! repository each request stands for.
+//! Twins downloaded from a Git repository or a zip archive, and `twin.lock`,
+//! which says which files each request stands for.
 //!
-//! A downloaded commit is kept once per computer, in the shared cache:
+//! A download is kept once per computer, in the shared cache. Its id is the
+//! commit, or the SHA-256 of the archive:
 //!
 //! ```text
-//! <cache>/twins/source/<commit>/…   the files of the commit, never changed
-//! <cache>/twins/data/<commit>/…     what a Twin in it downloads or generates
+//! <cache>/twins/source/<id>/…   the downloaded files, never changed
+//! <cache>/twins/data/<id>/…     what a Twin in it downloads or generates
 //! ```
 //!
 //! Everything here is a function of the path, so a Twin's root alone says
@@ -25,54 +26,58 @@ const TWINS: &str = "twins";
 const SOURCE: &str = "source";
 const DATA: &str = "data";
 
-/// Which commit of a repository a `[[dependencies]]` entry asks for.
+/// What a `[[dependencies]]` entry asks for at an address.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum GitWanted {
+pub enum Wanted {
     /// A full commit or the name of a tag.
     Rev(String),
     /// This version or a later compatible one, from the tags.
     Version(semver::Version),
     /// The head of a branch at the time it was locked.
     Branch(String),
+    /// The zip archive at the address.
+    Zip,
 }
 
-impl std::fmt::Display for GitWanted {
+impl std::fmt::Display for Wanted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Rev(rev) => write!(f, "rev {rev}"),
             Self::Version(version) => write!(f, "version {version}"),
             Self::Branch(branch) => write!(f, "branch {branch}"),
+            Self::Zip => write!(f, "zip"),
         }
     }
 }
 
-/// A repository and the commit wanted from it.
+/// An address and what is wanted from it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct GitRequest {
-    pub git: String,
-    pub wanted: GitWanted,
+pub struct SourceRequest {
+    pub address: String,
+    pub wanted: Wanted,
 }
 
-impl std::fmt::Display for GitRequest {
+impl std::fmt::Display for SourceRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} ({})", self.git, self.wanted)
+        write!(f, "{} ({})", self.address, self.wanted)
     }
 }
 
-/// The commit that a request stands for.
+/// The files that a request stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LockedCommit {
-    pub commit: String,
-    /// Content identity of the files of the commit.
+pub struct LockedSource {
+    /// The commit, or the SHA-256 of the archive.
+    pub id: String,
+    /// Content identity of the files.
     pub hash: String,
-    /// The version chosen for a [`GitWanted::Version`].
+    /// The version chosen for a [`Wanted::Version`].
     pub version: Option<semver::Version>,
 }
 
-/// `twin.lock` of the opened Twin: every repository its dependency graph uses.
+/// `twin.lock` of the opened Twin: every source its dependency graph uses.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TwinLock {
-    pub commits: BTreeMap<GitRequest, LockedCommit>,
+    pub sources: BTreeMap<SourceRequest, LockedSource>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -86,7 +91,10 @@ struct LockFile {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LockEntry {
-    git: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    git: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zip: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rev: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,7 +103,10 @@ struct LockEntry {
     branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chosen: Option<semver::Version>,
-    commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sha256: Option<String>,
     hash: String,
 }
 
@@ -119,42 +130,56 @@ impl TwinLock {
                 file.format
             ));
         }
-        let mut commits = BTreeMap::new();
+        let mut sources = BTreeMap::new();
         for entry in file.sources {
-            if !is_commit(&entry.commit) {
-                return Err(format!("`{}` is not a full commit", entry.commit));
+            let (request, id) = match (entry.git, entry.zip, entry.commit, entry.sha256) {
+                (Some(git), None, Some(commit), None) => (
+                    git_request(&git, entry.rev, entry.version, entry.branch)?,
+                    commit,
+                ),
+                (None, Some(zip), None, Some(sha256)) => (zip_request(&zip)?, sha256),
+                _ => {
+                    return Err("a source has `git` and `commit`, or `zip` and `sha256`".to_owned());
+                }
+            };
+            if !is_source_id(&id) {
+                return Err(format!("`{id}` is not a full commit or SHA-256"));
             }
-            let request = git_request(&entry.git, entry.rev, entry.version, entry.branch)?;
-            let locked = LockedCommit {
-                commit: entry.commit,
+            let locked = LockedSource {
+                id,
                 hash: entry.hash,
                 version: entry.chosen,
             };
-            if commits.insert(request.clone(), locked).is_some() {
+            if sources.insert(request.clone(), locked).is_some() {
                 return Err(format!("{request} is locked twice"));
             }
         }
-        Ok(Self { commits })
+        Ok(Self { sources })
     }
 
     pub fn to_text(&self) -> Result<String, String> {
         let sources = self
-            .commits
+            .sources
             .iter()
             .map(|(request, locked)| {
                 let (mut rev, mut version, mut branch) = (None, None, None);
                 match &request.wanted {
-                    GitWanted::Rev(value) => rev = Some(value.clone()),
-                    GitWanted::Version(value) => version = Some(value.clone()),
-                    GitWanted::Branch(value) => branch = Some(value.clone()),
+                    Wanted::Rev(value) => rev = Some(value.clone()),
+                    Wanted::Version(value) => version = Some(value.clone()),
+                    Wanted::Branch(value) => branch = Some(value.clone()),
+                    Wanted::Zip => {}
                 }
+                let is_zip = request.wanted == Wanted::Zip;
+                let given = |when: bool, text: &String| when.then(|| text.clone());
                 LockEntry {
-                    git: request.git.clone(),
+                    git: given(!is_zip, &request.address),
+                    zip: given(is_zip, &request.address),
                     rev,
                     version,
                     branch,
                     chosen: locked.version.clone(),
-                    commit: locked.commit.clone(),
+                    commit: given(!is_zip, &locked.id),
+                    sha256: given(is_zip, &locked.id),
                     hash: locked.hash.clone(),
                 }
             })
@@ -174,14 +199,14 @@ pub(crate) fn git_request(
     rev: Option<String>,
     version: Option<semver::Version>,
     branch: Option<String>,
-) -> Result<GitRequest, String> {
+) -> Result<SourceRequest, String> {
     let wanted = match (rev, version, branch) {
-        (Some(rev), None, None) => GitWanted::Rev(rev),
-        (None, Some(version), None) => GitWanted::Version(version),
-        (None, None, Some(branch)) => GitWanted::Branch(branch),
+        (Some(rev), None, None) => Wanted::Rev(rev),
+        (None, Some(version), None) => Wanted::Version(version),
+        (None, None, Some(branch)) => Wanted::Branch(branch),
         _ => return Err("give one of `rev`, `version` and `branch` with `git`".to_owned()),
     };
-    if let GitWanted::Rev(name) | GitWanted::Branch(name) = &wanted
+    if let Wanted::Rev(name) | Wanted::Branch(name) = &wanted
         && (name.is_empty()
             || name.starts_with('-')
             || name
@@ -191,20 +216,46 @@ pub(crate) fn git_request(
     }
     let git = git.trim_end_matches('/');
     admit_git_address(git)?;
-    Ok(GitRequest {
-        git: git.to_owned(),
+    Ok(SourceRequest {
+        address: git.to_owned(),
         wanted,
     })
 }
 
+/// The request for the archive at `zip`, or what is wrong with the address.
+pub(crate) fn zip_request(zip: &str) -> Result<SourceRequest, String> {
+    if holds_user_name(zip) {
+        return Err("leave the user name and password out of `zip`".to_owned());
+    }
+    let rest = zip
+        .strip_prefix("https://")
+        .or_else(|| zip.strip_prefix("file://"));
+    if !rest.is_some_and(is_plain_address) {
+        return Err(format!(
+            "`{zip}` is not the address of an archive. Write https://host/file.zip or file://…"
+        ));
+    }
+    Ok(SourceRequest {
+        address: zip.to_owned(),
+        wanted: Wanted::Zip,
+    })
+}
+
+fn holds_user_name(address: &str) -> bool {
+    address
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split(['/', '?', '#']).next())
+        .is_some_and(|host| host.contains('@'))
+}
+
+fn is_plain_address(rest: &str) -> bool {
+    !rest.is_empty()
+        && !rest.starts_with('-')
+        && !rest.contains(|c: char| c.is_whitespace() || c.is_control())
+}
+
 fn admit_git_address(git: &str) -> Result<(), String> {
-    let web = git.strip_prefix("https://");
-    if let Some(rest) = web
-        && rest
-            .split('/')
-            .next()
-            .is_some_and(|host| host.contains('@'))
-    {
+    if holds_user_name(git) {
         // The address is shared with everyone who gets the Twin.
         return Err(
             "leave the user name and password out of `git`; Git asks its own \
@@ -215,13 +266,10 @@ fn admit_git_address(git: &str) -> Result<(), String> {
     let ssh = git
         .strip_prefix("ssh://")
         .or_else(|| git.strip_prefix("git@"));
-    let rest = web.or(ssh).or_else(|| git.strip_prefix("file://"));
-    let plain = |rest: &str| {
-        !rest.is_empty()
-            && !rest.starts_with('-')
-            && !rest.contains(|c: char| c.is_whitespace() || c.is_control())
-    };
-    if rest.is_some_and(plain) {
+    let rest = ssh
+        .or_else(|| git.strip_prefix("https://"))
+        .or_else(|| git.strip_prefix("file://"));
+    if rest.is_some_and(is_plain_address) {
         Ok(())
     } else {
         Err(format!(
@@ -231,23 +279,23 @@ fn admit_git_address(git: &str) -> Result<(), String> {
     }
 }
 
-/// Whether `text` is the full name of a commit.
-pub fn is_commit(text: &str) -> bool {
+/// Whether `text` is a full commit or a SHA-256.
+pub fn is_source_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64)
         && text
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// Where the shared cache `cache` keeps the files of `commit`.
-pub fn commit_folder(cache: &Path, commit: &str) -> PathBuf {
-    cache.join(TWINS).join(SOURCE).join(commit)
+/// Where the shared cache `cache` keeps the files of the download `id`.
+pub fn source_folder(cache: &Path, id: &str) -> PathBuf {
+    cache.join(TWINS).join(SOURCE).join(id)
 }
 
-/// The commit whose downloaded files contain `path`, and their top folder.
-pub fn downloaded_commit(path: &Path) -> Option<(PathBuf, &str)> {
-    let (top, commit, _) = split(path, SOURCE)?;
-    Some((top, commit))
+/// The download whose files contain `path`: their top folder and its id.
+pub fn downloaded_source(path: &Path) -> Option<(PathBuf, &str)> {
+    let (top, id, _) = split(path, SOURCE)?;
+    Some((top, id))
 }
 
 /// Where a Twin in `root` keeps what it downloads and generates, when `root`
@@ -262,17 +310,17 @@ pub fn root_of_generated_data(folder: &Path) -> Option<PathBuf> {
 }
 
 fn swap(path: &Path, from: &str, to: &str) -> Option<PathBuf> {
-    let (top, commit, inside) = split(path, from)?;
-    Some(top.parent()?.parent()?.join(to).join(commit).join(inside))
+    let (top, id, inside) = split(path, from)?;
+    Some(top.parent()?.parent()?.join(to).join(id).join(inside))
 }
 
-/// `path` below `…/twins/<kind>/<commit>`: that folder, the commit and the rest.
+/// `path` below `…/twins/<kind>/<id>`: that folder, the id and the rest.
 fn split<'a>(path: &'a Path, kind: &str) -> Option<(PathBuf, &'a str, PathBuf)> {
     let parts = path.iter().collect::<Vec<_>>();
     let at = parts.windows(3).position(|part| {
         part[0] == OsStr::new(TWINS)
             && part[1] == OsStr::new(kind)
-            && part[2].to_str().is_some_and(is_commit)
+            && part[2].to_str().is_some_and(is_source_id)
     })?;
     let end = at + 3;
     Some((
@@ -287,31 +335,40 @@ mod tests {
     use super::*;
 
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+    const ARCHIVE: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     #[test]
     fn a_lock_survives_writing_and_reading() {
         let mut lock = TwinLock::default();
         for (wanted, version) in [
-            (GitWanted::Rev("v2".into()), None),
+            (Wanted::Rev("v2".into()), None),
             (
-                GitWanted::Version(semver::Version::new(1, 2, 0)),
+                Wanted::Version(semver::Version::new(1, 2, 0)),
                 Some(semver::Version::new(1, 4, 0)),
             ),
-            (GitWanted::Branch("main".into()), None),
+            (Wanted::Branch("main".into()), None),
         ] {
-            let request = GitRequest {
-                git: "https://example.org/griffin".into(),
+            let request = SourceRequest {
+                address: "https://example.org/griffin".into(),
                 wanted,
             };
-            lock.commits.insert(
+            lock.sources.insert(
                 request,
-                LockedCommit {
-                    commit: COMMIT.into(),
+                LockedSource {
+                    id: COMMIT.into(),
                     hash: "bafk".into(),
                     version,
                 },
             );
         }
+        lock.sources.insert(
+            zip_request("https://example.org/griffin.zip?v=1").unwrap(),
+            LockedSource {
+                id: ARCHIVE.into(),
+                hash: "bafk".into(),
+                version: None,
+            },
+        );
         let text = lock.to_text().unwrap();
         assert_eq!(TwinLock::parse(&text), Ok(lock));
         assert!(
@@ -320,6 +377,7 @@ mod tests {
                 .contains("format 9")
         );
         assert!(TwinLock::parse(&text.replace(COMMIT, "0123")).is_err());
+        assert!(TwinLock::parse(&text.replace("sha256", "commit")).is_err());
     }
 
     #[test]
@@ -344,6 +402,14 @@ mod tests {
         ] {
             assert!(ask(bad).is_err(), "{bad}");
         }
+        for bad in [
+            "https://me:secret@example.org/griffin.zip",
+            "http://example.org/griffin.zip",
+            "../griffin.zip",
+            "https://example.org/my griffin.zip",
+        ] {
+            assert!(zip_request(bad).is_err(), "{bad}");
+        }
         assert!(git_request("https://a/b", None, None, None).is_err());
         assert!(git_request("https://a/b", Some("--all".into()), None, None).is_err());
     }
@@ -351,7 +417,7 @@ mod tests {
     #[test]
     fn generated_data_stays_out_of_a_downloaded_twin() {
         let cache = Path::new("/cache/lunco");
-        let root = commit_folder(cache, COMMIT).join("twins/engine");
+        let root = source_folder(cache, COMMIT).join("twins/engine");
         let data = generated_data_folder(&root).unwrap();
         assert_eq!(
             data,
@@ -359,8 +425,8 @@ mod tests {
         );
         assert_eq!(root_of_generated_data(&data), Some(root.clone()));
         assert_eq!(
-            downloaded_commit(&root),
-            Some((commit_folder(cache, COMMIT), COMMIT))
+            downloaded_source(&root),
+            Some((source_folder(cache, COMMIT), COMMIT))
         );
         assert_eq!(generated_data_folder(Path::new("/home/me/griffin")), None);
     }

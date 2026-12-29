@@ -1,17 +1,18 @@
-//! Download the Twins that a Twin takes from Git, and write `twin.lock`.
+//! Download the Twins that a Twin takes from a Git repository or a zip archive,
+//! and write `twin.lock`.
 //!
-//! Everything goes through the installed `git`, so a private repository works
-//! with the access the user already has. Opening a Twin never downloads: it
+//! A repository is read by the installed `git`, so a private one works with the
+//! access the user already has. An archive needs no other program. Opening a Twin never downloads: it
 //! reads `twin.lock` and the shared cache, and reports what is not there.
 
 use crate::dependency_edit::{DependencyEditError, find_twin_root, refused};
 use lunco_hash::content::ContentHasher;
 use lunco_twin::downloads::{
-    GitRequest, GitWanted, LOCK_FILENAME, LockedCommit, TwinLock, commit_folder, is_commit,
+    LOCK_FILENAME, LockedSource, SourceRequest, TwinLock, Wanted, is_source_id, source_folder,
 };
 use lunco_twin::{MANIFEST_FILENAME, TwinDependencies, TwinManifest};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -24,27 +25,42 @@ type Fault = DependencyEditError;
 /// What [`fetch`] did.
 #[derive(Debug, Default)]
 pub struct Fetched {
-    /// The commits downloaded now, and links that were left out of each.
-    pub downloaded: Vec<(GitRequest, String, Vec<String>)>,
+    /// The downloads made now.
+    pub downloaded: Vec<(SourceRequest, Download)>,
     pub lock_changed: bool,
     pub graph: TwinDependencies,
 }
 
-/// Lock and download every repository that the Twin in `root` uses, directly or
-/// through another Twin. A commit that `twin.lock` names stays. A repository
+/// One download that is in the cache now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Download {
+    /// The commit, or the SHA-256 of the archive.
+    pub id: String,
+    /// Content identity of its files.
+    pub hash: String,
+    /// Links and submodules, which lead out of the download.
+    pub left_out: Vec<String>,
+}
+
+/// Lock and download every repository and archive that the Twin in `root` uses,
+/// directly or through another Twin. What `twin.lock` names stays. An address
 /// that it does not name yet is an error unless `accept_new`. `starting` hears of
 /// each download before it begins.
 pub fn fetch(
     root: &Path,
     cache: &Path,
     accept_new: bool,
-    mut starting: impl FnMut(&GitRequest),
+    mut starting: impl FnMut(&SourceRequest),
 ) -> Result<Fetched, Fault> {
     let root = find_twin_root(root)?;
     let manifest = TwinManifest::read(&root.join(MANIFEST_FILENAME))
         .map_err(|error| refused("twin-unreadable", error))?;
     let before = TwinLock::read(&root).map_err(|error| refused("twin-lock-unreadable", error))?;
-    let known: BTreeSet<_> = before.commits.keys().map(|key| key.git.clone()).collect();
+    let known: BTreeSet<_> = before
+        .sources
+        .keys()
+        .map(|key| key.address.clone())
+        .collect();
     let mut lock = before.clone();
     let mut fetched = Fetched::default();
     loop {
@@ -55,21 +71,21 @@ pub fn fetch(
             .map_err(|error| refused("twin-dependency-overrides-unreadable", error))?;
         let graph = TwinDependencies::resolve_locked(&root, &manifest, &active, &lock, cache);
         let requests: BTreeSet<_> = declared
-            .git_requests()
+            .requests()
             .iter()
-            .chain(graph.git_requests())
+            .chain(graph.requests())
             .cloned()
             .collect();
         let new: BTreeSet<_> = requests
             .iter()
-            .map(|request| request.git.as_str())
-            .filter(|git| !known.contains(*git))
+            .map(|request| request.address.as_str())
+            .filter(|address| !known.contains(*address))
             .collect();
         if !accept_new && !new.is_empty() {
             return Err(refused(
                 "twin-source-not-confirmed",
                 format!(
-                    "this Twin takes files from repositories that are new here:\n  {}\nIf you \
+                    "this Twin takes files from addresses that are new here:\n  {}\nIf you \
                      trust them, and the Twins they use in turn, run `luncosim twin fetch --yes`. \
                      Nothing was downloaded from them",
                     new.into_iter().collect::<Vec<_>>().join("\n  ")
@@ -78,38 +94,34 @@ pub fn fetch(
         }
         let mut progress = lock_requests(&requests, &mut lock)?;
         for request in &requests {
-            let Some(locked) = lock.commits.get_mut(request) else {
-                continue;
+            let locked = lock.sources.get(request).cloned();
+            let there = |locked: &LockedSource| {
+                !locked.hash.is_empty() && source_folder(cache, &locked.id).is_dir()
             };
-            let folder = commit_folder(cache, &locked.commit);
-            if folder.is_dir() && !locked.hash.is_empty() {
+            if locked.as_ref().is_some_and(there) {
                 continue;
             }
             starting(request);
-            let (hash, left_out) = download(request, &locked.commit, &folder)?;
-            if !locked.hash.is_empty() && locked.hash != hash {
-                remove_download(&folder);
-                return Err(refused(
-                    "twin-source-changed",
-                    format!(
-                        "{request}: the files of commit {} are not the ones that {LOCK_FILENAME} \
-                         records. Nothing was kept",
-                        locked.commit
-                    ),
-                ));
+            let stored = download(request, locked, cache)?;
+            if request.wanted == Wanted::Zip {
+                let archive = LockedSource {
+                    id: stored.id.clone(),
+                    hash: stored.hash.clone(),
+                    version: None,
+                };
+                lock.sources.insert(request.clone(), archive);
             }
-            let commit = locked.commit.clone();
             // Another request may stand for the same commit.
-            for locked in lock.commits.values_mut() {
-                if locked.commit == commit {
-                    locked.hash.clone_from(&hash);
+            for locked in lock.sources.values_mut() {
+                if locked.id == stored.id {
+                    locked.hash.clone_from(&stored.hash);
                 }
             }
             progress = true;
-            fetched.downloaded.push((request.clone(), commit, left_out));
+            fetched.downloaded.push((request.clone(), stored));
         }
         if !progress {
-            lock.commits.retain(|request, _| requests.contains(request));
+            lock.sources.retain(|request, _| requests.contains(request));
             fetched.graph = graph;
             break;
         }
@@ -130,29 +142,31 @@ pub fn fetch(
     Ok(fetched)
 }
 
-/// Give every request a commit. Requests for compatible versions of one
+/// Give every request to a repository a commit. Requests for compatible versions of one
 /// repository share the lowest version that satisfies all of them.
-fn lock_requests(requests: &BTreeSet<GitRequest>, lock: &mut TwinLock) -> Result<bool, Fault> {
+fn lock_requests(requests: &BTreeSet<SourceRequest>, lock: &mut TwinLock) -> Result<bool, Fault> {
     let mut changed = false;
-    let mut versions: BTreeMap<(&str, (u64, u64)), Vec<(&GitRequest, &semver::Version)>> =
+    let mut versions: BTreeMap<(&str, (u64, u64)), Vec<(&SourceRequest, &semver::Version)>> =
         BTreeMap::new();
     for request in requests {
         match &request.wanted {
-            GitWanted::Version(version) => versions
-                .entry((&request.git, compatible_with(version)))
+            Wanted::Version(version) => versions
+                .entry((&request.address, compatible_with(version)))
                 .or_default()
                 .push((request, version)),
-            GitWanted::Rev(_) | GitWanted::Branch(_) if lock.commits.contains_key(request) => {}
-            GitWanted::Rev(rev) if is_commit(rev) => {
+            // Its download tells what it is.
+            Wanted::Zip => {}
+            Wanted::Rev(_) | Wanted::Branch(_) if lock.sources.contains_key(request) => {}
+            Wanted::Rev(rev) if is_source_id(rev) => {
                 insert(lock, request, rev.clone(), None);
                 changed = true;
             }
-            GitWanted::Rev(name) | GitWanted::Branch(name) => {
+            Wanted::Rev(name) | Wanted::Branch(name) => {
                 let kind = match request.wanted {
-                    GitWanted::Branch(_) => "refs/heads/",
+                    Wanted::Branch(_) => "refs/heads/",
                     _ => "refs/tags/",
                 };
-                let commit = remote_refs(&request.git, &format!("{kind}{name}"))?
+                let commit = remote_refs(&request.address, &format!("{kind}{name}"))?
                     .remove(name)
                     .ok_or_else(|| {
                         let hint = if kind == "refs/tags/" {
@@ -179,8 +193,8 @@ fn lock_requests(requests: &BTreeSet<GitRequest>, lock: &mut TwinLock) -> Result
         // A version once locked is not lowered or raised without need.
         let locked = group
             .iter()
-            .filter_map(|(request, _)| lock.commits.get(*request))
-            .filter_map(|locked| Some((locked.version.clone()?, locked.commit.clone())))
+            .filter_map(|(request, _)| lock.sources.get(*request))
+            .filter_map(|locked| Some((locked.version.clone()?, locked.id.clone())))
             .max();
         let (version, commit) = match locked {
             Some(locked) if locked.0 >= *lowest => locked,
@@ -188,9 +202,9 @@ fn lock_requests(requests: &BTreeSet<GitRequest>, lock: &mut TwinLock) -> Result
         };
         for (request, _) in group {
             if lock
-                .commits
+                .sources
                 .get(request)
-                .is_none_or(|locked| locked.commit != commit)
+                .is_none_or(|locked| locked.id != commit)
             {
                 insert(lock, request, commit.clone(), Some(version.clone()));
                 changed = true;
@@ -204,20 +218,20 @@ fn lock_requests(requests: &BTreeSet<GitRequest>, lock: &mut TwinLock) -> Result
 /// stands for this request too.
 fn insert(
     lock: &mut TwinLock,
-    request: &GitRequest,
+    request: &SourceRequest,
     commit: String,
     version: Option<semver::Version>,
 ) {
     let hash = lock
-        .commits
+        .sources
         .values()
-        .find(|locked| locked.commit == commit)
+        .find(|locked| locked.id == commit)
         .map(|locked| locked.hash.clone())
         .unwrap_or_default();
-    lock.commits.insert(
+    lock.sources.insert(
         request.clone(),
-        LockedCommit {
-            commit,
+        LockedSource {
+            id: commit,
             hash,
             version,
         },
@@ -283,77 +297,301 @@ fn remote_refs(git: &str, pattern: &str) -> Result<BTreeMap<String, String>, Fau
         };
     }
     plain.extend(commits);
-    plain.retain(|_, commit| is_commit(commit));
+    plain.retain(|_, commit| is_source_id(commit));
     Ok(plain)
 }
 
-/// Put the files of `commit` in `folder` and return their identity, with the
-/// links that were left out. `folder` appears only when it is complete.
+/// Put the files that `request` stands for in the cache. `locked` says which
+/// files those are; an archive that is not locked yet may hold any. The folder in
+/// the cache appears only when it is complete.
 fn download(
-    request: &GitRequest,
-    commit: &str,
-    folder: &Path,
-) -> Result<(String, Vec<String>), Fault> {
-    let failed = |error: &dyn std::fmt::Display| {
-        refused(
-            "twin-source-not-stored",
-            format!("{request}: {}: {error}", folder.display()),
-        )
-    };
-    let parent = folder
-        .parent()
-        .ok_or_else(|| failed(&"the cache has no folder"))?;
-    lunco_storage::ensure_directory_sync(parent).map_err(|error| failed(&error))?;
-    let work = parent.join(format!(".partial-{commit}-{}", std::process::id()));
+    request: &SourceRequest,
+    locked: Option<LockedSource>,
+    cache: &Path,
+) -> Result<Download, Fault> {
+    let work = source_folder(cache, &format!(".partial-{}", std::process::id()));
     remove_download(&work);
     let result = (|| {
-        let repository = work.join("git");
-        let files = work.join("files");
-        lunco_storage::ensure_directory_sync(&repository).map_err(|error| failed(&error))?;
-        lunco_storage::ensure_directory_sync(&files).map_err(|error| failed(&error))?;
-        let inside = Some(repository.as_path());
-        run_git(inside, &["init", "--quiet", "--bare"], &request.git)?;
-        run_git(
-            inside,
-            &[
-                "fetch",
-                "--quiet",
-                "--depth=1",
-                "--no-tags",
-                "--",
-                &request.git,
-                commit,
-            ],
-            &request.git,
-        )?;
-        let unpacked = unpack(request, &repository, commit, &files)?;
-        // Another process may have finished the same commit in the meantime.
-        if !folder.is_dir() {
-            std::fs::rename(&files, folder).map_err(|error| failed(&error))?;
+        lunco_storage::ensure_directory_sync(&work).map_err(|error| not_stored(request, error))?;
+        let unpacked = work.join("files");
+        let mut files = Files::new(&unpacked).map_err(|error| not_stored(request, error))?;
+        let found = match (&request.wanted, &locked) {
+            (Wanted::Zip, _) => unpack_archive(request, &work, &mut files)?,
+            (_, Some(locked)) => {
+                unpack_commit(request, &locked.id, &work, &mut files)?;
+                locked.id.clone()
+            }
+            (_, None) => return Err(not_stored(request, "no commit is locked for it")),
+        };
+        let (hash, left_out) = files.finish(request)?;
+        if let Some(locked) = &locked
+            && !locked.hash.is_empty()
+            && locked.hash != hash
+        {
+            return Err(refused(
+                "twin-source-changed",
+                format!(
+                    "{request}: its files are not the ones that {LOCK_FILENAME} records for {}. \
+                     Nothing was kept. If its owner replaced them on purpose and you want the new \
+                     ones, remove this entry from {LOCK_FILENAME} and fetch again",
+                    locked.id
+                ),
+            ));
         }
-        Ok(unpacked)
+        // The same files in an archive that was packed again are still these.
+        let id = locked.map_or(found, |locked| locked.id);
+        let folder = source_folder(cache, &id);
+        // Another process may have finished the same download in the meantime.
+        if !folder.is_dir() {
+            std::fs::rename(&unpacked, &folder).map_err(|error| not_stored(request, error))?;
+        }
+        Ok(Download { id, hash, left_out })
     })();
     remove_download(&work);
     result
 }
 
-/// Write every file of `commit` below `files`, exactly as committed.
-fn unpack(
-    request: &GitRequest,
-    repository: &Path,
-    commit: &str,
-    files: &Path,
-) -> Result<(String, Vec<String>), Fault> {
-    let failed = |error: &dyn std::fmt::Display| {
-        refused("twin-source-not-stored", format!("{request}: {error}"))
+fn not_stored(request: &SourceRequest, error: impl std::fmt::Display) -> Fault {
+    refused("twin-source-not-stored", format!("{request}: {error}"))
+}
+
+/// The files of one download while they are written.
+struct Files {
+    folder: PathBuf,
+    hasher: ContentHasher,
+    pointers: Vec<String>,
+    left_out: Vec<String>,
+}
+
+impl Files {
+    fn new(folder: &Path) -> std::io::Result<Self> {
+        std::fs::create_dir_all(folder)?;
+        Ok(Self {
+            folder: folder.to_path_buf(),
+            hasher: ContentHasher::default(),
+            pointers: Vec::new(),
+            left_out: Vec::new(),
+        })
+    }
+
+    /// Write one file. The identity depends on the order, so files come sorted by
+    /// `path`.
+    fn add(&mut self, path: &str, bytes: &[u8]) -> std::io::Result<()> {
+        if bytes.starts_with(LFS_POINTER) {
+            self.pointers.push(path.to_owned());
+        }
+        self.hasher.update(path.as_bytes());
+        self.hasher.update(&[0]);
+        self.hasher.update(&(bytes.len() as u64).to_le_bytes());
+        self.hasher.update(bytes);
+        let file = self.folder.join(path);
+        if let Some(folder) = file.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        // Two names that differ only in case are one file on some computers.
+        let mut created = std::fs::File::create_new(&file)?;
+        created.write_all(bytes)?;
+        let mut permissions = created.metadata()?.permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&file, permissions)
+    }
+
+    /// The identity of all files, and what was left out.
+    fn finish(self, request: &SourceRequest) -> Result<(String, Vec<String>), Fault> {
+        if !self.pointers.is_empty() {
+            let more = self.pointers.len().saturating_sub(5);
+            let mut shown = self.pointers.into_iter().take(5).collect::<Vec<_>>();
+            if more > 0 {
+                shown.push(format!("and {more} more"));
+            }
+            return Err(refused(
+                "twin-source-uses-lfs",
+                format!(
+                    "{request} keeps files in Git LFS, so the download holds only pointers to \
+                     them: {}. LunCoSim does not download from Git LFS. The owner of that Twin can \
+                     commit these files themselves or declare them as datasets in Assets.toml. To \
+                     use your own copy, run `luncosim twin override`",
+                    shown.join(", ")
+                ),
+            ));
+        }
+        Ok((self.hasher.finish().to_string(), self.left_out))
+    }
+}
+
+/// Whether `path`, with `/` between its parts, names a file below a folder on
+/// every system.
+fn is_safe_path(path: &str) -> bool {
+    !path.contains(['\\', ':', '\0'])
+        && Path::new(path)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+}
+
+/// Write the files of the archive at the address of `request` and return the
+/// SHA-256 of the archive.
+fn unpack_archive(
+    request: &SourceRequest,
+    work: &Path,
+    files: &mut Files,
+) -> Result<String, Fault> {
+    let unreadable = |error: &dyn std::fmt::Display| {
+        refused(
+            "twin-archive-unreadable",
+            format!("{request}: this is not a zip archive that can be used: {error}"),
+        )
     };
-    let listing = run_git(
-        Some(repository),
-        &["ls-tree", "-r", "-z", "--full-tree", commit],
-        &request.git,
-    )?;
+    let path = work.join("archive.zip");
+    let mut archive =
+        std::fs::File::create_new(&path).map_err(|error| not_stored(request, error))?;
+    match lunco_storage::file_uri_to_path(&request.address) {
+        Ok(Some(local)) => {
+            let copied = std::fs::File::open(&local)
+                .and_then(|mut local| std::io::copy(&mut local, &mut archive));
+            copied.map_err(|error| archive_unreachable(request, error))?;
+        }
+        Ok(None) => {
+            let settings =
+                lunco_settings::load_section_from_disk::<lunco_settings::DownloadSettings>();
+            let options = lunco_assets_transport::TransferOptions {
+                retry_delays: (1..settings.max_attempts)
+                    .map(|attempt| settings.retry_delay(attempt))
+                    .collect(),
+                ..Default::default()
+            };
+            let restart = |file: &mut std::fs::File| {
+                file.set_len(0)
+                    .and_then(|()| file.rewind())
+                    .map_err(|error| error.to_string())
+            };
+            lunco_assets_transport::download_to_writer(
+                &request.address,
+                &mut archive,
+                restart,
+                |_| Ok(()),
+                options,
+            )
+            .map_err(|error| archive_unreachable(request, error))?;
+        }
+        Err(error) => return Err(archive_unreachable(request, error)),
+    }
+    drop(archive);
+    let archive = std::fs::File::open(&path).map_err(|error| not_stored(request, error))?;
+    let id = sha256(&archive).map_err(|error| not_stored(request, error))?;
+    let mut archive =
+        zip::ZipArchive::new(BufReader::new(archive)).map_err(|error| unreadable(&error))?;
+
+    let mut entries = BTreeMap::new();
+    for index in 0..archive.len() {
+        let entry = archive
+            .by_index(index)
+            .map_err(|error| unreadable(&error))?;
+        // Some programs on Windows write `\` between folders.
+        let name = entry.name().map_err(|error| unreadable(&error))?;
+        let name = name.replace('\\', "/");
+        // The Finder of macOS adds this folder for its own use.
+        if entry.is_dir() || name.starts_with("__MACOSX/") {
+            continue;
+        }
+        if !is_safe_path(&name) {
+            return Err(unreadable(&format!(
+                "the file name `{name}` cannot be used"
+            )));
+        }
+        if entries
+            .insert(name.clone(), (index, entry.is_symlink()))
+            .is_some()
+        {
+            return Err(unreadable(&format!("it holds `{name}` twice")));
+        }
+    }
+    // An archive often holds one folder with everything in it.
+    let top = entries
+        .keys()
+        .next()
+        .and_then(|name| Some(format!("{}/", name.split_once('/')?.0)))
+        .filter(|top| entries.keys().all(|name| name.starts_with(top.as_str())))
+        .unwrap_or_default();
+    for (name, (index, link)) in &entries {
+        let path = &name[top.len()..];
+        if *link {
+            files.left_out.push(path.to_owned());
+            continue;
+        }
+        let entry = archive
+            .by_index(*index)
+            .map_err(|error| unreadable(&error))?;
+        let size = entry.size();
+        let mut bytes = Vec::new();
+        entry
+            .take(size.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|error| unreadable(&format!("{name}: {error}")))?;
+        if bytes.len() as u64 != size {
+            return Err(unreadable(&format!(
+                "{name} does not have the size it states"
+            )));
+        }
+        files
+            .add(path, &bytes)
+            .map_err(|error| not_stored(request, format!("{path}: {error}")))?;
+    }
+    Ok(id)
+}
+
+fn archive_unreachable(request: &SourceRequest, error: impl std::fmt::Display) -> Fault {
+    refused(
+        "twin-source-unreachable",
+        format!(
+            "{request} could not be downloaded: {error}\nOpen the address in a browser to check \
+             it. An archive that needs a login cannot be used; take that Twin from its repository \
+             with `git`"
+        ),
+    )
+}
+
+fn sha256(file: &std::fs::File) -> std::io::Result<String> {
+    let mut hasher = ContentHasher::default();
+    let mut reader = BufReader::new(file);
+    loop {
+        let bytes = reader.fill_buf()?;
+        if bytes.is_empty() {
+            break;
+        }
+        hasher.update(bytes);
+        let read = bytes.len();
+        reader.consume(read);
+    }
+    let identity = hasher.finish();
+    let digest = identity.hash().digest();
+    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Write every file of `commit`, exactly as committed.
+fn unpack_commit(
+    request: &SourceRequest,
+    commit: &str,
+    work: &Path,
+    files: &mut Files,
+) -> Result<(), Fault> {
+    let failed = |error: &dyn std::fmt::Display| not_stored(request, error);
+    let git = &request.address;
+    let repository = work.join("git");
+    lunco_storage::ensure_directory_sync(&repository).map_err(|error| failed(&error))?;
+    let inside = Some(repository.as_path());
+    run_git(inside, &["init", "--quiet", "--bare"], git)?;
+    let fetch = [
+        "fetch",
+        "--quiet",
+        "--depth=1",
+        "--no-tags",
+        "--",
+        git,
+        commit,
+    ];
+    run_git(inside, &fetch, git)?;
+    let listing = run_git(inside, &["ls-tree", "-r", "-z", "--full-tree", commit], git)?;
     let mut wanted = Vec::new();
-    let mut left_out = Vec::new();
     for entry in listing.split(|byte| *byte == 0).filter(|e| !e.is_empty()) {
         let entry = std::str::from_utf8(entry)
             .map_err(|_| failed(&"a file name in the repository is not UTF-8"))?;
@@ -362,11 +600,7 @@ fn unpack(
             .ok_or_else(|| failed(&"git gave an unreadable file list"))?;
         let mut head = head.split(' ');
         let (mode, kind, object) = (head.next(), head.next(), head.next());
-        let safe = !path.contains(['\\', ':'])
-            && Path::new(path)
-                .components()
-                .all(|part| matches!(part, Component::Normal(_)));
-        if !safe {
+        if !is_safe_path(path) {
             return Err(failed(&format!("the file name `{path}` cannot be used")));
         }
         match (mode, kind, object) {
@@ -374,7 +608,7 @@ fn unpack(
                 wanted.push((object.to_owned(), path.to_owned()));
             }
             // Links and submodules lead out of the commit.
-            _ => left_out.push(path.to_owned()),
+            _ => files.left_out.push(path.to_owned()),
         }
     }
     // The object list goes through a file: a pipe on both ends could block.
@@ -385,7 +619,7 @@ fn unpack(
         .collect::<String>();
     lunco_storage::write_file_sync(&list, objects.as_bytes()).map_err(|error| failed(&error))?;
     let list = std::fs::File::open(&list).map_err(|error| failed(&error))?;
-    let mut child = git_command(Some(repository), &["cat-file", "--batch"])
+    let mut child = git_command(inside, &["cat-file", "--batch"])
         .stdin(list)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -401,40 +635,20 @@ fn unpack(
         let _ = child.kill();
     }
     let status = child.wait().map_err(|error| failed(&error))?;
-    let (hash, pointers) = written.map_err(|error| failed(&error))?;
+    written.map_err(|error| failed(&error))?;
     if !status.success() {
         return Err(failed(&"git could not read the downloaded files"));
     }
-    if !pointers.is_empty() {
-        let more = pointers.len().saturating_sub(5);
-        let mut shown = pointers.iter().take(5).cloned().collect::<Vec<_>>();
-        if more > 0 {
-            shown.push(format!("and {more} more"));
-        }
-        return Err(refused(
-            "twin-source-uses-lfs",
-            format!(
-                "{request} keeps files in Git LFS, so the repository holds only pointers to them: \
-                 {}. LunCoSim does not download from Git LFS. The owner of that Twin can commit \
-                 these files themselves or declare them as datasets in Assets.toml. To use your \
-                 own copy, run `luncosim twin override`",
-                shown.join(", ")
-            ),
-        ));
-    }
-    Ok((hash, left_out))
+    Ok(())
 }
 
 /// Read each wanted object from `git cat-file --batch` and write its file.
-/// Returns the identity of all files and the Git LFS pointers among them.
 fn write_objects(
     output: &mut impl BufRead,
     wanted: &[(String, String)],
-    files: &Path,
-) -> std::io::Result<(String, Vec<String>)> {
+    files: &mut Files,
+) -> std::io::Result<()> {
     let invalid = |message: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, message);
-    let mut hasher = ContentHasher::default();
-    let mut pointers = Vec::new();
     for (object, path) in wanted {
         let mut head = String::new();
         output.read_line(&mut head)?;
@@ -449,25 +663,9 @@ fn write_objects(
             return Err(invalid("a file ended early"));
         }
         output.read_exact(&mut [0])?;
-        if bytes.starts_with(LFS_POINTER) {
-            pointers.push(path.clone());
-        }
-        hasher.update(path.as_bytes());
-        hasher.update(&[0]);
-        hasher.update(&size.to_le_bytes());
-        hasher.update(&bytes);
-        let file = files.join(path);
-        if let Some(folder) = file.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        // Two names that differ only in case are one file on some computers.
-        let mut created = std::fs::File::create_new(&file)?;
-        std::io::Write::write_all(&mut created, &bytes)?;
-        let mut permissions = created.metadata()?.permissions();
-        permissions.set_readonly(true);
-        std::fs::set_permissions(&file, permissions)?;
+        files.add(path, &bytes)?;
     }
-    Ok((hasher.finish().to_string(), pointers))
+    Ok(())
 }
 
 /// Remove an unfinished or refused download. What stays is only disk space.
@@ -519,8 +717,8 @@ fn git_not_started(error: std::io::Error) -> Fault {
     if error.kind() == std::io::ErrorKind::NotFound {
         refused(
             "git-not-installed",
-            "Twins from a repository need the program `git`. Install it from \
-             https://git-scm.com and try again",
+            "Twins from a Git repository need the program `git`. Install it from \
+             https://git-scm.com and try again. A Twin from a zip archive does not need it",
         )
     } else {
         refused("git-not-started", error)
@@ -532,7 +730,7 @@ pub fn downloaded_twins(graph: &TwinDependencies) -> Vec<PathBuf> {
     graph
         .twins()
         .keys()
-        .filter(|root| lunco_twin::downloads::downloaded_commit(root).is_some())
+        .filter(|root| lunco_twin::downloads::downloaded_source(root).is_some())
         .cloned()
         .collect()
 }
@@ -775,22 +973,17 @@ mod tests {
             (
                 "outside",
                 "rev='v1'",
-                "twin-dependency-outside-repository",
+                "twin-dependency-outside-download",
                 "../motor",
             ),
-            (
-                "two",
-                "rev='v1'",
-                "twin-dependency-not-in-repository",
-                "a, b",
-            ),
+            ("two", "rev='v1'", "twin-dependency-not-in-download", "a, b"),
             (
                 "two",
                 "rev='v1'\nsubdir='c'",
-                "twin-dependency-not-in-repository",
+                "twin-dependency-not-in-download",
                 "`subdir`",
             ),
-            ("two", &other, "twin-dependency-not-in-repository", ENGINE),
+            ("two", &other, "twin-dependency-not-in-download", ENGINE),
             ("two", "rev='v9'", "twin-source-not-found", "rev v9"),
             (
                 "two",
@@ -813,7 +1006,7 @@ mod tests {
         for entry in partial {
             let name = entry.unwrap().file_name();
             assert!(
-                is_commit(name.to_str().unwrap()),
+                is_source_id(name.to_str().unwrap()),
                 "{name:?} was left behind"
             );
         }
@@ -836,5 +1029,145 @@ mod tests {
             place.open().problems()[0].code(),
             "twin-dependency-not-downloaded"
         );
+    }
+
+    impl Place {
+        /// Pack `files` as an archive and return its address.
+        fn pack(&self, name: &str, files: &[(&str, &str)]) -> String {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(self.path(name)).unwrap());
+            for (file, text) in files {
+                let options = zip::write::SimpleFileOptions::default();
+                zip.start_file(*file, options).unwrap();
+                zip.write_all(text.as_bytes()).unwrap();
+            }
+            zip.finish().unwrap();
+            self.address(name)
+        }
+    }
+
+    fn unzips(name: &str, zip: &str, rest: &str) -> String {
+        format!("[[dependencies]]\nname='{name}'\nzip='{zip}'\n{rest}\n")
+    }
+
+    #[test]
+    fn archives_are_locked_downloaded_and_open_offline() {
+        let place = Place::new();
+        let motor = twin("motor", &format!("uuid='{ENGINE}'\n"));
+        // Unsorted, and with what the Finder of macOS adds.
+        let engines = place.pack(
+            "engines.zip",
+            &[
+                ("twins/motor/twin.toml", &motor),
+                ("twins/motor/a.usda", "1"),
+                ("README.md", "engines"),
+                ("__MACOSX/._README.md", "x"),
+            ],
+        );
+        let engine = unzips("engine", &engines, &format!("uuid='{ENGINE}'"));
+        let nozzle = "[[dependencies]]\nname='nozzle'\npath='./parts/nozzle'\n";
+        let griffin = twin("griffin", &format!("{engine}{nozzle}"));
+        let nozzle = twin("nozzle", "");
+        let files = [
+            ("griffin-1.0/twin.toml", griffin.as_str()),
+            ("griffin-1.0/parts/nozzle/twin.toml", nozzle.as_str()),
+        ];
+        let lander = place.pack("griffin.zip", &files);
+        let site = twin("site", &unzips("lander", &lander, ""));
+        place.write("site", &[("twin.toml", &site)]);
+
+        assert_eq!(
+            place.fetch(false).unwrap_err().code,
+            "twin-source-not-confirmed"
+        );
+        let fetched = place.fetch(true).unwrap();
+        let problems = fetched.graph.problems();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(fetched.downloaded.len(), 2);
+
+        std::fs::rename(place.path("engines.zip"), place.path("away.zip")).unwrap();
+        std::fs::remove_file(place.path("griffin.zip")).unwrap();
+        let graph = place.open();
+        assert!(graph.problems().is_empty(), "{:?}", graph.problems());
+        let engine = graph.folder(["lander", "engine"]).unwrap();
+        assert!(engine.ends_with("twins/motor"), "{engine:?}");
+        assert!(graph.folder(["lander", "nozzle"]).is_some());
+        assert!(place.fetch(false).unwrap().downloaded.is_empty());
+
+        // Packed again, the files are the same; other files are not accepted.
+        place.pack("griffin.zip", &[files[1], files[0]]);
+        std::fs::rename(place.path("away.zip"), place.path("engines.zip")).unwrap();
+        std::fs::remove_dir_all(place.path("cache")).unwrap();
+        let again = place.fetch(false).unwrap();
+        assert!(again.downloaded.len() == 2 && !again.lock_changed);
+        place.pack("griffin.zip", &[files[0]]);
+        std::fs::remove_dir_all(place.path("cache")).unwrap();
+        assert_eq!(place.fetch(false).unwrap_err().code, "twin-source-changed");
+    }
+
+    #[test]
+    fn a_repository_and_an_archive_of_it_hold_the_same_files() {
+        let place = Place::new();
+        let motor = twin("motor", "");
+        let files = [("a/b.txt", "1"), ("a-b.txt", "2"), ("twin.toml", &motor)];
+        place.commit("motor", "v1", &files);
+        let zip = place.path("motor.zip");
+        let zip = format!("--output={}", zip.display());
+        place.git("motor", &["archive", "--prefix=motor-v1/", &zip, "v1"]);
+        let hash = |entry: String| {
+            place.write("site", &[("twin.toml", &twin("site", &entry))]);
+            place.fetch(true).unwrap().downloaded.remove(0).1.hash
+        };
+        assert_eq!(
+            hash(uses("m", &place.address("motor"), "rev='v1'")),
+            hash(unzips("m", &place.address("motor.zip"), ""))
+        );
+    }
+
+    #[test]
+    fn an_archive_that_cannot_be_used_says_why() {
+        let place = Place::new();
+        let motor = twin("motor", "");
+        place.pack("outside.zip", &[("../twin.toml", &motor)]);
+        place.pack("empty.zip", &[("a.txt", "")]);
+        std::fs::write(place.path("page.zip"), "<html>Sign in</html>").unwrap();
+        place.pack("locked.zip", &[("twin.toml", &motor)]);
+        let mut bytes = std::fs::read(place.path("locked.zip")).unwrap();
+        // The flag that says a file is encrypted, in both of its headers.
+        for (header, flags) in [(b"PK\x03\x04", 6), (b"PK\x01\x02", 8)] {
+            let at = bytes.windows(4).position(|part| part == header).unwrap();
+            bytes[at + flags] |= 1;
+        }
+        std::fs::write(place.path("locked.zip"), bytes).unwrap();
+        for (archive, rest, code, says) in [
+            ("outside.zip", "", "twin-archive-unreadable", "../twin.toml"),
+            ("page.zip", "", "twin-archive-unreadable", "not a zip"),
+            ("locked.zip", "", "twin-archive-unreadable", "assword"),
+            ("gone.zip", "", "twin-source-unreachable", "browser"),
+            (
+                "empty.zip",
+                "",
+                "twin-dependency-not-in-download",
+                "no Twin",
+            ),
+            (
+                "empty.zip",
+                "rev='v1'",
+                "twin-dependency-source-invalid",
+                "`rev` belongs to `git`",
+            ),
+        ] {
+            let site = twin("site", &unzips("m", &place.address(archive), rest));
+            place.write("site", &[("twin.toml", &site)]);
+            let (found, message) = match place.fetch(true) {
+                Ok(fetched) => {
+                    let problem = &fetched.graph.problems()[0];
+                    (problem.code(), problem.message())
+                }
+                Err(error) => (error.code, error.message),
+            };
+            assert_eq!(found, code, "{message}");
+            assert!(message.contains(says), "{message}");
+        }
+        assert!(!place.path("twin.toml").exists());
     }
 }

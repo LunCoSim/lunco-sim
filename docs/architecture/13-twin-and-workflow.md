@@ -127,7 +127,7 @@ import "twin://griffin/tools/masses" as masses;
   receive the files of its folder only, and `ExportTwin` packs only that folder.
   The browser build does not read them.
 
-#### Twins from a Git repository
+#### Twins from a Git repository or a zip archive
 
 An entry takes `git` in place of `path`, with one of `rev`, `version` and
 `branch`:
@@ -145,31 +145,47 @@ version = "1.2.0"
 | `rev` | A tag, or a full commit of 40 characters |
 | `version` | The lowest version tag (`v1.2.0` or `1.2.0`) that is at least this one and compatible with it, as in Cargo. Twins that ask one repository for compatible versions share the lowest that satisfies all of them |
 | `branch` | The commit the branch has when it is locked |
-| `subdir` | Folder of the Twin in the repository. Without it the Twin is found by `uuid`, or is the repository itself |
+| `subdir` | Folder of the Twin in the repository or archive. Without it the Twin is found by `uuid`, or is the whole of it |
+
+`zip` takes a published archive instead, and needs no `git` on the computer:
+
+```toml
+[[dependencies]]
+name = "griffin"
+zip = "https://example.org/griffin-1.2.0.zip"
+```
+
+The address is `https://` or `file://` and names one version, for example
+`https://github.com/OWNER/REPOSITORY/archive/refs/tags/v1.2.0.zip`. When
+everything in the archive lies in one folder, as GitHub packs it, that folder is
+left out of the paths. An archive that needs a login, a password-protected one and
+one with unsafe file names are refused.
 
 ```sh
 luncosim twin fetch         # download what twin.lock names
-luncosim twin fetch --yes   # also accept repositories that are new here
+luncosim twin fetch --yes   # also accept addresses that are new here
 ```
 
-- **`twin.lock` fixes the commits.** `fetch` writes it next to `twin.toml`: for
-  every request in the whole chain, the full commit and a hash of its files. Keep it
-  in version control. A commit in it stays, also for a branch, and files with
-  another hash are refused. Only the lock file of the opened Twin counts.
+- **`twin.lock` fixes the files.** `fetch` writes it next to `twin.toml`: for
+  every request in the whole chain, the full commit or the SHA-256 of the archive,
+  and a hash of its files. Keep it in version control. A commit in it stays, also
+  for a branch, and other files than the recorded ones are refused. An archive that
+  was packed again with the same files is accepted. Only the lock file of the opened
+  Twin counts.
 - **Opening never downloads.** It reads `twin.lock` and the cache, so it works
   without a network. What is missing is a problem that names `twin fetch`.
-- **A new repository is confirmed once.** `fetch` lists the ones that
+- **A new address is confirmed once.** `fetch` lists the ones that
   `twin.lock` does not name and stops; `--yes` accepts them, and what they use in
   turn.
-- **Downloads are shared and never change.** A commit lies in
-  `<cache>/twins/source/<commit>`, read-only, for every Twin on this computer.
-  Datasets of a downloaded Twin go to `<cache>/twins/data/<commit>`; `fetch`
+- **Downloads are shared and never change.** The files lie in
+  `<cache>/twins/source/<commit or SHA-256>`, read-only, for every Twin on this
+  computer. Datasets of a downloaded Twin go to `<cache>/twins/data/…`; `fetch`
   downloads them too, except with `--no-data`.
-- **A `path` in a downloaded Twin stays in its repository**, at the same commit. One that
+- **A `path` in a downloaded Twin stays in its repository or archive.** One that
   leads out of it is an error.
-- **One Twin has one version.** Two entries that need different commits of it
+- **One Twin has one version.** Two entries that need different downloads of it
   are an error that names both; `twin override` can settle it on this computer.
-- **The installed `git` does the work**, so private repositories use the access
+- **The installed `git` reads repositories**, so private repositories use the access
   it already has, and it never asks for a password. Addresses are `https://`,
   `ssh://`, `git@host:…` or `file://`, without a password in them. Nothing from
   the repository is run. Links and submodules are left out, and a repository

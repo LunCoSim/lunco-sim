@@ -142,7 +142,7 @@ Queries return structured data from the simulation. They use the same `POST /api
 | `ListRecentFiles` | `{}` | List recently opened files and Twins from `recents.json`. |
 | `ListTwin` | `{"offset": u64, "limit": u64, "prefix": string}` | List files in the currently active Twin folder; `prefix` keeps Twin-relative paths that start with it (`/` separators, e.g. `workflow/`), so a tool that owns one folder lists only that folder. |
 | `ReadActiveWorkspace` | `{}` | Read the active scope (`kind` is `twin` or `ephemeral`), its `scope_id` and root, or `open: false`. An ephemeral scope is not an authored Twin. |
-| `ReadTwinDependencies` | `{}` | List every Twin that the active Twin uses, directly or through another one: `address` (`griffin+engine`), `owner`, `twin`, `version`, `uuid`, `folder`, `overridden_by`, and `problem` with its `message` for an entry that cannot be used. |
+| `ReadTwinDependencies` | `{}` | List every Twin that the active Twin uses, directly or through another one: `address` (`griffin+engine`), `owner`, `twin`, `version`, `uuid`, `folder`, `overridden_by`, `source` (repository or archive) with its `revision`, and `problem` with its `message` for an entry that cannot be used. |
 | `ReadActiveTwinContract` | `{}` | Read the active authored Twin contract, or `open: false` when no authored Twin is open. |
 | `GetSceneLoadingSettings` | `{}` | Read global, project, Twin and CLI scene-loading values, the effective and admitted source, the session scene override, and project-write status. |
 | `GetPhysicsEscapeGuardSettings` | `{}` | Read system, project, and Twin finite-world escape settings and the effective value and source. |

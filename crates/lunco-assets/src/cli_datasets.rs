@@ -402,7 +402,7 @@ mod tests {
         );
         let cache = lunco_storage::canonicalize_file_path(twin.path()).unwrap();
         let commit = "0123456789abcdef0123456789abcdef01234567";
-        let root = lunco_twin::downloads::commit_folder(&cache, commit);
+        let root = lunco_twin::downloads::source_folder(&cache, commit);
         std::fs::create_dir_all(&root).unwrap();
         assert_eq!(fetch_all(&root), Ok(()));
         std::fs::rename(cache.join("Assets.toml"), root.join("Assets.toml")).unwrap();

@@ -21,6 +21,7 @@ toml_edit = "0.25"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 lunco-hash = { path = "../lunco-hash", features = ["cid"] }
 lunco-storage      = { path = "../lunco-storage" }
+lunco-assets-transport = { path = "../lunco-assets-transport" }
 lunco-settings     = { path = "../lunco-settings" }
 # Twin edit-journal persistence (B1): `JournalResource` (the in-memory journal
 # handle) + `Journal` save/load. Neither depends on this crate, so no cycle.

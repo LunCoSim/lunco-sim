@@ -12,15 +12,16 @@
 //! names for its own dependencies. A dependency brings files only: its
 //! settings, UI and scripts do not start with the Twin that uses it.
 //!
-//! An entry with `git` in place of `path` takes the Twin from a repository, see
-//! [`crate::downloads`]. `twin.lock` of the opened Twin says which commit that
-//! is; the lock files of the Twins it uses do not count.
+//! An entry with `git` or `zip` in place of `path` takes the Twin from a
+//! repository or an archive, see [`crate::downloads`]. `twin.lock` of the opened
+//! Twin says which files those are; the lock files of the Twins it uses do not
+//! count.
 //!
 //! [`TwinDependencies::resolve`] reads manifests, never file contents. An
 //! entry that cannot be used is left out and reported as a
 //! [`TwinDependencyProblem`]; the others still resolve.
 
-use crate::downloads::{self, GitRequest, LOCK_FILENAME, TwinLock};
+use crate::downloads::{self, LOCK_FILENAME, SourceRequest, TwinLock};
 use crate::manifest::TwinDependencySource;
 use crate::overrides::{self, DependencyOverride, DependencyOverrides, OverrideSource};
 use crate::{MANIFEST_FILENAME, TwinManifest};
@@ -40,10 +41,10 @@ pub struct TwinDependencies {
     /// The entries whose folder comes from an override, by the root of the Twin
     /// that declares them and their name.
     overridden: BTreeMap<(PathBuf, String), OverrideSource>,
-    /// Every request to a repository that the graph makes.
-    git_requests: BTreeSet<GitRequest>,
-    /// The entries that take their Twin from a repository, keyed as `overridden`.
-    from_git: BTreeMap<(PathBuf, String), GitRequest>,
+    /// Every download that the graph asks for.
+    requests: BTreeSet<SourceRequest>,
+    /// The entries that take their Twin from a download, keyed as `overridden`.
+    from_source: BTreeMap<(PathBuf, String), SourceRequest>,
     root: PathBuf,
 }
 
@@ -64,9 +65,10 @@ pub struct DependencyStatus {
     pub folder: Option<PathBuf>,
     /// Where an override of the folder comes from.
     pub overridden_by: Option<&'static str>,
-    /// The repository and what is wanted from it, and the commit in use.
-    pub git: Option<String>,
-    pub commit: Option<String>,
+    /// The repository or archive and what is wanted from it.
+    pub source: Option<String>,
+    /// The commit in use, or the SHA-256 of the archive.
+    pub revision: Option<String>,
     /// Code and message of what makes the entry unusable.
     pub problem: Option<&'static str>,
     pub message: Option<String>,
@@ -106,17 +108,17 @@ pub enum TwinDependencyReason {
     DuplicateName,
     /// The entry does not say clearly where the Twin is.
     InvalidSource(String),
-    /// `twin.lock` names no commit for the request.
-    NotLocked(GitRequest),
-    /// The commit is not in the cache of this computer.
-    NotDownloaded(GitRequest),
-    /// The Twin cannot be found in its repository.
-    NotInRepository {
-        request: GitRequest,
+    /// `twin.lock` does not have the request.
+    NotLocked(SourceRequest),
+    /// The files are not in the cache of this computer.
+    NotDownloaded(SourceRequest),
+    /// The Twin cannot be found in its repository or archive.
+    NotInDownload {
+        request: SourceRequest,
         why: String,
     },
-    /// A `path` of a downloaded Twin leads out of its repository.
-    OutsideRepository(PathBuf),
+    /// A `path` of a downloaded Twin leads out of its repository or archive.
+    OutsideDownload(PathBuf),
     MissingFolder(PathBuf),
     NotATwin(PathBuf),
     Unreadable {
@@ -155,8 +157,8 @@ impl TwinDependencyProblem {
             TwinDependencyReason::InvalidSource(_) => "twin-dependency-source-invalid",
             TwinDependencyReason::NotLocked(_) => "twin-dependency-not-locked",
             TwinDependencyReason::NotDownloaded(_) => "twin-dependency-not-downloaded",
-            TwinDependencyReason::NotInRepository { .. } => "twin-dependency-not-in-repository",
-            TwinDependencyReason::OutsideRepository(_) => "twin-dependency-outside-repository",
+            TwinDependencyReason::NotInDownload { .. } => "twin-dependency-not-in-download",
+            TwinDependencyReason::OutsideDownload(_) => "twin-dependency-outside-download",
             TwinDependencyReason::MissingFolder(_) => "twin-dependency-missing",
             TwinDependencyReason::NotATwin(_) => "twin-dependency-not-a-twin",
             TwinDependencyReason::Unreadable { .. } => "twin-dependency-unreadable",
@@ -189,17 +191,17 @@ impl TwinDependencyProblem {
             }
             TwinDependencyReason::InvalidSource(why) => why.clone(),
             TwinDependencyReason::NotLocked(request) => format!(
-                "{LOCK_FILENAME} names no commit for {request}. Run `luncosim twin fetch` in the \
+                "{LOCK_FILENAME} does not have {request} yet. Run `luncosim twin fetch` in the \
                  folder of the opened Twin"
             ),
             TwinDependencyReason::NotDownloaded(request) => format!(
                 "{request} is not downloaded on this computer. Run `luncosim twin fetch` in the \
                  folder of the opened Twin"
             ),
-            TwinDependencyReason::NotInRepository { request, why } => format!("{request}: {why}"),
-            TwinDependencyReason::OutsideRepository(folder) => format!(
-                "`path` leads to {}, outside the downloaded repository. Its owner has to declare \
-                 that Twin with `git`",
+            TwinDependencyReason::NotInDownload { request, why } => format!("{request}: {why}"),
+            TwinDependencyReason::OutsideDownload(folder) => format!(
+                "`path` leads to {}, outside what was downloaded. Its owner has to declare that \
+                 Twin with `git` or `zip`",
                 folder.display()
             ),
             TwinDependencyReason::MissingFolder(folder) => format!(
@@ -238,14 +240,14 @@ impl TwinDependencyProblem {
                 names.join(" → ")
             ),
             TwinDependencyReason::OtherFolder { twin, folder, used }
-                if commit_of(folder).is_some() && commit_of(used).is_some() =>
+                if source_id(folder).is_some() && source_id(used).is_some() =>
             {
                 format!(
-                    "two versions of the Twin `{twin}` are wanted, commit {} and commit {}. Only \
+                    "two versions of the Twin `{twin}` are wanted, {} and {}. Only \
                      one can be used: ask for the same one in both entries, or choose a folder \
                      for it with `luncosim twin override`",
-                    commit_of(used).unwrap_or_default(),
-                    commit_of(folder).unwrap_or_default()
+                    source_id(used).unwrap_or_default(),
+                    source_id(folder).unwrap_or_default()
                 )
             }
             TwinDependencyReason::OtherFolder { twin, folder, used } => format!(
@@ -420,9 +422,9 @@ impl TwinDependencies {
         self.name.as_deref()
     }
 
-    /// Every request to a Git repository in the graph, answered or not.
-    pub fn git_requests(&self) -> &BTreeSet<GitRequest> {
-        &self.git_requests
+    /// Every download that the graph asks for, there or not.
+    pub fn requests(&self) -> &BTreeSet<SourceRequest> {
+        &self.requests
     }
 
     /// The names the Twin itself declares and the roots they stand for.
@@ -496,11 +498,11 @@ impl TwinDependencies {
                     .overridden
                     .get(&(root.to_path_buf(), name.clone()))
                     .map(|source| source.as_str()),
-                git: self
-                    .from_git
+                source: self
+                    .from_source
                     .get(&(root.to_path_buf(), name.clone()))
                     .map(ToString::to_string),
-                commit: commit_of(folder).map(str::to_owned),
+                revision: source_id(folder).map(str::to_owned),
                 problem: None,
                 message: None,
             });
@@ -582,10 +584,10 @@ impl TwinDependencies {
         let folder = match replacement {
             Some(folder) => existing_folder(folder)?,
             None => {
-                if let Ok(TwinDependencySource::Git { request, .. }) = entry.source() {
-                    self.from_git
+                if let Ok(TwinDependencySource::Download { request, .. }) = entry.source() {
+                    self.from_source
                         .insert((root.to_path_buf(), entry.name.clone()), request.clone());
-                    self.git_requests.insert(request);
+                    self.requests.insert(request);
                 }
                 store.folder(root, entry)?
             }
@@ -674,32 +676,32 @@ impl Store<'_> {
         {
             TwinDependencySource::Folder(path) => {
                 let folder = lunco_assets_path::normalize(&root.join(path));
-                // A repository is downloaded alone, so what lies around it on
-                // the computer of its owner is not here.
-                match downloads::downloaded_commit(root) {
+                // A repository or archive comes alone, so what lies around it
+                // on the computer of its owner is not here.
+                match downloads::downloaded_source(root) {
                     Some((top, _)) if !folder.starts_with(&top) => {
-                        Err(TwinDependencyReason::OutsideRepository(path.to_path_buf()))
+                        Err(TwinDependencyReason::OutsideDownload(path.to_path_buf()))
                     }
                     _ => existing_folder(&folder),
                 }
             }
-            TwinDependencySource::Git { request, subdir } => {
-                let Some(locked) = self.lock.commits.get(&request) else {
+            TwinDependencySource::Download { request, subdir } => {
+                let Some(locked) = self.lock.sources.get(&request) else {
                     return Err(TwinDependencyReason::NotLocked(request));
                 };
-                let top = downloads::commit_folder(self.cache, &locked.commit);
+                let top = downloads::source_folder(self.cache, &locked.id);
                 let Ok(top) = existing_folder(&top) else {
                     return Err(TwinDependencyReason::NotDownloaded(request));
                 };
-                twin_in_repository(&top, entry.uuid, subdir)
-                    .map_err(|why| TwinDependencyReason::NotInRepository { request, why })
+                twin_in_download(&top, entry.uuid, subdir)
+                    .map_err(|why| TwinDependencyReason::NotInDownload { request, why })
             }
         }
     }
 }
 
 /// The folder of the Twin in the downloaded files `top`.
-fn twin_in_repository(
+fn twin_in_download(
     top: &Path,
     uuid: Option<Uuid>,
     subdir: Option<&Path>,
@@ -739,7 +741,7 @@ fn twin_in_repository(
     match (twins.as_slice(), uuid) {
         ([folder], _) => Ok(folder.clone()),
         ([], Some(uuid)) => Err(format!(
-            "it holds no Twin with UUID {uuid}. Correct `uuid`, or ask for another commit"
+            "it holds no Twin with UUID {uuid}. Correct `uuid`, or ask for another version of it"
         )),
         ([], None) => Err(format!(
             "it holds no Twin: no folder has a {MANIFEST_FILENAME}"
@@ -767,8 +769,8 @@ fn existing_folder(folder: &Path) -> Result<PathBuf, TwinDependencyReason> {
     }
 }
 
-fn commit_of(folder: &Path) -> Option<&str> {
-    downloads::downloaded_commit(folder).map(|(_, commit)| commit)
+fn source_id(folder: &Path) -> Option<&str> {
+    downloads::downloaded_source(folder).map(|(_, id)| id)
 }
 
 /// The entry that an override names, and the root of the Twin that declares it.
@@ -851,8 +853,8 @@ impl DependencyStatus {
                 .overridden_by
                 .as_ref()
                 .map(|used| used.source.as_str()),
-            git: None,
-            commit: None,
+            source: None,
+            revision: None,
             problem: Some(problem.code()),
             message: Some(problem.message()),
         }

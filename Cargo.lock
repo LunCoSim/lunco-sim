@@ -13027,6 +13027,7 @@ dependencies = [
  "ignore",
  "lunco-assets-core",
  "lunco-assets-path",
+ "lunco-assets-transport",
  "lunco-command-contracts",
  "lunco-core",
  "lunco-doc",
