@@ -505,6 +505,8 @@ impl ApiQueryProvider for ReadTwinDependenciesProvider {
                     "uuid": text(row.uuid.map(|uuid| uuid.to_string())),
                     "folder": text(row.folder.map(|folder| folder.to_string_lossy().into_owned())),
                     "overridden_by": text(row.overridden_by.map(str::to_owned)),
+                    "git": text(row.git),
+                    "commit": text(row.commit),
                     "problem": text(row.problem.map(str::to_owned)),
                     "message": text(row.message),
                 })

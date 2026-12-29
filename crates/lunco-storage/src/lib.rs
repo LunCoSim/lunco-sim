@@ -35,6 +35,8 @@ use std::path::{Path, PathBuf};
 mod path_identity;
 pub use path_identity::FilePathIdentity;
 
+mod cache_dir;
+pub use cache_dir::cache_dir;
 pub mod file_storage;
 
 pub use file_storage::FileStorage;

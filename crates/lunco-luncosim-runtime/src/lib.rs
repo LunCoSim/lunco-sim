@@ -660,7 +660,12 @@ pub fn admit_twin_overrides(args: &[String]) -> Result<(), String> {
 /// Answer `luncosim twin ARGS…` and return the exit code of the process.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_twin_command(args: &[String]) -> i32 {
-    lunco_workspace::cli_twin::run(args)
+    #[cfg(feature = "datasets")]
+    let datasets: Option<lunco_workspace::cli_twin::FetchDatasets> =
+        Some(lunco_assets::cli_datasets::fetch_all);
+    #[cfg(not(feature = "datasets"))]
+    let datasets = None;
+    lunco_workspace::cli_twin::run(args, datasets)
 }
 
 /// What this build of the runtime gives a launch: the compiled features that

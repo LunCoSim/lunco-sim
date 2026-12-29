@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+use crate::downloads::{GitRequest, git_request};
+
 use lunco_storage::{FileStorage, Storage, StorageError, StorageHandle};
 
 use crate::error::TwinError;
@@ -186,8 +188,70 @@ pub struct TwinDependencyRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uuid: Option<Uuid>,
     /// Folder of the other Twin, relative to this `twin.toml`. It may lead
-    /// outside this Twin (`../griffin`).
-    pub path: PathBuf,
+    /// outside this Twin (`../griffin`). An entry has `path` or `git`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
+    /// Address of the Git repository that holds the other Twin, with one of
+    /// `rev`, `version` and `branch`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git: Option<String>,
+    /// A full commit or a tag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<String>,
+    /// The lowest version that works, from tags such as `v1.2.0`. A later
+    /// compatible one is used when another Twin needs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<semver::Version>,
+    /// A branch; `twin.lock` keeps the commit it had when it was locked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Folder of the Twin in the repository. Without it the Twin is found by
+    /// `uuid`, or is the repository itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subdir: Option<PathBuf>,
+}
+
+/// Where a `[[dependencies]]` entry takes its Twin from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TwinDependencySource<'a> {
+    Folder(&'a Path),
+    Git {
+        request: GitRequest,
+        subdir: Option<&'a Path>,
+    },
+}
+
+impl TwinDependencyRef {
+    /// Where the Twin comes from, or what the entry gets wrong.
+    pub fn source(&self) -> Result<TwinDependencySource<'_>, String> {
+        match (&self.path, &self.git) {
+            (Some(path), None) => {
+                let git_only = [
+                    ("rev", self.rev.is_some()),
+                    ("version", self.version.is_some()),
+                    ("branch", self.branch.is_some()),
+                    ("subdir", self.subdir.is_some()),
+                ];
+                match git_only.iter().find(|(_, given)| *given) {
+                    Some((key, _)) => Err(format!("`{key}` belongs to `git`, not to `path`")),
+                    None => Ok(TwinDependencySource::Folder(path)),
+                }
+            }
+            (None, Some(git)) => Ok(TwinDependencySource::Git {
+                request: git_request(
+                    git,
+                    self.rev.clone(),
+                    self.version.clone(),
+                    self.branch.clone(),
+                )?,
+                subdir: self.subdir.as_deref(),
+            }),
+            (Some(_), Some(_)) => Err("give `path` or `git`, not both. To use a local folder on \
+                                       this computer only, run `luncosim twin override`"
+                .to_owned()),
+            (None, None) => Err("it says not where the Twin is: give `path` or `git`".to_owned()),
+        }
+    }
 }
 
 /// The `[network]` section of `twin.toml`: the hosts the Twin's scripts may

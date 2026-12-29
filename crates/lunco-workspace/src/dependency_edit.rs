@@ -17,7 +17,7 @@ pub struct DependencyEditError {
     pub message: String,
 }
 
-fn refused(code: &'static str, message: impl std::fmt::Display) -> DependencyEditError {
+pub(crate) fn refused(code: &'static str, message: impl std::fmt::Display) -> DependencyEditError {
     DependencyEditError {
         code,
         message: message.to_string(),
@@ -91,7 +91,10 @@ pub fn add_dependency(
         add_uuid
             && entry.uuid.is_none()
             && name.is_none_or(|name| name == entry.name)
-            && canonical_folder(&root.join(&entry.path)).is_ok_and(|path| path == folder)
+            && entry
+                .path
+                .as_ref()
+                .is_some_and(|path| canonical_folder(&root.join(path)).is_ok_and(|p| p == folder))
     });
     if let Some(entry) = completed {
         let uuid = match used.uuid {
@@ -103,7 +106,7 @@ pub fn add_dependency(
             &with_dependency_uuid(&before, &entry.name, uuid)?,
         )?;
         return Ok(AddedDependency {
-            path: lunco_assets_path::slashed(&entry.path),
+            path: folder_reference(&root, &folder),
             name: entry.name,
             uuid: Some(uuid),
             completed: true,

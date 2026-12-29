@@ -134,6 +134,8 @@ paths resolve only in the authored Twin folder.
 To use a file of another Twin, declare that Twin with
 `luncosim twin add FOLDER` and reference `twin://<name>/<rel>`; see
 [Twins use other Twins](../../docs/architecture/13-twin-and-workflow.md#twins-use-other-twins).
+A Twin in a Git repository is declared with `git` and `rev`, `version` or
+`branch`; `luncosim twin fetch` then downloads it and writes `twin.lock`.
 Do not copy the file or write a path that leaves the Twin. `luncosim twin status
 --json` lists the used Twins and what is wrong with them; `luncosim twin override
 NAME FOLDER` uses a local folder instead, on this computer only.

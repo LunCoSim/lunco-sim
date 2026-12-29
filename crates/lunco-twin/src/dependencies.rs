@@ -12,14 +12,20 @@
 //! names for its own dependencies. A dependency brings files only: its
 //! settings, UI and scripts do not start with the Twin that uses it.
 //!
+//! An entry with `git` in place of `path` takes the Twin from a repository, see
+//! [`crate::downloads`]. `twin.lock` of the opened Twin says which commit that
+//! is; the lock files of the Twins it uses do not count.
+//!
 //! [`TwinDependencies::resolve`] reads manifests, never file contents. An
 //! entry that cannot be used is left out and reported as a
 //! [`TwinDependencyProblem`]; the others still resolve.
 
+use crate::downloads::{self, GitRequest, LOCK_FILENAME, TwinLock};
+use crate::manifest::TwinDependencySource;
 use crate::overrides::{self, DependencyOverride, DependencyOverrides, OverrideSource};
 use crate::{MANIFEST_FILENAME, TwinManifest};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -34,6 +40,10 @@ pub struct TwinDependencies {
     /// The entries whose folder comes from an override, by the root of the Twin
     /// that declares them and their name.
     overridden: BTreeMap<(PathBuf, String), OverrideSource>,
+    /// Every request to a repository that the graph makes.
+    git_requests: BTreeSet<GitRequest>,
+    /// The entries that take their Twin from a repository, keyed as `overridden`.
+    from_git: BTreeMap<(PathBuf, String), GitRequest>,
     root: PathBuf,
 }
 
@@ -54,6 +64,9 @@ pub struct DependencyStatus {
     pub folder: Option<PathBuf>,
     /// Where an override of the folder comes from.
     pub overridden_by: Option<&'static str>,
+    /// The repository and what is wanted from it, and the commit in use.
+    pub git: Option<String>,
+    pub commit: Option<String>,
     /// Code and message of what makes the entry unusable.
     pub problem: Option<&'static str>,
     pub message: Option<String>,
@@ -91,6 +104,19 @@ pub struct UsedOverride {
 pub enum TwinDependencyReason {
     InvalidName,
     DuplicateName,
+    /// The entry does not say clearly where the Twin is.
+    InvalidSource(String),
+    /// `twin.lock` names no commit for the request.
+    NotLocked(GitRequest),
+    /// The commit is not in the cache of this computer.
+    NotDownloaded(GitRequest),
+    /// The Twin cannot be found in its repository.
+    NotInRepository {
+        request: GitRequest,
+        why: String,
+    },
+    /// A `path` of a downloaded Twin leads out of its repository.
+    OutsideRepository(PathBuf),
     MissingFolder(PathBuf),
     NotATwin(PathBuf),
     Unreadable {
@@ -116,6 +142,8 @@ pub enum TwinDependencyReason {
     OverrideUnused,
     /// The project settings that hold the overrides cannot be read.
     OverridesUnreadable(String),
+    /// `twin.lock` cannot be read.
+    LockUnreadable(String),
 }
 
 impl TwinDependencyProblem {
@@ -124,6 +152,11 @@ impl TwinDependencyProblem {
         match self.reason {
             TwinDependencyReason::InvalidName => "twin-dependency-name-invalid",
             TwinDependencyReason::DuplicateName => "twin-dependency-name-duplicate",
+            TwinDependencyReason::InvalidSource(_) => "twin-dependency-source-invalid",
+            TwinDependencyReason::NotLocked(_) => "twin-dependency-not-locked",
+            TwinDependencyReason::NotDownloaded(_) => "twin-dependency-not-downloaded",
+            TwinDependencyReason::NotInRepository { .. } => "twin-dependency-not-in-repository",
+            TwinDependencyReason::OutsideRepository(_) => "twin-dependency-outside-repository",
             TwinDependencyReason::MissingFolder(_) => "twin-dependency-missing",
             TwinDependencyReason::NotATwin(_) => "twin-dependency-not-a-twin",
             TwinDependencyReason::Unreadable { .. } => "twin-dependency-unreadable",
@@ -132,6 +165,7 @@ impl TwinDependencyProblem {
             TwinDependencyReason::OtherFolder { .. } => "twin-dependency-two-folders",
             TwinDependencyReason::OverrideUnused => "twin-dependency-override-unused",
             TwinDependencyReason::OverridesUnreadable(_) => "twin-dependency-overrides-unreadable",
+            TwinDependencyReason::LockUnreadable(_) => "twin-lock-unreadable",
         }
     }
 
@@ -153,6 +187,21 @@ impl TwinDependencyProblem {
             TwinDependencyReason::DuplicateName => {
                 "another entry has this name already. Give one of them another `name`".to_owned()
             }
+            TwinDependencyReason::InvalidSource(why) => why.clone(),
+            TwinDependencyReason::NotLocked(request) => format!(
+                "{LOCK_FILENAME} names no commit for {request}. Run `luncosim twin fetch` in the \
+                 folder of the opened Twin"
+            ),
+            TwinDependencyReason::NotDownloaded(request) => format!(
+                "{request} is not downloaded on this computer. Run `luncosim twin fetch` in the \
+                 folder of the opened Twin"
+            ),
+            TwinDependencyReason::NotInRepository { request, why } => format!("{request}: {why}"),
+            TwinDependencyReason::OutsideRepository(folder) => format!(
+                "`path` leads to {}, outside the downloaded repository. Its owner has to declare \
+                 that Twin with `git`",
+                folder.display()
+            ),
             TwinDependencyReason::MissingFolder(folder) => format!(
                 "there is no folder {}{}",
                 folder.display(),
@@ -188,6 +237,17 @@ impl TwinDependencyProblem {
                  remove one of these entries",
                 names.join(" → ")
             ),
+            TwinDependencyReason::OtherFolder { twin, folder, used }
+                if commit_of(folder).is_some() && commit_of(used).is_some() =>
+            {
+                format!(
+                    "two versions of the Twin `{twin}` are wanted, commit {} and commit {}. Only \
+                     one can be used: ask for the same one in both entries, or choose a folder \
+                     for it with `luncosim twin override`",
+                    commit_of(used).unwrap_or_default(),
+                    commit_of(folder).unwrap_or_default()
+                )
+            }
             TwinDependencyReason::OtherFolder { twin, folder, used } => format!(
                 "the Twin `{twin}` is used from two folders, {} and {}. Use one of them for both",
                 used.display(),
@@ -201,6 +261,10 @@ impl TwinDependencyProblem {
                  file, or start with {} to ignore them",
                 overrides::NO_OVERRIDES_FLAG
             ),
+            TwinDependencyReason::LockUnreadable(error) => format!(
+                "The lock file cannot be read, so no other Twin is available: {error}. Restore \
+                 it, or delete it and run `luncosim twin fetch`"
+            ),
         }
     }
 
@@ -208,7 +272,10 @@ impl TwinDependencyProblem {
     pub fn message(&self) -> String {
         let name = &self.dependency;
         let detail = self.detail();
-        if matches!(self.reason, TwinDependencyReason::OverridesUnreadable(_)) {
+        if matches!(
+            self.reason,
+            TwinDependencyReason::OverridesUnreadable(_) | TwinDependencyReason::LockUnreadable(_)
+        ) {
             return format!("{detail}.");
         }
         match &self.overridden_by {
@@ -248,16 +315,11 @@ impl TwinDependencies {
         match overrides::active(root) {
             Ok(active) => Self::resolve_with(root, manifest, &active),
             // Without its overrides the Twin would silently use other folders.
-            Err(error) => Self {
-                name: Some(manifest.name.clone()),
-                problems: vec![TwinDependencyProblem {
-                    owner: manifest.name.clone(),
-                    dependency: overrides::DEPENDENCY_OVERRIDES_FIELD.to_owned(),
-                    reason: TwinDependencyReason::OverridesUnreadable(error),
-                    overridden_by: None,
-                }],
-                ..Self::default()
-            },
+            Err(error) => Self::unavailable(
+                manifest,
+                overrides::DEPENDENCY_OVERRIDES_FIELD,
+                TwinDependencyReason::OverridesUnreadable(error),
+            ),
         }
     }
 
@@ -267,6 +329,41 @@ impl TwinDependencies {
         manifest: &TwinManifest,
         active: &DependencyOverrides,
     ) -> Self {
+        match TwinLock::read(root) {
+            Ok(lock) => {
+                Self::resolve_locked(root, manifest, active, &lock, &lunco_storage::cache_dir())
+            }
+            Err(error) => Self::unavailable(
+                manifest,
+                LOCK_FILENAME,
+                TwinDependencyReason::LockUnreadable(error),
+            ),
+        }
+    }
+
+    /// A graph without any other Twin, for one reason.
+    fn unavailable(manifest: &TwinManifest, what: &str, reason: TwinDependencyReason) -> Self {
+        Self {
+            name: Some(manifest.name.clone()),
+            problems: vec![TwinDependencyProblem {
+                owner: manifest.name.clone(),
+                dependency: what.to_owned(),
+                reason,
+                overridden_by: None,
+            }],
+            ..Self::default()
+        }
+    }
+
+    /// [`Self::resolve_with`] exactly this lock, and downloads in `cache`.
+    pub fn resolve_locked(
+        root: &Path,
+        manifest: &TwinManifest,
+        active: &DependencyOverrides,
+        lock: &TwinLock,
+        cache: &Path,
+    ) -> Self {
+        let store = Store { lock, cache };
         let mut graph = Self {
             name: Some(manifest.name.clone()),
             root: root.to_path_buf(),
@@ -275,7 +372,7 @@ impl TwinDependencies {
         let replacements = active
             .iter()
             .map(|(key, replacement)| {
-                let target = override_target(root, manifest, active, key);
+                let target = override_target(root, manifest, active, key, store);
                 Replacement {
                     key,
                     replacement,
@@ -283,16 +380,16 @@ impl TwinDependencies {
                         Some((_, entry)) => entry.uuid,
                         None => Uuid::parse_str(key).ok(),
                     },
-                    declared: target.as_ref().and_then(|(root, entry)| {
-                        lunco_storage::canonicalize_file_path(&root.join(&entry.path)).ok()
-                    }),
+                    declared: target
+                        .as_ref()
+                        .and_then(|(root, entry)| store.folder(root, entry).ok()),
                     entry: target.map(|(root, entry)| (root, entry.name)),
                     used: std::cell::Cell::new(false),
                 }
             })
             .collect::<Vec<_>>();
         let mut using = vec![(root.to_path_buf(), manifest.name.clone())];
-        graph.names = graph.resolve_names(root, manifest, &mut using, &replacements);
+        graph.names = graph.resolve_names(root, manifest, &mut using, &replacements, store);
         for unused in replacements.iter().filter(|entry| !entry.used.get()) {
             graph.problems.push(TwinDependencyProblem {
                 owner: manifest.name.clone(),
@@ -321,6 +418,11 @@ impl TwinDependencies {
     /// The name of the declaring Twin, which its own files may also use.
     pub fn own_name(&self) -> Option<&str> {
         self.name.as_deref()
+    }
+
+    /// Every request to a Git repository in the graph, answered or not.
+    pub fn git_requests(&self) -> &BTreeSet<GitRequest> {
+        &self.git_requests
     }
 
     /// The names the Twin itself declares and the roots they stand for.
@@ -394,6 +496,11 @@ impl TwinDependencies {
                     .overridden
                     .get(&(root.to_path_buf(), name.clone()))
                     .map(|source| source.as_str()),
+                git: self
+                    .from_git
+                    .get(&(root.to_path_buf(), name.clone()))
+                    .map(ToString::to_string),
+                commit: commit_of(folder).map(str::to_owned),
                 problem: None,
                 message: None,
             });
@@ -424,12 +531,13 @@ impl TwinDependencies {
         manifest: &TwinManifest,
         using: &mut Vec<(PathBuf, String)>,
         replacements: &[Replacement<'_>],
+        store: Store<'_>,
     ) -> BTreeMap<String, PathBuf> {
         let mut names = BTreeMap::new();
         for (index, entry) in manifest.dependencies.iter().enumerate() {
             let replacement = replacements
                 .iter()
-                .find(|replacement| replacement.applies(root, entry))
+                .find(|replacement| replacement.applies(root, entry, store))
                 .inspect(|replacement| replacement.used.set(true));
             let result = if !lunco_assets_path::is_twin_dependency_name(&entry.name) {
                 Err(TwinDependencyReason::InvalidName)
@@ -440,7 +548,7 @@ impl TwinDependencies {
                 Err(TwinDependencyReason::DuplicateName)
             } else {
                 let folder = replacement.map(|replacement| &replacement.replacement.folder);
-                self.resolve_entry(root, entry, folder, using, replacements)
+                self.resolve_entry(root, entry, folder, using, replacements, store)
             };
             match result {
                 Ok(folder) => {
@@ -469,24 +577,18 @@ impl TwinDependencies {
         replacement: Option<&PathBuf>,
         using: &mut Vec<(PathBuf, String)>,
         replacements: &[Replacement<'_>],
+        store: Store<'_>,
     ) -> Result<PathBuf, TwinDependencyReason> {
-        let written = match replacement {
-            Some(folder) => folder.clone(),
-            None => root.join(&entry.path),
-        };
-        let written = lunco_assets_path::normalize(&written);
-        let folder = match lunco_storage::canonicalize_file_path(&written) {
-            Ok(folder) if folder.is_dir() => folder,
-            Ok(folder) => return Err(TwinDependencyReason::MissingFolder(folder)),
-            Err(lunco_storage::StorageError::Io(error))
-                if error.kind() != std::io::ErrorKind::NotFound =>
-            {
-                return Err(TwinDependencyReason::Unreadable {
-                    folder: written,
-                    error: error.to_string(),
-                });
+        let folder = match replacement {
+            Some(folder) => existing_folder(folder)?,
+            None => {
+                if let Ok(TwinDependencySource::Git { request, .. }) = entry.source() {
+                    self.from_git
+                        .insert((root.to_path_buf(), entry.name.clone()), request.clone());
+                    self.git_requests.insert(request);
+                }
+                store.folder(root, entry)?
             }
-            Err(_) => return Err(TwinDependencyReason::MissingFolder(written)),
         };
         if let Some(start) = using.iter().position(|(used, _)| *used == folder) {
             let mut names = using[start..]
@@ -543,13 +645,130 @@ impl TwinDependencies {
             },
         );
         using.push((folder.clone(), manifest.name.clone()));
-        let names = self.resolve_names(&folder, &manifest, using, replacements);
+        let names = self.resolve_names(&folder, &manifest, using, replacements, store);
         using.pop();
         if let Some(twin) = self.twins.get_mut(&folder) {
             twin.names = names;
         }
         Ok(folder)
     }
+}
+
+/// What `twin.lock` and the downloads of this computer say.
+#[derive(Clone, Copy)]
+struct Store<'a> {
+    lock: &'a TwinLock,
+    cache: &'a Path,
+}
+
+impl Store<'_> {
+    /// The folder that `entry` of the Twin in `root` declares.
+    fn folder(
+        &self,
+        root: &Path,
+        entry: &crate::TwinDependencyRef,
+    ) -> Result<PathBuf, TwinDependencyReason> {
+        match entry
+            .source()
+            .map_err(TwinDependencyReason::InvalidSource)?
+        {
+            TwinDependencySource::Folder(path) => {
+                let folder = lunco_assets_path::normalize(&root.join(path));
+                // A repository is downloaded alone, so what lies around it on
+                // the computer of its owner is not here.
+                match downloads::downloaded_commit(root) {
+                    Some((top, _)) if !folder.starts_with(&top) => {
+                        Err(TwinDependencyReason::OutsideRepository(path.to_path_buf()))
+                    }
+                    _ => existing_folder(&folder),
+                }
+            }
+            TwinDependencySource::Git { request, subdir } => {
+                let Some(locked) = self.lock.commits.get(&request) else {
+                    return Err(TwinDependencyReason::NotLocked(request));
+                };
+                let top = downloads::commit_folder(self.cache, &locked.commit);
+                let Ok(top) = existing_folder(&top) else {
+                    return Err(TwinDependencyReason::NotDownloaded(request));
+                };
+                twin_in_repository(&top, entry.uuid, subdir)
+                    .map_err(|why| TwinDependencyReason::NotInRepository { request, why })
+            }
+        }
+    }
+}
+
+/// The folder of the Twin in the downloaded files `top`.
+fn twin_in_repository(
+    top: &Path,
+    uuid: Option<Uuid>,
+    subdir: Option<&Path>,
+) -> Result<PathBuf, String> {
+    if let Some(subdir) = subdir {
+        let folder = lunco_assets_path::normalize(&top.join(subdir));
+        if !folder.starts_with(top) || !folder.join(MANIFEST_FILENAME).is_file() {
+            return Err(format!(
+                "its folder {} is not a Twin. Correct `subdir`",
+                subdir.display()
+            ));
+        }
+        return Ok(folder);
+    }
+    let mut twins = walkdir::WalkDir::new(top)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|file| file.file_type().is_file() && file.file_name() == MANIFEST_FILENAME)
+        .filter_map(|file| file.path().parent().map(Path::to_path_buf))
+        .collect::<Vec<_>>();
+    if let Some(uuid) = uuid {
+        // A manifest that cannot be read is not the Twin that is looked for.
+        twins.retain(|folder| {
+            TwinManifest::read(&folder.join(MANIFEST_FILENAME))
+                .is_ok_and(|manifest| manifest.uuid == Some(uuid))
+        });
+    } else if twins.iter().any(|folder| folder == top) {
+        return Ok(top.to_path_buf());
+    }
+    let folders = twins
+        .iter()
+        .filter_map(|folder| folder.strip_prefix(top).ok())
+        .map(lunco_assets_path::slashed)
+        .collect::<Vec<_>>()
+        .join(", ");
+    match (twins.as_slice(), uuid) {
+        ([folder], _) => Ok(folder.clone()),
+        ([], Some(uuid)) => Err(format!(
+            "it holds no Twin with UUID {uuid}. Correct `uuid`, or ask for another commit"
+        )),
+        ([], None) => Err(format!(
+            "it holds no Twin: no folder has a {MANIFEST_FILENAME}"
+        )),
+        _ => Err(format!(
+            "it holds several Twins, in {folders}. Name one with `subdir`"
+        )),
+    }
+}
+
+fn existing_folder(folder: &Path) -> Result<PathBuf, TwinDependencyReason> {
+    let folder = lunco_assets_path::normalize(folder);
+    match lunco_storage::canonicalize_file_path(&folder) {
+        Ok(folder) if folder.is_dir() => Ok(folder),
+        Err(lunco_storage::StorageError::Io(error))
+            if error.kind() != std::io::ErrorKind::NotFound =>
+        {
+            Err(TwinDependencyReason::Unreadable {
+                folder,
+                error: error.to_string(),
+            })
+        }
+        Ok(folder) => Err(TwinDependencyReason::MissingFolder(folder)),
+        Err(_) => Err(TwinDependencyReason::MissingFolder(folder)),
+    }
+}
+
+fn commit_of(folder: &Path) -> Option<&str> {
+    downloads::downloaded_commit(folder).map(|(_, commit)| commit)
 }
 
 /// The entry that an override names, and the root of the Twin that declares it.
@@ -560,6 +779,7 @@ fn override_target(
     manifest: &TwinManifest,
     active: &DependencyOverrides,
     key: &str,
+    store: Store<'_>,
 ) -> Option<(PathBuf, crate::TwinDependencyRef)> {
     let mut root = root.to_path_buf();
     let mut manifest = manifest.clone();
@@ -577,11 +797,10 @@ fn override_target(
         if names.peek().is_none() {
             return Some((root, entry));
         }
-        let folder = match active.get(&address) {
-            Some(replacement) => replacement.folder.clone(),
-            None => root.join(&entry.path),
+        root = match active.get(&address) {
+            Some(replacement) => existing_folder(&replacement.folder).ok()?,
+            None => store.folder(&root, &entry).ok()?,
         };
-        root = lunco_storage::canonicalize_file_path(&folder).ok()?;
         manifest = TwinManifest::read(&root.join(MANIFEST_FILENAME)).ok()?;
         address.push(lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR);
     }
@@ -602,14 +821,12 @@ struct Replacement<'a> {
 
 impl Replacement<'_> {
     /// Whether `entry` of the Twin in `root` names the replaced Twin.
-    fn applies(&self, root: &Path, entry: &crate::TwinDependencyRef) -> bool {
+    fn applies(&self, root: &Path, entry: &crate::TwinDependencyRef, store: Store<'_>) -> bool {
         self.entry
             .as_ref()
             .is_some_and(|(owner, name)| owner == root && *name == entry.name)
             || (self.uuid.is_some() && entry.uuid == self.uuid)
-            || (self.declared.is_some()
-                && lunco_storage::canonicalize_file_path(&root.join(&entry.path)).ok()
-                    == self.declared)
+            || (self.declared.is_some() && store.folder(root, entry).ok() == self.declared)
     }
 
     fn as_used(&self) -> UsedOverride {
@@ -634,6 +851,8 @@ impl DependencyStatus {
                 .overridden_by
                 .as_ref()
                 .map(|used| used.source.as_str()),
+            git: None,
+            commit: None,
             problem: Some(problem.code()),
             message: Some(problem.message()),
         }

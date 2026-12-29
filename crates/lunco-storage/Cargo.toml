@@ -17,6 +17,10 @@ futures-lite = { workspace = true }
 url = { workspace = true }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
+# The user cache folder of the platform.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+dirs = "5"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Globalization", "Win32_System_SystemServices"] }
 

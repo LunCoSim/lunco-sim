@@ -89,9 +89,11 @@ intervals as distinct measurements when comparing presentation paths.
 
 ## Reuse of presentation work
 
-The native picking backend republishes cached hits for identical pointer rays
-and mesh-candidate state (geometry, visibility, transforms, layers and picking
-settings). Changes to mesh assets also invalidate hits. Terrain picking follows
+`mesh_picking` in `lunco-luncosim-ui` finds the meshes under each pointer with
+Bevy's `MeshRayCast`. It casts at once when a pointer moves, presses or scrolls,
+and 30 times a second under a still pointer, where only the scene can move; in
+between it repeats its hits. Cameras without render layers, as those of the
+interface are, get no cast. Terrain picking follows
 its own analytic oracle; reuse requires the same grid ray and exact oracle and
 active-frame pose identities. Both backends continue emitting ordinary pointer
 hits each frame so hover and click dispatch are unchanged.

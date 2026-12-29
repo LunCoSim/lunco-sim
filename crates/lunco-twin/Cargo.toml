@@ -16,7 +16,7 @@ toml = { workspace = true }
 # Engine owners declare the `[settings]` keys they read next to the reader,
 # collected into one registry like `lunco-hooks` declarations.
 inventory = "0.3"
-semver = "1"
+semver = { version = "1", features = ["serde"] }
 walkdir = "2.5"
 thiserror = { workspace = true }
 # Stable cross-session identity for a Twin/scenario. `v4` mints random

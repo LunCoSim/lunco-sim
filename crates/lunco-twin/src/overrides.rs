@@ -118,7 +118,7 @@ pub fn read_project_overrides(root: &Path) -> Result<BTreeMap<String, PathBuf>, 
 
 /// The overrides that apply to the Twin in `root` in this process. A flag wins
 /// over the project settings.
-pub(crate) fn active(root: &Path) -> Result<DependencyOverrides, String> {
+pub fn active(root: &Path) -> Result<DependencyOverrides, String> {
     combine(root, RUN.get().unwrap_or(&RunOverrides::default()))
 }
 

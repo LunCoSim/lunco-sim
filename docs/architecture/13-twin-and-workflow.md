@@ -127,6 +127,54 @@ import "twin://griffin/tools/masses" as masses;
   receive the files of its folder only, and `ExportTwin` packs only that folder.
   The browser build does not read them.
 
+#### Twins from a Git repository
+
+An entry takes `git` in place of `path`, with one of `rev`, `version` and
+`branch`:
+
+```toml
+[[dependencies]]
+name = "griffin"
+uuid = "2f6c1c0e-6d0e-4a53-9f0a-7f3f4c1e9b21"
+git = "https://github.com/LunCoSim/griffin"
+version = "1.2.0"
+```
+
+| Key | Meaning |
+|---|---|
+| `rev` | A tag, or a full commit of 40 characters |
+| `version` | The lowest version tag (`v1.2.0` or `1.2.0`) that is at least this one and compatible with it, as in Cargo. Twins that ask one repository for compatible versions share the lowest that satisfies all of them |
+| `branch` | The commit the branch has when it is locked |
+| `subdir` | Folder of the Twin in the repository. Without it the Twin is found by `uuid`, or is the repository itself |
+
+```sh
+luncosim twin fetch         # download what twin.lock names
+luncosim twin fetch --yes   # also accept repositories that are new here
+```
+
+- **`twin.lock` fixes the commits.** `fetch` writes it next to `twin.toml`: for
+  every request in the whole chain, the full commit and a hash of its files. Keep it
+  in version control. A commit in it stays, also for a branch, and files with
+  another hash are refused. Only the lock file of the opened Twin counts.
+- **Opening never downloads.** It reads `twin.lock` and the cache, so it works
+  without a network. What is missing is a problem that names `twin fetch`.
+- **A new repository is confirmed once.** `fetch` lists the ones that
+  `twin.lock` does not name and stops; `--yes` accepts them, and what they use in
+  turn.
+- **Downloads are shared and never change.** A commit lies in
+  `<cache>/twins/source/<commit>`, read-only, for every Twin on this computer.
+  Datasets of a downloaded Twin go to `<cache>/twins/data/<commit>`; `fetch`
+  downloads them too, except with `--no-data`.
+- **A `path` in a downloaded Twin stays in its repository**, at the same commit. One that
+  leads out of it is an error.
+- **One Twin has one version.** Two entries that need different commits of it
+  are an error that names both; `twin override` can settle it on this computer.
+- **The installed `git` does the work**, so private repositories use the access
+  it already has, and it never asks for a password. Addresses are `https://`,
+  `ssh://`, `git@host:…` or `file://`, without a password in them. Nothing from
+  the repository is run. Links and submodules are left out, and a repository
+  that keeps files in Git LFS is refused.
+
 #### A local folder instead
 
 To work on Griffin and this Twin together, use another folder for it on this
@@ -152,7 +200,8 @@ no override for the whole computer.
 - Each override in use is in Recent Events (`TWIN_OVERRIDE_ACTIVE`), in
   `twin status`, and in the output of `luncosim test` and `test-twin`.
 
-`lunco_twin::TwinDependencies` reads the graph when the Twin opens, and
+`lunco_twin::TwinDependencies` reads the graph when the Twin opens,
+`lunco_workspace::dependency_fetch` downloads, and
 [`TwinRoots`](55-scene-addressing-and-roots.md) mounts it. The gate is
 `assets/scenes/tests/twin_dependencies/site/runner.usda`.
 
