@@ -7,6 +7,9 @@ use openusd_schemas::physics::{DriveType, tokens as ptok};
 
 use crate::{read_authored_quat, read_authored_real, read_authored_vec3};
 
+/// The UsdPhysics joint attribute that keeps a joint out of its articulation.
+const PHYSICS_EXCLUDE_FROM_ARTICULATION: &str = "physics:excludeFromArticulation";
+
 /// Read a standard PhysicsDriveAPI law and normalize targets, gains and caps
 /// into metres/radians, seconds and physical force/torque. Shared by ordinary
 /// joints and multi-body gear relations.
@@ -341,6 +344,13 @@ fn read_joint_spec_with_policy(
     if !joint_enabled {
         return None;
     }
+    // A tie-down, a latch or a hitch holds two mechanisms together without making
+    // them one. Schema default false: the joint is a part of its mechanism.
+    let fastening = match view.boolean(path, PHYSICS_EXCLUDE_FROM_ARTICULATION) {
+        Some(value) => value,
+        None if !view.has_authored_attribute(path, PHYSICS_EXCLUDE_FROM_ARTICULATION) => false,
+        None => return None,
+    };
     // **Units/axes convert here** (doc 41). `axis` names an axis of the STAGE's
     // frame, so on a Z-up stage an authored `"Z"` is *up* — canonical up is +Y.
     // Read raw it would hinge about the wrong axis while the meshes and colliders
@@ -495,6 +505,7 @@ fn read_joint_spec_with_policy(
         damping,
         armature,
         break_limits,
+        fastening,
     };
 
     let type_name = view.type_name(path)?;

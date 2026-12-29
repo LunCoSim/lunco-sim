@@ -1732,15 +1732,20 @@ fn on_register_tool_library(
 ///
 /// Step vocabulary (see prelude `timeline_step`): `{move_to,speed,radius}`,
 /// `{move_to_entity,speed,radius}`, `{possess}`, `{brake,secs}`,
-/// `{cmd,params}`, `{emit,value}`, `{wait}`, `{wait_event}`. Each step must
-/// contain exactly one operation field; the operation word is the timeline
-/// discriminator and common fields are validated separately below.
+/// `{cmd,params}`, `{emit,value}`, `{wait}`, `{wait_event}`, `{set_ports,ports}`,
+/// `{wait_ports,or_ports,hold}`, `{release}`. Each step must contain exactly one operation
+/// field; the operation word is the timeline discriminator. Every step may also
+/// carry `name`, which is sent as `TIMELINE_STEP` when the step starts, and
+/// `timeout` in simulated seconds, after which `TIMELINE_TIMEOUT` names the step
+/// and the timeline ends as failed.
 #[cfg(feature = "rhai")]
 #[Command(simulation)]
 pub struct RunTimeline {
     #[authz_target]
     pub target: Entity,
-    /// Structured timeline object with required `steps` and optional `name`.
+    /// Structured timeline object with required `steps`, optional `name`, and
+    /// optional `step_port` (`/Prim/Path.port`), an input that receives the number
+    /// of the running named step, counted from 1.
     pub timeline: ScenarioParameters,
 }
 
@@ -1749,7 +1754,7 @@ pub struct RunTimeline {
 pub(crate) fn timeline_step_count(timeline: &ScenarioParameters) -> Result<usize, String> {
     let values = timeline.as_map();
     for key in values.keys() {
-        if key != "steps" && key != "name" {
+        if !["steps", "name", "step_port"].contains(&key.as_str()) {
             return Err(format!("timeline has unknown field `{key}`"));
         }
     }
@@ -1757,6 +1762,11 @@ pub(crate) fn timeline_step_count(timeline: &ScenarioParameters) -> Result<usize
         && !matches!(name, TelemetryValue::String(_))
     {
         return Err("timeline `name` must be a string".to_string());
+    }
+    if let Some(port) = values.get("step_port")
+        && !matches!(port, TelemetryValue::String(port) if port.starts_with('/') && port.contains('.'))
+    {
+        return Err("timeline `step_port` must be a string `/Prim/Path.port`".to_string());
     }
     let steps = match values.get("steps") {
         Some(TelemetryValue::Array(steps)) => steps,
@@ -1785,9 +1795,27 @@ pub(crate) fn timeline_step_count(timeline: &ScenarioParameters) -> Result<usize
             .expect("active timeline operation must be in TimelineOperation::ALL");
         let allowed = operation.allowed_fields();
         for key in object.keys() {
-            if key != operation.name() && !allowed.contains(&key.as_str()) {
+            if key != operation.name()
+                && !allowed.contains(&key.as_str())
+                && !["name", "timeout"].contains(&key.as_str())
+            {
                 return Err(format!("step {index} has unknown field `{key}`"));
             }
+        }
+        if let Some(name) = object.get("name")
+            && !matches!(name, TelemetryValue::String(name) if !name.trim().is_empty())
+        {
+            return Err(format!("step {index}: `name` must be a nonempty string"));
+        }
+        let positive = |value: &TelemetryValue| match value {
+            TelemetryValue::F64(value) => value.is_finite() && *value > 0.0,
+            TelemetryValue::I64(value) => *value > 0,
+            _ => false,
+        };
+        if object.get("timeout").is_some_and(|limit| !positive(limit)) {
+            return Err(format!(
+                "step {index}: `timeout` must be a positive number of seconds"
+            ));
         }
     }
     Ok(steps.len())
@@ -1804,6 +1832,9 @@ enum TimelineOperation {
     Emit,
     Wait,
     WaitEvent,
+    SetPorts,
+    WaitPorts,
+    Release,
 }
 
 #[cfg(feature = "rhai")]
@@ -1817,6 +1848,9 @@ impl TimelineOperation {
         Self::Emit,
         Self::Wait,
         Self::WaitEvent,
+        Self::SetPorts,
+        Self::WaitPorts,
+        Self::Release,
     ];
 
     fn parse(name: &str) -> Option<Self> {
@@ -1829,6 +1863,9 @@ impl TimelineOperation {
             "emit" => Self::Emit,
             "wait" => Self::Wait,
             "wait_event" => Self::WaitEvent,
+            "set_ports" => Self::SetPorts,
+            "wait_ports" => Self::WaitPorts,
+            "release" => Self::Release,
             _ => return None,
         })
     }
@@ -1843,13 +1880,18 @@ impl TimelineOperation {
             Self::Emit => "emit",
             Self::Wait => "wait",
             Self::WaitEvent => "wait_event",
+            Self::SetPorts => "set_ports",
+            Self::WaitPorts => "wait_ports",
+            Self::Release => "release",
         }
     }
 
     fn allowed_fields(self) -> &'static [&'static str] {
         match self {
             Self::MoveTo | Self::MoveToEntity => &["speed", "radius", "subject"],
-            Self::Possess | Self::Wait | Self::WaitEvent => &[],
+            Self::Possess | Self::Wait | Self::WaitEvent | Self::Release => &[],
+            Self::SetPorts => &["ports"],
+            Self::WaitPorts => &["hold", "or_ports"],
             Self::Brake => &["secs", "subject"],
             Self::Command => &["params"],
             Self::Emit => &["value"],
@@ -1859,7 +1901,8 @@ impl TimelineOperation {
 
 /// Fixed executor source; mission data arrives as the typed `ctx` map.
 #[cfg(feature = "rhai")]
-const TIMELINE_EXECUTOR_SOURCE: &str = "fn task(me, ctx) { seq(compile_timeline(ctx.steps)) }\n";
+const TIMELINE_EXECUTOR_SOURCE: &str =
+    "fn task(me, ctx) { seq(compile_timeline(ctx.steps, ctx.step_port)) }\n";
 
 #[cfg(feature = "rhai")]
 #[on_command(RunTimeline)]

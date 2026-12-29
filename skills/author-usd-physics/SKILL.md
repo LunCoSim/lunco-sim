@@ -225,6 +225,21 @@ must have no composed collision envelope. Unknown roles, duplicate paths,
 missing prims, and incomplete coverage are errors. This is Rhai policy and
 orchestration; it does not add a second collider reader or Rust asset rule.
 
+## Fasten a vehicle without making it a part of its carrier
+
+Wheels ignore the bodies of their own mechanism: everything reached through
+joints. Author `uniform bool physics:excludeFromArticulation = true` on a joint
+that only fastens two mechanisms together (a tie-down, a docking latch, a tow
+hitch). The joint holds as before, the wheels carry the vehicle on the deck
+below, and a later `DetachJoint` leaves the springs as they are. Pose the
+vehicle as it stands under its own weight; any other pose is a preload that the
+release sets free. Leave the attribute out for parts of the vehicle itself.
+
+A wheel then also feels the carrier's other colliders. When the vehicle stands
+inside a coarse collision shape, such as a capsule around a hull with a cargo
+bay, author `physics:filteredPairs` between the vehicle and that body; wheels
+obey it like every other part of the vehicle.
+
 ## Live joint detachment is one lifecycle
 
 `DetachJoint` requires a live joint carrying `PhysicsJointLink`. Interactive

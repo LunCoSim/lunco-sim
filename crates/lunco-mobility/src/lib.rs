@@ -97,12 +97,6 @@ pub struct LunCoMobilityPlugin;
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WheelRaycastResultsSet;
 
-/// Dynamic bodies held by an authored fixed weld during the current mobility
-/// force pass. The ordered fixed-step chain refreshes this once and shares it
-/// with the suspension and tire-force systems.
-#[derive(Resource, Default)]
-struct DynamicFixedBodies(HashSet<Entity>);
-
 fn mark_wheel_ports_causal(
     trigger: On<Add<WheelRaycast>>,
     query: Query<&WheelRaycast>,
@@ -143,8 +137,7 @@ impl Plugin for LunCoMobilityPlugin {
         // so scripts can react via `on_event` instead of polling distance().
         sensing::register_collision_event_bridge(app);
 
-        app.init_scene_resource::<DynamicFixedBodies>()
-            .init_scene_resource::<DifferentialSolverOrder>()
+        app.init_scene_resource::<DifferentialSolverOrder>()
             .add_systems(
                 PhysicsSchedule,
                 prepare_differential_order
@@ -214,7 +207,6 @@ impl Plugin for LunCoMobilityPlugin {
                 FixedUpdate,
                 (
                     reseat_parking_holds_of_corrected_bodies,
-                    refresh_dynamically_fixed_bodies,
                     apply_wheel_suspension,
                     update_raycast_support_state,
                     // HEADING, then SOLVE THE TIRE, then APPLY IT. Heading first so the
@@ -312,7 +304,12 @@ impl Plugin for LunCoMobilityPlugin {
     }
 }
 
-/// Keep a raycast suspension out of the complete joint-connected assembly.
+/// Keep a raycast suspension out of its own joint-connected mechanism.
+///
+/// Whatever the ray still hits carries the vehicle. A joint marked
+/// [`lunco_physics::PhysicsJointFastening`] ends the mechanism, so a vehicle
+/// strapped to a deck stands on it with loaded springs, and releasing the strap
+/// changes nothing at the wheels.
 ///
 /// `RayCaster`'s filter is expressed in collider entities, while the Avian
 /// joint graph is expressed in rigid-body entities. The projection below is
@@ -331,11 +328,19 @@ fn sync_raycast_assembly_filters(
         With<WheelRaycast>,
     >,
     colliders: Query<(Entity, Option<&ColliderOf>), With<Collider>>,
-    travel_contacts: Query<(), With<raycast_travel::RaycastTravelLimit>>,
+    outside_mechanism: Query<
+        (),
+        Or<(
+            With<raycast_travel::RaycastTravelLimit>,
+            With<lunco_physics::PhysicsJointFastening>,
+        )>,
+    >,
+    filtered_pairs: Query<&lunco_physics::FilteredPairs>,
+    changed_pairs: Query<(), Changed<lunco_physics::FilteredPairs>>,
     changed_colliders: Query<Entity, Or<(Added<Collider>, Changed<ColliderOf>)>>,
     removed_colliders: RemovedComponents<Collider>,
 ) {
-    let graph_changed = joints.as_ref().is_some_and(Res::is_changed);
+    let graph_changed = joints.as_ref().is_some_and(Res::is_changed) || !changed_pairs.is_empty();
     let collider_topology_changed = !changed_colliders.is_empty() || !removed_colliders.is_empty();
     for (mount, mut raycaster, mut filter_snapshot) in &mut raycasters {
         let filter_added = filter_snapshot
@@ -351,7 +356,7 @@ fn sync_raycast_assembly_filters(
         if let Some(joints) = joints.as_deref() {
             while let Some(body) = pending.pop() {
                 for edge in joints.joints_of(body) {
-                    if travel_contacts.contains(edge.entity) {
+                    if outside_mechanism.contains(edge.entity) {
                         continue;
                     }
                     let connected = if edge.body1 == body {
@@ -371,9 +376,14 @@ fn sync_raycast_assembly_filters(
             .query_filter
             .excluded_entities
             .extend(members.iter().copied());
+        // The ray stands for a tyre of the carrier, so the pairs that the
+        // carrier is authored not to touch hold for it too.
+        let untouched = filtered_pairs.get(carrier).ok();
         for (collider, owner) in &colliders {
             let body = owner.map_or(collider, |owner| owner.body);
-            if members.contains(&body) {
+            let untouched = untouched
+                .is_some_and(|pairs| pairs.0.contains(&collider) || pairs.0.contains(&body));
+            if members.contains(&body) || untouched {
                 raycaster.query_filter.excluded_entities.insert(collider);
             }
         }
@@ -3433,25 +3443,6 @@ impl WheelRaycast {
     }
 }
 
-/// Refresh the fixed-weld exclusion set once before mobility force systems run.
-/// Reuse its allocation and let both suspension and drive consume the same live
-/// joint graph for this deterministic tick.
-fn refresh_dynamically_fixed_bodies(
-    mut held: ResMut<DynamicFixedBodies>,
-    fixed_joints: Query<&FixedJoint>,
-    bodies: Query<&RigidBody>,
-) {
-    held.0.clear();
-    for joint in fixed_joints.iter() {
-        if matches!(bodies.get(joint.body1), Ok(RigidBody::Dynamic))
-            && matches!(bodies.get(joint.body2), Ok(RigidBody::Dynamic))
-        {
-            held.0.insert(joint.body1);
-            held.0.insert(joint.body2);
-        }
-    }
-}
-
 fn report_wheel_force_error(
     commands: &mut Commands,
     error: lunco_physics::ForceAdmissionError,
@@ -3519,7 +3510,6 @@ fn apply_wheel_suspension(
     mut pending: Local<Vec<lunco_physics::BodyForce>>,
     mut force_scratch: Local<lunco_physics::ForceBatchScratch>,
     mut commands: Commands,
-    fixed_dynamic_bodies: Res<DynamicFixedBodies>,
     mut holds: Option<ResMut<lunco_physics::PhysicsHolds>>,
     mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
     mut physics_time: Option<ResMut<Time<Physics>>>,
@@ -3593,8 +3583,7 @@ fn apply_wheel_suspension(
             wheel.last_normal_force = force_magnitude + stop.map_or(0.0, |load| load.0);
             let carrier_dynamic = q_modes
                 .get(mount.body)
-                .is_ok_and(|(mode, disabled)| *mode == RigidBody::Dynamic && !disabled)
-                && !fixed_dynamic_bodies.0.contains(&mount.body);
+                .is_ok_and(|(mode, disabled)| *mode == RigidBody::Dynamic && !disabled);
             if !carrier_dynamic {
                 continue;
             }
@@ -3914,7 +3903,6 @@ fn apply_wheel_drive(
     mut force_scratch: Local<lunco_physics::ForceBatchScratch>,
     mut total_normal_load: Local<std::collections::HashMap<Entity, f64>>,
     mut commands: Commands,
-    fixed_dynamic_bodies: Res<DynamicFixedBodies>,
     time: Res<Time<Fixed>>,
     mut holds: Option<ResMut<lunco_physics::PhysicsHolds>>,
     mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
@@ -3971,7 +3959,7 @@ fn apply_wheel_drive(
                 else {
                     break 'patch;
                 };
-                if disabled || fixed_dynamic_bodies.0.contains(&parent_entity) {
+                if disabled {
                     break 'patch;
                 }
                 // Prescribed-motion carriers do not receive dynamic tire forces.
@@ -4451,6 +4439,86 @@ fn solve_differential_gear(
             }
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod mechanism_filter_tests {
+    use super::*;
+
+    /// The entities a wheel's ray ignores, for a chassis jointed to an own part
+    /// and tied to a deck. The chassis is authored not to touch a hull.
+    fn ignored(fastening: bool) -> (Vec<Entity>, [Entity; 4]) {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            PhysicsPlugins::default(),
+            bevy::asset::AssetPlugin::default(),
+            bevy::mesh::MeshPlugin,
+        ))
+        .add_systems(Update, sync_raycast_assembly_filters);
+        app.finish();
+        let mut body = |y: f64| {
+            app.world_mut()
+                .spawn((
+                    RigidBody::Dynamic,
+                    Position(DVec3::new(0.0, y, 0.0)),
+                    Transform::from_xyz(0.0, y as f32, 0.0),
+                    Collider::cuboid(1.0, 0.2, 1.0),
+                ))
+                .id()
+        };
+        let [chassis, arm, deck, hull] = [body(2.0), body(3.0), body(0.0), body(-3.0)];
+        app.world_mut()
+            .entity_mut(chassis)
+            .insert(lunco_physics::FilteredPairs([hull].into_iter().collect()));
+        app.world_mut().spawn(FixedJoint::new(chassis, arm));
+        let mut strap = app.world_mut().spawn(FixedJoint::new(chassis, deck));
+        if fastening {
+            strap.insert(lunco_physics::PhysicsJointFastening);
+        }
+        let wheel = app
+            .world_mut()
+            .spawn((
+                WheelRaycast::default(),
+                WheelBodyMount {
+                    body: chassis,
+                    local: Default::default(),
+                },
+                RayCaster::new(DVec3::ZERO, Dir3::NEG_Y),
+            ))
+            .id();
+        app.update();
+        app.update();
+        let filter = &app.world().get::<RayCaster>(wheel).unwrap().query_filter;
+        (
+            filter.excluded_entities.iter().copied().collect(),
+            [chassis, arm, deck, hull],
+        )
+    }
+
+    #[test]
+    fn a_wheel_feels_the_deck_its_vehicle_is_strapped_to() {
+        let (ignored, [chassis, arm, deck, _]) = ignored(true);
+        assert!(ignored.contains(&chassis) && ignored.contains(&arm));
+        assert!(!ignored.contains(&deck), "the strapped deck is a support");
+    }
+
+    #[test]
+    fn a_wheel_ignores_every_part_of_its_own_mechanism() {
+        let (ignored, [chassis, arm, deck, _]) = ignored(false);
+        assert!(
+            [chassis, arm, deck]
+                .iter()
+                .all(|body| ignored.contains(body))
+        );
+    }
+
+    #[test]
+    fn a_wheel_ignores_what_its_vehicle_is_authored_not_to_touch() {
+        let (ignored, [.., hull]) = ignored(true);
+        assert!(ignored.contains(&hull));
     }
 }
 
@@ -5370,7 +5438,5 @@ mod oracle {
         }
     }
 }
-
-impl lunco_core::SceneResource for DynamicFixedBodies {}
 
 impl lunco_core::SceneResource for DifferentialSolverOrder {}

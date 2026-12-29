@@ -84,7 +84,7 @@ struct TireContact {
     support_dynamic: bool,
     /// The support is fixed world geometry or an enabled static body.
     fixed_support: bool,
-    /// The support belongs to the wheel's own joint island.
+    /// The support belongs to the wheel's own mechanism.
     internal_support: bool,
     point: DVec3,
     normal: DVec3,
@@ -315,7 +315,8 @@ pub fn apply_jointed_tire_forces(
 
     // Apportion each articulated vehicle's mass across all its loaded external
     // contacts, including native wheels and non-wheel support. Internal
-    // contacts cannot support their own joint island.
+    // contacts cannot support their own mechanism; a deck that a vehicle is
+    // strapped to is not a part of it and does.
     let mut tire_islands = std::collections::HashSet::new();
     let mut loads: std::collections::HashMap<Entity, Vec<f64>> = std::collections::HashMap::new();
     for (wheel, _, tire, ..) in &q_tires {
@@ -331,7 +332,7 @@ pub fn apply_jointed_tire_forces(
         if motor.brake_torque <= 0.0 || !brake_states[&tire.drive_joint] {
             continue;
         }
-        if let Some(island) = islands.get(wheel) {
+        if let Some(island) = islands.mechanism(wheel) {
             tire_islands.insert(island.island);
         }
     }
@@ -340,7 +341,7 @@ pub fn apply_jointed_tire_forces(
             if *mode != RigidBody::Dynamic || disabled {
                 continue;
             }
-            let Some(island) = islands.get(body) else {
+            let Some(island) = islands.mechanism(body) else {
                 continue;
             };
             if !tire_islands.contains(&island.island) {
@@ -358,7 +359,7 @@ pub fn apply_jointed_tire_forces(
                     continue;
                 }
                 let other_island = other
-                    .and_then(|body| islands.get(body))
+                    .and_then(|body| islands.mechanism(body))
                     .map(|other| other.island);
                 for manifold in &pair.manifolds {
                     if crate::contact_normal_for_body(pair, manifold, body).is_none() {
@@ -447,7 +448,7 @@ pub fn apply_jointed_tire_forces(
                 }
             };
             let braking = brake_states[&tire.drive_joint];
-            let island = islands.get(wheel);
+            let island = islands.mechanism(wheel);
             // A static hold needs the island's measured support and gravity.
             let support_facts = if braking && motor.brake_torque > drive_torque.abs() {
                 island.and_then(|island| {
@@ -533,7 +534,7 @@ pub fn apply_jointed_tire_forces(
                 let internal_support = other.is_some_and(|body| {
                     island.is_some_and(|island| {
                         islands
-                            .get(body)
+                            .mechanism(body)
                             .is_some_and(|other| other.island == island.island)
                     })
                 });

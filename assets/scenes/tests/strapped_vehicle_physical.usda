@@ -1,0 +1,26 @@
+#usda 1.0
+(
+    defaultPrim = "StrappedVehicle"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "StrappedVehicle" (
+    prepend references = @lunco://scenes/tests/strapped_vehicle.usda@</StrappedVehicle>
+    kind = "assembly"
+    doc = "The strapped vehicle with driven wheels as bodies of their own instead of raycast wheels."
+    prepend apiSchemas = ["LunCoCatalogAPI"]
+)
+{
+    uniform bool lunco:spawnable = false
+    over "Rover" (
+        variants = { string "drivetrain" = "physical" }
+    )
+    {
+        double3 xformOp:translate = (0.0, 1.3207, 0.0)
+    }
+    over "Strap"
+    {
+        point3f physics:localPos1 = (0.0, -1.0207, 0.0)
+    }
+}

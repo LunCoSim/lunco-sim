@@ -567,6 +567,16 @@ impl SurfaceOracle {
         )
     }
 
+    /// This surface without the relief that the terrain shader shades itself: what baked normals are made from.
+    pub(crate) fn for_normals(&self) -> std::borrow::Cow<'_, SurfaceOracle> {
+        if !self.modifiers.iter().any(|m| m.shaded_per_pixel()) {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut plain = self.clone();
+        plain.modifiers.retain(|m| !m.shaded_per_pixel());
+        std::borrow::Cow::Owned(plain)
+    }
+
     pub(crate) fn filtered(
         &self,
         min_wavelength: f64,

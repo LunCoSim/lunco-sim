@@ -1,0 +1,73 @@
+#usda 1.0
+(
+    defaultPrim = "VacuumDustTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "VacuumDustTest" (
+    kind = "assembly"
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    doc = "A small lander of 1.6 kN comes down at 1 m/s, throttles, and stops its engines on the ground: dust starts, grows, thins and is gone. The thrust is that of Blue Ghost's landing engines."
+    prepend apiSchemas = ["LunCoCatalogAPI"]
+)
+{
+    uniform bool lunco:spawnable = false
+    def Cube "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, -0.5, 0.0)
+        double3 xformOp:scale = (400.0, 1.0, 400.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        color3f[] primvars:displayColor = [(0.30, 0.30, 0.31)]
+    }
+    def Xform "Lander"
+    {
+        double inputs:translation_y = 25.6
+        double3 xformOp:translate = (0.0, 25.6, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Cylinder "Body"
+        {
+            uniform token axis = "Y"
+            double radius = 1.5
+            double height = 1.2
+            double3 xformOp:translate = (0, 0.75, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            color3f[] primvars:displayColor = [(0.75, 0.6, 0.3)]
+        }
+        def "Exhaust" (
+            prepend references = @lunco://components/propulsion/vacuum_exhaust.usda@
+        )
+        {
+            over "Bounds"
+            {
+                double inputs:ground_m.connect = </VacuumDustTest/Dust/Soil.outputs:axis_height_m>
+            }
+        }
+    }
+    def "Dust" (
+        prepend references = @lunco://components/environment/vacuum_dust.usda@
+    )
+    {
+    }
+    def Camera "Side" (
+        prepend apiSchemas = ["LunCoCameraAPI", "LunCoAvatarAPI"]
+        prepend references = @lunco://components/cameras/lunar_surface_camera.usda@</LunarSurfaceCamera>
+    )
+    {
+        uniform bool lunco:avatar = true
+        double3 lunco:cameraLookAt = (0, 3, 0)
+        float focalLength = 24
+        double3 xformOp:translate = (20, 6, 26)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Verification" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/vacuum_dust.rhai@
+    }
+}

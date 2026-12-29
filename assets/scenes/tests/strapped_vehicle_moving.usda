@@ -1,0 +1,81 @@
+#usda 1.0
+(
+    defaultPrim = "StrappedVehicle"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "StrappedVehicle" (
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    kind = "assembly"
+    doc = "The strapped vehicle on a deck that a motor lowers at a steady 100 m/s. The collider of the deck is a child of its body. The wheels must carry the rover as they do on a deck at rest."
+    prepend apiSchemas = ["LunCoCatalogAPI"]
+)
+{
+    uniform bool lunco:spawnable = false
+    def Cube "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, -0.5, 0.0)
+        double3 xformOp:scale = (200.0, 1.0, 200.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+    def Xform "Deck" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 600.15, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        vector3f physics:velocity = (0.0, -100.0, 0.0)
+        float physics:mass = 4000
+        def Cube "Plate" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            double size = 1.0
+            double3 xformOp:scale = (5.0, 0.3, 7.0)
+            uniform token[] xformOpOrder = ["xformOp:scale"]
+        }
+    }
+    def PhysicsPrismaticJoint "Lift" (
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+    )
+    {
+        rel physics:body1 = </StrappedVehicle/Deck>
+        uniform token physics:axis = "Y"
+        point3f physics:localPos0 = (0.0, 600.15, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        float drive:linear:physics:targetVelocity = -100
+        float drive:linear:physics:stiffness = 0
+        float drive:linear:physics:damping = 1000000
+    }
+    def Xform "Rover" (
+        prepend references = @lunco://vessels/rovers/ackermann_rover.usda@</AckermannRover>
+        variants = { string "drivetrain" = "raycast" }
+    )
+    {
+        double3 xformOp:translate = (0.0, 601.2744, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        vector3f physics:velocity = (0.0, -100.0, 0.0)
+    }
+    def PhysicsFixedJoint "Strap"
+    {
+        rel physics:body0 = </StrappedVehicle/Deck>
+        rel physics:body1 = </StrappedVehicle/Rover>
+        point3f physics:localPos0 = (0.0, 0.15, 0.0)
+        point3f physics:localPos1 = (0.0, -0.9744, 0.0)
+        uniform bool physics:excludeFromArticulation = true
+    }
+    def Scope "Scenario"
+    {
+        def Scope "Test" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/strapped_vehicle.rhai@
+        }
+    }
+}

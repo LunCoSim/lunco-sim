@@ -8,6 +8,7 @@ import bevy_pbr::render::{
     mesh_view_bindings::view,
     mesh_view_bindings::lights,
 };
+import super::fine_craters::fine_craters;
 import super::horizon_march::terrain_horizon_visibility;
 import super::lunar_brdf::regolith_factor;
 import super::regolith_detail::{apply_regolith_detail_normal, regolith_detail_sun_visibility, regolith_detail_tone, sample_regolith_detail};
@@ -117,6 +118,13 @@ import super::terrain_surface::{decode_dem_normal, dem_normal_to_world, terrain_
 //!@default morph_start  1.0e20
 //!@default morph_end    1.0e21
 //!@default morph_floor 0
+// Small craters and hummocks shaded for every pixel (`lunco:layer = "fine_craters"`): off without that layer.
+//!@default fine_craters 0,0,0,0
+//!@default fine_craters_shape 0,0,0,0
+//!@default fine_craters_reach 0,0,0,0
+//!@default fine_craters_clear_a 0,0,0,0
+//!@default fine_craters_clear_b 0,0,0,0
+//!@default fine_craters_clear 0,0,0,0
 //!@default stitch_edges 0,0,0,0
 // `info:wesl:vertexAsset` can pair this fragment with `terrain_geomorph.wesl`.
 // Both stages therefore declare this exact uniform ABI; the cross-file contract
@@ -192,6 +200,12 @@ struct Material {
     relief_page: vec4<f32>, // centre XZ, half extent, texel spacing in metres
     relief_phase: vec2<f32>, // exact wrapped chunk origin, supplied by atlas owner
     morph_floor: f32, // terrain publication handoff on the parent lattice
+    fine_craters: vec4<f32>, // engine-filled by the fine_craters layer: seed, density, largest and smallest radius
+    fine_craters_shape: vec4<f32>,
+    fine_craters_reach: vec4<f32>,
+    fine_craters_clear_a: vec4<f32>,
+    fine_craters_clear_b: vec4<f32>,
+    fine_craters_clear: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(16)
@@ -375,7 +389,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         let authored_weight = terrain_authored_normal_weight(
             map_weight_normal, mat.terrain_geometry_on, pw / normal_texel_m, normal_variation);
         let landform_weight = select(map_weight_normal, authored_weight, mat.authored_normal_on > 0.5);
-        var landform_n = normalize(mix(geometric_n, n_baked, landform_weight));
+        // Fine craters are shaded below. The mesh carries them too, as far as its tile resolves them, so its own
+        // normal would count them twice and change with the tile: the maps leave them out and rule everywhere.
+        let fine = mat.fine_craters.z > 0.0;
+        let maps_rule = fine && map_weights.x > 0.0;
+        var landform_n = normalize(mix(geometric_n, n_baked, select(landform_weight, relief_weight, maps_rule)));
         // The common normal window comes from the finer band of the SAME
         // terrain oracle. Replace the unresolved landform normal rather than
         // adding the fine slopes twice. All tiles sample the same world lattice.
@@ -393,7 +411,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
             let texel = max(mat.relief_page.w, 1e-6);
             // The blend uses physical pixel footprint, not the mesh tile's
             // current level. Adjacent tiles shade the same world point alike.
-            let raster_weight = smoothstep(0.45, 1.0, pw / texel);
+            let raster_weight = select(smoothstep(0.45, 1.0, pw / texel), 1.0, maps_rule);
             // Chunk mips stop at one texel per chunk; larger footprints use
             // the coarser site map instead of filtering unresident atlas edges.
             let chunk_span = page_half * 0.25;
@@ -464,6 +482,24 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
             n = apply_regolith_detail_normal(n, axis_x, detail.normal, detail_normal_strength);
         }
     }
+
+    @if((VERTEX_UVS_A)) if (mat.fine_craters.z > 0.0) {
+        let off = max(abs(in.uv.x - 0.5), abs(in.uv.y - 0.5));
+        let craters = fine_craters(detail_p.xz, mat.fine_craters, mat.fine_craters_shape, mat.fine_craters_reach,
+            mat.fine_craters_clear_a, mat.fine_craters_clear_b, mat.fine_craters_clear, mat.sun_dir, max(pw, 1.0e-4),
+            smoothstep(0.47, 0.52, off));
+        let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
+        n = normalize(n - normalize(world_from_local[0].xyz) * craters.slope.x
+            - normalize(world_from_local[2].xyz) * craters.slope.y);
+        detail_sun_vis *= craters.sun;
+        albedo *= 1.0 + craters.tone;
+    }
+
+    // The mesh shows ground whose own slope, finer than the mesh, would face away from the camera: near a far rim.
+    // Real relief would hide it; black slivers would be the result here. Tip such a normal back to just visible.
+    let to_eye = normalize(view.world_position.xyz - in.world_position.xyz);
+    let hidden = 0.03 - dot(n, to_eye);
+    if (hidden > 0.0 && dot(in.world_normal, to_eye) > 0.0) { n = normalize(n + to_eye * hidden); }
 
     var pbr_input = pbr_types::pbr_input_new();
     pbr_input.flags = mesh[in.instance_index].flags;

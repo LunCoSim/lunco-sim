@@ -14,7 +14,8 @@ pub use contracts::{ScalarPortContract, ScalarPortContracts, ScalarPortContracts
 
 pub use endpoints::{
     CausalStateSink, InputPorts, OutputPorts, Port, PortSurface, PortSurfacePending,
-    PortSurfacePort, PortSurfaceReady, owning_input_ports, register_endpoint_types,
+    PortSurfacePort, PortSurfaceReady, TRANSFORM_INPUTS, owning_input_ports,
+    register_endpoint_types,
 };
 pub use ports::{PortMap, ScalarPortMap};
 

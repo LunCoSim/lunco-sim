@@ -52,3 +52,15 @@ Standalone default feed inputs support component studies, not vehicle wiring.
 Production gates: `rocket_engine_plume_defaults`, `lander_plume_activity`,
 `rcs_feed_starvation`, plus the owning Twin's engine-out and depletion cases.
 Use windowed views and clean GPU logs to accept appearance.
+
+## Exhaust and dust without air
+
+`vacuum_exhaust.usda` and `../environment/vacuum_dust.usda` are for landings on
+bodies without air, for one engine or a ring of them at any height on the vehicle.
+Connect thrust, exhaust speed and height to the dust's `Soil`; it gives pressure
+on the ground, soil lifted, and the sheet that the volume draws. Dust starts when
+the pressure passes a threshold, thins with the throttle, and leaves within a
+second or two of the engines' stop. `vacuum_dust` in `scenes/tests` checks this
+for a lander of 1.6 kN against the onset that NASA's cameras saw under Blue Ghost.
+Sources and assumptions are in `LunCo.Effects.VacuumDust`; the mass of soil is
+the weakest of them. In air use `rocket_engine_visual.usda` and `ground_cloud.usda`.

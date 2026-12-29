@@ -940,6 +940,17 @@ pub(crate) fn process_usd_cosim_prims(
         // queued by this pipeline uses the same despawn-safe form for the same
         // reason. The visual synchronization boundary owns that policy.
         commands.entity(entity).try_insert(UsdSourcedCosim);
+        // A prim that is only drawn takes part in the wiring when something
+        // drives its placement: the length of a rope, the stroke of a piston.
+        if lunco_port_core::TRANSFORM_INPUTS.iter().any(|name| {
+            !reader
+                .connections(&sdf_path, &format!("inputs:{name}"))
+                .is_empty()
+        }) {
+            commands
+                .entity(entity)
+                .try_insert(lunco_port_core::PortSurfaceReady);
+        }
         if reader.has_api_schema(&sdf_path, "LunCoOrbitStateAPI") {
             match read_orbit_state(&reader, &sdf_path) {
                 Ok(state) => {

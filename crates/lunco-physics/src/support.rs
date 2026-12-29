@@ -57,6 +57,26 @@ pub struct PhysicsJointLink {
     pub body1: Entity,
 }
 
+/// Marks a joint that fastens two separate mechanisms together: a tie-down, a
+/// docking latch, a tow hitch. USD authors it with the standard
+/// `physics:excludeFromArticulation`.
+///
+/// The solver treats the joint like any other. Only the question "which bodies
+/// are one mechanism?" stops here: a rover strapped to a deck stands on that
+/// deck, so its wheels must feel it, while they ignore the rover's own parts.
+#[derive(Component, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PhysicsJointFastening;
+
+/// The bodies and colliders this one is authored never to touch
+/// (`physics:filteredPairs`).
+///
+/// Written on both ends of every pair. The collision filter reads it, and so
+/// does every contact found another way, such as a wheel's suspension ray: a
+/// tyre is part of its vehicle and does not stand on what the vehicle passes
+/// through.
+#[derive(Component, Debug, Clone, Default)]
+pub struct FilteredPairs(pub bevy::ecs::entity::EntityHashSet);
+
 /// Matches a joint that a physics owner keeps out of the solver: a readiness
 /// hold, an object pause, or an admission that has not activated it yet. An
 /// owner outside this crate that disabled a joint for its own reason leaves

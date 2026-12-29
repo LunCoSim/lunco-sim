@@ -104,7 +104,7 @@ class "LunCoTerrainAPI"
 class "LunCoTerrainLayerAPI"
 {
     uniform token lunco:layer = "" (
-        allowedTokens = ["", "dem", "craters", "rocks", "rock", "overzoom", "edit"]
+        allowedTokens = ["", "dem", "craters", "rocks", "rock", "overzoom", "fine_craters", "edit"]
     )
     asset lunco:layer:demSource = @@
     float lunco:layer:windowM = 0.0
@@ -130,6 +130,17 @@ class "LunCoTerrainLayerAPI"
     float lunco:layer:maxFeature = 0.0
     float lunco:layer:regionM = 0.0
     float lunco:layer:reliefScale = 0.0
+    float lunco:layer:outsideMaxFeature = 0.0
+    float lunco:layer:depthRatioOld = 0.0
+    float lunco:layer:freshness = 0.0
+    double2 lunco:layer:clearFrom
+    double2 lunco:layer:clearTo
+    float lunco:layer:clearRadius = 0.0
+    float lunco:layer:clearMaxFeature = 0.0
+    double2 lunco:layer:clear2From
+    double2 lunco:layer:clear2To
+    float lunco:layer:clear2Radius = 0.0
+    float lunco:layer:clear2MaxFeature = 0.0
     float lunco:layer:dynamicFrac = 0.0
     asset lunco:layer:regionalDemSource = @@
     double lunco:layer:regionalBlendM = 0.0

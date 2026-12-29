@@ -1,0 +1,56 @@
+#usda 1.0
+(
+    defaultPrim = "VacuumExhaust"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "VacuumExhaust" (
+    doc = "Exhaust of one engine, or of a ring of them, where there is no air: a bright root and a wide thin fan. Place it at the nozzle's exit, the jet along -Y. Connect Bounds.inputs:level to thrust over full thrust, inputs:spread to k = g(g-1)M^2 (g: ratio of specific heats, M: Mach number at the exit; Roberts 1963) and inputs:ground_m to the height above the ground (VacuumDust has it). In the Shader set nozzle_m, and for a ring count, ring_m and cant. bound_m and length_m of the Shader equal radius and height of Bounds, whose offset is minus half the height. Brightness and flame are by eye, not measured."
+    kind = "component"
+)
+{
+    def Scope "Looks"
+    {
+        def Material "Gas"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </VacuumExhaust/Looks/Gas/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/vacuum_exhaust.wesl@
+                float inputs:bound_m = 12.0
+                float inputs:length_m = 24.0
+                float inputs:count = 1.0
+                float inputs:ring_m = 0.0
+                float inputs:cant = 0.0
+                float inputs:nozzle_m = 0.1
+                float inputs:spread = 4.0
+                float inputs:ground_m = 1000.0
+                float inputs:level = 0.0
+                float inputs:luminance_cd_m2 = 60000.0
+                float inputs:core_m = 1.0
+                float inputs:steps = 48.0
+                token outputs:volume
+            }
+        }
+    }
+    def Cylinder "Bounds" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token axis = "Y"
+        double radius = 12.0
+        double height = 24.0
+        float3[] extent = [(-12, -12.0, -12), (12, 12.0, 12)]
+        double3 xformOp:translate = (0, -12.0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform token purpose = "render"
+        bool primvars:doNotCastShadows = true
+        rel material:binding = </VacuumExhaust/Looks/Gas>
+        custom double inputs:level = 0.0
+        custom double inputs:spread = 4.0
+        custom double inputs:ground_m = 1000.0
+    }
+}

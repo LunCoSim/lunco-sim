@@ -306,7 +306,7 @@ fn wanted_views(world: &mut World) -> Result<Option<(Entity, Vec<WantedView>)>, 
 }
 
 fn wanted_view(world: &World, path: &str) -> Result<WantedView, String> {
-    let source = crate::signals::scene_prim(world, path)?;
+    let source = lunco_usd_bevy_scene::signals::scene_prim(world, path)?;
     let (Some(look), Some(projection)) = (
         world.get::<SceneCamera>(source),
         world.get::<Projection>(source),

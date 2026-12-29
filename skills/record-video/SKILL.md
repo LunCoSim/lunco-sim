@@ -306,6 +306,23 @@ query("RecordingClockStatus")   // #{ held, grants, advanced_secs }
   captures each settled tick once the window presents it (doc §2), so a
   windowed take and an `--offscreen` take advance identical frame times.
 
+## Check a finished take for flicker
+
+```sh
+scripts/check_film.py take.mp4 --sheets /tmp/flicker        # exit 1 when it finds something
+```
+
+It lists places that change and change back in the next picture, strongest first,
+with the time, the place and the strength in grey levels of 255; `--sheets` writes
+a strip of pictures for each. `--within 3` also finds blinks of up to three
+pictures. Camera cuts and plain motion are left out. Three minutes of 4K video
+take about four minutes.
+
+- Run it on the take **before titles and readouts are drawn on it**: still
+  letters over moving ground score up to about 10.
+- Flames, spinning wheels and glitter also change back. Look at the sheets of
+  the strongest events; the number of events alone says little.
+
 ## Rules
 
 - NEVER "fix" slowness by freezing the clock for readback or writing

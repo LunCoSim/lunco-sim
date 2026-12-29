@@ -1,0 +1,106 @@
+#usda 1.0
+(
+    defaultPrim = "MechanismTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "MechanismTest" (
+    kind = "assembly"
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    doc = "The hoist: 500 kg go out and down and hang there; 6 t are more than the motor lifts, so the brake holds them."
+    prepend apiSchemas = ["LunCoCatalogAPI"]
+)
+{
+    uniform bool lunco:spawnable = false
+    def Cube "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, -0.5, 0.0)
+        double3 xformOp:scale = (200.0, 1.0, 200.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        color3f[] primvars:displayColor = [(0.55, 0.56, 0.58)]
+    }
+    def Xform "Good" (
+        prepend references = @lunco://components/mechanisms/cargo_hoist.usda@
+    )
+    {
+        double3 xformOp:translate = (0.0, 7.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        over "GantryJoint"
+        {
+            rel physics:body0 = </MechanismTest/Ground>
+            point3f physics:localPos0 = (0, 7.5, 0.0)
+        }
+        over "GantryMotor"
+        {
+            custom double parameters:travel = 2.0
+            custom double parameters:inertia = 3400.0
+            custom double parameters:rated = 4000.0
+        }
+        over "HoistMotor"
+        {
+            custom double parameters:travel = -2.5
+            custom double parameters:weight = 3078.0
+            custom double parameters:inertia = 1900.0
+        }
+    }
+    def Cube "GoodLoad" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 4.2, 0.0)
+        double3 xformOp:scale = (1.0, 1.0, 1.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        float physics:mass = 500
+        bool physics:collisionEnabled = true
+    }
+    def Xform "Over" (
+        prepend references = @lunco://components/mechanisms/cargo_hoist.usda@
+    )
+    {
+        double3 xformOp:translate = (0.0, 7.0, 12.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        over "GantryJoint"
+        {
+            rel physics:body0 = </MechanismTest/Ground>
+            point3f physics:localPos0 = (0, 7.5, 0.06)
+        }
+        over "GantryMotor"
+        {
+            custom double parameters:travel = 2.0
+            custom double parameters:inertia = 8900.0
+            custom double parameters:rated = 12000.0
+        }
+        over "HoistMotor"
+        {
+            custom double parameters:travel = -2.5
+            custom double parameters:weight = 11988.0
+            custom double parameters:inertia = 7400.0
+        }
+    }
+    def Cube "OverLoad" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 4.2, 12.0)
+        double3 xformOp:scale = (1.0, 1.0, 1.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        float physics:mass = 6000
+        bool physics:collisionEnabled = true
+    }
+    def Scope "Scenario"
+    {
+        def Scope "Test" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/mechanism.rhai@
+        }
+    }
+}

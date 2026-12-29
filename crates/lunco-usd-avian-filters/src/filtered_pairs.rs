@@ -37,6 +37,7 @@ use avian3d::prelude::*;
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use lunco_physics::FilteredPairs;
 use lunco_usd_bevy_scene::{UsdPrimPath, instance_key};
 use lunco_usd_bevy_stage::{UsdInstanceRoot, UsdStageAsset};
 use openusd::sdf::Path as SdfPath;
@@ -51,13 +52,6 @@ pub struct PendingFilteredPairs {
     /// Prim paths this prim must not collide with, verbatim from the rel.
     pub targets: Vec<String>,
 }
-
-/// The resolved collider entities this entity must never collide with.
-///
-/// Written on BOTH ends of every authored pair, so the hook below needs only one
-/// lookup per side.
-#[derive(Component, Debug, Clone, Default)]
-pub struct FilteredPairs(pub EntityHashSet);
 
 /// Collision pairs suppressed by live joints.
 ///

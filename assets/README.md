@@ -84,6 +84,12 @@ that owner is not linked and exposes the capability in `policy_status()`.
 | lunar navigation camera grade | `components/cameras/lunar_surface_camera.usda` |
 | glow of an atmospheric entry | `components/environment/entry_glow.usda` |
 | dust and steam under a jet | `components/environment/ground_cloud.usda` |
+| dust off ground without air | `components/environment/vacuum_dust.usda` |
+| exhaust without air | `components/propulsion/vacuum_exhaust.usda` |
+| cargo hoist on a gantry | `components/mechanisms/cargo_hoist.usda` |
+| sliding door, straight or round a hull | `components/mechanisms/sliding_door.usda` |
+| mast of several stages | `components/mechanisms/telescopic_mast.usda` |
+| ramp that folds down | `components/mechanisms/folding_ramp.usda` |
 | fog off a cold tank | `components/environment/tank_fog.usda` |
 | puff at a vent | `components/environment/vent_puff.usda` |
 | mount-system demo part | `components/mounting/demo_probe.usda` |

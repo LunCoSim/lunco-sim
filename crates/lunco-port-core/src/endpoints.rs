@@ -83,6 +83,16 @@ pub struct CausalStateSink;
 #[reflect(Component)]
 pub struct PortSurfaceReady;
 
+/// Inputs that every placed prim takes: its translation and its scale.
+pub const TRANSFORM_INPUTS: [&str; 6] = [
+    "translation_x",
+    "translation_y",
+    "translation_z",
+    "scale_x",
+    "scale_y",
+    "scale_z",
+];
+
 /// Marks an entity while a deferred port backend is still being installed.
 ///
 /// A scene projection may author a wire in the same epoch in which its target

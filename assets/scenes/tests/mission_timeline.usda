@@ -1,0 +1,113 @@
+#usda 1.0
+(
+    defaultPrim = "MissionTimeline"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "MissionTimeline" (
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    kind = "assembly"
+    doc = "Missions given as data: a slide that moves on a port, a weight behind a latch, and a mission whose step never ends."
+    prepend apiSchemas = ["LunCoCatalogAPI"]
+)
+{
+    uniform bool lunco:spawnable = false
+    def Cube "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, -0.5, 0.0)
+        double3 xformOp:scale = (200.0, 1.0, 200.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+    def Cube "SlideBody" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 1.0, 0.0)
+        double3 xformOp:scale = (0.5, 0.5, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        float physics:mass = 10
+    }
+    def PhysicsPrismaticJoint "Slide" (
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+    )
+    {
+        rel physics:body0 = </MissionTimeline/Ground>
+        rel physics:body1 = </MissionTimeline/SlideBody>
+        uniform token physics:axis = "X"
+        point3f physics:localPos0 = (0.0, 1.5, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        float physics:lowerLimit = -0.1
+        float physics:upperLimit = 1.5
+        float drive:linear:physics:targetPosition = 0
+        float drive:linear:physics:stiffness = 200
+        float drive:linear:physics:damping = 90
+        float drive:linear:physics:maxForce = 1000
+        double inputs:displacement
+    }
+    def Cube "CounterBody" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 1.0, 4.0)
+        double3 xformOp:scale = (0.5, 0.5, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        float physics:mass = 10
+    }
+    def PhysicsPrismaticJoint "Counter" (
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+    )
+    {
+        rel physics:body0 = </MissionTimeline/Ground>
+        rel physics:body1 = </MissionTimeline/CounterBody>
+        uniform token physics:axis = "X"
+        point3f physics:localPos0 = (0.0, 1.5, 0.02)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        float physics:lowerLimit = -0.1
+        float physics:upperLimit = 4.0
+        float drive:linear:physics:targetPosition = 0
+        float drive:linear:physics:stiffness = 200
+        float drive:linear:physics:damping = 90
+        float drive:linear:physics:maxForce = 1000
+        double inputs:displacement
+    }
+    def Cube "Weight" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (10.0, 6.0, 0.0)
+        double3 xformOp:scale = (0.5, 0.5, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        float physics:mass = 10
+    }
+    def PhysicsFixedJoint "Latch"
+    {
+        rel physics:body0 = </MissionTimeline/Ground>
+        rel physics:body1 = </MissionTimeline/Weight>
+        point3f physics:localPos0 = (0.05, 6.5, 0.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+        uniform bool physics:excludeFromArticulation = true
+    }
+    def Xform "Good"
+    {
+    }
+    def Xform "Stuck"
+    {
+    }
+    def Scope "Scenario"
+    {
+        def Scope "Test" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/mission_timeline.rhai@
+        }
+    }
+}

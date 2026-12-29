@@ -149,6 +149,8 @@
 //! load-bearing when an asynchronous Modelica participant holds the shared
 //! barrier: update iterations may continue while simulation time is frozen.
 
+mod overlaps;
+mod signals;
 mod twin_suite;
 
 use std::path::Path;
@@ -287,6 +289,10 @@ struct Cli {
     readiness_timeout: Duration,
     /// Install dataset provisioning, so the run may download missing data.
     datasets: bool,
+    /// Port values to write to a file, one row per fixed step.
+    signals: Option<signals::SignalRequest>,
+    /// Look for drawn parts that pass through each other.
+    overlaps: Option<overlaps::OverlapRequest>,
     /// Optional prim path to select and measure selection AABB bounds for.
     #[cfg(feature = "ui")]
     select_prim: Option<String>,
@@ -835,6 +841,10 @@ fn parse_args() -> Result<Cli, String> {
     let mut determinism_reference = None;
     let mut readiness_timeout = Duration::from_secs(DEFAULT_READINESS_TIMEOUT_SECS);
     let mut datasets = false;
+    let mut record_signals: Option<String> = None;
+    let mut signals_out: Option<String> = None;
+    let mut signals_window: Option<String> = None;
+    let mut overlap_options = overlaps::OverlapOptions::default();
     #[cfg(feature = "ui")]
     let mut select_prim: Option<String> = None;
 
@@ -919,6 +929,38 @@ fn parse_args() -> Result<Cli, String> {
                     .map_err(|_| format!("--seed expects an unsigned integer, got {v:?}"))?;
                 i += 2;
             }
+            "--record-signals" => {
+                record_signals = Some(need(i, "--record-signals")?);
+                i += 2;
+            }
+            "--signals-out" => {
+                signals_out = Some(need(i, "--signals-out")?);
+                i += 2;
+            }
+            "--signals-window" => {
+                signals_window = Some(need(i, "--signals-window")?);
+                i += 2;
+            }
+            "--check-overlaps" => {
+                overlap_options.enabled = true;
+                i += 1;
+            }
+            "--overlap-depth" => {
+                overlap_options.depth = Some(need(i, "--overlap-depth")?);
+                i += 2;
+            }
+            "--overlap-every" => {
+                overlap_options.interval = Some(need(i, "--overlap-every")?);
+                i += 2;
+            }
+            "--overlap-allow" => {
+                overlap_options.allow = Some(need(i, "--overlap-allow")?);
+                i += 2;
+            }
+            "--overlap-out" => {
+                overlap_options.output = Some(need(i, "--overlap-out")?);
+                i += 2;
+            }
             "--determinism-reference" => {
                 determinism_reference = Some(std::path::PathBuf::from(need(
                     i,
@@ -998,6 +1040,8 @@ fn parse_args() -> Result<Cli, String> {
         determinism_reference,
         readiness_timeout,
         datasets,
+        signals: signals::SignalRequest::from_options(record_signals, signals_out, signals_window)?,
+        overlaps: overlaps::OverlapRequest::from_options(overlap_options)?,
         #[cfg(feature = "ui")]
         select_prim,
     })
@@ -1113,6 +1157,21 @@ DIAGNOSTIC AXES (default settings match the gate profile):
                              Same seed => same jitter dt sequence.
     --determinism-reference PATH
                              Load a typed JSON state reference for Rhai comparisons.
+    --record-signals PRIM.PORT,...
+                             Write these ports to the --signals-out file, one row
+                             per fixed step. A port that the ready scene does not
+                             have ends the run before the scenario starts.
+    --signals-out FILE       CSV file for --record-signals. It is written when the
+                             run ends, also after a failure.
+    --signals-window FROM,TO Keep only the steps between these simulated seconds.
+    --check-overlaps         Look for drawn parts of different bodies that pass
+                             through each other while the scene runs. The run
+                             fails when it finds one that is not allowed.
+    --overlap-allow FILE     One entry per line: `/A` leaves a prim out, `/A /B`
+                             allows that pair; `#` starts a comment.
+    --overlap-depth M        Allowed depth in metres (default 0.005).
+    --overlap-every S        Simulated seconds between two looks (default 0.1).
+    --overlap-out FILE       Also write what was found as JSON.
     --datasets               Let the run download missing datasets that declare a
                              checksum: the Modelica library and the data the
                              scene requires. Allow for the download with
@@ -1548,6 +1607,26 @@ fn finish_scene_test(
     mut process_status: SceneTestProcessStatus,
     mut runner_diagnostic: Option<String>,
 ) -> u8 {
+    if let Err(error) = signals::write(app.world()) {
+        eprintln!("luncosim test: {error}");
+        process_exit_code = 2;
+        process_status = SceneTestProcessStatus::RunnerError;
+        runner_diagnostic = Some(error);
+    }
+    match overlaps::report(app.world()) {
+        Ok(None) => {}
+        Ok(Some(found)) => {
+            eprintln!("luncosim test: {found}");
+            process_exit_code = process_exit_code.max(1);
+            runner_diagnostic.get_or_insert(found);
+        }
+        Err(error) => {
+            eprintln!("luncosim test: {error}");
+            process_exit_code = 2;
+            process_status = SceneTestProcessStatus::RunnerError;
+            runner_diagnostic = Some(error);
+        }
+    }
     let Some(verification) = cli.verification.as_ref() else {
         return process_exit_code;
     };
@@ -2218,6 +2297,12 @@ pub fn run() -> u8 {
         details_truncated: false,
     });
     app.init_resource::<VerificationSourceRevision>();
+    if let Some(request) = cli.signals.clone() {
+        signals::install(&mut app, request);
+    }
+    if let Some(request) = cli.overlaps.clone() {
+        overlaps::install(&mut app, request);
+    }
     app.add_observer(catch_verdict);
     app.add_observer(capture_scene_test_evidence);
     app.init_resource::<ExpectedFaults>();
@@ -2576,6 +2661,18 @@ pub fn run() -> u8 {
                 )),
             );
         }
+    }
+
+    if let Some(error) = signals::missing_signal(app.world()) {
+        let error = format!("cannot record signal {error}");
+        eprintln!("luncosim test NO-VERDICT  scene={}  — {error}", cli.scene);
+        return finish_scene_test(
+            &app,
+            &cli,
+            2,
+            SceneTestProcessStatus::RunnerError,
+            Some(error),
+        );
     }
 
     // The scene and every simulation-required participant are ready. Apply the

@@ -231,6 +231,34 @@ JSON. The Windows matrix waits for the GUI-subsystem executable and reads its
 exit code from the process, because the PowerShell call operator does neither.
 Rhai print/log lines remain diagnostics.
 
+To see what happens within a run, let the runner write ports to a file instead
+of printing them from the scenario:
+
+```sh
+luncosim test --scene S --record-signals /World/Rover.position_y,/World/Hoist.force \
+  --signals-out run.csv --signals-window 48.5,51
+```
+
+The file has one row per fixed step, with the tick, the simulated seconds and
+each value, and is written also when the test fails. A port that the ready scene
+does not have ends the run before the scenario starts. Recording reads state
+only, so the verdict is the same with and without it.
+
+To find drawn parts that pass through each other, let the same run look for them:
+
+```sh
+luncosim test --scene S --check-overlaps --overlap-allow allowed.txt --overlap-out overlaps.json
+```
+
+It compares the drawn meshes, not the colliders, of parts that move against each
+other, at rest and every 0.1 s (`--overlap-every S`), and ends the run as failed
+when two of them overlap by more than 5 mm (`--overlap-depth M`). The report names
+both prims, the greatest depth, the place and the first and last time. The allow
+file has one entry per line: `/A` leaves a prim and its subtree out, `/A /B` lets
+that pair overlap; write the reason behind a `#`. Allow what is built that way, a
+rope that runs into its drum, and never a part that only happens to be hidden. A
+part wholly inside another crosses no face and is not found.
+
 To assert on what the process logged, name `LoggedWarnings` in `query_reads` and
 call `query("LoggedWarnings", #{ after: cursor })`. It covers both Worlds,
 headless or windowed; the fields and the `dropped == 0` rule are in

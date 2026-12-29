@@ -245,6 +245,9 @@ pub struct PendingUsdJoint {
     /// `physics:breakForce` (N) and `physics:breakTorque` (N m); infinite means
     /// the joint never breaks in that sense.
     pub break_limits: (f64, f64),
+    /// `physics:excludeFromArticulation`: the joint fastens two mechanisms
+    /// together instead of being a part of one.
+    pub fastening: bool,
 }
 
 /// The attribute that carries a joint's armature (`PhysxJointAPI`).

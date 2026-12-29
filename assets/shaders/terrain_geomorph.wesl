@@ -88,6 +88,12 @@ struct Material {
     relief_page: vec4<f32>,
     relief_phase: vec2<f32>,
     morph_floor: f32,
+    fine_craters: vec4<f32>, // engine-filled by the fine_craters layer: seed, density, largest and smallest radius
+    fine_craters_shape: vec4<f32>,
+    fine_craters_reach: vec4<f32>,
+    fine_craters_clear_a: vec4<f32>,
+    fine_craters_clear_b: vec4<f32>,
+    fine_craters_clear: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0)
