@@ -513,6 +513,20 @@ that settled its terrain over several frames and wrote to ffmpeg on the main thr
 | Rover, 1920x1080 | 0.051 s, 1.9 (0.9 looks) | 0.034 s, 1.0 | the app's frame (22 ms) |
 | Rover, 3840x2160 | 0.187 s, 2.7 (1.7 looks) | 0.122 s, 1.2 | x264 (89 ms a picture; other programs used the processor) |
 
+Where the time of a picture goes now, ms. The columns run beside each other, so they do
+not add up: the app waits for the render only as long as it is not busy itself, and the
+card's work is part of the render:
+
+| Take | App's schedules | Then waits for the render | Card | Writer: x264 | Writer: card encoder | Frames that draw, that wait |
+|---|---|---|---|---|---|---|
+| Landing, 1920x1080 | 26 | 11 | 21 | 5 | | 1.0, 0.1 (looks) |
+| Landing, 3840x2160 | 31 | 37 | 54 | 25 | 19 | 1.0, 0.1 (looks) |
+| Rover, 1920x1080 | 22 | 11 | 20 | 5 | | 1.0, 0.0 |
+| Rover, 3840x2160 | 36 | 52 | 71 | 89 | 69 | 1.0, 0.2 (encoder) |
+
+Before, the landing's drawing frame at 4K spent 6 ms in the app and waited 101 ms for the
+render, and 4.3 further frames waited for the looks.
+
 A picture that waits for the read-back alone costs no app frame: the next one is asked
 for meanwhile. The encoder's share grows with the load of the processor: with the
 machine busy x264 needed 70 to 320 ms for a 4K picture, the card's encoder 19 to 69 ms.
