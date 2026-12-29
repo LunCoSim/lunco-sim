@@ -34,7 +34,7 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::math::{DMat4, DQuat, DVec3};
 use bevy::prelude::*;
 #[cfg(target_arch = "wasm32")]
-use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 use big_space::prelude::{CellCoord, Grid, Stationary};
 #[cfg(test)]
 use glam::dcamera::rh::view::look_to_mat4;
@@ -4254,7 +4254,7 @@ pub(crate) struct TerrainDiagnosticTile;
 /// without one, a freshly opened scene is a black void until the first bakes
 /// land, which reads as a hang. Kept here (engine-side, UI-free) so the UI is
 /// a pure derived read.
-#[derive(Resource, Default, Clone, Copy)]
+#[derive(Resource, Default, Clone, Copy, PartialEq)]
 pub struct TerrainStreamStatus {
     /// Terminal failures for a currently requested visual cover.
     pub failed: usize,
@@ -4289,6 +4289,10 @@ pub struct TerrainStreamStatus {
     /// Views whose finalized latest demand has not reached a settled,
     /// current-generation drawn cover, including work not yet queued.
     pub selection_pending: usize,
+    /// Views whose relief page is not the one of their pose. It counts as
+    /// pending work only for an offline recording: an interactive view shows
+    /// the page it has until the next one arrives.
+    pub relief_pending: usize,
     /// Views retaining their published partition while a candidate awaits stationary camera clearance.
     pub presentation_pending: usize,
     /// Obsolete in-flight requests dropped this frame after selection moved on.
@@ -4309,6 +4313,13 @@ pub struct TerrainStreamStatus {
 }
 impl lunco_core::SceneResource for TerrainStreamStatus {}
 impl TerrainStreamStatus {
+    /// Tiles or their looks are still on the way. A resident count can reach the
+    /// selected count before the last bake or material has arrived, so both
+    /// must settle.
+    pub fn is_streaming(&self) -> bool {
+        self.failed == 0 && (self.pending > 0 || (self.wanted > 0 && self.resident < self.wanted))
+    }
+
     fn publish_selection_pending(&mut self, pending: usize) {
         self.pending = self.pending.saturating_sub(self.selection_pending) + pending;
         self.selection_pending = pending;
@@ -5934,6 +5945,68 @@ pub(crate) fn cancel_removed_terrain_preparation(
         .retain(|completion| !removed.contains(&completion.terrain));
 }
 
+/// How long one frame goes on settling its views before the app gets a frame of
+/// its own again, for progress lines and commands.
+const SETTLE_LIMIT: Duration = Duration::from_secs(2);
+/// Passes in a row that may change nothing while no work is running.
+const SETTLE_IDLE_PASSES: usize = 16;
+
+/// While an offline recording runs, complete the terrain of each view for the
+/// pose of this very frame, so the frame that moved the camera can be its
+/// picture. Choosing a cover, baking its tiles, binding their materials and
+/// publishing them take a pass each; between passes this sleeps only while a
+/// worker is busy, and the end of its work wakes it. What does not settle here
+/// is still pending in [`TerrainStreamStatus`], and the recorder waits for it.
+pub(crate) fn settle_terrain_views(world: &mut World) {
+    if !world
+        .get_resource::<TerrainStreamFrameDriven>()
+        .is_some_and(|driven| driven.0)
+    {
+        return;
+    }
+    if let Err(error) = world.run_system_cached(collect_terrain_detail_demands) {
+        bevy::log::error!("[terrain] cannot collect the views of a recording: {error}");
+        return;
+    }
+    let demands = world.resource::<TerrainDetailDemands>();
+    // A camera that people steer is certified clear of each new surface with
+    // the tiles' final transforms, which exist only after this frame.
+    if demands.visual.is_empty()
+        || demands.visual.iter().any(|demand| {
+            world
+                .get::<lunco_camera_core::CameraCollisionEnvelope>(demand.source)
+                .is_some()
+        })
+    {
+        return;
+    }
+    let began = bevy::platform::time::Instant::now();
+    let mut before = None;
+    let mut idle_passes = 0;
+    while began.elapsed() < SETTLE_LIMIT && idle_passes < SETTLE_IDLE_PASSES {
+        let seen = lunco_core_runtime::work_signal().count();
+        world.run_schedule(lunco_core_runtime::PresentationSettle);
+        let status = *world.resource::<TerrainStreamStatus>();
+        if !status.is_streaming() {
+            return;
+        }
+        let admission = world.resource::<lunco_core_runtime::AsyncWorkAdmission>();
+        admission.dispatch();
+        if before.replace(status) != Some(status) {
+            idle_passes = 0;
+            continue;
+        }
+        idle_passes += 1;
+        #[cfg(not(target_arch = "wasm32"))]
+        if admission.is_busy()
+            && lunco_core_runtime::work_signal()
+                .wait_beyond(seen, SETTLE_LIMIT.saturating_sub(began.elapsed()))
+        {
+            idle_passes = 0;
+        }
+    }
+}
+
 /// Per-frame scratch for [`update_lod_tiles`] — the collections the streaming
 /// pass used to heap-allocate EVERY frame per terrain (material swaps, finished
 /// bakes, the sort keys, the hole-cover set, the wanted set, the selection
@@ -6163,7 +6236,7 @@ pub fn update_lod_tiles(
             {
                 done.clear();
                 pending.tasks.retain(|coord, (r#gen, task)| {
-                    match block_on(future::poll_once(&mut *task)) {
+                    match lunco_core_runtime::poll_work(&mut *task) {
                         Some(baked) => {
                             done.push((*coord, *r#gen, baked));
                             false
@@ -6438,6 +6511,7 @@ pub fn update_lod_tiles(
                 // The retained clip envelope supplies one bounded pose identity for
                 // both this requester and finalized readiness. Geometry remains
                 // eligible throughout its full hysteresis interval.
+                let certificate_known = hf.0.visual_certificate_known();
                 let selection_source = TerrainSelectionSource::from_oracle(&hf.0);
                 let (signature, admission_sig) = terrain_view_signatures(
                     &demands,
@@ -6599,6 +6673,13 @@ pub fn update_lod_tiles(
                             errs.bounds_requested = Some((Arc::downgrade(&hf.0), request));
                         }
                     }
+                }
+                // The certificate changes which tiles a cover needs. An interactive
+                // view improves when it arrives; a picture of a recording waits
+                // for it, so its tiles do not depend on how fast a worker was.
+                #[cfg(not(target_arch = "wasm32"))]
+                if frame_driven && !frozen && !certificate_known {
+                    stream_status.pending += 1;
                 }
                 {
                     let cover_status = tiles.selected_cover_status();

@@ -22,7 +22,7 @@ use bevy::asset::{AssetPath, RenderAssetUsages};
 use bevy::ecs::query::QueryState;
 use bevy::image::Image;
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 use lunco_api::queries::{
     ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQueryResult, api_param_array,
 };
@@ -571,7 +571,7 @@ fn finish_terrain_imagery(
 ) {
     let mut images = images;
     for (terrain, mut task, imagery) in &mut tasks {
-        let Some(result) = future::block_on(future::poll_once(&mut task.task)) else {
+        let Some(result) = lunco_core_runtime::poll_work(&mut task.task) else {
             continue;
         };
         commands.entity(terrain).try_remove::<ImageryTask>();

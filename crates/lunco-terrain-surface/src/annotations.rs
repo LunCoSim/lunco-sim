@@ -5,7 +5,7 @@
 use crate::{DemHeightField, LodTileOf};
 use bevy::math::DVec2;
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 use lunco_materials::{ShaderLook, ShaderLookSourceInterface, TextureLayer};
 use lunco_render::data_texture::{DataTexturePatch, DataTextureTexels, DataTextureUpdates};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -935,7 +935,7 @@ pub(crate) fn prepare_surface_annotations(
     let mut completed = Vec::new();
     for (&terrain, owner) in &mut state.owners {
         if let Some(task) = &mut owner.task
-            && let Some(build) = future::block_on(future::poll_once(task))
+            && let Some(build) = lunco_core_runtime::poll_work(task)
         {
             completed.push((terrain, build));
         }

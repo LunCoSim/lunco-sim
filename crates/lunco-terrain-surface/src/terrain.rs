@@ -1064,14 +1064,13 @@ pub(crate) fn finish_static_terrain_visuals(
     mut meshes: ResMut<Assets<Mesh>>,
     mut tasks: Query<(Entity, &mut TerrainStaticVisualTask)>,
 ) {
-    use bevy::tasks::futures_lite::future;
     for (entity, mut task) in &mut tasks {
         let Some(MeshData {
             positions,
             normals,
             uvs,
             indices,
-        }) = future::block_on(future::poll_once(&mut task.0))
+        }) = lunco_core_runtime::poll_work(&mut task.0)
         else {
             continue;
         };
@@ -1742,10 +1741,8 @@ fn finish_dem_builds(
     mut holds: Option<ResMut<lunco_physics::PhysicsHolds>>,
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
 ) {
-    use bevy::tasks::futures_lite::future;
-
     for (entity, mut task, req, regional) in &mut tasks {
-        let Some(result) = future::block_on(future::poll_once(&mut task.0)) else {
+        let Some(result) = lunco_core_runtime::poll_work(&mut task.0) else {
             continue;
         };
         // Request consumed — drop the task + request marker either way.
@@ -2647,7 +2644,6 @@ pub(crate) fn finish_dem_restamp(
     mut faults: ResMut<lunco_core::RuntimeFaults>,
     mut holds: Option<ResMut<lunco_physics::PhysicsHolds>>,
 ) {
-    use bevy::tasks::futures_lite::future;
     for (
         entity,
         mut task,
@@ -2662,7 +2658,7 @@ pub(crate) fn finish_dem_restamp(
         scattered_content,
     ) in &mut tasks
     {
-        let Some(result) = future::block_on(future::poll_once(&mut task.0)) else {
+        let Some(result) = lunco_core_runtime::poll_work(&mut task.0) else {
             continue;
         };
         commands.entity(entity).try_remove::<DemRestampTask>();
@@ -2921,9 +2917,8 @@ fn finish_dem_collider(
         Option<&DemColliderDirty>,
     )>,
 ) {
-    use bevy::tasks::futures_lite::future;
     for (entity, mut task, height_field, dirty) in &mut q {
-        let Some((surface_key, collider)) = future::block_on(future::poll_once(&mut task.0)) else {
+        let Some((surface_key, collider)) = lunco_core_runtime::poll_work(&mut task.0) else {
             continue;
         };
         if surface_key != height_field.0.surface_key() {

@@ -470,6 +470,23 @@ impl AsyncWorkAdmission {
         keys.len()
     }
 
+    /// Start queued work now, as far as the capacity goes. The app does so at
+    /// the end of each frame; a host that settles its view within one frame
+    /// cannot wait for that.
+    pub fn dispatch(&self) {
+        refill_async_work(&self.shared);
+    }
+
+    /// Whether work is queued or has not handed its capacity back.
+    pub fn is_busy(&self) -> bool {
+        self.has_queued()
+            || self
+                .shared
+                .in_flight
+                .iter()
+                .any(|count| count.load(Ordering::Acquire) > 0)
+    }
+
     /// Current queue, worker, rejection, and revision counters.
     pub fn snapshot(&self) -> AsyncWorkSnapshot {
         let queued_state = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
@@ -672,7 +689,7 @@ fn async_work_is_queued(admission: Res<AsyncWorkAdmission>) -> bool {
 }
 
 fn dispatch_async_work(admission: Res<AsyncWorkAdmission>) {
-    refill_async_work(&admission.shared);
+    admission.dispatch();
 }
 
 /// Process-owned execution keeps worker completion from joining its own pool
@@ -745,6 +762,9 @@ fn refill_async_work(shared: &Arc<SharedWorkState>) {
             job(ExternalWorkPermit {
                 _completion: completion,
             });
+            // The job has handed over its result, whether or not the owner
+            // keeps the permit until it takes it.
+            crate::work_signal().raise();
         })
         .detach();
     }

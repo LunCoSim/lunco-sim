@@ -488,6 +488,18 @@ pub static LAUNCH_OPTIONS: &[LaunchOption] = &[
                veryfast or medium for archival capture files).",
     },
     LaunchOption {
+        names: &["--record-encoder"],
+        arity: Arity::Value("NAME"),
+        equals: true,
+        hosts: RENDERED,
+        needs: Some(Feature::Ui),
+        section: Section::Recording,
+        help: "Who compresses a video: x264 on the processor\n\
+               (default), or card, the graphics card's encoder\n\
+               (NVENC, VAAPI). Without a card that can, x264 does it\n\
+               and the log says so.",
+    },
+    LaunchOption {
         names: &["--record-frames"],
         arity: Arity::Value("N"),
         equals: true,
@@ -1250,6 +1262,7 @@ mod tests {
                 "--record-frames=120",
                 "--record-preset",
                 "medium",
+                "--record-encoder=card",
                 "--record-size",
                 "1920x1080",
                 "--record-signals",

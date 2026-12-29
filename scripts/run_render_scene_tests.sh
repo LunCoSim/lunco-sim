@@ -156,25 +156,44 @@ IS_BLUE='b > 0.3 && b > 1.5 * r && b > 1.5 * g'
 IS_YELLOW='r > 0.3 && r > 1.2 * b && g > 1.2 * b && g > 0.7 * r'
 IS_RED='r > 0.3 && r > 1.5 * g'
 
+# take SCENE OUTPUT LOG [COMMAND...]: record SCENE, run by COMMAND if there is one.
+# The scenario of a scene that watches its own take also ends it.
+take() {
+    local scene="$1" output="$2" log="$3"
+    shift 3
+    local length=(--record-frames "$RENDER_FRAMES")
+    ends_its_take "$(basename "$scene" .usda)" && length=()
+    mkdir -p "$output"
+    LUNCOSIM_CONFIG="$REPO_ROOT/$LOG_DIR/config-$(basename "$output")" \
+        timeout --kill-after=10 "$RENDER_TIMEOUT" "$@" \
+        "$BIN" --api "$RENDER_API_PORT" --offscreen \
+        --render-quality "$RENDER_QUALITY" \
+        --record-offline "$output" \
+        "${length[@]}" \
+        --record-size "$RENDER_SIZE" \
+        --scene "$scene" </dev/null >"$log" 2>&1
+}
+
+ends_its_take() {
+    [[ "$1" =~ ^(lamp_beyond_camera|recording_repeats)$ ]]
+}
+
 for scene in "${SCENES[@]}"; do
     name="$(basename "$scene" .usda)"
     output="$RENDER_ROOT/${name}-${RUN_ID}"
     log="$LOG_DIR/${name}.render.log"
-    mkdir -p "$output"
 
     echo "==> render $name"
-    LUNCOSIM_CONFIG="$REPO_ROOT/$LOG_DIR/config-${name}-${RUN_ID}" \
-        timeout --kill-after=10 "$RENDER_TIMEOUT" \
-        "$BIN" --api "$RENDER_API_PORT" --offscreen \
-        --render-quality "$RENDER_QUALITY" \
-        --record-offline "$output" \
-        --record-frames "$RENDER_FRAMES" \
-        --record-size "$RENDER_SIZE" \
-        --scene "$scene" </dev/null >"$log" 2>&1
+    take "$scene" "$output" "$log"
     code=$?
 
-    expected_last="$(printf 'frame_%06d.png' $((RENDER_FRAMES - 1)))"
     frame_count="$(find "$output" -maxdepth 1 -type f -name 'frame_*.png' | wc -l)"
+    expected_frames="$RENDER_FRAMES"
+    if ends_its_take "$name"; then
+        # The scenario counts; it asks for several, so one is not enough.
+        expected_frames=$((frame_count > 4 ? frame_count : 4))
+    fi
+    expected_last="$(printf 'frame_%06d.png' $((expected_frames - 1)))"
     first="$output/frame_000000.png"
     last="$output/$expected_last"
     reason=""
@@ -185,10 +204,10 @@ for scene in "${SCENES[@]}"; do
         reason="production render reported a panic"
     elif grep -Eqi 'wgpu validation error|wgpu device lost|failed to process shader|failed to create shader module' "$log"; then
         reason="production GPU validation or shader compilation failed"
-    elif ! grep -Fq "recording drained (${RENDER_FRAMES} frames)" "$log"; then
-        reason="recording did not drain exactly ${RENDER_FRAMES} frames"
-    elif [[ "$frame_count" -ne "$RENDER_FRAMES" || ! -s "$first" || ! -s "$last" ]]; then
-        reason="expected ${RENDER_FRAMES} non-empty PNG frames, found ${frame_count}"
+    elif ! grep -Fq "recording drained (${expected_frames} frames)" "$log"; then
+        reason="recording did not drain exactly ${expected_frames} frames"
+    elif [[ "$frame_count" -ne "$expected_frames" || ! -s "$first" || ! -s "$last" ]]; then
+        reason="expected ${expected_frames} non-empty PNG frames, found ${frame_count}"
     elif ! file "$last" | grep -Fq 'PNG image data'; then
         reason="final output is not a PNG image"
     fi
@@ -210,6 +229,44 @@ for scene in "${SCENES[@]}"; do
                 'BEGIN { exit !(mean + 0.0 > 0.01 && std + 0.0 > 0.01) }'; then
                 reason="HDRI sky band is black or uniform (mean=${sky_mean:-unavailable}, std=${sky_std:-unavailable})"
             fi
+        fi
+    fi
+
+    if [[ -z "$reason" && "$name" == "lamp_beyond_camera" ]]; then
+        # The lamp lights the middle of the wall in every picture of the take,
+        # and does not reach its corner.
+        for picture in "$output"/frame_*.png; do
+            middle=$("${IMAGEMAGICK[@]}" "$picture" -gravity center \
+                -crop "$((RENDER_WIDTH / 5))x$((RENDER_HEIGHT / 5))+0+0" +repage \
+                -format '%[fx:mean.g]' info: 2>/dev/null)
+            corner=$("${IMAGEMAGICK[@]}" "$picture" \
+                -crop "$((RENDER_WIDTH / 16))x$((RENDER_HEIGHT / 16))+0+0" +repage \
+                -format '%[fx:mean.g]' info: 2>/dev/null)
+            if ! awk -v middle="${middle:-0}" -v corner="${corner:-1}" \
+                'BEGIN { exit !(middle > 0.2 && corner < 0.02) }'; then
+                reason="the lamp's light is wrong in $(basename "$picture") (middle=${middle:-unavailable} corner=${corner:-unavailable})"
+                break
+            fi
+        done
+    fi
+
+    if [[ -z "$reason" && "$name" == "recording_repeats" ]]; then
+        # The same take on one processor core: background work ends in another
+        # order and much later, and no picture may show it.
+        slowly=()
+        command -v taskset >/dev/null 2>&1 && slowly=(taskset -c 0)
+        if cmp -s "$first" "$last"; then
+            reason="the camera did not move in the take"
+        elif ! take "$scene" "$output/again" "$LOG_DIR/${name}.again.log" "${slowly[@]}"; then
+            reason="the second take failed; see $LOG_DIR/${name}.again.log"
+        else
+            for ((picture = 0; picture < 12; picture++)); do
+                file="$(printf 'frame_%06d.png' "$picture")"
+                if ! cmp -s "$output/$file" "$output/again/$file"; then
+                    reason="$file differs between two takes of the scene"
+                    break
+                fi
+            done
         fi
     fi
 

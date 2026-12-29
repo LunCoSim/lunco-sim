@@ -21,3 +21,6 @@ pub mod record_cameras;
 
 #[cfg(feature = "api")]
 pub mod signals;
+
+#[cfg(feature = "api")]
+mod picture_writer;

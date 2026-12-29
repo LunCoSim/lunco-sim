@@ -18,6 +18,7 @@ pub mod subsystems;
 pub mod sync;
 pub mod tick_clock;
 pub mod timeline;
+pub mod work_signal;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use completion_readiness::SimulationCompletionSources;
@@ -43,6 +44,7 @@ pub use pacing::{
     SimulationProgressBlocker, SimulationProgressKey, SimulationProgressOwner,
 };
 pub use sync::LockExt;
+pub use work_signal::{WorkSignal, poll_work, work_signal};
 
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::*;
@@ -75,6 +77,20 @@ pub struct SimTickSet;
 /// a tick. Participants retain their validation and deterministic commit order.
 #[derive(ScheduleLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SimulationCompletions;
+
+/// The steps that make what a view shows complete for its pose: choosing a
+/// terrain cover, creating its tiles, binding their materials. Each owner adds
+/// its own steps, and they also run once in `Update`. A host that must show the
+/// complete view in this very frame, such as an offline recording, runs this
+/// schedule again and again within the frame until nothing is left to do.
+#[derive(ScheduleLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PresentationSettle;
+
+/// Where `PostUpdate` runs [`PresentationSettle`]: after the views have their
+/// final pose, and before transforms, bounds, visibility and asset events, so
+/// what settles there is part of the same frame.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PresentationSettleSet;
 
 /// Lifecycle ordering anchor before the host samples simulation pacing.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]

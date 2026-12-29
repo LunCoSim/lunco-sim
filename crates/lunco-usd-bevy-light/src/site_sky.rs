@@ -51,7 +51,7 @@ use bevy::image::Image;
 use bevy::light::{EnvironmentMapLight, GeneratedEnvironmentMapLight, Skybox};
 use bevy::math::{DMat3, DQuat, DVec3};
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 use lunco_celestial::air::{Air, AirError, SiteAir};
 use lunco_celestial::{BodyDescriptor, CelestialBodyRegistry, Geodetic, GeodeticAnchor};
 use lunco_core::{RuntimeDiagnostic, RuntimeDiagnostics, SceneOwned, SunAngularDiameter};
@@ -748,7 +748,7 @@ pub(crate) fn project_site_sky(
         let finished = sky
             .task
             .as_mut()
-            .and_then(|(_, task)| block_on(future::poll_once(task)));
+            .and_then(|(_, task)| lunco_core_runtime::poll_work(task));
         if let Some(bake) = finished
             && let Some((request, _)) = sky.task.take()
         {

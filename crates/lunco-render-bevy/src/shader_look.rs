@@ -1380,6 +1380,13 @@ pub(crate) fn build(app: &mut App) {
                 sweep_look_cache::<ShaderLook>,
             ),
         );
+    app.add_systems(
+        lunco_core_runtime::PresentationSettle,
+        (
+            rebind_changed_shader_look.in_set(lunco_materials::ShaderLookApplySet),
+            mark_shader_look_ready.after(lunco_materials::ShaderLookApplySet),
+        ),
+    );
     // Shader parameters become connection targets in `lunco-usd-sim`'s
     // `lunco-usd-sim-shader::ports` — beside the pass that authors `ShaderLook::driven`, so a
     // shader wire lands in a headless build too. The writes arrive in

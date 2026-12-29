@@ -358,6 +358,30 @@ impl Plugin for TerrainSurfaceVisualizationPlugin {
                 .in_set(crate::stream_viz::TerrainPresentationSet::PublishDemands)
                 .after(lunco_render::camera::SceneViewDemandSet::Publish),
         );
+        app.add_systems(
+            lunco_core_runtime::PresentationSettle,
+            ((
+                crate::stream_viz::cancel_removed_terrain_preparation,
+                crate::stream_viz::update_lod_tiles,
+                crate::stream_viz::bind_terrain_maps_to_materials,
+                crate::annotations::publish_surface_annotations,
+            )
+                .chain(),)
+                .before(lunco_materials::ShaderLookApplySet),
+        );
+        app.configure_sets(
+            PostUpdate,
+            lunco_core_runtime::PresentationSettleSet
+                .after(lunco_render::SceneCameraPoseSet)
+                .before(bevy::asset::AssetEventSystems)
+                .in_set(bevy::transform::TransformSystems::Propagate)
+                .before(big_space::prelude::BigSpaceSystems::RecenterLargeTransforms),
+        );
+        app.add_systems(
+            PostUpdate,
+            crate::stream_viz::settle_terrain_views
+                .in_set(lunco_core_runtime::PresentationSettleSet),
+        );
         // Camera cover selection is presentation work at a wall-clock cadence.
         // Tile completion and residency commits remain in Update so the active
         // view can use completed work without waiting for another selection pass.

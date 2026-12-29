@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use bevy::math::{DMat3, DQuat, DVec3};
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 use big_space::prelude::*;
 use lunco_materials::{ShaderLook, ShaderLookKey, ShaderLookReady};
 use lunco_render::SceneCamera;
@@ -901,7 +901,7 @@ impl GlobeHandoffPreparation {
         let completed = self
             .task
             .as_mut()
-            .and_then(|task| block_on(future::poll_once(task)));
+            .and_then(|task| lunco_core_runtime::poll_work(task));
         if let Some(result) = completed {
             self.task = None;
             self.result = Some(result);
@@ -1696,7 +1696,7 @@ pub(crate) fn update_globe_lod(
                 ..
             } = &mut *tiles;
             pending_meshes.retain(
-                |coord, task| match block_on(future::poll_once(&mut *task)) {
+                |coord, task| match lunco_core_runtime::poll_work(&mut *task) {
                     Some(mesh) => {
                         completed_meshes
                             .insert((coord.level, coord.face, coord.i, coord.j), (*coord, mesh));

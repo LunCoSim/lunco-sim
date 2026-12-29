@@ -58,7 +58,7 @@ use bevy::asset::{AssetPath, RenderAssetUsages};
 use bevy::image::Image;
 use bevy::light::{EnvironmentMapLight, GeneratedEnvironmentMapLight, Skybox};
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 use lunco_core::AppSceneExt;
 use lunco_render::camera::CameraFeedCamera;
 use lunco_render::{RenderQualityProfile, RenderingQualitySettings, SceneCamera};
@@ -539,7 +539,7 @@ fn project_dome_textures(
     }
 
     for (entity, dome, mut proj) in &mut running {
-        let Some(cube) = block_on(future::poll_once(&mut proj.task)) else {
+        let Some(cube) = lunco_core_runtime::poll_work(&mut proj.task) else {
             continue;
         };
         let stale = dome.texture != proj.texture
