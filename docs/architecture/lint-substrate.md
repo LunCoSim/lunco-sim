@@ -491,7 +491,7 @@ changes no contact, body or clock. Production verification is
 | | Subject | Reached by |
 |---|---|---|
 | `RunLint` | every **loaded** stage — including runtime spawns and edits no file describes; with `doc_id`, one synchronized Editor document | `cmd`/HTTP/MCP |
-| `ValidateAsset` | one **file**, composed pre-flight | `luncosim --validate <path>`, HTTP query |
+| `ValidateAsset` | one **file**, composed pre-flight as a file of the Twin with the nearest `twin.toml` above it | `luncosim --validate <path>`, HTTP query |
 | `ValidateTwin` | one explicit Twin folder and its resolver closure | HTTP query / Rhai `query` |
 
 Both hand the policy the **same file-derived facts in the same shape**.

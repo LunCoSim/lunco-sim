@@ -650,7 +650,7 @@ enum Source {
     Native {
         path: PathBuf,
         admission: FileDocumentAdmission,
-        scope: Option<NativeReadScope>,
+        scope: Option<crate::validate::NativeTwin>,
     },
     MountedTwin {
         authority: String,
@@ -666,16 +666,10 @@ enum Source {
 
 /// Captured native composition scope. Authored source identities remain
 /// separate from the runtime mount fenced by the admitting owner.
-struct NativeReadScope {
-    root: PathBuf,
-    logical_identity: String,
-    scope: lunco_assets_core::TwinReadScope,
-}
-
 fn native_read_scope(
     world: &World,
     fence: &OwnerFence,
-) -> Result<Option<NativeReadScope>, ApiQueryError> {
+) -> Result<Option<crate::validate::NativeTwin>, ApiQueryError> {
     fence
         .mount
         .as_ref()
@@ -683,7 +677,7 @@ fn native_read_scope(
             let roots = world.get_resource::<TwinRoots>().ok_or_else(|| {
                 rejected("Native source scope requires its admitted Twin registry")
             })?;
-            Ok(NativeReadScope {
+            Ok(crate::validate::NativeTwin {
                 root: root.clone(),
                 logical_identity: roots
                     .logical_identity_for_authority(authority)
@@ -1035,9 +1029,14 @@ async fn prepare(
             #[cfg(target_arch = "wasm32")]
             let wire_server = server.clone();
             let (resolved, mut bytes) = admission.clone().read_bounded(&path, limit).await?;
-            let scope = scope
-                .as_ref()
-                .filter(|scope| resolved.path.starts_with(&scope.root));
+            let scope = scope.filter(|scope| resolved.path.starts_with(&scope.root));
+            // A file outside the opened Twin belongs to the Twin around it.
+            #[cfg(not(target_arch = "wasm32"))]
+            let scope = match scope {
+                Some(scope) => Some(scope),
+                None => crate::validate::owning_twin(&resolved.path)?,
+            };
+            let scope = scope.as_ref();
             let id = lunco_storage::file_path_to_uri(&resolved.path)
                 .map_err(|error| error.to_string())?;
             let recipe = if crate::validate::is_usd_path(&resolved.path) {

@@ -144,12 +144,69 @@ fn resolve(reference: &str) -> Result<PathBuf, String> {
 
 /// Validate one asset file, dispatching on its extension. Pure: reads the
 /// file (and, for `.usda`, its referenced layers) and applies the authored lint
-/// policy. This is an explicit validation entry point for the CLI and API; a
-/// startup subsystem that only needs loader acceptance should use
-/// [`validate_asset_loadability`].
+/// policy. A file below a `twin.toml` is read as a file of that Twin, so its
+/// `twin:/` paths and the Twins it uses resolve. This is an explicit validation
+/// entry point for the CLI and API; a startup subsystem that only needs loader
+/// acceptance should use [`validate_asset_loadability`].
 #[cfg(not(target_arch = "wasm32"))]
 pub fn validate_asset(hooks: &lunco_hooks::HookRegistry, reference: &str) -> ValidationReport {
-    validate_asset_with_policy(reference, Some(hooks), None)
+    validate_file(hooks, reference).0
+}
+
+/// [`validate_asset`], and the folder of the Twin that owns the file.
+#[cfg(not(target_arch = "wasm32"))]
+fn validate_file(
+    hooks: &lunco_hooks::HookRegistry,
+    reference: &str,
+) -> (ValidationReport, Option<PathBuf>) {
+    // A reference that names no file is reported by the validation itself.
+    let twin = match resolve(reference).map_or(Ok(None), |path| owning_twin(&path)) {
+        Ok(twin) => twin,
+        Err(error) => {
+            return (
+                ValidationReport::new(reference, "unknown").error(error),
+                None,
+            );
+        }
+    };
+    let scope = twin.as_ref().map(|twin| &twin.scope);
+    let report = validate_asset_with_policy(reference, Some(hooks), scope);
+    (report, twin.map(|twin| twin.root))
+}
+
+/// A Twin whose files are read from disk.
+pub(crate) struct NativeTwin {
+    pub(crate) root: PathBuf,
+    pub(crate) logical_identity: String,
+    pub(crate) scope: lunco_assets_core::TwinReadScope,
+}
+
+/// The Twin that owns `file`: the one with the nearest `twin.toml` above it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn owning_twin(file: &Path) -> Result<Option<NativeTwin>, String> {
+    let Some(root) = file
+        .parent()
+        .and_then(|folder| lunco_workspace::dependency_edit::find_twin_root(folder).ok())
+    else {
+        return Ok(None);
+    };
+    let manifest_path = root.join(lunco_twin::MANIFEST_FILENAME);
+    let manifest = lunco_twin::TwinManifest::read(&manifest_path)
+        .map_err(|error| format!("cannot read {}: {error}", manifest_path.display()))?;
+    let folder = root.file_name().unwrap_or_default().to_string_lossy();
+    let name = if manifest.name.is_empty() {
+        &*folder
+    } else {
+        &manifest.name
+    };
+    let logical_identity =
+        lunco_assets_core::twin_source::twin_source_identity(name, manifest.uuid);
+    let scope = twin_read_scope(&logical_identity, &root)?;
+    Ok(Some(NativeTwin {
+        root,
+        logical_identity,
+        scope,
+    }))
 }
 
 /// Check whether the runtime loader accepts one asset, without running authored
@@ -1154,10 +1211,10 @@ pub fn run_cli(
             failed |= !report.ok;
             continue;
         }
-        let mut report = validate_asset(hooks, p);
-        crate::script_check::check_reports(&mut [&mut report], None, functions);
+        let (mut report, twin) = validate_file(hooks, p);
+        crate::script_check::check_reports(&mut [&mut report], twin.as_deref(), functions);
         if let Some(check) = shaders {
-            crate::shader_check::check_reports(&mut [&mut report], None, check);
+            crate::shader_check::check_reports(&mut [&mut report], twin.as_deref(), check);
         }
         let verdict = if report.ok { "OK" } else { "FAIL" };
         println!("{verdict}  {} ({})", report.path, report.kind);
@@ -1809,6 +1866,53 @@ def Scope \"Guide\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{{\n\
         assert!(
             matches!(report.errors.as_slice(), [error]
                 if error.starts_with("scene scenes/absent.usda: script scripts/absent.rhai:")),
+            "{:?}",
+            report.errors
+        );
+        // One of its files by itself is still a file of the Twin.
+        for (scene, ok) in [("shared", true), ("near", true), ("absent", false)] {
+            let path = dir.path().join(format!("scenes/{scene}.usda"));
+            let code = run_cli(
+                &lunco_hooks::HookRegistry::default(),
+                &ScriptFunctions::of_engine(&rhai::Engine::new()),
+                &[path.to_string_lossy().into_owned()],
+                None,
+            );
+            assert_eq!(code == 0, ok, "{scene}");
+        }
+    }
+
+    #[test]
+    fn a_single_file_is_validated_as_a_file_of_its_twin() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let scene = dir.path().join("scenes/yard.usda");
+        for (relative, body) in [
+            ("twin.toml", "name = \"fixture\"\nversion = \"0.1.0\"\n"),
+            ("parts/crate.usda", "#usda 1.0\ndef Xform \"Crate\"\n{\n}\n"),
+            (
+                "scenes/yard.usda",
+                "#usda 1.0\ndef Xform \"Yard\" (\n\
+    prepend references = @twin:/parts/crate.usda@</Crate>\n)\n{\n}\n",
+            ),
+        ] {
+            let path = dir.path().join(relative);
+            lunco_storage::ensure_directory_sync(path.parent().expect("parent")).expect("parent");
+            lunco_storage::write_file_sync(&path, body.as_bytes()).expect("write fixture");
+        }
+        let validate = || {
+            validate_asset(
+                &lunco_hooks::HookRegistry::default(),
+                scene.to_str().unwrap(),
+            )
+        };
+        let report = validate();
+        assert!(report.ok, "{:?}", report.errors);
+
+        lunco_storage::write_file_sync(&dir.path().join("twin.toml"), b"name = ")
+            .expect("break the manifest");
+        let report = validate();
+        assert!(
+            matches!(report.errors.as_slice(), [error] if error.contains("twin.toml")),
             "{:?}",
             report.errors
         );

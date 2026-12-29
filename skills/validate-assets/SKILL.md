@@ -43,6 +43,10 @@ A directory path is validated as a Twin, like `ValidateTwin` with the `warn`
 policy: namespaces plus every loadable scene, printed as
 `OK|FAIL  <folder> (twin, N scenes)` with `scene <path>:` error lines.
 
+A file is validated as a file of the Twin with the nearest `twin.toml` above it,
+so its `twin:/` paths and the Twins it uses resolve. A `twin.toml` that cannot be
+read is an error of the file.
+
 The flag is intercepted in `crates/lunco-luncosim/src/bin/luncosim.rs`
 **before** the Bevy `App` is built, and the process `exit`s — nothing is
 rendered, no window opens, no port is bound. Run it anywhere, any time.
@@ -94,8 +98,8 @@ unconsumed results retain their permit. The CLI runs the same validators
 synchronously.
 
 Keep source identity and runtime ownership distinct. Native files under the
-admitted Twin compose with its captured read scope; a native Twin directory
-declares its own. Reports retain logical `twin://` revision names, while
+admitted Twin compose with its captured read scope; a native Twin directory, and
+the Twin around a file outside the admitted one, declare their own. Reports retain logical `twin://` revision names, while
 registered reads fence publication by their exact origin's load lease. Public
 `twin://<source-identity>/<file>` queries resolve that identity once at admission
 and keep its private mount through the read and publication check. Private load
