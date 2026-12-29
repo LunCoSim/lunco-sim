@@ -4,17 +4,16 @@
 //! libraries have resolver scopes; USD, shader, and other asset references are
 //! addressed by their complete source path. This module records those
 //! boundaries and only groups names in a resolver that can actually be
-//! ambiguous. Rhai policy decides the severity and final finding text.
+//! ambiguous. Prim paths are not among them: USD composition gives each path of
+//! a stage to one prim, so a USD file is only checked for being composable. Rhai
+//! policy decides the severity and final finding text.
 
 use lunco_hooks::HookValue as H;
-use lunco_usd_bevy_stage::UsdRead;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const MODELICA_NAMESPACE: &str = "modelica-class";
-const USD_DEFAULT_NAMESPACE: &str = "usd-default-prim";
-const USD_NAMESPACE: &str = "usd-prim";
 const SHADER_NAMESPACE: &str = "shader-module";
 const ASSET_NAMESPACE: &str = "asset-stem";
 const RHAI_NAMESPACE: &str = "rhai-tool-library";
@@ -198,17 +197,33 @@ pub fn inspect_twin(
     tools: &lunco_tools::ToolRegistry,
     twin: &lunco_workspace::Twin,
 ) -> TwinNamespaceSnapshot {
+    let input = TwinInspectionInput::capture(tools, twin);
+    #[cfg(not(target_arch = "wasm32"))]
+    let read_scope = std::cell::LazyCell::new(|| {
+        crate::validate::twin_read_scope(&input.source_name, &input.root)
+    });
     inspect_input(
-        &TwinInspectionInput::capture(tools, twin),
+        &input,
         |relative| read_twin_text(twin, relative),
-        |relative, entries, errors| inspect_usd_file(twin, relative, entries, errors),
+        |relative| {
+            #[cfg(not(target_arch = "wasm32"))]
+            return check_usd_file(twin, read_scope.as_ref(), relative)
+                .err()
+                .into_iter()
+                .collect();
+            #[cfg(target_arch = "wasm32")]
+            vec![format!(
+                "{}: checking a USD file needs the desktop app",
+                slashed(relative)
+            )]
+        },
     )
 }
 
 pub(crate) fn inspect_input(
     input: &TwinInspectionInput,
     read_text: impl Fn(&Path) -> Result<String, String>,
-    inspect_usd: impl Fn(&Path, &mut Vec<NamespaceEntry>, &mut Vec<String>),
+    usd_errors: impl Fn(&Path) -> Vec<String>,
 ) -> TwinNamespaceSnapshot {
     let mut entries = Vec::new();
     let mut read_errors = Vec::new();
@@ -263,7 +278,7 @@ pub(crate) fn inspect_input(
             }
         }
         if crate::validate::is_usd_path(rel) {
-            inspect_usd(rel, &mut entries, &mut read_errors);
+            read_errors.extend(usd_errors(rel));
         }
     }
 
@@ -490,116 +505,28 @@ fn file_stem(path: &Path) -> String {
         .to_string()
 }
 
-/// Composing a Twin's layers from its folder reads files synchronously, which a
-/// browser has no way to do.
-#[cfg(target_arch = "wasm32")]
-fn inspect_usd_file(
-    _twin: &lunco_workspace::Twin,
-    rel: &Path,
-    _entries: &mut Vec<NamespaceEntry>,
-    read_errors: &mut Vec<String>,
-) {
-    read_errors.push(format!(
-        "{}: checking the names of a USD file needs the desktop app",
-        slashed(rel)
-    ));
-}
-
+/// Compose one USD file of the Twin and say why it cannot be composed. This
+/// reads files synchronously, which a browser has no way to do.
 #[cfg(not(target_arch = "wasm32"))]
-fn inspect_usd_file(
+fn check_usd_file(
     twin: &lunco_workspace::Twin,
+    read_scope: Result<&lunco_assets_core::TwinReadScope, &String>,
     rel: &Path,
-    entries: &mut Vec<NamespaceEntry>,
-    read_errors: &mut Vec<String>,
-) {
-    let path = match lunco_assets_core::existing_path_within_root(&twin.root, rel) {
-        Ok(Some(path)) => path,
-        Ok(None) => {
-            read_errors.push(format!(
-                "{}: indexed USD source was not found",
-                slashed(rel)
-            ));
-            return;
-        }
-        Err(error) => {
-            read_errors.push(format!("{}: {error}", slashed(rel)));
-            return;
-        }
-    };
-    let engine_root = match crate::validate::engine_assets_root() {
-        Ok(root) => root,
-        Err(error) => {
-            read_errors.push(format!("engine asset root: {error}"));
-            return;
-        }
-    };
-    let read_scope = match crate::validate::twin_read_scope(
-        &lunco_assets_core::logical_twin_source_identity(twin),
-        &twin.root,
-    ) {
-        Ok(scope) => scope,
-        Err(error) => {
-            read_errors.push(error);
-            return;
-        }
-    };
-    let stage = match lunco_usd_compose::compose_file_to_stage_with_roots(
+) -> Result<(), String> {
+    let in_file = |error: String| format!("{}: {error}", slashed(rel));
+    let path = lunco_assets_core::existing_path_within_root(&twin.root, rel)
+        .map_err(|error| in_file(error.to_string()))?
+        .ok_or_else(|| in_file("indexed USD source was not found".to_owned()))?;
+    let engine_root = crate::validate::engine_assets_root()
+        .map_err(|error| format!("engine asset root: {error}"))?;
+    lunco_usd_compose::compose_file_to_stage_with_roots(
         &path,
         Some(engine_root.as_path()),
-        Some(&read_scope),
+        Some(read_scope.map_err(Clone::clone)?),
         lunco_usd_authoring::schema::native_registry(),
-    ) {
-        Ok(stage) => stage,
-        Err(error) => {
-            read_errors.push(format!("{}: {error}", slashed(rel)));
-            return;
-        }
-    };
-    let canonical =
-        lunco_usd_bevy_stage::canonical::CanonicalStage::from_stage(stage, slashed(rel));
-    inspect_usd_stage(&canonical, rel, entries);
-}
-
-pub(crate) fn inspect_usd_stage(
-    canonical: &lunco_usd_bevy_stage::canonical::CanonicalStage,
-    rel: &Path,
-    entries: &mut Vec<NamespaceEntry>,
-) {
-    let view = canonical.view();
-    let scope = format!("composed USD stage `{}`", slashed(rel));
-    if let Some(default_prim) = view.default_prim() {
-        entries.push(NamespaceEntry {
-            namespace: USD_DEFAULT_NAMESPACE.to_string(),
-            name: default_prim,
-            owner: "USD composed defaultPrim".to_string(),
-            source: slashed(rel),
-            scope: scope.clone(),
-            resolution: "one defaultPrim selects the root identity mounted from this USD stage"
-                .to_string(),
-        });
-    }
-    for prim in view.prim_paths() {
-        let Some(name) = prim
-            .as_str()
-            .strip_prefix('/')
-            .filter(|name| !name.is_empty())
-        else {
-            continue;
-        };
-        let type_name = view.prim_type_name(&prim);
-        let owner = match type_name.as_deref() {
-            Some("Shader") => "USD composed Shader prim",
-            _ => "USD composed prim",
-        };
-        entries.push(NamespaceEntry {
-            namespace: USD_NAMESPACE.to_string(),
-            name: name.to_string(),
-            owner: owner.to_string(),
-            source: slashed(rel),
-            scope: scope.clone(),
-            resolution: "full USD prim path within one composed stage".to_string(),
-        });
-    }
+    )
+    .map(drop)
+    .map_err(|error| in_file(error.to_string()))
 }
 
 fn collisions(entries: &[NamespaceEntry]) -> Vec<NamespaceCollision> {

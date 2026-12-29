@@ -83,6 +83,14 @@ fault or invalid result shape produces an explicit error finding, so validation
 cannot report a clean result when linting did not run. The finding is
 diagnostic: it does not prevent the scene from loading.
 
+Write a rule as a method of the facts: `fn my_rule() { for b in this.bodies … }`,
+called as `facts.my_rule()` in `lint_usd` and `this.helper(x)` from another rule.
+Rhai copies an argument of a script function and passes `this` by reference. The
+facts of a large scene take tens of milliseconds to copy, so a helper that takes
+`facts` and runs once per prim makes the check quadratic in the size of the scene.
+Look a prim up with `this.prim_at[path]` (`()` when it is absent), not with a loop
+over `this.prims`, which copies the list.
+
 ### What the USD rules see
 
 ```
@@ -293,9 +301,9 @@ active Twin's indexed files and existing resolver owners:
 
 - Modelica declared classes are scoped to the manifest/discovered Modelica
   source root.
-- USD `defaultPrim` and full composed prim paths are scoped to their composed
-  USD stage; `Shader` prims remain full USD identities rather than becoming
-  global basenames.
+- USD files contribute only read errors: each one is composed to show that it
+  can be. Prim paths are not entries, because composition gives each path of a
+  stage to one prim, so they cannot collide.
 - Rhai tool libraries are scoped to the active tool registry, including Twin
   `tools/*.rhai` modules and the Standard/Core/Application modules they can
   shadow. Twin-scoped live registrations are represented by the indexed Twin

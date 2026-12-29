@@ -117,7 +117,8 @@ impl TwinReadScope {
         roots.read_scope(&authority)
     }
     /// Admit a standalone Twin and the Twins it uses, each with the asset
-    /// owners its own manifest declares.
+    /// owners its own manifest declares. The Twin answers to its identity and to
+    /// its own name, like an opened one.
     pub fn declared_with_dependencies(
         logical_identity: &str,
         root: &Path,
@@ -126,7 +127,12 @@ impl TwinReadScope {
         dependency_routes: TwinDependencyRoutes,
     ) -> Result<Self, TwinRootsError> {
         let roots = TwinRoots::default();
-        let authority = roots.register_authority(logical_identity, root)?;
+        let authority = match dependencies.own_name() {
+            Some(name) => {
+                roots.register_authority_with_display_name(logical_identity, name, root)?
+            }
+            None => roots.register_authority(logical_identity, root)?,
+        };
         roots.replace_asset_routes(&authority, routes)?;
         // An entry that cannot be mounted leaves its name unresolved, which
         // the reader of the name reports.
@@ -2059,6 +2065,20 @@ mod tests {
             read("twin://site+motor/part.txt").unwrap_err().kind(),
             std::io::ErrorKind::NotFound
         );
+        // A Twin with a UUID is mounted by it, and its files still use its name.
+        let scope = TwinReadScope::declared_with_dependencies(
+            "uuid-1",
+            &site,
+            Vec::new(),
+            &lunco_twin::TwinDependencies::read(&site).unwrap(),
+            Default::default(),
+        )
+        .unwrap();
+        for owner in ["site", "uuid-1+site", "uuid-1"] {
+            let id = format!("twin://{owner}/part.txt");
+            let bytes = crate::lunco_source::read_asset_bytes_in_scope(&id, None, Some(&scope), 64);
+            assert_eq!(bytes.unwrap(), b"site", "{id}");
+        }
         assert_eq!(
             local_reference_file(
                 "twin://engine/part.txt",

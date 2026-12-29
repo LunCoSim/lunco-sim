@@ -1362,13 +1362,15 @@ pub fn runtime_port_provider(view: &dyn UsdReadObject, prim: &SdfPath) -> Option
         return Some(schema);
     }
 
-    let root = prim.to_string();
-    view.prim_paths().into_iter().find_map(|candidate| {
-        (candidate != *prim
-            && crate::is_descendant_or_self(&candidate, &root)
-            && view.has_api_schema(&candidate, "LunCoProgramAPI"))
-        .then_some("LunCoProgramAPI (descendant)")
-    })
+    // Visit only the prims below this one: a stage asks once per connection.
+    let mut below = view.children(prim);
+    while let Some(candidate) = below.pop() {
+        if view.has_api_schema(&candidate, "LunCoProgramAPI") {
+            return Some("LunCoProgramAPI (descendant)");
+        }
+        below.extend(view.children(&candidate));
+    }
+    None
 }
 
 /// Whether a prim is an owner of runtime-discovered value ports.

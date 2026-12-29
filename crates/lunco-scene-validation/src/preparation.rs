@@ -1289,7 +1289,6 @@ enum PreparedTwinSource {
     /// Modelica source, or a runtime UI manifest, template or stylesheet.
     Text(String),
     Usd {
-        entries: Vec<crate::twin_lint::NamespaceEntry>,
         errors: Vec<String>,
         /// For a loadable scene, its `ValidateAsset` report before lint policy.
         scene: Option<ValidationReport>,
@@ -1344,6 +1343,10 @@ async fn prepare_twin_sources(
         revisions: Vec::new(),
         mounts: Vec::new(),
     };
+    // One scope for all files: reading it resolves the Twin's manifest, its
+    // dependencies and their dataset routes.
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut read_scope = None;
     for relative in &input.files {
         let usd = crate::validate::is_usd_path(relative);
         if !usd && !crate::twin_lint::is_inspected_text(relative) {
@@ -1403,10 +1406,17 @@ async fn prepare_twin_sources(
                                         .map_err(|error| error.to_string())?
                                         .as_path(),
                                 ),
-                                Some(&crate::validate::twin_read_scope(
-                                    &input.source_name,
-                                    &input.root,
-                                )?),
+                                Some(
+                                    read_scope
+                                        .get_or_insert_with(|| {
+                                            crate::validate::twin_read_scope(
+                                                &input.source_name,
+                                                &input.root,
+                                            )
+                                        })
+                                        .as_ref()
+                                        .map_err(|error| error.clone())?,
+                                ),
                                 lunco_usd_compose::recipe::StageClosureLimits {
                                     max_bytes: limits.max_bytes.saturating_sub(retained_bytes),
                                     ..limits
@@ -1446,7 +1456,6 @@ async fn prepare_twin_sources(
             }
             match recipe {
                 Some(recipe) => {
-                    let mut entries = Vec::new();
                     let mut errors = recipe
                         .dependency_diagnostics
                         .iter()
@@ -1459,7 +1468,6 @@ async fn prepare_twin_sources(
                     let mut scene;
                     match lunco_usd_bevy_stage::canonical::CanonicalStage::from_recipe(&recipe) {
                         Ok(stage) => {
-                            crate::twin_lint::inspect_usd_stage(&stage, relative, &mut entries);
                             scene = scene_path.map(|path| {
                                 crate::validate::validate_composed_usd(&path, &stage, &recipe)
                             });
@@ -1491,11 +1499,7 @@ async fn prepare_twin_sources(
                         })
                         .await;
                     }
-                    Ok(PreparedTwinSource::Usd {
-                        entries,
-                        errors,
-                        scene,
-                    })
+                    Ok(PreparedTwinSource::Usd { errors, scene })
                 }
                 None => {
                     let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
@@ -1561,30 +1565,17 @@ fn inspect_prepared_twin(
             Some(Err(error)) => Err(error.clone()),
             None => Err("Indexed source was not prepared".to_owned()),
         },
-        |relative, entries, errors| match sources.get(relative) {
-            Some(Ok(PreparedTwinSource::Usd {
-                entries: prepared_entries,
-                errors: prepared_errors,
-                ..
-            })) => {
-                entries.extend(prepared_entries.iter().cloned());
-                errors.extend(prepared_errors.iter().cloned());
-            }
-            Some(Ok(PreparedTwinSource::Text(_))) => {
-                errors.push(format!(
-                    "{}: a text source has no USD facts",
-                    relative.display()
-                ));
-            }
-            Some(Err(error)) => {
-                errors.push(format!("{}: {error}", relative.display()));
-            }
-            None => {
-                errors.push(format!(
-                    "{}: indexed USD source was not prepared",
-                    relative.display()
-                ));
-            }
+        |relative| match sources.get(relative) {
+            Some(Ok(PreparedTwinSource::Usd { errors, .. })) => errors.clone(),
+            Some(Ok(PreparedTwinSource::Text(_))) => vec![format!(
+                "{}: a text source has no USD facts",
+                relative.display()
+            )],
+            Some(Err(error)) => vec![format!("{}: {error}", relative.display())],
+            None => vec![format!(
+                "{}: indexed USD source was not prepared",
+                relative.display()
+            )],
         },
     )
 }
