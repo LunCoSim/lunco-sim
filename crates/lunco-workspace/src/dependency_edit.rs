@@ -52,7 +52,7 @@ pub fn find_twin_root(folder: &Path) -> Result<PathBuf, DependencyEditError> {
         })
 }
 
-fn canonical_folder(folder: &Path) -> Result<PathBuf, DependencyEditError> {
+pub(crate) fn canonical_folder(folder: &Path) -> Result<PathBuf, DependencyEditError> {
     match lunco_storage::canonicalize_file_path(folder) {
         Ok(folder) if folder.is_dir() => Ok(folder),
         _ => Err(refused(
@@ -114,7 +114,7 @@ pub fn add_dependency(
     }
     let name = name.map_or_else(|| dependency_name(&used.name), str::to_owned);
     let path = folder_reference(&root, &folder);
-    let text = with_dependency(&before, &name, used.uuid, &path)?;
+    let text = with_dependency(&before, &name, used.uuid, &[("path", &path)])?;
     let manifest = TwinManifest::parse(&text).map_err(|error| refused("twin-unreadable", error))?;
     // Overrides are local; what is declared must work without them.
     let graph = TwinDependencies::resolve_with(&root, &manifest, &DependencyOverrides::new());
@@ -131,7 +131,7 @@ pub fn add_dependency(
         let uuid = TwinManifest::add_uuid_to_file(&used_path).map_err(unreadable)?;
         (
             Some(uuid),
-            with_dependency(&before, &name, Some(uuid), &path)?,
+            with_dependency(&before, &name, Some(uuid), &[("path", &path)])?,
         )
     } else {
         (used.uuid, text)
@@ -209,7 +209,7 @@ pub fn remove_overrides(
     Ok(removed)
 }
 
-fn project_overrides(
+pub(crate) fn project_overrides(
     root: &Path,
 ) -> Result<std::collections::BTreeMap<String, PathBuf>, DependencyEditError> {
     read_project_overrides(root)
@@ -232,7 +232,7 @@ fn write_overrides(
 }
 
 /// `name` in the characters of a dependency name.
-fn dependency_name(name: &str) -> String {
+pub(crate) fn dependency_name(name: &str) -> String {
     let mut result = String::new();
     for character in name.chars() {
         if character.is_ascii_alphanumeric() {
@@ -265,12 +265,13 @@ fn folder_reference(root: &Path, folder: &Path) -> String {
     lunco_assets_path::slashed(up.chain(down).collect::<PathBuf>())
 }
 
-/// `manifest` with one more `[[dependencies]]` entry; every other line stays.
-fn with_dependency(
+/// `manifest` with one more `[[dependencies]]` entry, which takes the Twin from
+/// `source`; every other line stays.
+pub(crate) fn with_dependency(
     manifest: &str,
     name: &str,
     uuid: Option<uuid::Uuid>,
-    path: &str,
+    source: &[(&str, &str)],
 ) -> Result<String, DependencyEditError> {
     let mut document = parse_document(manifest)?;
     let entries = dependency_entries(&mut document)?;
@@ -279,8 +280,32 @@ fn with_dependency(
     if let Some(uuid) = uuid {
         entry.insert("uuid", toml_edit::value(uuid.to_string()));
     }
-    entry.insert("path", toml_edit::value(path));
+    for (key, value) in source {
+        entry.insert(key, toml_edit::value(*value));
+    }
     entries.push(entry);
+    Ok(document.to_string())
+}
+
+/// `manifest` with `source` as the only place that the entry `name` takes its
+/// Twin from; every other line stays.
+pub(crate) fn with_dependency_source(
+    manifest: &str,
+    name: &str,
+    source: &[(&str, &str)],
+) -> Result<String, DependencyEditError> {
+    let mut document = parse_document(manifest)?;
+    if let Some(entry) = dependency_entries(&mut document)?
+        .iter_mut()
+        .find(|entry| entry.get("name").and_then(|item| item.as_str()) == Some(name))
+    {
+        for key in ["path", "git", "rev", "version", "branch", "zip", "subdir"] {
+            entry.remove(key);
+        }
+        for (key, value) in source {
+            entry.insert(key, toml_edit::value(*value));
+        }
+    }
     Ok(document.to_string())
 }
 
@@ -321,13 +346,13 @@ fn dependency_entries(
         })
 }
 
-fn read_text(path: &Path) -> Result<String, DependencyEditError> {
+pub(crate) fn read_text(path: &Path) -> Result<String, DependencyEditError> {
     let failed = |error: String| refused("twin-unreadable", format!("{}: {error}", path.display()));
     let bytes = lunco_storage::read_file_sync(path).map_err(|error| failed(error.to_string()))?;
     String::from_utf8(bytes).map_err(|error| failed(error.to_string()))
 }
 
-fn write_text(path: &Path, text: &str) -> Result<(), DependencyEditError> {
+pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), DependencyEditError> {
     lunco_storage::write_file_sync(path, text.as_bytes())
         .map_err(|error| refused("twin-not-written", format!("{}: {error}", path.display())))
 }

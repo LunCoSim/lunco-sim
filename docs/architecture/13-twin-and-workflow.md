@@ -162,8 +162,12 @@ left out of the paths. An archive that needs a login, a password-protected one a
 one with unsafe file names are refused.
 
 ```sh
-luncosim twin fetch         # download what twin.lock names
-luncosim twin fetch --yes   # also accept addresses that are new here
+luncosim twin add https://github.com/LunCoSim/griffin --version 1.2.0
+luncosim twin add https://example.org/griffin-1.2.0.zip
+luncosim twin fetch              # download what twin.lock names
+luncosim twin fetch --yes        # also accept addresses that are new here
+luncosim twin update --dry-run   # what is newer; without the flag, take it
+luncosim twin update griffin     # only this one
 ```
 
 - **`twin.lock` fixes the files.** `fetch` writes it next to `twin.toml`: for
@@ -174,6 +178,10 @@ luncosim twin fetch --yes   # also accept addresses that are new here
   Twin counts.
 - **Opening never downloads.** It reads `twin.lock` and the cache, so it works
   without a network. What is missing is a problem that names `twin fetch`.
+- **Only `twin update` takes something newer:** the newest commit of a branch, the
+  newest compatible version, and what is at the address of an archive now. A `rev`
+  stays; change it in `twin.toml`. An update that would leave an unusable
+  dependency writes nothing.
 - **A new address is confirmed once.** `fetch` lists the ones that
   `twin.lock` does not name and stops; `--yes` accepts them, and what they use in
   turn.
@@ -206,6 +214,11 @@ luncosim --twin . --no-twin-overrides                     # as everybody else
 The override is a line in `.lunco/settings.json`; `twin.toml` does not change.
 LunCoSim puts a `.gitignore` in `.lunco/` so that it is not committed. There is
 no override for the whole computer.
+
+When the work is committed and pushed, `luncosim twin pin griffin` writes the
+commit of that folder into `twin.toml` as `git` and `rev`, locks it and removes the
+override. It refuses changes that are not committed or not pushed. It does the
+same for a dependency declared with `path`.
 
 - It replaces the Twin everywhere in the graph, also where another dependency
   uses it. A Twin that only a dependency uses has the name that `twin status`

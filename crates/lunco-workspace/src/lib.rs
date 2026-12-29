@@ -50,6 +50,8 @@ pub mod dependencies_check;
 pub mod dependency_edit;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dependency_fetch;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dependency_update;
 pub mod export;
 pub mod journal_persistence;
 mod new_document;

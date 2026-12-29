@@ -136,6 +136,8 @@ To use a file of another Twin, declare that Twin with
 [Twins use other Twins](../../docs/architecture/13-twin-and-workflow.md#twins-use-other-twins).
 A Twin in a Git repository is declared with `git` and `rev`, `version` or
 `branch`, one in a published zip archive with `zip`; `luncosim twin fetch` then downloads it and writes `twin.lock`.
+`luncosim twin add ADDRESS` writes such an entry, `luncosim twin update` takes newer
+files, and `luncosim twin pin NAME` replaces a local folder by its pushed commit.
 Do not copy the file or write a path that leaves the Twin. `luncosim twin status
 --json` lists the used Twins and what is wrong with them; `luncosim twin override
 NAME FOLDER` uses a local folder instead, on this computer only.

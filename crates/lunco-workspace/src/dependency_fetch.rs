@@ -10,6 +10,7 @@ use lunco_hash::content::ContentHasher;
 use lunco_twin::downloads::{
     LOCK_FILENAME, LockedSource, SourceRequest, TwinLock, Wanted, is_source_id, source_folder,
 };
+use lunco_twin::overrides::DependencyOverrides;
 use lunco_twin::{MANIFEST_FILENAME, TwinDependencies, TwinManifest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Seek, Write};
@@ -50,26 +51,75 @@ pub fn fetch(
     root: &Path,
     cache: &Path,
     accept_new: bool,
-    mut starting: impl FnMut(&SourceRequest),
+    starting: impl FnMut(&SourceRequest),
 ) -> Result<Fetched, Fault> {
     let root = find_twin_root(root)?;
     let manifest = TwinManifest::read(&root.join(MANIFEST_FILENAME))
         .map_err(|error| refused("twin-unreadable", error))?;
     let before = TwinLock::read(&root).map_err(|error| refused("twin-lock-unreadable", error))?;
-    let known: BTreeSet<_> = before
-        .sources
-        .keys()
-        .map(|key| key.address.clone())
-        .collect();
-    let mut lock = before.clone();
+    let active = lunco_twin::overrides::active(&root)
+        .map_err(|error| refused("twin-dependency-overrides-unreadable", error))?;
+    let trust = Trust::new(&before, accept_new);
+    let (lock, mut fetched) = lock_and_download(
+        (&root, &manifest),
+        before.clone(),
+        &active,
+        cache,
+        &trust,
+        starting,
+    )?;
+    if lock != before {
+        write_lock(&root, &lock)?;
+        fetched.lock_changed = true;
+    }
+    Ok(fetched)
+}
+
+/// The addresses that may be downloaded from.
+pub(crate) struct Trust {
+    all: bool,
+    addresses: BTreeSet<String>,
+}
+
+impl Trust {
+    /// The addresses that `lock` names, or `all`.
+    pub(crate) fn new(lock: &TwinLock, all: bool) -> Self {
+        Self {
+            all,
+            addresses: lock.sources.keys().map(|key| key.address.clone()).collect(),
+        }
+    }
+
+    /// Accept an address that the user gave.
+    pub(crate) fn add(&mut self, address: &str) {
+        self.addresses.insert(address.to_owned());
+    }
+}
+
+pub(crate) fn write_lock(root: &Path, lock: &TwinLock) -> Result<(), Fault> {
+    let failed = |error: String| refused("twin-lock-not-written", error);
+    let text = lock.to_text().map_err(failed)?;
+    let path = root.join(LOCK_FILENAME);
+    lunco_storage::write_file_sync(&path, text.as_bytes())
+        .map_err(|error| failed(format!("{}: {error}", path.display())))
+}
+
+/// Complete `lock` for the Twin in `root` with `manifest`, and download what is
+/// not in the cache. Writes nothing in the Twin.
+pub(crate) fn lock_and_download(
+    (root, manifest): (&Path, &TwinManifest),
+    mut lock: TwinLock,
+    active: &DependencyOverrides,
+    cache: &Path,
+    trust: &Trust,
+    mut starting: impl FnMut(&SourceRequest),
+) -> Result<(TwinLock, Fetched), Fault> {
     let mut fetched = Fetched::default();
     loop {
         // What everybody else gets, and what this computer uses with its overrides.
         let declared =
-            TwinDependencies::resolve_locked(&root, &manifest, &Default::default(), &lock, cache);
-        let active = lunco_twin::overrides::active(&root)
-            .map_err(|error| refused("twin-dependency-overrides-unreadable", error))?;
-        let graph = TwinDependencies::resolve_locked(&root, &manifest, &active, &lock, cache);
+            TwinDependencies::resolve_locked(root, manifest, &Default::default(), &lock, cache);
+        let graph = TwinDependencies::resolve_locked(root, manifest, active, &lock, cache);
         let requests: BTreeSet<_> = declared
             .requests()
             .iter()
@@ -79,15 +129,15 @@ pub fn fetch(
         let new: BTreeSet<_> = requests
             .iter()
             .map(|request| request.address.as_str())
-            .filter(|address| !known.contains(*address))
+            .filter(|address| !trust.addresses.contains(*address))
             .collect();
-        if !accept_new && !new.is_empty() {
+        if !trust.all && !new.is_empty() {
             return Err(refused(
                 "twin-source-not-confirmed",
                 format!(
                     "this Twin takes files from addresses that are new here:\n  {}\nIf you \
-                     trust them, and the Twins they use in turn, run `luncosim twin fetch --yes`. \
-                     Nothing was downloaded from them",
+                     trust them, and the Twins they use in turn, run this command again with \
+                     --yes. Nothing was downloaded from them, and this Twin is as before",
                     new.into_iter().collect::<Vec<_>>().join("\n  ")
                 ),
             ));
@@ -123,23 +173,9 @@ pub fn fetch(
         if !progress {
             lock.sources.retain(|request, _| requests.contains(request));
             fetched.graph = graph;
-            break;
+            return Ok((lock, fetched));
         }
     }
-    if lock != before {
-        let text = lock
-            .to_text()
-            .map_err(|error| refused("twin-lock-not-written", error))?;
-        let path = root.join(LOCK_FILENAME);
-        lunco_storage::write_file_sync(&path, text.as_bytes()).map_err(|error| {
-            refused(
-                "twin-lock-not-written",
-                format!("{}: {error}", path.display()),
-            )
-        })?;
-        fetched.lock_changed = true;
-    }
-    Ok(fetched)
 }
 
 /// Give every request to a repository a commit. Requests for compatible versions of one
@@ -216,7 +252,7 @@ fn lock_requests(requests: &BTreeSet<SourceRequest>, lock: &mut TwinLock) -> Res
 
 /// Record `commit` for `request`. The hash of a commit that is locked already
 /// stands for this request too.
-fn insert(
+pub(crate) fn insert(
     lock: &mut TwinLock,
     request: &SourceRequest,
     commit: String,
@@ -239,7 +275,7 @@ fn insert(
 }
 
 /// Versions with the same key are compatible, as for Cargo.
-fn compatible_with(version: &semver::Version) -> (u64, u64) {
+pub(crate) fn compatible_with(version: &semver::Version) -> (u64, u64) {
     match version.major {
         0 => (0, version.minor),
         major => (major, 0),
@@ -248,6 +284,15 @@ fn compatible_with(version: &semver::Version) -> (u64, u64) {
 
 /// The lowest version tag (`v1.2.0` or `1.2.0`) that satisfies `wanted`.
 fn lowest_tag(git: &str, wanted: &semver::Version) -> Result<(semver::Version, String), Fault> {
+    let mut suitable = suitable_tags(git, wanted)?;
+    Ok(suitable.swap_remove(0))
+}
+
+/// The version tags that satisfy `wanted`, the lowest first; at least one.
+pub(crate) fn suitable_tags(
+    git: &str,
+    wanted: &semver::Version,
+) -> Result<Vec<(semver::Version, String)>, Fault> {
     let versions = remote_refs(git, "refs/tags/*")?
         .into_iter()
         .filter_map(|(tag, commit)| {
@@ -260,8 +305,13 @@ fn lowest_tag(git: &str, wanted: &semver::Version) -> Result<(semver::Version, S
             && compatible_with(version) == compatible_with(wanted)
             && (version.pre.is_empty() || !wanted.pre.is_empty())
     };
-    if let Some((version, commit)) = versions.iter().find(|(version, _)| suits(version)) {
-        return Ok((version.clone(), commit.clone()));
+    let suitable = versions
+        .iter()
+        .filter(|(version, _)| suits(version))
+        .map(|(version, commit)| (version.clone(), commit.clone()))
+        .collect::<Vec<_>>();
+    if !suitable.is_empty() {
+        return Ok(suitable);
     }
     let known = versions.keys().map(ToString::to_string).collect::<Vec<_>>();
     let known = if known.is_empty() {
@@ -276,7 +326,7 @@ fn lowest_tag(git: &str, wanted: &semver::Version) -> Result<(semver::Version, S
 }
 
 /// The commits of the matching branches or tags by name, without the prefix.
-fn remote_refs(git: &str, pattern: &str) -> Result<BTreeMap<String, String>, Fault> {
+pub(crate) fn remote_refs(git: &str, pattern: &str) -> Result<BTreeMap<String, String>, Fault> {
     // The second pattern asks for the commit that an annotated tag points to.
     let peeled = format!("{pattern}^{{}}");
     let output = run_git(None, &["ls-remote", "--", git, pattern, &peeled], git)?;
@@ -333,7 +383,7 @@ fn download(
                 format!(
                     "{request}: its files are not the ones that {LOCK_FILENAME} records for {}. \
                      Nothing was kept. If its owner replaced them on purpose and you want the new \
-                     ones, remove this entry from {LOCK_FILENAME} and fetch again",
+                     ones, run `luncosim twin update`",
                     locked.id
                 ),
             ));
@@ -675,7 +725,7 @@ fn remove_download(folder: &Path) {
 
 /// `git` that never asks on the terminal, follows only addresses that
 /// `twin.toml` may hold, and runs nothing from the repository.
-fn git_command(repository: Option<&Path>, args: &[&str]) -> Command {
+pub(crate) fn git_command(repository: Option<&Path>, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     if let Some(repository) = repository {
         command.arg("--git-dir").arg(repository);
@@ -713,7 +763,7 @@ fn run_git(repository: Option<&Path>, args: &[&str], address: &str) -> Result<Ve
     ))
 }
 
-fn git_not_started(error: std::io::Error) -> Fault {
+pub(crate) fn git_not_started(error: std::io::Error) -> Fault {
     if error.kind() == std::io::ErrorKind::NotFound {
         refused(
             "git-not-installed",
@@ -736,28 +786,28 @@ pub fn downloaded_twins(graph: &TwinDependencies) -> Vec<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const ENGINE: &str = "3b7c1d0e-52a8-4f6c-9e1a-b4d28f60c735";
 
     /// Repositories, a Twin that uses them, and a cache.
-    struct Place(tempfile::TempDir);
+    pub(crate) struct Place(tempfile::TempDir);
 
     impl Place {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Self(tempfile::tempdir().unwrap())
         }
 
-        fn path(&self, name: &str) -> PathBuf {
+        pub(crate) fn path(&self, name: &str) -> PathBuf {
             self.0.path().join(name)
         }
 
-        fn address(&self, repository: &str) -> String {
+        pub(crate) fn address(&self, repository: &str) -> String {
             format!("file://{}", self.path(repository).display())
         }
 
-        fn git(&self, repository: &str, args: &[&str]) -> String {
+        pub(crate) fn git(&self, repository: &str, args: &[&str]) -> String {
             let output = Command::new("git")
                 .current_dir(self.path(repository))
                 .args(["-c", "user.name=test", "-c", "user.email=test@example.org"])
@@ -769,7 +819,7 @@ mod tests {
         }
 
         /// Commit `files` to `repository`, tag the commit and return its name.
-        fn commit(&self, repository: &str, tag: &str, files: &[(&str, &str)]) -> String {
+        pub(crate) fn commit(&self, repository: &str, tag: &str, files: &[(&str, &str)]) -> String {
             let root = self.path(repository);
             if !root.is_dir() {
                 std::fs::create_dir_all(&root).unwrap();
@@ -782,7 +832,7 @@ mod tests {
             self.git(repository, &["rev-parse", "HEAD"])
         }
 
-        fn write(&self, folder: &str, files: &[(&str, &str)]) {
+        pub(crate) fn write(&self, folder: &str, files: &[(&str, &str)]) {
             for (file, text) in files {
                 let path = self.path(folder).join(file);
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -790,12 +840,12 @@ mod tests {
             }
         }
 
-        fn fetch(&self, accept_new: bool) -> Result<Fetched, Fault> {
+        pub(crate) fn fetch(&self, accept_new: bool) -> Result<Fetched, Fault> {
             fetch(&self.path("site"), &self.path("cache"), accept_new, |_| {})
         }
 
         /// What opening the Twin sees, with the lock file as it is.
-        fn open(&self) -> TwinDependencies {
+        pub(crate) fn open(&self) -> TwinDependencies {
             let root = find_twin_root(&self.path("site")).unwrap();
             let manifest = TwinManifest::read(&root.join(MANIFEST_FILENAME)).unwrap();
             let lock = TwinLock::read(&root).unwrap();
@@ -804,11 +854,11 @@ mod tests {
         }
     }
 
-    fn twin(name: &str, rest: &str) -> String {
+    pub(crate) fn twin(name: &str, rest: &str) -> String {
         format!("name='{name}'\nversion='1.0.0'\n{rest}")
     }
 
-    fn uses(name: &str, git: &str, wanted: &str) -> String {
+    pub(crate) fn uses(name: &str, git: &str, wanted: &str) -> String {
         format!("[[dependencies]]\nname='{name}'\ngit='{git}'\n{wanted}\n")
     }
 
@@ -1033,7 +1083,7 @@ mod tests {
 
     impl Place {
         /// Pack `files` as an archive and return its address.
-        fn pack(&self, name: &str, files: &[(&str, &str)]) -> String {
+        pub(crate) fn pack(&self, name: &str, files: &[(&str, &str)]) -> String {
             let mut zip = zip::ZipWriter::new(std::fs::File::create(self.path(name)).unwrap());
             for (file, text) in files {
                 let options = zip::write::SimpleFileOptions::default();
@@ -1045,7 +1095,7 @@ mod tests {
         }
     }
 
-    fn unzips(name: &str, zip: &str, rest: &str) -> String {
+    pub(crate) fn unzips(name: &str, zip: &str, rest: &str) -> String {
         format!("[[dependencies]]\nname='{name}'\nzip='{zip}'\n{rest}\n")
     }
 

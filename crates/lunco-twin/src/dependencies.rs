@@ -427,6 +427,18 @@ impl TwinDependencies {
         &self.requests
     }
 
+    /// What the entry at the end of a chain of names asks for, when it comes from
+    /// a repository or archive.
+    pub fn request_of(&self, names: &[&str]) -> Option<&SourceRequest> {
+        let (name, parents) = names.split_last()?;
+        let owner = match parents {
+            [] => &self.root,
+            _ => self.folder(parents.iter().copied())?,
+        };
+        self.from_source
+            .get(&(owner.to_path_buf(), (*name).to_owned()))
+    }
+
     /// The names the Twin itself declares and the roots they stand for.
     pub fn names(&self) -> &BTreeMap<String, PathBuf> {
         &self.names
