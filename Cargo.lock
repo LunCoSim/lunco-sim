@@ -1299,7 +1299,7 @@ dependencies = [
 [[package]]
 name = "bevy_camera"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=6cf10a54dc05fde949f2370cf95edbef707acefa#6cf10a54dc05fde949f2370cf95edbef707acefa"
+source = "git+https://github.com/LunCoSim/bevy?rev=093964b1446811eae50094b13bb9e1a2255115ea#093964b1446811eae50094b13bb9e1a2255115ea"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2062,7 +2062,7 @@ dependencies = [
 [[package]]
 name = "bevy_light"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=6cf10a54dc05fde949f2370cf95edbef707acefa#6cf10a54dc05fde949f2370cf95edbef707acefa"
+source = "git+https://github.com/LunCoSim/bevy?rev=093964b1446811eae50094b13bb9e1a2255115ea#093964b1446811eae50094b13bb9e1a2255115ea"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2208,7 +2208,7 @@ checksum = "bff34eb29ff4b8a8688bc7299f14fb6b597461ca80fec03ed7d22939ab33e48f"
 [[package]]
 name = "bevy_pbr"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=6cf10a54dc05fde949f2370cf95edbef707acefa#6cf10a54dc05fde949f2370cf95edbef707acefa"
+source = "git+https://github.com/LunCoSim/bevy?rev=093964b1446811eae50094b13bb9e1a2255115ea#093964b1446811eae50094b13bb9e1a2255115ea"
 dependencies = [
  "arrayvec",
  "bevy_app",
@@ -2253,7 +2253,7 @@ dependencies = [
 [[package]]
 name = "bevy_picking"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=6cf10a54dc05fde949f2370cf95edbef707acefa#6cf10a54dc05fde949f2370cf95edbef707acefa"
+source = "git+https://github.com/LunCoSim/bevy?rev=093964b1446811eae50094b13bb9e1a2255115ea#093964b1446811eae50094b13bb9e1a2255115ea"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2377,7 +2377,7 @@ dependencies = [
 [[package]]
 name = "bevy_render"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=6cf10a54dc05fde949f2370cf95edbef707acefa#6cf10a54dc05fde949f2370cf95edbef707acefa"
+source = "git+https://github.com/LunCoSim/bevy?rev=093964b1446811eae50094b13bb9e1a2255115ea#093964b1446811eae50094b13bb9e1a2255115ea"
 dependencies = [
  "async-channel",
  "bevy_app",
@@ -2504,7 +2504,7 @@ dependencies = [
 [[package]]
 name = "bevy_shader"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=6cf10a54dc05fde949f2370cf95edbef707acefa#6cf10a54dc05fde949f2370cf95edbef707acefa"
+source = "git+https://github.com/LunCoSim/bevy?rev=093964b1446811eae50094b13bb9e1a2255115ea#093964b1446811eae50094b13bb9e1a2255115ea"
 dependencies = [
  "bevy_asset",
  "bevy_platform",
@@ -2537,7 +2537,7 @@ dependencies = [
 [[package]]
 name = "bevy_solari"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=6cf10a54dc05fde949f2370cf95edbef707acefa#6cf10a54dc05fde949f2370cf95edbef707acefa"
+source = "git+https://github.com/LunCoSim/bevy?rev=093964b1446811eae50094b13bb9e1a2255115ea#093964b1446811eae50094b13bb9e1a2255115ea"
 dependencies = [
  "bevy_anti_alias",
  "bevy_app",
@@ -2593,7 +2593,7 @@ dependencies = [
 [[package]]
 name = "bevy_sprite_render"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=6cf10a54dc05fde949f2370cf95edbef707acefa#6cf10a54dc05fde949f2370cf95edbef707acefa"
+source = "git+https://github.com/LunCoSim/bevy?rev=093964b1446811eae50094b13bb9e1a2255115ea#093964b1446811eae50094b13bb9e1a2255115ea"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2675,7 +2675,7 @@ dependencies = [
 [[package]]
 name = "bevy_text"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=6cf10a54dc05fde949f2370cf95edbef707acefa#6cf10a54dc05fde949f2370cf95edbef707acefa"
+source = "git+https://github.com/LunCoSim/bevy?rev=093964b1446811eae50094b13bb9e1a2255115ea#093964b1446811eae50094b13bb9e1a2255115ea"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2746,7 +2746,7 @@ dependencies = [
 [[package]]
 name = "bevy_ui"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=6cf10a54dc05fde949f2370cf95edbef707acefa#6cf10a54dc05fde949f2370cf95edbef707acefa"
+source = "git+https://github.com/LunCoSim/bevy?rev=093964b1446811eae50094b13bb9e1a2255115ea#093964b1446811eae50094b13bb9e1a2255115ea"
 dependencies = [
  "accesskit",
  "bevy_a11y",
@@ -2784,7 +2784,7 @@ dependencies = [
 [[package]]
 name = "bevy_ui_render"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=6cf10a54dc05fde949f2370cf95edbef707acefa#6cf10a54dc05fde949f2370cf95edbef707acefa"
+source = "git+https://github.com/LunCoSim/bevy?rev=093964b1446811eae50094b13bb9e1a2255115ea#093964b1446811eae50094b13bb9e1a2255115ea"
 dependencies = [
  "bevy_a11y",
  "bevy_app",
@@ -8106,6 +8106,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "bevy",
+ "flate2",
  "lunco-api",
  "lunco-api-codec",
  "lunco-api-contracts",
@@ -9091,6 +9092,8 @@ dependencies = [
  "lunco-assets-runtime",
  "lunco-settings",
  "strsim",
+ "tracing-log",
+ "tracing-wasm",
  "workspace-hack",
 ]
 
@@ -11830,6 +11833,7 @@ dependencies = [
  "lunco-assets-core",
  "lunco-celestial",
  "lunco-core",
+ "lunco-core-runtime",
  "lunco-environment",
  "lunco-port-core",
  "lunco-render",
@@ -12025,6 +12029,7 @@ dependencies = [
  "lunco-api",
  "lunco-api-core",
  "lunco-assets-core",
+ "lunco-assets-path",
  "lunco-assets-runtime",
  "lunco-command-contracts",
  "lunco-core",
@@ -12036,6 +12041,7 @@ dependencies = [
  "lunco-geometry-core",
  "lunco-port-core",
  "lunco-storage",
+ "lunco-telemetry-core",
  "lunco-twin",
  "lunco-twin-journal",
  "lunco-usd-authoring",
@@ -12054,6 +12060,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "workspace-hack",
+ "zip 9.0.5",
 ]
 
 [[package]]
@@ -12628,6 +12635,7 @@ version = "0.1.0-dev"
 dependencies = [
  "bevy",
  "bevy_egui",
+ "bevy_hui",
  "egui_dock",
  "lunco-api",
  "lunco-api-core",
@@ -12646,6 +12654,7 @@ dependencies = [
  "lunco-input-core",
  "lunco-input-ui",
  "lunco-interaction-core",
+ "lunco-notifications-core",
  "lunco-render",
  "lunco-render-recovery",
  "lunco-settings",
@@ -12907,7 +12916,6 @@ dependencies = [
  "bevy",
  "ignore",
  "lunco-assets-core",
- "lunco-assets-path",
  "lunco-command-contracts",
  "lunco-core",
  "lunco-doc",
@@ -12917,7 +12925,6 @@ dependencies = [
  "lunco-telemetry-core",
  "lunco-twin",
  "lunco-twin-journal",
- "lunco-usd-compose",
  "semver",
  "serde",
  "serde_json",

@@ -70,6 +70,17 @@ pub struct SaveHint {
     pub filters: Vec<OpenFilter>,
 }
 
+impl SaveHint {
+    /// Offers `{stem}.zip` as the archive to save.
+    pub fn zip_archive(stem: &str) -> Self {
+        Self {
+            suggested_name: Some(format!("{stem}.zip")),
+            start_dir: None,
+            filters: vec![OpenFilter::new("Zip archive", &["zip"])],
+        }
+    }
+}
+
 /// What kind of system dialog to show.
 #[derive(Clone, Debug)]
 pub enum PickMode {

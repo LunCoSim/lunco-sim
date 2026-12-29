@@ -1,0 +1,14 @@
+<template>
+  <property name="key">—</property>
+  <property name="panel">—</property>
+  <property name="hint">—</property>
+  <property name="label">—</property>
+  <property name="value">—</property>
+  <property name="button">—</property>
+
+  <node tag:class="form-row property-row">
+    <text tag:class="property-label" tag:ui_tooltip="{hint}">{label}</text>
+    <text tag:class="property-value">{value}</text>
+    <button tag:class="panel-button" tag:ui_tooltip="{hint}" on_press="runtime_ui_authored_action" tag:action="property.press" tag:panel="{panel}" tag:row="{key}" tag:aria_label="{button} {label}"><text>{button}</text></button>
+  </node>
+</template>

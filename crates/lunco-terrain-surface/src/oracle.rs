@@ -133,6 +133,11 @@ impl SurfaceOracle {
         self.base_curvature.get().is_some()
             && (self.regional.is_none() || self.regional_curvature.get().is_some())
     }
+    /// Whether the measured facts that refine a cover are known: the curvature
+    /// certificate, and the height bounds or the reason why there are none.
+    pub(crate) fn visual_certificate_known(&self) -> bool {
+        self.visual_curvature_ready() && self.global_bounds.get().is_some()
+    }
     pub(crate) fn prepare_visual_curvature(&self) {
         self.base_curvature
             .get_or_init(|| self.base.curvature_pyramid());

@@ -175,20 +175,26 @@ fn register_hud_menu(world: &mut World) {
     else {
         return;
     };
-    menus.register_hud_menu(lunco_workbench_core::HudMenuGroup::BuiltIn, |ui, ctx| {
-        let Some(mut settings) = ctx.resource::<InputOverlaySettings>().copied() else {
+    menus.register_hud_menu(lunco_workbench_core::HudMenuGroup::BuiltIn, |menu, ctx| {
+        let Some(settings) = ctx.resource::<InputOverlaySettings>().copied() else {
             return;
         };
-        if let Some(choice) = (lunco_workbench_core::HudVisibility {
+        let visibility = lunco_workbench_core::HudVisibility {
             enabled: settings.enabled.unwrap_or(false),
             available: true,
-        })
-        .menu_row(ui, "Input HUD", settings.enabled)
-        .choice
-        {
-            settings.enabled = choice;
-            ctx.set_resource(settings);
-        }
+        };
+        menu.hud(
+            "input",
+            "Input HUD",
+            visibility,
+            settings.enabled,
+            move |ctx, enabled| {
+                ctx.set_resource(InputOverlaySettings {
+                    enabled,
+                    ..settings
+                });
+            },
+        );
     });
 }
 

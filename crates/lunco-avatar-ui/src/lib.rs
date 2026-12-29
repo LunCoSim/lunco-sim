@@ -60,74 +60,33 @@ impl Default for RoverNameTagSettings {
     }
 }
 
-/// Register the avatar's Twin-scoped safety policy in the existing Settings
-/// menu. The movement system and this row call the same policy reader, so the
-/// UI never maintains a second setting cache or infers state from a camera.
-pub fn register_avatar_settings(world: &mut World) {
-    let Some(mut menus) = world.get_resource_mut::<lunco_workbench_core::WorkbenchMenuRegistry>()
-    else {
-        return;
+/// The avatar's safety policy of the active Twin, as the movement system reads it.
+fn collision_rows(rows: &mut Rows, ctx: &mut PanelCtx) {
+    let policy = avatar_soil_collision_policy(ctx.resource::<lunco_workspace::WorkspaceResource>());
+    let allowed = match policy {
+        Ok(AvatarSoilCollisionPolicy::Unavailable) => {
+            rows.note("No active Twin settings manifest; avatar collision remains enabled.");
+            return;
+        }
+        Err(error) => {
+            rows.problem(format!("Avatar collision setting error: {error}"));
+            rows.note("Collision remains enabled until the value is repaired.");
+            return;
+        }
+        Ok(policy) => policy == AvatarSoilCollisionPolicy::ThroughSoilAllowed,
     };
-    menus.register_settings_submenu("Avatar", |ui, ctx| {
-        ui.label(
-            egui::RichText::new("Avatar collision")
-                .text_style(lunco_theme::TypographyRole::Label.text_style())
-                .weak(),
-        );
-        let policy =
-            avatar_soil_collision_policy(ctx.resource::<lunco_workspace::WorkspaceResource>());
-        match &policy {
-            Ok(AvatarSoilCollisionPolicy::ThroughSoilAllowed) => {
-                ui.label(
-                    egui::RichText::new(
-                        "The avatar bypasses projected colliders in the active Twin.",
-                    )
-                    .weak(),
-                );
-            }
-            Ok(AvatarSoilCollisionPolicy::CollisionEnabled) => {
-                ui.label(
-                    egui::RichText::new("Projected colliders block avatar movement by default.")
-                        .weak(),
-                );
-            }
-            Ok(AvatarSoilCollisionPolicy::Unavailable) => {
-                ui.label(
-                    egui::RichText::new(
-                        "No active Twin settings manifest; avatar collision remains enabled.",
-                    )
-                    .weak()
-                    .italics(),
-                );
-            }
-            Err(error) => {
-                ui.colored_label(
-                    egui::Color32::LIGHT_RED,
-                    format!("Avatar collision setting error: {error}"),
-                );
-                ui.label(
-                    egui::RichText::new("Collision remains enabled until the value is repaired.")
-                        .weak(),
-                );
-            }
-        }
-        if matches!(
-            &policy,
-            Ok(AvatarSoilCollisionPolicy::CollisionEnabled)
-                | Ok(AvatarSoilCollisionPolicy::ThroughSoilAllowed)
-        ) {
-            let mut allowed = matches!(&policy, Ok(AvatarSoilCollisionPolicy::ThroughSoilAllowed));
-            if ui
-                .checkbox(&mut allowed, "Allow avatar through soil (unsafe)")
-                .changed()
-            {
+    rows.hint("Projected colliders block avatar movement by default. This lets the avatar pass through them in the active Twin.")
+        .flag(
+            "through_soil",
+            "Allow avatar through soil (unsafe)",
+            allowed,
+            |ctx, on| {
                 ctx.trigger(lunco_workspace::SetTwinSetting {
-                    key: AVATAR_ALLOW_THROUGH_SOIL_SETTING.to_string(),
-                    value: lunco_workspace::TwinSettingInput::Bool(allowed),
+                    key: AVATAR_ALLOW_THROUGH_SOIL_SETTING.to_owned(),
+                    value: lunco_workspace::TwinSettingInput::Bool(on),
                 });
-            }
-        }
-    });
+            },
+        );
 }
 
 /// Surface-mode readout for the avatar's current body.
@@ -379,7 +338,7 @@ impl Plugin for AvatarUiPlugin {
                 .run_if(status_visible)
                 .run_if(lunco_exposure_core::publication_due()),
         );
-        app.add_systems(Startup, register_avatar_settings);
+        lunco_ui::settings_panel::register_settings_page(app, "avatar", "Avatar", collision_rows);
         app.add_systems(
             lunco_workbench_core::SceneOverlayContextPass,
             draw_rover_name_tags,

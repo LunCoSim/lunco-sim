@@ -32,6 +32,8 @@ pub(crate) fn register(app: &mut App) {
         PostUpdate,
         report_terrain_stream_status
             .after(lunco_terrain_surface::stream_viz::TerrainPresentationSet::PublishDemands)
+            // What a recording could not complete in this frame holds its picture.
+            .after(lunco_core_runtime::PresentationSettleSet)
             .run_if(resource_exists::<lunco_status_core::status_bus::StatusBus>),
     );
     app.add_systems(
@@ -59,6 +61,8 @@ pub(crate) fn register(app: &mut App) {
     app.add_systems(
         Update,
         mirror_recording_to_terrain_frame_driven
+            // The frame that starts a take can already be its first picture.
+            .after(lunco_capture::screenshot::OfflineRecordingReadinessSet)
             .before(lunco_terrain_surface::stream_viz::update_lod_tiles)
             .run_if(resource_exists::<lunco_capture::screenshot::OfflineRecordingState>),
     );
@@ -626,12 +630,7 @@ fn report_terrain_stream_status(
     let Some(mut bus) = bus else { return };
     const STREAM_SOURCE: &str = lunco_status_core::status_bus::TERRAIN_SOURCE;
     const DERIVED_SOURCE: &str = lunco_status_core::status_bus::TERRAIN_DERIVED_SOURCE;
-    // A resident count can reach the selected count before the last bake or
-    // render-material publication finishes. Keep the typed live state active
-    // until both fulfilment dimensions settle; otherwise the readiness gate
-    // sees a false idle transition and the overlay disappears too early.
-    let streaming = status.failed == 0
-        && (status.pending > 0 || (status.wanted > 0 && status.resident < status.wanted));
+    let streaming = status.is_streaming();
     let completed = mirror.streaming
         && status.failed == 0
         && status.wanted > 0

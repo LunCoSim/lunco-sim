@@ -131,7 +131,7 @@ private dock layout.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
-│ File  Edit  View  Window  Help   [Cmd+P]   [title]   ⏮▶⏸  [tabs]   │ ← merged title bar
+│ File  Edit  View  Settings  Help  Time  ⏸   [title]   [tabs]  – □ × │ ← merged title bar
 ├───┬─────────────────────────────────────────────────────┬───────────┤
 │   │                                                     │           │
 │ A │                                                     │           │
@@ -153,20 +153,12 @@ private dock layout.
 
 **Layout regions (from outside in):**
 
-1. **Merged menu/title bar (top)** — File (including Network) / Edit / View / Window / Help menus,
-   the centered application title, transport pause/resume, perspective tabs,
-   and native window controls. All controls share one full-height row and the
-   title-bar height/control-size tokens from `lunco-theme`; the title remains a
-   visual centre marker and never owns input. The workbench measures the full
-   direct-menu row against egui's live available width and the measured
-   right-side transport, perspective, and window-control group. When those
-   groups cannot coexist, File and View stay direct and the remaining
-   registered menus are exposed under an accessible `More` menu; no command
-   callback or menu state is duplicated. The menu/title panel owns a separate
-   foreground egui `Ui`; the background body uses its remaining rectangle.
-   Scene-loading backdrops, notices, HUDs, and dock windows therefore cannot
-   hide the menu or take its input. File's open and recent-Twin actions remain
-   available while a scene is loading.
+1. **Merged menu/title bar (top)** — the menus, pause/resume, the application
+   title, the perspective tabs and the window buttons. It is the HTML surface
+   `workbench_menu_bar` (`assets/ui/menu_bar.html`) over a strip of
+   `theme.spacing.titlebar_height` that the dock leaves free; see
+   [Menus](#31b-menus). It is an application surface, so scenes, loading
+   backdrops, notices and HUDs cannot hide it.
 2. **Workbench body (below the title bar)** — side browser,
    viewport, properties/inspector, and the toggleable bottom panel are arranged
    around the persistent central viewport.
@@ -372,12 +364,11 @@ paints before egui and stays below every egui tier. Tutorial presentation uses
 `lunco_workbench_guided_ui::GUIDED_OVERLAY_ORDER` (`UI_ORDER`) for its ring,
 coach/recovery card, and completion prompt; its lesson HUD is a specific-HUD
 readout. Its painter/input scrims use the shared
-`GUIDED_SCRIM_ORDER` (`egui::Order::Background`). Workbench menus and window
-controls use egui's `Foreground` order, so opening a menu has deterministic
+`GUIDED_SCRIM_ORDER` (`egui::Order::Background`). The title bar and its
+menus are an application surface above egui, so opening a menu has deterministic
 visual and input precedence over both tutorial layers. The tutorial content region
-still starts
-below the measured menu-bar rect; no duplicate title-bar offset or layer-order
-heuristic is allowed. The tutorial draw systems are chained within that layer,
+starts below the landmark `menu.bar`, which the title bar measures; no duplicate
+title-bar offset or layer-order heuristic is allowed. The tutorial draw systems are chained within that layer,
 so HUD, spotlight, coach, and recovery surfaces do not depend on scheduler
 interleaving.
 
@@ -437,6 +428,40 @@ interface at about 15 FPS, whatever the target, so the loading notice moves and
 the processor is left to the load. Continuous pacing demand (offline recording,
 `--no-throttle`) and `SimulationExecutionMode::MaxSpeed` run unpaced, and
 unfocused windows keep the host's reactive update modes.
+
+### 3.1b Menus
+
+A menu entry is data. A crate that adds entries registers a function
+`Fn(&mut MenuRows, &MenuCtx)` in `WorkbenchMenuRegistry`; it reads the World and
+describes the rows as they are now, and each row carries what it runs:
+
+```rust
+menus.register_custom_menu("Camera", |menu, ctx| {
+    menu.item("orbit", "Orbit", |ctx| ctx.trigger(Orbit {}))
+        .shortcut("Ctrl+O")
+        .enabled(ctx.resource::<Target>().is_some(), "Nothing is selected");
+    menu.menu("views", "Views", |menu| { /* a list */ });
+});
+```
+
+- **A key is a path**: `camera.orbit`, from the ids of the menu and its rows. Keys
+  do not follow labels. A row takes `.check(on)`, `.radio(on)`, `.hint(text)` and
+  `.stay_open()`; one that is not enabled always says why.
+- **`shell_menus`** (`crates/lunco-workbench/src`) has the shell's own rows and
+  asks the registry for the others, also those of Rhai. **`menu_bar`** publishes the
+  bar, describes a menu when it opens and again while it is open, and runs choices.
+  Nothing is described while every menu is closed.
+- **`InspectMenus {menu}`** lists the menus or the rows of one, with the reason why a
+  row is disabled. **`ChooseMenuEntry {entry}`** runs a row without opening a menu.
+  It refuses an unknown key with the ones there are, and a disabled row with its
+  reason.
+- **Landmarks**: each button and each shown row is the landmark `menu.<key>`, a tab
+  is `menu.perspective.<id>`, and the bar is `menu.bar`.
+- **A narrow window** keeps File and View, and puts the others under **More** and the
+  tabs in one list. The bar measures itself; keys stay the same.
+
+The editor scene test `network_menu_profile` drives the bar with the pointer and the
+keyboard.
 
 ### 3.2 Contract-only integrations
 
@@ -1379,23 +1404,18 @@ card closes the now-unused singleton through the shell's pending layout
 request boundary. Closing the dock leaves the card accessible as
 a floating HUD; switching perspectives still respects its authored scope.
 Named guidance and HTML surfaces may supply human-readable titles separately
-from their stable identities. Native interaction acceptance uses measured
-landmarks in `InspectGuidedHud` and `scripts/api/test_hud_visibility.py`.
+from their stable identities. `scripts/api/test_hud_visibility.py` makes the HUD
+choices with `ChooseMenuEntry` and reads the result back.
 
-Settings submenus are content-sized in both axes, capped at 640 logical px in
-width and 24 interaction rows in height. They become vertically scrollable
-only when their registered controls exceed that height; the submenu itself
-does not reserve unused popup space. A bounded Rhai-contributed menu uses the
-shared `lunco_workbench::menu_popup_max_width` helper with the egui content viewport,
-then fixes the popup width before laying out wrapped rows; this prevents long
-labels from replacing the viewport-safe width with an intrinsic content width.
+The Settings menu holds the themes, one entry for each page of the
+[Settings panel](runtime-authored-ui.md#property-panels) and the submenus that Rhai
+contributes. A native crate adds a page of rows, never a menu. A submenu that Rhai
+contributes scrolls when it is longer than the window has room for.
 
-The native Updates submenu follows that shared container. Its build identity is
-an explicit Version, GitHub Actions build/run attempt, and Update channel
-block; the run label is available only for CI-stamped nightly versions, while
-local builds say that the GitHub build is unavailable. The submenu does not
-use the source revision as a substitute build number or add a feature-local
-minimum width.
+The Updates page says which build runs: a Version, the GitHub Actions build and run
+attempt, and the update channel. The run is known only for CI-stamped nightly
+versions; a local build says that the GitHub build is unavailable. The page does not
+use the source revision as a substitute build number.
 
 **Don't** invent per-feature JSON files for new settings. **Do**
 keep the intentional exceptions separate, each for a documented

@@ -74,7 +74,7 @@ pub(crate) fn register_runtime_hud_menu(world: &mut World) {
         lunco_workbench_core::HudMenuGroup::BuiltIn,
         lunco_workbench_core::HudMenuGroup::Twin,
     ] {
-        menus.register_hud_menu(group, move |ui, ctx| {
+        menus.register_hud_menu(group, move |menu, ctx| {
             let Some(state) = ctx.resource::<RuntimeUiManifestState>() else {
                 return;
             };
@@ -84,61 +84,36 @@ pub(crate) fn register_runtime_hud_menu(world: &mut World) {
             let gates = ctx.resource::<RuntimeUiGates>();
             let workspace = ctx.resource::<WorkspaceResource>();
             let exposures = ctx.resource::<EngineExposures>();
-            let rows: Vec<_> = state
-                .menu_surfaces(group, workspace)
-                .map(|surface| {
-                    let visibility = exposures
-                        .filter(|_| state.hud_admitted(&surface.id))
-                        .map_or(
-                            lunco_workbench_core::HudVisibility {
-                                enabled: state.hud_enabled(
-                                    &surface.id,
-                                    surface.setting.as_deref(),
-                                    surface.setting_default,
-                                    workspace,
-                                ),
-                                available: false,
-                            },
-                            |exposures| {
-                                state.hud_visibility(surface, exposures, layout, gates, workspace)
-                            },
-                        );
-                    (
-                        surface.id.clone(),
-                        surface.title.clone().unwrap_or_else(|| surface.id.clone()),
-                        visibility,
-                        state.hud_visibility_overrides.get(&surface.id).copied(),
-                        state.hud_admitted(&surface.id),
-                    )
-                })
-                .collect();
-            for (id, title, visibility, preference, admitted) in rows {
-                let row = ui.push_id(&id, |ui| {
-                    ui.add_enabled_ui(admitted, |ui| visibility.menu_row(ui, title, preference))
-                        .inner
-                });
-                let rect = row.response.rect.intersect(ui.clip_rect());
-                if rect.is_positive() {
-                    ctx.landmark(format!("hud.runtime.{id}"), rect);
-                }
-                for (key, rect) in [
-                    ("auto", row.inner.automatic),
-                    ("show", row.inner.show),
-                    ("hide", row.inner.hide),
-                ] {
-                    let rect = rect.intersect(ui.clip_rect());
-                    if rect.is_positive() {
-                        ctx.landmark(format!("hud.runtime.{id}.{key}"), rect);
-                    }
-                }
-                if let Some(visible) = row.inner.choice {
-                    ctx.trigger(RuntimeHudMenuSelection {
-                        id,
-                        visible,
-                        revision,
-                        twin,
-                    });
-                }
+            for surface in state.menu_surfaces(group, workspace) {
+                let admitted = state.hud_admitted(&surface.id);
+                let visibility = exposures.filter(|_| admitted).map_or(
+                    lunco_workbench_core::HudVisibility {
+                        enabled: state.hud_enabled(
+                            &surface.id,
+                            surface.setting.as_deref(),
+                            surface.setting_default,
+                            workspace,
+                        ),
+                        available: false,
+                    },
+                    |exposures| state.hud_visibility(surface, exposures, layout, gates, workspace),
+                );
+                let id = surface.id.clone();
+                menu.hud(
+                    &lunco_workbench_core::menu_id(&surface.id),
+                    surface.title.clone().unwrap_or_else(|| surface.id.clone()),
+                    visibility,
+                    state.hud_visibility_overrides.get(&surface.id).copied(),
+                    move |ctx, visible| {
+                        ctx.trigger(RuntimeHudMenuSelection {
+                            id: id.clone(),
+                            visible,
+                            revision,
+                            twin,
+                        });
+                    },
+                )
+                .enabled(admitted, "This Twin does not admit the HUD");
             }
         });
     }
@@ -152,7 +127,6 @@ pub(crate) fn on_inspect_runtime_huds(
     layout: Option<Res<WorkbenchSnapshot>>,
     gates: Option<Res<RuntimeUiGates>>,
     workspace: Option<Res<WorkspaceResource>>,
-    anchors: Option<Res<lunco_workbench_core::presentation::HelpAnchors>>,
     ui_scale: Option<Res<UiScale>>,
     roots: Query<(
         &RuntimeUiSurface,
@@ -202,30 +176,6 @@ pub(crate) fn on_inspect_runtime_huds(
             .map_or(HookValue::Unit, |(placement, scale)| {
                 rect_value(placement_physical_rect(placement.rect, scale))
             });
-        let menu = anchors
-            .as_ref()
-            .and_then(|anchors| anchors.get(&format!("hud.runtime.{}", surface.id)))
-            .map_or(HookValue::Unit, |rect| {
-                HookValue::Array(
-                    [rect.min.x, rect.min.y, rect.width(), rect.height()]
-                        .into_iter()
-                        .map(|value| HookValue::Float(f64::from(value)))
-                        .collect(),
-                )
-            });
-        let control = |suffix: &str| {
-            anchors
-                .as_ref()
-                .and_then(|anchors| anchors.get(&format!("hud.runtime.{}.{suffix}", surface.id)))
-                .map_or(HookValue::Unit, |rect| {
-                    HookValue::Array(
-                        [rect.min.x, rect.min.y, rect.width(), rect.height()]
-                            .into_iter()
-                            .map(|value| HookValue::Float(f64::from(value)))
-                            .collect(),
-                    )
-                })
-        };
         HookValue::map([
             ("id", HookValue::str(&surface.id)),
             (
@@ -236,9 +186,6 @@ pub(crate) fn on_inspect_runtime_huds(
                     "twin"
                 }),
             ),
-            ("menu_auto", control("auto")),
-            ("menu_show", control("show")),
-            ("menu_hide", control("hide")),
             (
                 "title",
                 HookValue::str(surface.title.as_deref().unwrap_or("Scene HUD")),
@@ -259,7 +206,6 @@ pub(crate) fn on_inspect_runtime_huds(
                 "scale",
                 scale.map_or(HookValue::Unit, |scale| HookValue::Float(f64::from(scale))),
             ),
-            ("menu", menu),
         ])
     })
     .collect();

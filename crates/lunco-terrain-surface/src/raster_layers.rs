@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use bevy::asset::AssetPath;
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 use lunco_api::queries::{
     ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQueryResult, api_param_array,
 };
@@ -162,15 +162,15 @@ fn finish_raster_layers(mut layers: ResMut<RasterLayers>) {
         return;
     }
     let mut finished = Vec::new();
-    layers.tasks.retain_mut(|(name, generation, task)| {
-        match future::block_on(future::poll_once(task)) {
+    layers.tasks.retain_mut(
+        |(name, generation, task)| match lunco_core_runtime::poll_work(task) {
             Some(result) => {
                 finished.push((name.clone(), *generation, result));
                 false
             }
             None => true,
-        }
-    });
+        },
+    );
     for (name, generation, result) in finished {
         let Some(layer) = layers.layers.get_mut(&name) else {
             continue;

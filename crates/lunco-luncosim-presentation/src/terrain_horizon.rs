@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use bevy::camera::visibility::RenderLayers;
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 
 use lunco_core::HorizonShadowTerrain;
 use lunco_core_runtime::async_work::ExternalWorkPermit;
@@ -243,7 +243,7 @@ pub(crate) fn finish_streamed_horizon_bakes(
                 });
             continue;
         }
-        let Some(result) = future::block_on(future::poll_once(&mut task.task)) else {
+        let Some(result) = lunco_core_runtime::poll_work(&mut task.task) else {
             continue;
         };
         commands.entity(entity).try_remove::<StreamedHorizonBake>();

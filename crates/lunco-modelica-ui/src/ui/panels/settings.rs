@@ -13,8 +13,7 @@ use lunco_exposure_core::EngineExposures;
 use lunco_modelica_library::LibrarySettings;
 use lunco_modelica_library::source_library::LibraryEditorIndexState;
 use lunco_ui::RuntimeUiForms;
-use lunco_workbench_core::commands::FocusPanel;
-use lunco_workbench_core::{PanelId, WorkbenchMenuRegistry, WorkbenchSnapshot};
+use lunco_workbench_core::{PanelId, WorkbenchSnapshot};
 
 use super::canvas_diagram::{CanvasSnapSettings, DiagramProjectionLimits, PaletteSettings};
 use super::code_editor::EditorSettings;
@@ -101,7 +100,8 @@ lunco_core::register_commands!(on_edit_modelica_setting, on_install_modelica_lib
 
 pub(crate) fn install(app: &mut App) {
     register_all_commands(app);
-    app.add_systems(Startup, register_menu_entry).add_systems(
+    lunco_ui::settings_panel::register_settings_link(app, "modelica", "Modelica", SETTINGS);
+    app.add_systems(
         Update,
         publish_settings
             .in_set(lunco_workbench_core::view_model::ViewModelSet)
@@ -109,20 +109,6 @@ pub(crate) fn install(app: &mut App) {
             .run_if(settings_visible)
             .run_if(lunco_exposure_core::publication_due()),
     );
-}
-
-fn register_menu_entry(menus: Option<ResMut<WorkbenchMenuRegistry>>) {
-    let Some(mut menus) = menus else {
-        return;
-    };
-    menus.register_settings_submenu("Modelica", |ui, ctx| {
-        if ui.button("Modelica settings…").clicked() {
-            ctx.trigger(FocusPanel {
-                id: SETTINGS.into(),
-            });
-            ui.close();
-        }
-    });
 }
 
 fn settings_visible(workbench: Option<Res<WorkbenchSnapshot>>) -> bool {

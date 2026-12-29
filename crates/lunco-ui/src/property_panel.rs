@@ -237,6 +237,68 @@ fn step_for(range: f64) -> f64 {
     }
 }
 
+/// A number type that a row can hold.
+pub trait RowNumber: Copy + Send + Sync + 'static {
+    /// The least and greatest value, for a type of whole numbers.
+    const WHOLE: Option<(f64, f64)>;
+    /// The value as the user reads it.
+    fn shown(self) -> f64;
+    /// The value for an entry within the row's limits.
+    fn entered(value: f64) -> Self;
+}
+
+impl RowNumber for f64 {
+    const WHOLE: Option<(f64, f64)> = None;
+    fn shown(self) -> f64 {
+        self
+    }
+    fn entered(value: f64) -> Self {
+        value
+    }
+}
+
+/// For the settings a render API takes as `f32`.
+impl RowNumber for f32 {
+    const WHOLE: Option<(f64, f64)> = None;
+    /// The shortest decimal that means this number: 0.1, not 0.10000000149.
+    fn shown(self) -> f64 {
+        self.to_string().parse().unwrap_or(f64::from(self))
+    }
+    fn entered(value: f64) -> Self {
+        value as f32
+    }
+}
+
+macro_rules! whole_row_number {
+    ($($number:ty)*) => {$(
+        impl RowNumber for $number {
+            const WHOLE: Option<(f64, f64)> = Some((<$number>::MIN as f64, <$number>::MAX as f64));
+            fn shown(self) -> f64 {
+                self as f64
+            }
+            fn entered(value: f64) -> Self {
+                value as $number
+            }
+        }
+    )*};
+}
+whole_row_number!(u8 u16 u32 u64 usize);
+
+/// An edit of one field of the resource `R`, as the rows take it.
+pub fn change<R, V>(
+    apply: impl Fn(&mut R, V) + Send + Sync + 'static,
+) -> impl Fn(&mut PanelCtx, V) + Send + Sync + 'static
+where
+    R: Resource<Mutability = bevy::ecs::component::Mutable> + Clone,
+{
+    move |ctx, value| {
+        if let Some(mut resource) = ctx.resource::<R>().cloned() {
+            apply(&mut resource, value);
+            ctx.set_resource(resource);
+        }
+    }
+}
+
 type Edit = Box<dyn Fn(&mut PanelCtx, &RowValue) + Send + Sync>;
 
 /// A row the user can change.
@@ -461,14 +523,22 @@ impl<'a> Rows<'a> {
         self.row("value", name, label, &[("value", value.as_ref())]);
     }
 
-    pub fn number(
+    /// A row for a number; a whole number type takes whole numbers it can hold.
+    pub fn number<N: RowNumber>(
         &mut self,
         name: &str,
         label: &str,
-        value: f64,
+        value: N,
         limits: Limits,
-        edit: impl Fn(&mut PanelCtx, f64) + Send + Sync + 'static,
+        edit: impl Fn(&mut PanelCtx, N) + Send + Sync + 'static,
     ) {
+        let limits = match N::WHOLE {
+            Some((min, max)) => {
+                let (from, to) = (limits.min.unwrap_or(min), limits.max.unwrap_or(max));
+                limits.whole().within(Some(from), Some(to))
+            }
+            None => limits,
+        };
         let text = |limit: Option<f64>| limit.map(|value| value.to_string()).unwrap_or_default();
         let key = self.row(
             if limits.slider { "slider" } else { "number" },
@@ -484,11 +554,11 @@ impl<'a> Rows<'a> {
         );
         self.field(
             key,
-            (value + 0.0).to_string(),
+            (value.shown() + 0.0).to_string(),
             Accepts::Number(limits),
             Box::new(move |ctx, value| {
                 if let RowValue::Number(value) = value {
-                    edit(ctx, *value);
+                    edit(ctx, N::entered(*value));
                 }
             }),
         );
@@ -611,6 +681,29 @@ impl<'a> Rows<'a> {
         );
     }
 
+    /// One of `options`, given as value and label. The label is also the key.
+    pub fn pick<T: PartialEq + Clone + Send + Sync + 'static>(
+        &mut self,
+        name: &str,
+        label: &str,
+        chosen: &T,
+        options: impl IntoIterator<Item = (T, String)>,
+        edit: impl Fn(&mut PanelCtx, T) + Send + Sync + 'static,
+    ) {
+        let options: Vec<_> = options.into_iter().collect();
+        let shown = options.iter().find(|(value, _)| value == chosen);
+        let shown = shown.map_or("", |(_, label)| label).to_owned();
+        let keys: Vec<_> = options
+            .iter()
+            .map(|(_, label)| (label.clone(), label.clone()))
+            .collect();
+        self.choice(name, label, &shown, keys, move |ctx, key| {
+            if let Some((value, _)) = options.iter().find(|(_, label)| label == key) {
+                edit(ctx, value.clone());
+            }
+        });
+    }
+
     pub fn text(
         &mut self,
         name: &str,
@@ -654,6 +747,24 @@ impl<'a> Rows<'a> {
         edit: impl Fn(&mut PanelCtx) + Send + Sync + 'static,
     ) {
         let key = self.row("action", name, label, &[]);
+        self.press(key, edit);
+    }
+
+    /// A value with a button beside it, such as the state of a download.
+    pub fn task(
+        &mut self,
+        name: &str,
+        label: &str,
+        value: &str,
+        button: &str,
+        edit: impl Fn(&mut PanelCtx) + Send + Sync + 'static,
+    ) {
+        let more = [("value", value), ("button", button)];
+        let key = self.row("task", name, label, &more);
+        self.press(key, edit);
+    }
+
+    fn press(&mut self, key: String, edit: impl Fn(&mut PanelCtx) + Send + Sync + 'static) {
         self.edits.insert(
             key,
             EditableRow {
@@ -688,6 +799,21 @@ mod tests {
         assert!(row("1.5").unwrap_err().contains("outside 0 to 1"));
         assert!(row("NaN").is_err());
         assert!(read(Accepts::Number(Limits::free(1.0).whole()), "2.5").is_err());
+    }
+
+    #[test]
+    fn a_number_type_sets_what_its_row_takes() {
+        assert_eq!(0.1f32.shown(), 0.1);
+        assert_eq!(f32::entered(0.1), 0.1f32);
+        assert_eq!(u16::WHOLE, Some((0.0, 65535.0)));
+        let open = HashMap::default();
+        let mut rows = Rows::new("panel", "subject".to_owned(), &open);
+        rows.number("count", "Count", 3u16, Limits::free(1.0), |_, _: u16| {});
+        let row = &rows.edits["subject//count"];
+        assert_eq!(row.read("7"), Ok(RowValue::Number(7.0)));
+        for refused in ["7.5", "-1", "65536"] {
+            assert!(row.read(refused).is_err(), "{refused}");
+        }
     }
 
     #[test]

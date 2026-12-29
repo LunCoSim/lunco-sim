@@ -410,6 +410,9 @@ wall-time demand already clipped, distinct from the recoverable pending duration
 The time owner's configured admission produces zero clipped demand. The profile
 still does not move fixed work off the GUI thread or guarantee real-time cadence.
 
+A browser page that follows a host does not raise the coupling barrier: see
+`ModelResultAdmission` in [the co-simulation domain](22-domain-cosim.md).
+
 Hard UI responsiveness and wall-clock physics cadence require one dedicated
 simulation owner that runs the **whole causal tick** in its own `App`/`World`:
 co-simulation, Rhai hooks, event barriers, physics, and derived authoritative

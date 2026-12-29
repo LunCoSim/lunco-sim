@@ -12,10 +12,10 @@
 //! between which every other main and fixed schedule is present, and an entry
 //! is rebuilt only when its schedule's system count changes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use bevy::ecs::component::{ComponentId, Components};
-use bevy::ecs::schedule::Schedules;
+use bevy::ecs::schedule::{InternedScheduleLabel, Schedules};
 use bevy::ecs::system::SystemAccess;
 use bevy::prelude::*;
 use lunco_api_core::{ApiErrorCode, ApiQuerySchema, ApiValue, api_value};
@@ -69,23 +69,20 @@ pub(crate) fn install(app: &mut App) {
 fn capture_schedule_inventory(
     schedules: Res<Schedules>,
     components: &Components,
+    mut captured: Local<HashMap<InternedScheduleLabel, usize>>,
     mut inventory: ResMut<ScheduleInventory>,
 ) {
     for (label, schedule) in schedules.iter() {
+        let count = schedule.systems_len();
+        if captured.get(&schedule.label()) == Some(&count) {
+            continue;
+        }
         let Ok(systems) = schedule.systems_with_access() else {
             continue;
         };
-        let key = format!("{label:?}");
-        let count = schedule.systems_len();
-        if inventory
-            .entries
-            .get(&key)
-            .is_some_and(|entry| entry.systems == count)
-        {
-            continue;
-        }
         let entry = inventory_entry(systems.map(|(_, system)| system), components);
-        inventory.entries.insert(key, entry);
+        inventory.entries.insert(format!("{label:?}"), entry);
+        captured.insert(schedule.label(), count);
     }
 }
 

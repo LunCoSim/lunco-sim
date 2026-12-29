@@ -404,7 +404,7 @@ different Twins resolve the same authored identifier differently.
 ## Exporting a scene with local references
 
 Another USD tool has no resolver for `lunco://` and `twin://`. `ExportScene`
-(`lunco-workspace/src/export.rs`) writes one scene and everything it names into
+(`lunco-usd-commands/src/scene_export.rs`) writes one scene and everything it names into
 a zip archive in which every path is relative. The user's side is in
 [usd-external-tools.md](../usd-external-tools.md#opening-a-scene-of-a-twin).
 `ExportTwin` is the other export: it packs a Twin folder for LunCoSim and

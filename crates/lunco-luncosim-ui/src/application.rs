@@ -121,6 +121,25 @@ fn parse_record_preset(
     Ok(preset)
 }
 
+fn parse_record_encoder(
+    args: &[String],
+) -> Result<lunco_capture::screenshot::OfflineVideoEncoder, String> {
+    let mut encoder = lunco_capture::screenshot::OfflineVideoEncoder::default();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let value = if arg == "--record-encoder" {
+            args.next()
+                .ok_or_else(|| "`--record-encoder` needs x264 or card".to_string())?
+        } else if let Some(value) = arg.strip_prefix("--record-encoder=") {
+            value
+        } else {
+            continue;
+        };
+        encoder = lunco_capture::screenshot::OfflineVideoEncoder::parse(value)?;
+    }
+    Ok(encoder)
+}
+
 fn parse_recording_args(
     args: &[String],
 ) -> Result<
@@ -678,6 +697,8 @@ pub fn run_gui() -> AppExit {
     if args.iter().any(|arg| arg == "--fresh-session") {
         lunco_twin::request_isolated_run();
     }
+    #[cfg(target_family = "wasm")]
+    lunco_luncosim_core::page_log::install();
     if offscreen {
         lunco_luncosim_core::log_build_identity("offscreen");
         return run_single_world(true, options);
@@ -724,7 +745,7 @@ struct GuiOptions {
     scene_loading: lunco_workspace::scene_settings::SceneLoadingCli,
     render_profile: LunCoSimRenderProfile,
     render_quality: Option<lunco_render::RenderingQuality>,
-    record_preset: lunco_capture::screenshot::OfflineVideoPreset,
+    record_video: lunco_capture::screenshot::OfflineVideoSettings,
     /// `--record-allow-sleep` was not given: a take keeps the computer awake.
     record_keep_awake: bool,
     /// `--record-profile`: a take reports where a picture's time goes.
@@ -771,7 +792,10 @@ impl GuiOptions {
             scene_loading: lunco_workspace::scene_settings::parse_scene_loading_cli(args)?,
             render_profile: parse_render_profile(args)?,
             render_quality: parse_render_quality(args)?,
-            record_preset: parse_record_preset(args)?,
+            record_video: lunco_capture::screenshot::OfflineVideoSettings {
+                preset: parse_record_preset(args)?,
+                encoder: parse_record_encoder(args)?,
+            },
             record_keep_awake: !args.iter().any(|arg| arg == "--record-allow-sleep"),
             record_profile: args.iter().any(|arg| arg == "--record-profile"),
             recording,
@@ -799,14 +823,14 @@ impl GuiOptions {
     /// Install the recording the command line requested in the World that
     /// renders and captures it.
     fn install_recording(
-        preset: lunco_capture::screenshot::OfflineVideoPreset,
+        video: lunco_capture::screenshot::OfflineVideoSettings,
         keep_awake: bool,
         profile: bool,
         recording: Option<lunco_capture::screenshot::OfflineRecordingRequest>,
         record_limit: Option<lunco_capture::screenshot::OfflineRecordLimit>,
         app: &mut App,
     ) {
-        app.insert_resource(lunco_capture::screenshot::OfflineVideoSettings { preset });
+        app.insert_resource(video);
         app.insert_resource(lunco_capture::screenshot::OfflineRecordingKeepAwake(
             keep_awake,
         ));
@@ -894,7 +918,7 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
         scene_loading,
         render_profile,
         render_quality,
-        record_preset,
+        record_video,
         record_keep_awake,
         record_profile,
         recording,
@@ -932,7 +956,7 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
     }
 
     GuiOptions::install_recording(
-        record_preset,
+        record_video,
         record_keep_awake,
         record_profile,
         recording,
@@ -1030,7 +1054,7 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         scene_loading: scene_loading_cli,
         render_profile,
         render_quality,
-        record_preset,
+        record_video,
         record_keep_awake,
         record_profile,
         recording,
@@ -1058,7 +1082,7 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
     // grants the simulation's held clock.
     apply_render_quality_override(&mut app, render_quality);
     GuiOptions::install_recording(
-        record_preset,
+        record_video,
         record_keep_awake,
         record_profile,
         recording,
@@ -2094,6 +2118,9 @@ fn default_plugins_with_profile(
             },
             ..default()
         });
+    // The page installed its own log (`run_gui`).
+    #[cfg(target_family = "wasm")]
+    let group = group.disable::<bevy::log::LogPlugin>();
 
     let vertical = std::env::args().any(|a| a == "--vertical");
 

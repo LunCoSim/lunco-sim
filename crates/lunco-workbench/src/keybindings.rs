@@ -282,16 +282,12 @@ pub(super) fn install(app: &mut App) {
     use lunco_core::AppSceneExt;
     app.init_scene_resource::<PendingBindings>()
         .add_systems(Update, report_outcomes);
-    app.world_mut()
-        .resource_mut::<WorkbenchMenuRegistry>()
-        .register_settings_submenu("Keybindings", |ui, ctx| {
-            if ui.button("Edit keybindings…").clicked() {
-                ctx.trigger(FocusPanel {
-                    id: PANEL.as_str().into(),
-                });
-                ui.close();
-            }
-        });
+    lunco_ui::settings_panel::register_settings_link(
+        app,
+        "keybindings",
+        "Keybindings",
+        PANEL.as_str(),
+    );
     super::keybindings_panel::install(app);
     app.init_resource::<CommandCatalog>()
         .add_systems(Startup, prepare_catalog)

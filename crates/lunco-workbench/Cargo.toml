@@ -24,6 +24,8 @@ lunco-api = { path = "../lunco-api" }
 lunco-api-core = { path = "../lunco-api-core" }
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-assets-runtime = { path = "../lunco-assets-runtime" }
+bevy_hui = { workspace = true }
+lunco-notifications-core = { path = "../lunco-notifications-core" }
 lunco-ui = { path = "../lunco-ui" }
 lunco-exposure-core = { path = "../lunco-exposure-core" }
 lunco-storage = { path = "../lunco-storage" }

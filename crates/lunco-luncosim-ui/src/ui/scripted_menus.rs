@@ -6,7 +6,6 @@ use std::{
 };
 
 use bevy::prelude::*;
-use bevy_egui::egui;
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{Command, on_command, register_commands};
 use lunco_hooks::HookValue;
@@ -17,7 +16,7 @@ use lunco_scripting_rhai_core::ui_bridge::{
 };
 use lunco_ui::RuntimeUiActionScope;
 use lunco_workbench_core::{
-    MenuCallback, MenuCtx, WorkbenchMenuRegistry,
+    MenuContribution, MenuCtx, MenuRows, WorkbenchMenuRegistry,
     presentation::{ViewportPlaceholder, ViewportPlaceholderAction},
 };
 
@@ -445,8 +444,6 @@ fn materialize_items(items: &[ScriptWorkbenchMenuItem]) -> Vec<BoundMenuItem> {
         .collect()
 }
 
-const SCRIPT_MENU_MAX_WIDTH: f32 = 280.0;
-const SCRIPT_MENU_MAX_HEIGHT: f32 = 360.0;
 const SHELL_MENU_LABELS: &[&str] = &["File", "Edit", "View", "Settings", "Help", "Time", "More"];
 
 pub(crate) fn on_script_ui_request(
@@ -497,13 +494,13 @@ pub(crate) fn on_script_ui_request(
         .iter()
         .map(|menu| {
             let items = Arc::new(materialize_items(&menu.items));
-            let callback = scripted_menu_callback(root, provider_twin_id, items.clone());
+            let describe = scripted_menu(root, provider_twin_id, items.clone());
             (
                 menu.order,
                 menu.separator_before,
                 menu.label.clone(),
                 items,
-                callback,
+                describe,
             )
         })
         .collect::<Vec<_>>();
@@ -511,27 +508,27 @@ pub(crate) fn on_script_ui_request(
         .iter()
         .map(|submenu| {
             let items = Arc::new(materialize_items(&submenu.items));
-            let callback = scripted_menu_callback(root, provider_twin_id, items.clone());
+            let describe = scripted_menu(root, provider_twin_id, items.clone());
             (
                 submenu.order,
                 submenu.separator_before,
                 submenu.label.clone(),
                 items,
-                callback,
+                describe,
             )
         })
         .collect::<Vec<_>>();
     let mut trees = Vec::with_capacity(installed.len());
-    let mut callbacks = Vec::with_capacity(installed.len());
-    for (order, separator_before, label, items, callback) in installed {
+    let mut described = Vec::with_capacity(installed.len());
+    for (order, separator_before, label, items, describe) in installed {
         trees.push((order, separator_before, label.clone(), items));
-        callbacks.push((order, separator_before, label, callback));
+        described.push((order, separator_before, label, describe));
     }
     let mut settings_trees = Vec::with_capacity(installed_settings.len());
-    let mut settings_callbacks = Vec::with_capacity(installed_settings.len());
-    for (order, separator_before, label, items, callback) in installed_settings {
+    let mut settings_described = Vec::with_capacity(installed_settings.len());
+    for (order, separator_before, label, items, describe) in installed_settings {
         settings_trees.push((order, separator_before, label.clone(), items));
-        settings_callbacks.push((order, separator_before, label, callback));
+        settings_described.push((order, separator_before, label, describe));
     }
     // Track reserved roots synchronously as well as committed ECS entities:
     // several replacements in one flush must retire every outgoing tree.
@@ -559,40 +556,42 @@ pub(crate) fn on_script_ui_request(
             },
         );
     }
-    menus.replace_scripted_menus(provider.clone(), *twin_id, callbacks);
-    menus.replace_scripted_settings_submenus(provider.clone(), *twin_id, settings_callbacks);
+    menus.replace_scripted_menus(provider.clone(), *twin_id, described);
+    menus.replace_scripted_settings_submenus(provider.clone(), *twin_id, settings_described);
     if let Some(workspace) = workspace.as_deref() {
         super::refresh_viewport_placeholder(workspace, &tools, &providers, &mut placeholder);
     }
 }
 
-fn scripted_menu_callback(
+fn scripted_menu(
     root: Entity,
     provider_twin_id: Option<u64>,
-    rendered: Arc<Vec<BoundMenuItem>>,
-) -> MenuCallback {
-    Arc::new(move |ui, ctx| {
-        // An immutable installation has its own pointer identity. A release
-        // from a replaced contribution cannot activate its successor.
+    items: Arc<Vec<BoundMenuItem>>,
+) -> MenuContribution {
+    Arc::new(move |menu, ctx| {
+        // A choice made after the owner was replaced is refused by its scope.
         let workspace = ctx.resource::<lunco_workspace::WorkspaceResource>();
-        let scene = ctx.resource::<lunco_core::SceneTransitionCoordinator>();
-        let scope = RuntimeUiActionScope::capture_owner(workspace);
-        let enabled = scope.validate(workspace, scene).is_ok();
-        ui.push_id((root, scope.owner_twin_id, scope.lifetime), |ui| {
-            ui.add_enabled_ui(enabled, |ui| {
-                let mut availability = ActionAvailabilityCache::new();
-                draw_items(
-                    ui,
-                    ctx,
-                    &rendered,
-                    scope,
-                    root,
-                    provider_twin_id,
-                    &mut availability,
-                )
-            });
-        });
+        let source = MenuSource {
+            scope: RuntimeUiActionScope::capture_owner(workspace),
+            root,
+            twin_id: provider_twin_id,
+        };
+        describe_items(
+            menu,
+            ctx,
+            &items,
+            source,
+            &mut ActionAvailabilityCache::new(),
+        );
     })
+}
+
+/// The provider a menu row belongs to.
+#[derive(Clone, Copy)]
+struct MenuSource {
+    scope: RuntimeUiActionScope,
+    root: Entity,
+    twin_id: Option<u64>,
 }
 
 pub(crate) fn clear_scripted_menus_on_twin_closed(
@@ -619,108 +618,62 @@ pub(crate) fn clear_scripted_menus_on_twin_closed(
     }
 }
 
-fn draw_items(
-    ui: &mut egui::Ui,
-    ctx: &mut MenuCtx,
+fn describe_items(
+    menu: &mut MenuRows,
+    ctx: &MenuCtx,
     items: &[BoundMenuItem],
-    scope: RuntimeUiActionScope,
-    provider_root: Entity,
-    provider_twin_id: Option<u64>,
-    availability: &mut ActionAvailabilityCache,
-) {
-    let max_width = lunco_workbench::menu_popup_max_width(
-        ui.ctx().content_rect().width(),
-        SCRIPT_MENU_MAX_WIDTH,
-    );
-    ui.set_max_width(max_width);
-    egui::ScrollArea::vertical()
-        .max_width(max_width)
-        .max_height(SCRIPT_MENU_MAX_HEIGHT)
-        .auto_shrink([true, true])
-        .show(ui, |ui| {
-            draw_items_inner(
-                ui,
-                ctx,
-                items,
-                scope,
-                provider_root,
-                provider_twin_id,
-                availability,
-            )
-        });
-}
-
-fn draw_items_inner(
-    ui: &mut egui::Ui,
-    ctx: &mut MenuCtx,
-    items: &[BoundMenuItem],
-    scope: RuntimeUiActionScope,
-    provider_root: Entity,
-    provider_twin_id: Option<u64>,
+    source: MenuSource,
     availability: &mut ActionAvailabilityCache,
 ) {
     if items.is_empty() {
-        ui.label(egui::RichText::new("No entries available").weak().italics());
-        return;
+        menu.note("No entries available");
     }
-    let tools = ctx.resource::<lunco_tools::ToolRegistry>().cloned();
+    let tools = ctx.resource::<lunco_tools::ToolRegistry>();
     for item in items {
         if item.separator {
-            ui.separator();
+            menu.separator();
             continue;
         }
-        let action_available = item.action.as_ref().is_none_or(|action| {
-            tools.as_ref().is_some_and(|tools| {
-                cached_action_endpoint_available(tools, action, provider_twin_id, availability)
+        let id = lunco_workbench_core::menu_id(&item.label);
+        let hint = item.tooltip.as_deref().unwrap_or_default();
+        if !item.children.is_empty() {
+            menu.menu(&id, &item.label, |menu| {
+                describe_items(menu, ctx, &item.children, source, availability);
+            })
+            .hint(hint);
+            continue;
+        }
+        let available = item.action.as_ref().is_none_or(|action| {
+            tools.is_some_and(|tools| {
+                cached_action_endpoint_available(tools, action, source.twin_id, availability)
             })
         });
-        let enabled = item.enabled && action_available;
-        if item.children.is_empty() {
-            let control = |ui: &mut egui::Ui| match &item.selection {
-                Some(ScriptWorkbenchSelection::Radio(selected)) => ui.radio(*selected, &item.label),
-                Some(ScriptWorkbenchSelection::Checkbox(selected)) => {
-                    let mut checked = *selected;
-                    ui.checkbox(&mut checked, &item.label)
-                }
-                None => ui.add(egui::Button::new(&item.label).wrap()),
-            };
-            let response = ui.add_enabled(enabled, control);
-            // An authored tooltip also explains an authored disabled state.
-            let response = if !action_available {
-                response.on_disabled_hover_text("The Rhai action is currently unavailable.")
-            } else if let Some(tooltip) = item.tooltip.as_deref() {
-                response
-                    .on_hover_text(tooltip)
-                    .on_disabled_hover_text(tooltip)
-            } else {
-                response.on_disabled_hover_text("Not available in the current state")
-            };
-            if response.clicked() {
-                if let Some(action) = &item.action {
+        // An authored tooltip also explains an authored disabled state.
+        let why_not = if !available {
+            "The Rhai action is currently unavailable."
+        } else if hint.is_empty() {
+            "Not available in the current state"
+        } else {
+            hint
+        };
+        let action = item.action.clone();
+        let row = menu
+            .item(&id, &item.label, move |ctx| {
+                if let Some(action) = &action {
                     ctx.trigger(ScriptedMenuInvoked {
-                        provider_root,
-                        provider_twin_id,
+                        provider_root: source.root,
+                        provider_twin_id: source.twin_id,
                         action: action.clone(),
-                        scope,
+                        scope: source.scope,
                     });
                 }
-                ui.close();
-            }
-        } else {
-            let response = ui.menu_button(&item.label, |ui| {
-                draw_items(
-                    ui,
-                    ctx,
-                    &item.children,
-                    scope,
-                    provider_root,
-                    provider_twin_id,
-                    availability,
-                );
-            });
-            if let Some(tooltip) = item.tooltip.as_deref() {
-                response.response.on_hover_text(tooltip);
-            }
-        }
+            })
+            .hint(hint)
+            .enabled(item.enabled && available, why_not);
+        match &item.selection {
+            Some(ScriptWorkbenchSelection::Radio(selected)) => row.radio(*selected),
+            Some(ScriptWorkbenchSelection::Checkbox(selected)) => row.check(*selected),
+            None => row,
+        };
     }
 }

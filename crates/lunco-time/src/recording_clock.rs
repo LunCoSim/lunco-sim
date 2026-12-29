@@ -234,50 +234,89 @@ fn owns_simulation_clock(route: Option<Res<lunco_core::LocalCommandRoute>>) -> b
     route.is_none()
 }
 
+/// Reads the recording clock as it stands at this point of the frame.
+/// [`RecordingClockState`] is what the frame before ended with.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct RecordingClockNow<'w> {
+    route: Option<Res<'w, lunco_core::LocalCommandRoute>>,
+    published: Option<Res<'w, RecordingClockState>>,
+    owned: OwnedRecordingClock<'w>,
+}
+
+impl RecordingClockNow<'_> {
+    /// The state of the clock now. A World that follows another World's clock
+    /// knows the state it received.
+    pub fn state(&self) -> Option<RecordingClockState> {
+        if self.route.is_some() {
+            self.published.as_deref().cloned()
+        } else {
+            self.owned.state()
+        }
+    }
+}
+
+/// The clock of the World that owns it, with everything that keeps it from
+/// settling.
+#[derive(bevy::ecs::system::SystemParam)]
+struct OwnedRecordingClock<'w> {
+    clock: Option<Res<'w, RecordingClock>>,
+    fixed: Option<Res<'w, Time<Fixed>>>,
+    transport: Option<Res<'w, crate::TimeTransport>>,
+    steps: Option<Res<'w, crate::SimulationStepControl>>,
+    progress: Option<Res<'w, lunco_core_runtime::SimulationProgress>>,
+    barrier: Option<Res<'w, lunco_core_runtime::SimulationBarrier>>,
+    tick: Option<Res<'w, lunco_core_runtime::SimTick>>,
+}
+
+impl OwnedRecordingClock<'_> {
+    fn state(&self) -> Option<RecordingClockState> {
+        let clock = self.clock.as_deref()?;
+        let fixed = self.fixed.as_deref()?;
+        let steps = self.steps.as_deref()?;
+        // Admitted fixed cycles drain within the updates that follow a grant;
+        // budget and causal holds keep that duration in the time owner's
+        // accumulator, and a held participant keeps the interval open.
+        let cycles_pending = steps.remaining() > 0
+            || (self.transport.as_deref()?.is_running()
+                && !steps.is_held()
+                && fixed.overstep() >= fixed.timestep());
+        let participants_pending = self
+            .barrier
+            .as_deref()
+            .is_some_and(|barrier| barrier.held && barrier.active_participants > 0);
+        let progress_held = self
+            .progress
+            .as_deref()
+            .is_some_and(lunco_core_runtime::SimulationProgress::is_held);
+        let waits_for = if !clock.queued.is_empty() {
+            Some(RecordingClockWait::Grant)
+        } else if participants_pending {
+            Some(RecordingClockWait::Participant)
+        } else if progress_held {
+            Some(RecordingClockWait::Progress)
+        } else if cycles_pending {
+            Some(RecordingClockWait::FixedCycle)
+        } else {
+            None
+        };
+        Some(RecordingClockState {
+            held: clock.held,
+            advances: clock.advances,
+            advanced_secs: clock.advanced_secs,
+            settled: waits_for.is_none(),
+            tick: self.tick.as_deref()?.0,
+            waits_for,
+        })
+    }
+}
+
 /// Publish what the held clock applied and whether its last grant settled.
-#[allow(clippy::too_many_arguments)]
 fn publish_recording_clock_state(
-    clock: Res<RecordingClock>,
-    fixed: Res<Time<Fixed>>,
-    transport: Res<crate::TimeTransport>,
-    steps: Res<crate::SimulationStepControl>,
-    progress: Option<Res<lunco_core_runtime::SimulationProgress>>,
-    barrier: Option<Res<lunco_core_runtime::SimulationBarrier>>,
-    tick: Res<lunco_core_runtime::SimTick>,
+    clock: OwnedRecordingClock,
     mut state: ResMut<RecordingClockState>,
 ) {
-    // Admitted fixed cycles drain within the updates that follow a grant;
-    // budget and causal holds keep that duration in the time owner's
-    // accumulator, and a held participant keeps the interval open.
-    let cycles_pending = steps.remaining() > 0
-        || (transport.is_running() && !steps.is_held() && fixed.overstep() >= fixed.timestep());
-    let participants_pending = barrier
-        .as_deref()
-        .is_some_and(|barrier| barrier.held && barrier.active_participants > 0);
-    let progress_held = progress
-        .as_deref()
-        .is_some_and(lunco_core_runtime::SimulationProgress::is_held);
-    let waits_for = if !clock.queued.is_empty() {
-        Some(RecordingClockWait::Grant)
-    } else if participants_pending {
-        Some(RecordingClockWait::Participant)
-    } else if progress_held {
-        Some(RecordingClockWait::Progress)
-    } else if cycles_pending {
-        Some(RecordingClockWait::FixedCycle)
-    } else {
-        None
-    };
-    let next = RecordingClockState {
-        held: clock.held,
-        advances: clock.advances,
-        advanced_secs: clock.advanced_secs,
-        settled: waits_for.is_none(),
-        tick: tick.0,
-        waits_for,
-    };
-    if *state != next {
-        *state = next;
+    if let Some(next) = clock.state() {
+        state.set_if_neq(next);
     }
 }
 
@@ -331,6 +370,40 @@ mod tests {
 
     fn virtual_elapsed(app: &App) -> Duration {
         app.world().resource::<Time<Virtual>>().elapsed()
+    }
+
+    #[derive(Resource, Default)]
+    struct Read {
+        now: Vec<(u64, bool)>,
+        published: Vec<u64>,
+    }
+
+    #[test]
+    fn the_frame_that_applies_a_grant_reads_it_before_it_is_published() {
+        let mut app = clock();
+        app.init_resource::<Read>().add_systems(
+            PostUpdate,
+            |now: RecordingClockNow,
+             published: Res<RecordingClockState>,
+             mut read: ResMut<Read>| {
+                let state = now.state().expect("this World owns the clock");
+                read.now.push((state.advances, state.settled));
+                read.published.push(published.advances);
+            },
+        );
+        app.update();
+        app.world_mut().trigger(HoldRecordingClock { held: true });
+        app.update();
+        *app.world_mut().resource_mut::<Read>() = Read::default();
+        for _ in 0..2 {
+            app.world_mut()
+                .trigger(AdvanceRecordingClock { seconds: 0.25 });
+        }
+        app.update();
+        app.update();
+        let read = app.world().resource::<Read>();
+        assert_eq!(read.now, [(1, false), (2, true)]);
+        assert_eq!(read.published, [0, 1]);
     }
 
     #[test]
@@ -403,7 +476,9 @@ mod tests {
             ..Default::default()
         };
         if grant_queued {
-            clock.queued.push_back(std::time::Duration::from_millis(100));
+            clock
+                .queued
+                .push_back(std::time::Duration::from_millis(100));
         }
         world.insert_resource(clock);
         world.insert_resource(lunco_core_runtime::SimulationBarrier {
@@ -416,7 +491,9 @@ mod tests {
         world.init_resource::<Time<Fixed>>();
         world.insert_resource(crate::TimeTransport { mode, rate });
         let mut steps = crate::SimulationStepControl::default();
-        steps.request(Some(step_held), None, false, crate::StepReply::default()).unwrap();
+        steps
+            .request(Some(step_held), None, false, crate::StepReply::default())
+            .unwrap();
         world.insert_resource(steps);
         let mut progress = lunco_core_runtime::SimulationProgress::default();
         if progress_held {

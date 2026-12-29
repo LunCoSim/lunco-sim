@@ -31,7 +31,7 @@ use std::sync::{Arc, RwLock};
 
 use axum::{
     extract::{Path, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
 };
 
@@ -94,9 +94,13 @@ pub fn spawn_asset_server(addr: String, index: AssetIndex) {
 /// `cid` is used purely as a map key — never as a path component — so a crafted
 /// value (`../…`, absolute paths) can only miss the map. Blobs are immutable by
 /// construction (the name *is* the hash), so they're cacheable forever.
+///
+/// A client that accepts gzip gets a blob compressed when that makes it smaller.
+/// The hash names the blob itself: the client's HTTP layer unpacks it first.
 async fn serve_asset(
     State(index): State<AssetIndex>,
     Path(cid): Path<String>,
+    request: HeaderMap,
 ) -> impl IntoResponse {
     let path = {
         let Ok(map) = index.read() else {
@@ -107,10 +111,23 @@ async fn serve_asset(
     let Some(path) = path else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    match tokio::fs::read(&path).await {
-        Ok(bytes) => (
+    let gzip = accepts_gzip(&request);
+    let read = tokio::task::spawn_blocking(move || {
+        let bytes = std::fs::read(&path).map_err(|e| format!("{path:?}: {e}"))?;
+        let packed = if gzip { packed(&bytes) } else { None };
+        Ok::<_, String>(match packed {
+            Some(packed) => (packed, "gzip"),
+            None => (bytes, "identity"),
+        })
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    match read {
+        Ok((bytes, encoding)) => (
             StatusCode::OK,
             [
+                (header::CONTENT_ENCODING, encoding),
+                (header::VARY, "Accept-Encoding"),
                 (header::CONTENT_TYPE, "application/octet-stream"),
                 // Content-addressed ⇒ immutable. Also lets a browser reuse the blob
                 // across reloads without revalidating.
@@ -123,10 +140,40 @@ async fn serve_asset(
         )
             .into_response(),
         Err(e) => {
-            bevy::log::warn!("[lunco-api] asset {cid} unreadable at {path:?}: {e}");
+            bevy::log::warn!("[lunco-api] asset {cid} unreadable: {e}");
             StatusCode::NOT_FOUND.into_response()
         }
     }
+}
+
+/// Whether the request's `Accept-Encoding` names gzip without refusing it.
+fn accepts_gzip(request: &HeaderMap) -> bool {
+    request
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|coding| {
+            let mut parts = coding.split(';').map(str::trim);
+            parts
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case("gzip"))
+                && !parts.any(|q| {
+                    q.strip_prefix("q=")
+                        .is_some_and(|q| q.parse::<f32>().is_ok_and(|q| q == 0.0))
+                })
+        })
+}
+
+/// `bytes` as gzip, unless that does not make them smaller (an image, an archive).
+fn packed(bytes: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Write;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(bytes).ok()?;
+    encoder
+        .finish()
+        .ok()
+        .filter(|packed| packed.len() < bytes.len())
 }
 
 #[cfg(test)]
@@ -161,9 +208,13 @@ mod tests {
             "/etc/passwd",
             "bafk-not-advertised",
         ] {
-            let resp = serve_asset(State(index.clone()), Path(hostile.to_string()))
-                .await
-                .into_response();
+            let resp = serve_asset(
+                State(index.clone()),
+                Path(hostile.to_string()),
+                HeaderMap::new(),
+            )
+            .await
+            .into_response();
             assert_eq!(
                 resp.status(),
                 StatusCode::NOT_FOUND,
@@ -172,10 +223,52 @@ mod tests {
         }
 
         // The advertised key resolves to its blob.
-        let ok = serve_asset(State(index), Path("bafkreirealcid".to_string()))
-            .await
-            .into_response();
+        let ok = serve_asset(
+            State(index),
+            Path("bafkreirealcid".to_string()),
+            HeaderMap::new(),
+        )
+        .await
+        .into_response();
         assert_eq!(ok.status(), StatusCode::OK);
+    }
+
+    /// A scene is text: a browser gets it packed, a client that does not ask for
+    /// gzip gets it as it is, and what does not shrink is never packed.
+    #[tokio::test]
+    async fn a_client_that_accepts_gzip_gets_what_shrinks_packed() {
+        use std::io::Read;
+        let dir = tempfile::tempdir().unwrap();
+        let (text, noise) = (dir.path().join("a.usda"), dir.path().join("b.png"));
+        let scene = b"def Xform \"Rover\" {}\n".repeat(200);
+        lunco_storage::write_file_sync(&text, &scene).unwrap();
+        lunco_storage::write_file_sync(&noise, b"\x89PNG").unwrap();
+        let index = index_with(&[("text", text), ("noise", noise)]);
+        for (cid, accept, packed) in [
+            ("text", "gzip, deflate, br", true),
+            ("text", "br;q=1.0, gzip;q=0", false),
+            ("text", "", false),
+            ("noise", "gzip", false),
+        ] {
+            let mut request = HeaderMap::new();
+            request.insert(header::ACCEPT_ENCODING, accept.parse().unwrap());
+            let response = serve_asset(State(index.clone()), Path(cid.to_string()), request)
+                .await
+                .into_response();
+            let encoding = response.headers()[header::CONTENT_ENCODING].clone();
+            assert_eq!(encoding == "gzip", packed, "{cid} for {accept:?}");
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            if packed {
+                assert!(body.len() * 4 < scene.len());
+                let mut unpacked = Vec::new();
+                flate2::read::GzDecoder::new(&body[..])
+                    .read_to_end(&mut unpacked)
+                    .unwrap();
+                assert_eq!(unpacked, scene);
+            }
+        }
     }
 
     /// A key present in the map but whose backing file has gone missing degrades
@@ -183,9 +276,13 @@ mod tests {
     #[tokio::test]
     async fn advertised_key_with_missing_file_is_404() {
         let index = index_with(&[("bafkreighost", PathBuf::from("/no/such/blob/on/disk"))]);
-        let resp = serve_asset(State(index), Path("bafkreighost".to_string()))
-            .await
-            .into_response();
+        let resp = serve_asset(
+            State(index),
+            Path("bafkreighost".to_string()),
+            HeaderMap::new(),
+        )
+        .await
+        .into_response();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 }

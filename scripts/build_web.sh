@@ -12,8 +12,8 @@
 #   clean             Remove build artifacts
 #   help              Show this help message
 #
-# Profile: default is a fast dev build (no wasm-opt). Pass --release for
-#   a shippable build (thin LTO + wasm-opt size pass).
+# Profile: default is a fast dev build (no LTO). Pass --release for
+#   a shippable build (thin LTO).
 #
 # Available binaries:
 #   lunica   - Modelica Workbench IDE
@@ -33,6 +33,7 @@ NC='\033[0m' # No Color
 # Directories
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+WASM_BINDGEN="$PROJECT_DIR/.cargo-bin/bin/wasm-bindgen"
 # shellcheck source=cache_dir.sh
 source "$SCRIPT_DIR/cache_dir.sh"
 
@@ -196,15 +197,16 @@ check_prerequisites() {
         success "wasm32-unknown-unknown target is installed"
     fi
     
-    # Check wasm-bindgen CLI
-    if ! command -v wasm-bindgen &> /dev/null; then
-        warn "wasm-bindgen CLI not found. Installing..."
-        cargo install wasm-bindgen-cli
-        success "wasm-bindgen CLI installed"
-    else
-        success "wasm-bindgen CLI is installed"
+    # The CLI must have the exact version of the library the modules are linked
+    # with, so the project keeps its own copy in .cargo-bin.
+    local bindgen_version
+    bindgen_version=$(grep -A1 '^name = "wasm-bindgen"$' "$PROJECT_DIR/Cargo.lock" | sed -n 's/^version = "\(.*\)"$/\1/p')
+    if [ "$("$WASM_BINDGEN" --version 2>/dev/null)" != "wasm-bindgen $bindgen_version" ]; then
+        info "Installing wasm-bindgen CLI $bindgen_version into .cargo-bin..."
+        cargo install --force --locked --root "$PROJECT_DIR/.cargo-bin" wasm-bindgen-cli --version "$bindgen_version"
     fi
-    
+    success "wasm-bindgen CLI $bindgen_version is installed"
+
     # Check HTTP server options
     if command -v http-server &> /dev/null; then
         HTTP_SERVER_CMD="http-server"
@@ -280,8 +282,7 @@ build_wasm() {
     # `BUILD_PROFILE` is exported by `main` once the CLI args are
     # parsed. Defaults to the fast web-dev profile (no LTO, parallel
     # codegen units, incremental); `--release` flips it to web-release
-    # for a shippable build. The `wasm-opt` post-pass is skipped in dev
-    # mode too — see `generate_bindings`.
+    # for a shippable build.
     local profile="${BUILD_PROFILE:-web-dev}"
     info "Building $binary for WebAssembly..."
     info "Crate: $crate"
@@ -412,13 +413,6 @@ generate_bindings() {
 
     mkdir -p "$bindgen_out_dir" "$dist_dir"
 
-    # Prefer local wasm-bindgen if it exists
-    local wasm_bindgen_cmd="wasm-bindgen"
-    if [ -f "$PROJECT_DIR/.cargo-bin/bin/wasm-bindgen" ]; then
-        wasm_bindgen_cmd="$PROJECT_DIR/.cargo-bin/bin/wasm-bindgen"
-        info "Using local wasm-bindgen: $wasm_bindgen_cmd"
-    fi
-
     local cargo_bin
     cargo_bin=$(get_cargo_bin_name "$binary")
     # `--out-name "$binary"` normalises wasm-bindgen output to the
@@ -426,7 +420,7 @@ generate_bindings() {
     # when the cargo binary is named differently (e.g. `luncosim`).
     # Downstream code (dist copy, index.html `import init from
     # './<binary>.js'`) keeps using `$binary` throughout.
-    $wasm_bindgen_cmd "$cargo_out_dir/${cargo_bin}.wasm" \
+    "$WASM_BINDGEN" "$cargo_out_dir/${cargo_bin}.wasm" \
         --out-dir "$bindgen_out_dir" \
         --target web \
         --out-name "$binary"
@@ -437,44 +431,12 @@ generate_bindings() {
     fi
     success "JavaScript bindings generated"
 
-    # Best-effort wasm-opt pass. Typical 15–30 % size win on a release
-    # wasm, which directly cuts download + streaming-compile time on
-    # the page. Skipped (with a hint) if wasm-opt isn't on PATH so the
-    # build still succeeds on machines that haven't installed
-    # `binaryen`.
-    local wasm_in="$bindgen_out_dir/${binary}_bg.wasm"
-    # Skip the size pass entirely in dev mode — wasm-opt on a 28 MB
-    # debug-ish wasm is ~20–30 s, which dominates inner-loop cycle
-    # time. Bigger payload is fine for `localhost`.
-    if [ "${BUILD_PROFILE:-web-dev}" = "web-dev" ]; then
-        info "wasm-opt skipped (dev profile)"
-    elif [ -f "$wasm_in" ] && command -v wasm-opt &> /dev/null; then
-        info "Running wasm-opt -Oz --converge (max-size pass)…"
-        local before
-        before=$(stat -c '%s' "$wasm_in" 2>/dev/null || stat -f '%z' "$wasm_in")
-        # -Oz = shrink-first (typically 10–25 % smaller than -O2).
-        # --converge re-runs passes until no further size win — adds a
-        # minute or two to release builds but is one-shot at deploy.
-        local tmp="$wasm_in.opt.tmp"
-        if wasm-opt -Oz --converge --strip-debug -o "$tmp" "$wasm_in"; then
-            mv "$tmp" "$wasm_in"
-            local after
-            after=$(stat -c '%s' "$wasm_in" 2>/dev/null || stat -f '%z' "$wasm_in")
-            info "wasm-opt: $(awk "BEGIN{printf \"%.1f\", $before/1048576}") MB → $(awk "BEGIN{printf \"%.1f\", $after/1048576}") MB"
-        else
-            warn "wasm-opt failed; keeping original output"
-            rm -f "$tmp"
-        fi
-    elif [ -f "$wasm_in" ]; then
-        info "wasm-opt not installed — skipping size pass (install \`binaryen\` for ~20% smaller wasm)"
-    fi
-
     # Assemble the bundle: bindings + index.html in one place.
     # Use a fresh dist dir so stale files from a previous binary version
     # don't get served accidentally.
     #
     # Stash the worker subdir before the wipe so the worker-bindgen
-    # skip path can restore it without re-running bindgen / wasm-opt.
+    # skip path can restore it without re-running bindgen.
     # Without this, the wipe deletes a still-up-to-date worker bundle,
     # the freshness check below sees a missing dist file, and the
     # skip can never fire.
@@ -626,21 +588,12 @@ generate_bindings() {
         if [ -f "$dw_wasm_src" ]; then
             info "Generating bindings for worker bundle: $dw_bin"
             mkdir -p "$dw_bindgen_dir"
-            $wasm_bindgen_cmd "$dw_wasm_src" --out-dir "$dw_bindgen_dir" --target web
+            "$WASM_BINDGEN" "$dw_wasm_src" --out-dir "$dw_bindgen_dir" --target web
             if [ $? -ne 0 ]; then
                 error "DEM worker binding generation failed"
                 exit 1
             fi
             local dw_wasm_in="$dw_bindgen_dir/${dw_bin}_bg.wasm"
-            if [ "${BUILD_PROFILE:-web-dev}" != "web-dev" ] && [ -f "$dw_wasm_in" ] \
-                && command -v wasm-opt &> /dev/null; then
-                local tmp="$dw_wasm_in.opt.tmp"
-                if wasm-opt -Oz --converge --strip-debug -o "$tmp" "$dw_wasm_in"; then
-                    mv "$tmp" "$dw_wasm_in"
-                else
-                    rm -f "$tmp"
-                fi
-            fi
             rm -rf "$dw_dist_dir"
             mkdir -p "$dw_dist_dir"
             cp -r "$dw_bindgen_dir"/. "$dw_dist_dir/"
@@ -673,7 +626,7 @@ generate_bindings() {
         # so discover it by glob rather than a fixed name.
         local worker_wasm_dist
         worker_wasm_dist=$(ls "$worker_dist_dir/${worker_bin}_bg"*.wasm 2>/dev/null | head -1)
-        # Skip the bindgen + wasm-opt + copy work entirely if the
+        # Skip the bindgen + copy work entirely if the
         # cargo output didn't move since the last dist build. Pairs
         # with the `should_rebuild_worker` cargo-build skip in
         # `build_wasm`. Set `WORKER_REBUILD=force` to override.
@@ -739,24 +692,12 @@ generate_bindings() {
         fi
         info "Generating bindings for worker bundle: $worker_bin"
         mkdir -p "$worker_bindgen_dir" "$worker_dist_dir"
-        $wasm_bindgen_cmd "$worker_wasm_src" \
+        "$WASM_BINDGEN" "$worker_wasm_src" \
             --out-dir "$worker_bindgen_dir" \
             --target web
         if [ $? -ne 0 ]; then
             error "Worker binding generation failed"
             exit 1
-        fi
-        # wasm-opt the worker too, same flags as the main bundle.
-        local worker_wasm_in="$worker_bindgen_dir/${worker_bin}_bg.wasm"
-        if [ "${BUILD_PROFILE:-web-dev}" = "web-dev" ]; then
-            info "Worker wasm-opt skipped (dev profile)"
-        elif [ -f "$worker_wasm_in" ] && command -v wasm-opt &> /dev/null; then
-            local tmp="$worker_wasm_in.opt.tmp"
-            if wasm-opt -Oz --converge --strip-debug -o "$tmp" "$worker_wasm_in"; then
-                mv "$tmp" "$worker_wasm_in"
-            else
-                rm -f "$tmp"
-            fi
         fi
         rm -rf "$worker_dist_dir"
         mkdir -p "$worker_dist_dir"
@@ -1011,8 +952,8 @@ show_help() {
     echo "  clean             Remove build artifacts"
     echo "  help              Show this help message"
     echo ""
-    echo "Profile (default: fast dev build, no wasm-opt):"
-    echo "  --release              Shippable build (thin LTO + wasm-opt size pass)"
+    echo "Profile (default: fast dev build):"
+    echo "  --release              Shippable build (thin LTO)"
     echo ""
     echo "Twin packing (luncosim only — CLI flags override LC_TWIN_* env vars):"
     echo "  --twin-src <path>      Twin folder to pack (default: ~/Documents/lunco/moonbase/twin)"

@@ -230,7 +230,7 @@ fn drive_select(
         };
         let key = row.key.clone();
         let enabled = row.enabled;
-        let mut item = spawn_item(&mut commands, popup, row, classes, "select-option-label");
+        let mut item = spawn_item(&mut commands, popup, &row, classes, "select-option-label");
         if enabled {
             item.observe(move |_: On<Activate>, mut writer: FieldWriter| {
                 writer.store(select, &key);
@@ -250,7 +250,7 @@ mod tests {
             key: key.to_owned(),
             label: label.to_owned(),
             enabled: true,
-            opens: None,
+            ..default()
         };
         let rows = [row("a", "Block A"), row("b", "Block B")];
         assert_eq!(chosen_label(&rows, Some("b")).as_deref(), Some("Block B"));

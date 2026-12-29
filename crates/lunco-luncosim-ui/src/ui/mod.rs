@@ -26,6 +26,7 @@ mod camera_views;
 /// Surface ⇄ Moon ⇄ Earth view-mode switcher (site-anchored scenes only).
 mod celestial_time;
 mod code_panel;
+mod data_settings;
 /// Generic consent window for missing Twin datasets.
 mod dataset_provisioning;
 /// Which floating viewport overlays are shown (persisted, off by default).
@@ -641,14 +642,11 @@ impl Plugin for LunCoSimUiPlugin {
                 rhai_editor_panel::install(app);
                 programs::install(app);
                 rhai_repl_panel::install(app);
+                data_settings::install(app);
             })
             .add_systems(
                 Startup,
-                (
-                    scripted_menus::register_navigation,
-                    register_camera_menu,
-                    register_downloadable_assets_settings,
-                ),
+                (scripted_menus::register_navigation, register_camera_menu),
             )
             .add_observer(
                 |_t: On<lunco_core::SceneTransitionStarted>,
@@ -1084,72 +1082,76 @@ fn reset_runtime_ui_dropdowns_on_twin_closed(
     }
 }
 
-/// Labels for the native Camera menu remain authored camera-domain commands.
-/// The in-scene dropdown below is generic and reads its option records from the
-/// runtime exposure snapshot.
+/// One authored option of a dropdown: its row key, label and group, and what
+/// choosing it runs.
+struct DropdownOption {
+    key: String,
+    label: String,
+    group: Option<String>,
+    action: (String, lunco_hooks::HookValue),
+}
+
+/// The options a dropdown offers now, or `None` while its source is not published.
 fn runtime_ui_dropdown_options(
+    exposure: &lunco_exposure_core::ExposureSurface,
+    definition: &runtime_ui::RuntimeUiDropdownDefinition,
+) -> Option<Vec<DropdownOption>> {
+    let Some(lunco_exposure_core::ExposureValue::Array(values)) =
+        exposure.properties.get(&definition.source)
+    else {
+        return None;
+    };
+    let options = values.iter().filter_map(|value| {
+        let fields = runtime_ui::collection_item_fields(value, &definition.key)?;
+        let field = |wanted: &str| {
+            let field = fields.iter().find(|(name, _)| name == wanted);
+            field.map(|(_, value)| value.clone())
+        };
+        Some(DropdownOption {
+            key: field(&definition.key)?,
+            label: field(&definition.label)?,
+            group: definition.group.as_deref().and_then(field),
+            action: runtime_ui_dropdown_action(&fields, definition)?,
+        })
+    });
+    Some(options.collect())
+}
+
+/// Draw the options of an in-scene dropdown that match `search`. Returns the
+/// action of the one that was chosen.
+fn show_dropdown_options(
     ui: &mut egui::Ui,
     exposure: &lunco_exposure_core::ExposureSurface,
     definition: &runtime_ui::RuntimeUiDropdownDefinition,
     selected_key: Option<&str>,
     search: &str,
 ) -> Option<(String, lunco_hooks::HookValue)> {
-    let Some(lunco_exposure_core::ExposureValue::Array(values)) =
-        exposure.properties.get(&definition.source)
-    else {
+    let Some(options) = runtime_ui_dropdown_options(exposure, definition) else {
         ui.label("No authored options are available.");
         return None;
     };
-
     let mut selected = None;
     let mut previous_group = None;
     let mut shown = 0;
-    for value in values {
-        let Some(fields) = runtime_ui::collection_item_fields(value, &definition.key) else {
-            continue;
-        };
-        let Some(key) = fields
-            .iter()
-            .find(|(name, _)| name == &definition.key)
-            .map(|(_, value)| value.as_str())
-        else {
-            continue;
-        };
-        let Some(label) = fields
-            .iter()
-            .find(|(name, _)| name == &definition.label)
-            .map(|(_, value)| value.as_str())
-        else {
-            continue;
-        };
-        let Some(option_action) = runtime_ui_dropdown_action(&fields, definition) else {
-            continue;
-        };
-        let group = definition.group.as_ref().and_then(|field| {
-            fields
-                .iter()
-                .find(|(name, _)| name == field)
-                .map(|(_, value)| value.as_str())
-        });
-        if !runtime_ui_dropdown_matches(&search, key, label, group) {
+    for option in options {
+        let group = option.group.as_deref();
+        if !runtime_ui_dropdown_matches(search, &option.key, &option.label, group) {
             continue;
         }
-        if let Some(group) = group {
-            if previous_group.as_deref() != Some(group) {
-                if shown > 0 {
-                    ui.separator();
-                }
-                ui.strong(group);
-                previous_group = Some(group.to_owned());
+        if option.group.is_some() && previous_group != option.group {
+            if shown > 0 {
+                ui.separator();
             }
+            ui.strong(option.group.as_deref().unwrap_or_default());
+            previous_group = option.group;
         }
         shown += 1;
         if ui
-            .selectable_label(selected_key == Some(key), label)
-            .on_hover_text(key)
+            .selectable_label(selected_key == Some(option.key.as_str()), &option.label)
+            .on_hover_text(&option.key)
             .clicked()
         {
-            selected = Some(option_action);
+            selected = Some(option.action);
         }
     }
     if shown == 0 {
@@ -1357,7 +1359,7 @@ fn draw_runtime_ui_dropdowns(
         egui::ScrollArea::vertical()
             .max_height(max_height)
             .show(ui, |ui| {
-                selected_action = runtime_ui_dropdown_options(
+                selected_action = show_dropdown_options(
                     ui,
                     exposure,
                     definition,
@@ -1397,74 +1399,91 @@ fn draw_runtime_ui_dropdowns(
     }
 }
 
-/// Register an egui-hosted, keyboard-accessible route to the same semantic
-/// camera actions used by the retained 3D overlay. HUI remains the compact
-/// in-viewport presentation; it is not the sole way to operate an essential
-/// camera mode because retained HTML currently exposes no accessibility tree.
+/// Run an authored camera action for the open Twin and scene.
+fn run_camera_action(
+    ctx: &mut lunco_workbench_core::MenuCtx,
+    action: String,
+    parameters: lunco_hooks::HookValue,
+) {
+    let scope = runtime_ui::RuntimeUiActionScope::capture(
+        ctx.resource::<lunco_workspace::WorkspaceResource>(),
+        ctx.resource::<lunco_core::SceneTransitionCoordinator>(),
+    );
+    ctx.trigger(runtime_ui::RuntimeUiAction {
+        scope,
+        action,
+        source: Entity::PLACEHOLDER,
+        parameters,
+    });
+}
+
+/// The Camera menu runs the same semantic camera actions as the overlay in the
+/// scene, so a camera can be chosen while that overlay is hidden.
 fn register_camera_menu(world: &mut World) {
     let Some(mut menus) = world.get_resource_mut::<WorkbenchMenuRegistry>() else {
         return;
     };
-    menus.register_custom_menu("Camera", |ui, ctx| {
-        let state = ctx.resource::<CameraSelectionStatus>().cloned();
-        if state.is_some() {
-            let dropdown = ctx
-                .resource::<runtime_ui::RuntimeUiManifestState>()
-                .and_then(|state| state.manifest())
-                .and_then(|manifest| {
-                    manifest
-                        .surfaces
-                        .iter()
-                        .find(|surface| surface.namespace == "camera-status")
-                        .and_then(|surface| surface.dropdowns.first())
-                });
-            let exposure = ctx
-                .resource::<lunco_exposure_core::EngineExposures>()
-                .and_then(|exposures| exposures.surfaces.get("camera-status"));
-            if let (Some(dropdown), Some(exposure)) = (dropdown, exposure) {
-                let selected_key = dropdown
+    menus.register_custom_menu("Camera", |menu, ctx| {
+        let dropdown = ctx
+            .resource::<runtime_ui::RuntimeUiManifestState>()
+            .and_then(|state| state.manifest())
+            .and_then(|manifest| {
+                let mut surfaces = manifest.surfaces.iter();
+                surfaces.find(|surface| surface.namespace == "camera-status")
+            })
+            .and_then(|surface| surface.dropdowns.first());
+        let exposure = ctx
+            .resource::<lunco_exposure_core::EngineExposures>()
+            .and_then(|exposures| exposures.surfaces.get("camera-status"));
+        let ready = ctx.resource::<CameraSelectionStatus>().is_some();
+        let options = dropdown
+            .zip(exposure)
+            .filter(|_| ready)
+            .and_then(|(dropdown, exposure)| {
+                let options = runtime_ui_dropdown_options(exposure, dropdown)?;
+                let chosen = dropdown
                     .selected_source
                     .as_deref()
                     .and_then(|source| exposure.properties.get(source))
                     .and_then(lunco_exposure_core::ExposureValue::scalar_render);
-                if let Some((action, parameters)) =
-                    runtime_ui_dropdown_options(ui, exposure, dropdown, selected_key.as_deref(), "")
-                {
-                    let scope = runtime_ui::RuntimeUiActionScope::capture(
-                        ctx.resource::<lunco_workspace::WorkspaceResource>(),
-                        ctx.resource::<lunco_core::SceneTransitionCoordinator>(),
-                    );
-                    ctx.trigger(runtime_ui::RuntimeUiAction {
-                        scope,
-                        action,
-                        source: Entity::PLACEHOLDER,
-                        parameters,
-                    });
-                    ui.close();
+                Some((options, chosen))
+            });
+        match options {
+            Some((options, chosen)) => {
+                let mut group = None;
+                for option in options {
+                    if option.group.is_some() && group != option.group {
+                        menu.separator();
+                        menu.note(option.group.as_deref().unwrap_or_default());
+                        group = option.group;
+                    }
+                    let (action, parameters) = option.action;
+                    menu.item(
+                        &lunco_workbench_core::menu_id(&option.key),
+                        option.label,
+                        move |ctx| run_camera_action(ctx, action.clone(), parameters.clone()),
+                    )
+                    .radio(chosen.as_deref() == Some(option.key.as_str()))
+                    .hint(option.key);
                 }
             }
-        } else {
-            ui.label("Camera state is not ready.");
-        }
-        let actions = [
-            ("Surface view", "view.surface"),
-            ("Orbit Moon", "view.body.moon"),
-            ("Orbit Earth", "view.body.earth"),
-        ];
-        for (label, action) in actions {
-            if ui.button(label).clicked() {
-                let scope = runtime_ui::RuntimeUiActionScope::capture(
-                    ctx.resource::<lunco_workspace::WorkspaceResource>(),
-                    ctx.resource::<lunco_core::SceneTransitionCoordinator>(),
-                );
-                ctx.trigger(runtime_ui::RuntimeUiAction {
-                    scope,
-                    action: action.to_owned(),
-                    source: Entity::PLACEHOLDER,
-                    parameters: lunco_hooks::HookValue::Map(Vec::new()),
-                });
-                ui.close();
+            None => {
+                menu.note("Camera state is not ready.");
             }
+        }
+        menu.separator();
+        for (id, label, action) in [
+            ("surface", "Surface view", "view.surface"),
+            ("orbit_moon", "Orbit Moon", "view.body.moon"),
+            ("orbit_earth", "Orbit Earth", "view.body.earth"),
+        ] {
+            menu.item(id, label, move |ctx| {
+                run_camera_action(
+                    ctx,
+                    action.to_owned(),
+                    lunco_hooks::HookValue::Map(Vec::new()),
+                );
+            });
         }
     });
 }
@@ -1583,394 +1602,6 @@ fn install_window_icon(
                 }
                 Err(error) => warn!("[window] failed to install LunCoSim icon: {error}"),
             }
-        }
-    });
-}
-
-/// Render one dataset as a compact card with its available action inline.
-fn render_download_asset_row(
-    ui: &mut bevy_egui::egui::Ui,
-    row: &dataset_provisioning::ProvisioningRow,
-    theme: Option<&lunco_theme::Theme>,
-    actions: &mut Vec<(String, String, String, String)>,
-) {
-    use bevy_egui::egui;
-
-    let status_color = theme.map_or_else(
-        || ui.visuals().text_color(),
-        |theme| row.egui_status_color(theme),
-    );
-    let frame = match theme {
-        Some(theme) => egui::Frame::group(ui.style())
-            .corner_radius(egui::CornerRadius::same(theme.rounding.panel as u8))
-            .inner_margin(egui::Margin::same(theme.spacing.window_padding as i8)),
-        None => egui::Frame::group(ui.style()),
-    };
-
-    frame.show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(egui::RichText::new(&row.label).strong());
-                ui.colored_label(status_color, &row.status);
-            });
-            ui.with_layout(
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    if row.can_act
-                        && row.action != "dismiss"
-                        && ui.button(&row.action_label).clicked()
-                    {
-                        actions.push((
-                            row.action.clone(),
-                            row.id.clone(),
-                            row.scope.clone(),
-                            String::new(),
-                        ));
-                    }
-                    if !row.rebuild_action.is_empty()
-                        && ui
-                            .small_button(&row.rebuild_label)
-                            .on_hover_text(
-                                "Rerun every declared processing stage, even when cached output is current.",
-                            )
-                            .clicked()
-                    {
-                        actions.push((
-                            row.rebuild_action.clone(),
-                            row.id.clone(),
-                            row.scope.clone(),
-                            String::new(),
-                        ));
-                    }
-                },
-            );
-        });
-
-        if !row.ready {
-            ui.horizontal_wrapped(|ui| {
-                let metadata_style = lunco_theme::TypographyRole::Caption.text_style();
-                ui.label(
-                    egui::RichText::new(&row.download_status)
-                        .text_style(metadata_style.clone())
-                        .weak(),
-                );
-                if !row.preparation_status.is_empty() {
-                    ui.label(
-                        egui::RichText::new(&row.preparation_status)
-                            .text_style(metadata_style)
-                            .weak(),
-                    );
-                }
-            });
-        }
-
-        ui.collapsing(&row.details_label, |ui| {
-            if !row.detail.is_empty() {
-                let error_color = theme.map_or_else(
-                    || ui.visuals().error_fg_color,
-                    |theme| theme.tokens.error,
-                );
-                ui.colored_label(error_color, &row.detail);
-            }
-            if !row.storage.is_empty() {
-                ui.label(egui::RichText::new("Storage").strong());
-                ui.label(&row.storage);
-            }
-            ui.label(egui::RichText::new("Source files").strong());
-            ui.label(&row.source_files);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new(&row.source_url).weak());
-                if ui.link("Open source ↗").clicked() {
-                    actions.push((
-                        "open_web_url".to_owned(),
-                        row.id.clone(),
-                        row.scope.clone(),
-                        row.source_url.clone(),
-                    ));
-                }
-            });
-        });
-    });
-}
-
-/// Settings ▸ Data & libraries — the registry-backed view of downloadable
-/// engine and Twin assets. Manifest additions appear here without UI changes.
-fn register_downloadable_assets_settings(world: &mut World) {
-    use bevy_egui::egui;
-    use lunco_assets_datasets::DatasetRegistry;
-    let Some(mut menus) = world.get_resource_mut::<WorkbenchMenuRegistry>() else {
-        return;
-    };
-    menus.register_settings_submenu("Data & libraries", |ui, ctx| {
-        ui.set_min_width(560.0);
-        ui.set_max_width(740.0);
-
-        let theme = ctx.resource::<lunco_theme::Theme>().cloned();
-        ui.label(
-            egui::RichText::new("Downloads & libraries")
-                .text_style(lunco_theme::TypographyRole::Section.text_style()),
-        );
-        ui.label(
-            egui::RichText::new(
-                "Manage cached assets and retry downloads.",
-            )
-            .weak(),
-        );
-
-        let Some(mut settings) = ctx.resource::<lunco_settings::DownloadSettings>().cloned() else {
-            return;
-        };
-        let original_settings = settings.clone();
-        let mut actions = Vec::new();
-        let item_spacing = theme
-            .as_ref()
-            .map_or(ui.spacing().item_spacing.y, |theme| theme.spacing.item_spacing);
-
-        let registry = ctx.resource::<DatasetRegistry>();
-        if let Some(registry) = registry {
-            if !registry.is_scope_scanned(&lunco_assets_datasets::DatasetScope::Engine) {
-                ui.add_space(item_spacing);
-                ui.label(egui::RichText::new("Loading asset catalog…").weak());
-            } else if registry.entries().is_empty() {
-                ui.add_space(item_spacing);
-                ui.label(egui::RichText::new("No downloadable assets are declared.").weak());
-            } else if let Some(projection) =
-                ctx.resource::<dataset_provisioning::DatasetProvisioningState>()
-            {
-                let groups = projection.settings_groups.clone();
-                let rows: Vec<_> = groups
-                    .iter()
-                    .filter_map(|group| group.rows.as_ref().ok())
-                    .flat_map(|rows| rows.iter())
-                    .collect();
-                let ready = rows.iter().filter(|row| row.ready).count();
-                let in_progress = rows.iter().filter(|row| row.action == "cancel").count();
-                let has_scene = ctx
-                    .resource::<lunco_assets_datasets::SceneDatasetRequirements>()
-                    .is_some_and(|requirements| requirements.scene.is_some());
-
-                ui.add_space(item_spacing);
-                ui.horizontal_wrapped(|ui| {
-                    if let Some(theme) = theme.as_ref() {
-                        ui.colored_label(theme.tokens.success, format!("{ready} ready"));
-                        ui.separator();
-                        ui.colored_label(
-                            theme.tokens.accent,
-                            format!("{in_progress} in progress"),
-                        );
-                        ui.separator();
-                        ui.label(format!("{} assets", rows.len()));
-                    } else {
-                        ui.label(format!("{ready} ready"));
-                        ui.separator();
-                        ui.label(format!("{in_progress} in progress"));
-                        ui.separator();
-                        ui.label(format!("{} assets", rows.len()));
-                    }
-                    if has_scene
-                        && ui
-                            .small_button("Reload scene")
-                            .on_hover_text("Use rebuilt assets in the current scene.")
-                            .clicked()
-                    {
-                        actions.push((
-                            "reload_asset_scene".to_owned(),
-                            String::new(),
-                            String::new(),
-                            String::new(),
-                        ));
-                    }
-                });
-
-                let filter_id = egui::Id::new("downloadable-data-filter");
-                let mut filter = ui.data_mut(|data| {
-                    data.get_persisted::<String>(filter_id).unwrap_or_default()
-                });
-                ui.horizontal(|ui| {
-                    ui.add(
-                        lunco_workbench_widgets::text_editor::singleline(&mut filter)
-                            .hint_text("Search assets or source files")
-                            .desired_width(f32::INFINITY),
-                    );
-                    if !filter.is_empty() && ui.small_button("Clear").clicked() {
-                        filter.clear();
-                    }
-                });
-                ui.data_mut(|data| data.insert_persisted(filter_id, filter.clone()));
-                let filter = filter.to_lowercase();
-                let mut visible_groups = false;
-
-                for group in groups {
-                    let rows = match group.rows {
-                        Ok(rows) => rows,
-                        Err(error) => {
-                            visible_groups = true;
-                            let color = theme.as_ref().map_or_else(
-                                || ui.visuals().error_fg_color,
-                                |theme| theme.tokens.error,
-                            );
-                            ui.colored_label(color, error);
-                            continue;
-                        }
-                    };
-                    let rows: Vec<_> = rows
-                        .iter()
-                        .filter(|row| {
-                            filter.is_empty()
-                                || format!("{} {} {}", group.owner, row.label, row.source_files)
-                                    .to_lowercase()
-                                    .contains(&filter)
-                        })
-                        .collect();
-                    if rows.is_empty() {
-                        continue;
-                    }
-                    visible_groups = true;
-                    let ready = rows.iter().filter(|row| row.ready).count();
-                    egui::CollapsingHeader::new(format!(
-                        "{}  ·  {ready}/{} ready",
-                        group.owner,
-                        rows.len()
-                    ))
-                    .id_salt(("asset-scope", group.scope.clone(), group.owner.clone()))
-                    .default_open(
-                        group.owner == "fonts"
-                            || group.scope.starts_with("twin:")
-                            || !filter.is_empty(),
-                    )
-                    .show(ui, |ui| {
-                        for row in rows {
-                            render_download_asset_row(ui, row, theme.as_ref(), &mut actions);
-                            if let Some(theme) = theme.as_ref() {
-                                ui.add_space(theme.spacing.item_spacing);
-                            }
-                        }
-                    });
-                }
-                if !visible_groups {
-                    ui.label(egui::RichText::new("No assets match this search.").weak());
-                }
-            } else {
-                ui.label("Asset presentation is unavailable.");
-            }
-        } else {
-            ui.label(
-                egui::RichText::new("Dataset registry is not installed.")
-                    .weak()
-                    .italics(),
-            );
-        }
-
-        ui.separator();
-        egui::CollapsingHeader::new("Advanced settings").show(ui, |ui| {
-            egui::CollapsingHeader::new("Transfer settings").show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Max parallel downloads:");
-                    ui.add(egui::Slider::new(
-                        &mut settings.max_parallel_downloads,
-                        lunco_settings::DownloadSettings::MAX_PARALLEL_DOWNLOADS_RANGE,
-                    ));
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Max attempts per download:");
-                    ui.add(egui::Slider::new(
-                        &mut settings.max_attempts,
-                        lunco_settings::DownloadSettings::MAX_ATTEMPTS_RANGE,
-                    ));
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Initial retry delay (seconds):");
-                    ui.add(egui::Slider::new(
-                        &mut settings.retry_initial_delay_secs,
-                        lunco_settings::DownloadSettings::RETRY_INITIAL_DELAY_SECS_RANGE,
-                    ));
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Retry backoff multiplier:");
-                    ui.add(egui::Slider::new(
-                        &mut settings.retry_backoff_multiplier,
-                        lunco_settings::DownloadSettings::RETRY_BACKOFF_MULTIPLIER_RANGE,
-                    ));
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Maximum retry delay (seconds):");
-                    ui.add(egui::Slider::new(
-                        &mut settings.retry_max_delay_secs,
-                        lunco_settings::DownloadSettings::RETRY_MAX_DELAY_SECS_RANGE,
-                    ));
-                });
-                settings.retry_max_delay_secs = settings
-                    .retry_max_delay_secs
-                    .max(settings.retry_initial_delay_secs);
-                ui.label(
-                    egui::RichText::new(
-                        "These shared limits apply to asset, source-library, scenario, and app-update requests. Attempts include the first request; delays grow exponentially up to the configured cap.",
-                    )
-                    .weak(),
-                );
-            });
-
-            if let Some(mut processing) =
-                ctx.resource::<lunco_settings::AssetProcessingSettings>().cloned()
-            {
-                let original = processing.clone();
-                egui::CollapsingHeader::new("Texture preparation").show(ui, |ui| {
-                    let mut mib = processing.texture_decode_max_bytes as f64 / 1048576.0;
-                    ui.horizontal(|ui| {
-                        ui.label("Decoder memory limit:");
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut mib)
-                                    .speed(64.0)
-                                    .range(1.0..=8796093022207.0)
-                                    .suffix(" MiB"),
-                            )
-                            .changed()
-                        {
-                            processing.texture_decode_max_bytes = (mib * 1048576.0).round() as u64;
-                        }
-                        if ui.small_button("1 GiB").clicked() {
-                            processing.texture_decode_max_bytes = 1 << 30;
-                        }
-                        if ui.small_button("2 GiB").clicked() {
-                            processing.texture_decode_max_bytes = 2 << 30;
-                        }
-                    });
-                    ui.label(
-                        "Default: 1 GiB per decoder. Applies to new preparation jobs; resampling uses additional memory.",
-                    );
-                    ui.label(
-                        "Twin override: assets.texture_decode_max_bytes in Twin settings (bytes). An asset's max_decode_bytes takes precedence.",
-                    );
-                });
-                if processing != original {
-                    ctx.set_resource(processing);
-                }
-            }
-        });
-
-        if settings != original_settings {
-            ctx.set_resource(settings);
-        }
-        for (action, id, scope, url) in actions {
-            use lunco_telemetry_core::TelemetryValue;
-            ctx.trigger(lunco_scripting_rhai_runtime::commands::RunRhaiToolHook {
-                tool: "runtime_ui".to_owned(),
-                hook: "on_action".to_owned(),
-                binding: None,
-                owner_twin_id: None,
-                args: TelemetryValue::Map(std::collections::BTreeMap::from([
-                    ("action".into(), TelemetryValue::String(action)),
-                    (
-                        "parameters".into(),
-                        TelemetryValue::Map(std::collections::BTreeMap::from([
-                            ("id".into(), TelemetryValue::String(id)),
-                            ("scope".into(), TelemetryValue::String(scope)),
-                            ("url".into(), TelemetryValue::String(url)),
-                        ])),
-                    ),
-                ])),
-            });
         }
     });
 }

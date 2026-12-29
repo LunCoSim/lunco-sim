@@ -34,7 +34,7 @@ use avian3d::prelude::{
 use bevy::ecs::system::SystemParam;
 use bevy::math::{DQuat, DVec3, Dir3};
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 use big_space::prelude::{CellCoord, Grid};
 use lunco_core::{Command, on_command, register_commands};
 use lunco_spatial::coords::{GridPos, GridRot};
@@ -1204,7 +1204,7 @@ pub(crate) fn update_collider_ring(
         done.clear();
         let done = &mut *done;
         pending.0.retain(
-            |coord, task| match block_on(future::poll_once(&mut *task)) {
+            |coord, task| match lunco_core_runtime::poll_work(&mut *task) {
                 Some(result) => {
                     done.push((*coord, result));
                     false

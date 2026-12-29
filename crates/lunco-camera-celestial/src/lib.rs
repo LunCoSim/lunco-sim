@@ -36,6 +36,17 @@ impl Plugin for CelestialSurfaceCameraPlugin {
     }
 }
 
+/// Smallest near distance (m) of a camera on this platform.
+///
+/// WebGL maps depth to -1..1 and thereby gives away the fine steps that reversed
+/// depth has far from the camera: what is left is one absolute step, whose size
+/// in metres falls with the near distance. At a near distance of 1 cm, wheel
+/// tracks 12 mm above the ground flicker from some 50 m on.
+#[cfg(target_family = "wasm")]
+const NEAREST_DEPTH_M: f64 = 0.1;
+#[cfg(not(target_family = "wasm"))]
+const NEAREST_DEPTH_M: f64 = 0.0;
+
 /// Update perspective precision from the celestial bounds visible to a camera.
 ///
 /// Distances are measured from propagated origin-relative transforms, so both
@@ -66,6 +77,7 @@ fn update_celestial_clip_planes(
                 .try_remove::<lunco_camera_core::AdaptiveNearPlane>();
             continue;
         };
+        let source = &source.with_nearest(NEAREST_DEPTH_M);
         let cam_pos = cam_gt.translation().as_dvec3();
         let mut min_dist = f64::INFINITY;
         let mut max_far = 0.0_f64;

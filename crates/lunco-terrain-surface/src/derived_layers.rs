@@ -47,7 +47,7 @@ use bevy::image::ImageSampler;
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
 #[cfg(target_arch = "wasm32")]
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 use lunco_core_runtime::async_work::ExternalWorkPermit;
 use lunco_core_runtime::{AsyncWorkAdmission, AsyncWorkKey, AsyncWorkKind, AsyncWorkPriority};
 use lunco_materials::{ParamValue, Rgba8MipMode, ShaderLook, TextureLayer, rgba8_mip_chain};
@@ -1398,7 +1398,7 @@ fn finish_derived_bakes(
             }
         };
         #[cfg(target_arch = "wasm32")]
-        let Some((maps, _permit)) = future::block_on(future::poll_once(&mut task.task)) else {
+        let Some((maps, _permit)) = lunco_core_runtime::poll_work(&mut task.task) else {
             continue;
         };
         let mut actual_profile = requested_profile;

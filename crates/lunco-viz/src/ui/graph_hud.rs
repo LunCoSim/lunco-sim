@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{Command, GlobalEntityId, SceneResource, on_command, register_commands};
 use lunco_workbench_core::{
-    MenuCtx, PanelCtx, PerspectiveId, WorkbenchSnapshot, presentation::HelpAnchors,
+    MenuCtx, MenuRows, PanelCtx, PerspectiveId, WorkbenchSnapshot, presentation::HelpAnchors,
     scene_window_perspective,
 };
 use lunco_workbench_state::{RuntimeSurfaceLayout, RuntimeSurfaceLayouts};
@@ -611,36 +611,31 @@ pub(crate) fn set_graph_hud_menu_visibility(
     }
 }
 
-/// Shared View → HUDs entry. Parameter selection lives on the viewport card.
-pub fn graph_hud_menu_ui(ui: &mut egui::Ui, ctx: &mut MenuCtx<'_>, available: bool) {
+/// The graph HUDs under View → HUDs. Parameter selection lives on the viewport card.
+pub fn graph_hud_menu(menu: &mut MenuRows, ctx: &MenuCtx, available: bool) {
     let Some(huds) = ctx.resource::<GraphHuds>() else {
         return;
     };
     let layout = ctx.resource::<WorkbenchSnapshot>();
-    let rows: Vec<_> = huds
-        .instances
-        .iter()
-        .map(|(id, hud)| {
-            let in_perspective =
-                layout.is_some_and(|layout| layout.shows_scene_window(hud.perspective.as_ref()));
-            (*id, hud.visibility_override, in_perspective)
-        })
-        .collect();
-    ui.label(egui::RichText::new("Telemetry graphs").strong());
-    for (id, preference, in_perspective) in rows {
-        if let Some(visible) = (lunco_workbench_core::HudVisibility {
-            enabled: preference.unwrap_or(true),
+    for (id, hud) in &huds.instances {
+        let id = *id;
+        let in_perspective =
+            layout.is_some_and(|layout| layout.shows_scene_window(hud.perspective.as_ref()));
+        let visibility = lunco_workbench_core::HudVisibility {
+            enabled: hud.visibility_override.unwrap_or(true),
             available: available && in_perspective,
-        })
-        .menu_row(ui, format!("Telemetry {id}"), preference)
-        .choice
-        {
-            ctx.trigger(SetGraphHudMenuVisibility { id, visible });
-        }
+        };
+        menu.hud(
+            &format!("graph_{id}"),
+            format!("Telemetry {id}"),
+            visibility,
+            hud.visibility_override,
+            move |ctx, visible| ctx.trigger(SetGraphHudMenuVisibility { id, visible }),
+        );
     }
-    if ui.button("+ New graph HUD").clicked() {
+    menu.item("new_graph", "New graph HUD", |ctx| {
         ctx.trigger(CreateGraphHud { here: true });
-    }
+    });
 }
 
 pub(crate) struct InspectGraphHudProvider;

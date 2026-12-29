@@ -725,6 +725,17 @@ impl AdaptiveNearPlane {
             source_far_m,
         })
     }
+
+    /// This range with a near distance of at least `nearest_m`, which stays in
+    /// front of the far distance.
+    pub fn with_nearest(self, nearest_m: f64) -> Self {
+        Self {
+            source_near_m: self
+                .source_near_m
+                .max(nearest_m.min(self.source_far_m * 0.5)),
+            ..self
+        }
+    }
 }
 
 /// Marker for surface-relative camera and movement mode.

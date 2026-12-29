@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use avian3d::prelude::*;
 use bevy::math::{DMat3, DQuat, DVec3};
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 use big_space::prelude::{CellCoord, Grid};
 use lunco_core::{AppSceneExt, SceneOwned};
 use lunco_environment::GravityBody;
@@ -492,7 +492,7 @@ fn prepare_globe_collision(
         let mut completed = Vec::new();
         while let Some((key, task)) = cover.pending.iter_mut().next() {
             let key = *key;
-            let Some(result) = block_on(future::poll_once(task)) else {
+            let Some(result) = lunco_core_runtime::poll_work(task) else {
                 break;
             };
             cover.pending.remove(&key);

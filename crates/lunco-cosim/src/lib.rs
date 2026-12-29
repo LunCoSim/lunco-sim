@@ -2079,7 +2079,6 @@ fn validate_port_input_writes(
         .get::<Name>(target)
         .map(|name| name.to_string())
         .unwrap_or_else(|| format!("{target:?}"));
-    let has_port_surface = !registry.entity_port_owners(world, target).is_empty();
     let global_id = world.get::<GlobalEntityId>(target).copied();
     let mut prepared = Vec::with_capacity(writes.len());
     for (port, value) in writes {
@@ -2092,6 +2091,7 @@ fn validate_port_input_writes(
                 prepared.push(write);
             }
             Err(error) => {
+                let has_port_surface = !registry.entity_port_owners(world, target).is_empty();
                 if matches!(
                     error.kind,
                     lunco_port_core::ports::PortWriteErrorKind::UnknownInput

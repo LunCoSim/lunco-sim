@@ -10,7 +10,7 @@ use std::sync::{
 
 use bevy::math::DVec3;
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 use lunco_core::{AppSceneExt, SceneResource};
 use lunco_core_runtime::{
     AsyncWorkAdmission, AsyncWorkKey, AsyncWorkKind, AsyncWorkPriority,
@@ -281,7 +281,7 @@ async fn bake_chunk(
             let mut bytes = Vec::with_capacity(spec.resolution * spec.resolution * 4);
             for row in (0..spec.resolution).step_by(4) {
                 bytes.extend(bake.rows(row..(row + 4).min(spec.resolution), &filtered)?);
-                future::yield_now().await;
+                bevy::tasks::futures_lite::future::yield_now().await;
             }
             lunco_storage::opfs_blob::write(PageBake::NAMESPACE, &key, &bytes).await;
             bytes
@@ -476,6 +476,8 @@ fn update_pages(
     admission: Res<AsyncWorkAdmission>,
     demands: Res<TerrainDetailDemands>,
     terrains: Query<(Entity, &DemHeightField, &LodTiles)>,
+    frame_driven: Res<crate::stream_viz::TerrainStreamFrameDriven>,
+    mut stream_status: ResMut<crate::stream_viz::TerrainStreamStatus>,
 ) {
     let Some(mut images) = images else {
         return;
@@ -558,7 +560,7 @@ fn update_pages(
             state.pending = None;
         }
         if let Some(pending) = &mut state.pending {
-            if let Some((data, _permit)) = future::block_on(future::poll_once(&mut pending.task)) {
+            if let Some((data, _permit)) = lunco_core_runtime::poll_work(&mut pending.task) {
                 let finished = pending.spec;
                 state.pending = None;
                 if let Some(result) = data {
@@ -618,6 +620,18 @@ fn update_pages(
                 }
             }
         }
+    }
+    stream_status.relief_pending = requests
+        .iter()
+        .filter(|(key, spec, _, ready)| {
+            *ready
+                && pages.views.get(key).is_none_or(|state| {
+                    state.current.as_ref().is_none_or(|page| page.spec != *spec)
+                })
+        })
+        .count();
+    if frame_driven.0 {
+        stream_status.pending += stream_status.relief_pending;
     }
     if pages.views.values().any(|state| state.pending.is_some()) {
         return;
@@ -744,6 +758,14 @@ pub(crate) fn register(app: &mut App) {
                 }
             }
         },
+    );
+    app.add_systems(
+        lunco_core_runtime::PresentationSettle,
+        (update_pages, bind_pages)
+            .chain()
+            .after(crate::stream_viz::update_lod_tiles)
+            .after(crate::stream_viz::bind_terrain_maps_to_materials)
+            .before(lunco_materials::ShaderLookApplySet),
     );
     app.add_systems(
         Update,

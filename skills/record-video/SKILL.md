@@ -73,6 +73,10 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
   buys nothing there. On one 1920x1080 film `--record-preset medium` on six
   cores held a take to about 10 frames a second; pass `veryfast` or `medium`
   only for a file that is itself the delivered video.
+- **A 4K take, or a busy processor: `--record-encoder card`.** The graphics card
+  compresses the film and the processor stays with the simulation. The default
+  x264 works on every computer. If no card encoder works, x264
+  takes over and the log says why.
 - **Record only what the edit uses.** A take renders every frame from the
   scene's start, so set `--record-frames` to the last second the cut needs, not
   to the scene's length.
@@ -142,8 +146,9 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
   4 GB, and three of them made a 15 GB laptop swap until recording all but
   stopped. The lanes share one GPU, so two give well under twice the speed.
 - **Read the progress lines.** A take logs every five seconds how many pictures
-  are written and what the last one cost, and ends with the mean split between
-  stepping the simulation and drawing. The scene is drawn once per picture, so
+  are written and what the last one cost, and ends with the seconds a picture
+  went to: the app's own frames, drawing, the simulation's step, the scene's
+  looks, the encoder. The shares add up; the largest is the one to make cheaper. The scene is drawn once per picture, so
   a slow take is a costly material or a costly model, not the recorder; a
   picture that takes over two seconds gets a line naming what it waits for.
 - **Slow take? Add `--record-profile`** to a short one (`--record-frames 60`).

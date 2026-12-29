@@ -14,14 +14,14 @@
 
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
-use bevy_egui::egui;
 use lunco_camera_core::camera_display_labels;
 use lunco_render::SceneCamera;
 use lunco_scene_selection::{SelectEntityTarget, SelectionIntent};
 use lunco_settings::SettingsSection;
+use lunco_ui::property_panel::{Rows, change};
 use lunco_ui::{TreeAct, TreePanels, TreeRow, TreeText};
 use lunco_usd_core::runtime::{RUNTIME_PERSISTENCE_SETTING, runtime_persistence_for_twin};
-use lunco_workbench_core::PanelId;
+use lunco_workbench_core::{PanelCtx, PanelId};
 use lunco_workspace::{SetTwinSetting, TwinClosed, TwinSettingInput, WorkspaceResource};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -43,77 +43,41 @@ impl SettingsSection for EntityListSettings {
     const KEY: &'static str = "entity_list";
 }
 
-/// Push the Entity-list filter into the workbench **Settings** menu — where every
-/// other persisted view pref lives (theme, perf HUD, terrain). The panel stays a
-/// pure view; it grows no toolbar of its own.
-pub(crate) fn register_settings_submenu(world: &mut World) {
-    let Some(mut menus) = world.get_resource_mut::<lunco_workbench_core::WorkbenchMenuRegistry>()
-    else {
+/// The Entity list page of the Settings panel.
+pub(super) fn settings_rows(rows: &mut Rows, ctx: &mut PanelCtx) {
+    rows.hint("Streamed terrain LOD tiles, globe tiles and scattered rocks — spawned and despawned continuously as the camera moves. Hidden by default so the list shows authored scene objects only.")
+        .flag(
+            "show_system",
+            "Show system entities",
+            ctx.resource::<EntityListSettings>()
+                .is_some_and(|settings| settings.show_system),
+            change(|settings: &mut EntityListSettings, on| settings.show_system = on),
+        );
+    rows.heading("Runtime scene edits (active Twin)");
+    let twin = ctx
+        .resource::<WorkspaceResource>()
+        .and_then(|workspace| workspace.twin(workspace.active_twin?))
+        .filter(|twin| twin.manifest.is_some());
+    let Some(twin) = twin else {
+        rows.note("Open a manifest-backed Twin to opt in to runtime persistence.");
         return;
     };
-    menus.register_settings_submenu("Entity list", |ui, ctx| {
-        ui.label(
-            egui::RichText::new("Entity list")
-                .text_style(lunco_theme::TypographyRole::Label.text_style())
-                .weak(),
-        );
-        let current = ctx
-            .resource::<EntityListSettings>()
-            .is_some_and(|s| s.show_system);
-        let mut next = current;
-        ui.checkbox(&mut next, "Show system entities")
-            .on_hover_text(
-                "Streamed terrain LOD tiles, globe tiles and scattered rocks — spawned \
-                 and despawned continuously as the camera moves. Hidden by default so \
-                 the list shows authored scene objects only.",
-            );
-        if next != current {
-            ctx.set_resource(EntityListSettings { show_system: next });
-        }
-
-        ui.separator();
-        ui.label(
-            egui::RichText::new("Runtime scene edits (active Twin)")
-                .text_style(lunco_theme::TypographyRole::Label.text_style())
-                .weak()
-        );
-        ui.label("Route points, runtime spawns, and gizmo edits use Twin Runtime (@runtime@).");
-        let persistence_state = ctx.resource::<WorkspaceResource>().map(|workspace| {
-            let Some(twin_id) = workspace.active_twin else {
-                return (false, Ok(false));
-            };
-            let Some(twin) = workspace.twin(twin_id) else {
-                return (false, Ok(false));
-            };
-            (twin.manifest.is_some(), runtime_persistence_for_twin(twin))
-        });
-        let Some((can_persist, persistence_result)) = persistence_state else {
-            ui.label("No workspace session is available.");
-            return;
-        };
-        match persistence_result {
-            Ok(current) => {
-                let mut next = current;
-                ui.add_enabled_ui(can_persist, |ui| {
-                    ui.checkbox(&mut next, "Persist runtime scene edits")
-                        .on_hover_text(
-                            "Route points, generated spawns, and gizmo moves are authored in this Twin's Runtime layer. When enabled, that layer loads from and saves to .lunco/runtime; off keeps edits for this session only.",
-                        );
-                });
-                if !can_persist {
-                    ui.weak("Open a manifest-backed Twin to opt in to runtime persistence.");
-                } else if next != current {
+    match runtime_persistence_for_twin(twin) {
+        Ok(persists) => rows
+            .hint("Route points, generated spawns, and gizmo moves are authored in this Twin's Runtime layer (@runtime@). When enabled, that layer loads from and saves to .lunco/runtime; off keeps edits for this session only.")
+            .flag(
+                "persist_runtime",
+                "Persist runtime scene edits",
+                persists,
+                |ctx, on| {
                     ctx.trigger(SetTwinSetting {
                         key: RUNTIME_PERSISTENCE_SETTING.into(),
-                        value: TwinSettingInput::Bool(next),
+                        value: TwinSettingInput::Bool(on),
                     });
-                }
-            }
-            Err(error) => {
-                ui.label(format!("Runtime persistence error: {error}"));
-            }
-        }
-    });
+                },
+            ),
+        Err(error) => rows.problem(format!("Runtime persistence error: {error}")),
+    }
 }
 
 /// Render-ready, flattened scene tree for the Entity list panel.

@@ -261,7 +261,7 @@ rejected plans, explicit reset, and Twin replacement through the production app.
 Every perspective title starts with a one-glyph icon and a space, like the
 application tasks (`◉ View`, `↗ Analyze`, `⚒ Build`, `✎ Editor`, `⚙ Systems`,
 `∿ Lunica`). This applies to hidden tasks too, because they appear under
-View → Perspectives. Pick a plain symbol that is in the UI font
+View → Perspectives. Pick a plain symbol that is in the fallback font of the UI
 (`fonts/DejaVuSans.ttf`; check with `fc-query`, since a missing glyph renders
 as a box), not a colour emoji, and one that no other task in the same app uses.
 Change only the title: the `id` keeps saved layouts.

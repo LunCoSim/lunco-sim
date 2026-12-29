@@ -105,6 +105,11 @@ fn on_tick(me, ctx) {
             if hidden != () && hidden.ok != true { this.finish("the lost card cannot be hidden: " + hidden); }
             return;
         }
+        // The hidden card leaves the screen a moment after the HUD drops it.
+        let left = this.window_command("cards left", "InspectRuntimeUiNodes", #{ surface: "guided_hud" });
+        if left == () { return; }
+        if left.ok != true { this.finish("the card left cannot be inspected: " + left); return; }
+        if shown(left.data.nodes, "button", "Dock").len() != 1 { return; }
         let pressed = this.window_command("dock", "PressRuntimeUiNode", #{ surface: "guided_hud", label: "Dock" });
         if pressed == () { return; }
         this.checks.push(t_true(pressed.ok == true, "the Dock button of the card left is pressed: " + pressed));

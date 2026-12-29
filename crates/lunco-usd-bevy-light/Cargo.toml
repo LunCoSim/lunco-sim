@@ -15,6 +15,7 @@ half = "2"
 lunco-celestial = { path = "../lunco-celestial" }
 lunco-environment = { path = "../lunco-environment" }
 lunco-core = { path = "../lunco-core" }
+lunco-core-runtime = { path = "../lunco-core-runtime" }
 lunco-port-core = { path = "../lunco-port-core" }
 lunco-time = { path = "../lunco-time" }
 lunco-render = { path = "../lunco-render" }

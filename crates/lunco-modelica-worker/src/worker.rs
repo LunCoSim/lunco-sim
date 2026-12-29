@@ -20,8 +20,8 @@ use lunco_experiments::solver;
 use lunco_modelica_compiler::{ModelicaCompiler, PreparedSourceRoot};
 use lunco_modelica_runtime::{
     CompileRequested, InFlightModelicaStep, LIVE_INTERNAL_STEP_SECS, LIVE_TOLERANCE,
-    LoadSourceRootPayload, MAX_MACRO_STEP_DT, ModelicaCacheLimits, ModelicaChannels,
-    ModelicaCommand, ModelicaInitializationOutcome, ModelicaInterfaceOutcome,
+    LoadSourceRootPayload, MAX_MACRO_STEP_DT, ModelResultAdmission, ModelicaCacheLimits,
+    ModelicaChannels, ModelicaCommand, ModelicaInitializationOutcome, ModelicaInterfaceOutcome,
     ModelicaLiveSolverRequest, ModelicaLiveSolverSnapshot, ModelicaModel, ModelicaNotice,
     ModelicaPreparationOutcome, ModelicaPreparationResult, ModelicaResult, ModelicaRuntimeProfile,
     ModelicaSessionStarted, ModelicaSolverCapabilities, ModelicaSolverParameters,
@@ -47,7 +47,8 @@ mod compile;
 pub use bridge::{
     ModelicaResponseBacklog, handle_modelica_responses, on_remove_modelica,
     reconcile_modelica_preparation_progress, request_modelica_compiles, retire_closed_twin_models,
-    retire_replication_models, spawn_modelica_requests, validate_modelica_variable_ownership,
+    retire_replication_models, select_model_result_admission, spawn_modelica_requests,
+    validate_modelica_variable_ownership,
 };
 pub use compile::{
     PendingCompileAdmissions, PendingLifecycleCompletion, admit_document_compile,
@@ -2616,7 +2617,8 @@ const LAG_WARN_COOLDOWN_TICKS: u32 = 300;
 /// model's last completed state. During an in-flight step it describes the
 /// amount of simulation the participant is waiting to process; it is not
 /// permission to apply stale state because the shared simulation holds until
-/// the result lands.
+/// the result lands, except where it waits for no model
+/// ([`ModelResultAdmission::WhenArrived`]).
 #[derive(Resource, Default, Debug, Clone)]
 pub struct CosimLag {
     /// Worst `|model_time − world_time|` seen on the last fixed tick, seconds.
@@ -5312,6 +5314,36 @@ mod macro_step_tests {
             }
             assert_eq!(tick, expected_end);
             assert!((model.master_clock.elapsed_secs() - expected_secs).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn a_step_that_catches_up_takes_whole_periods_and_stays_in_bounds() {
+        use lunco_core_runtime::SimTick;
+        let mut timeline = lunco_core_runtime::SimulationTimeline::default();
+        timeline.change_rate(SimTick(0), 50.0).unwrap();
+        let bound = (MAX_MACRO_STEP_DT / 0.02 + 1e-9).floor() as u64;
+        for (period, passed, expected) in [
+            (None, 1, 1),
+            (None, 4, 4),
+            (None, 1000, bound),
+            (Some(0.04), 1, 2),
+            (Some(0.04), 7, 6),
+        ] {
+            let mut model = ModelicaModel {
+                communication_period_secs: period,
+                ..Default::default()
+            };
+            for tick in 1..=passed {
+                model
+                    .observe_master_tick(SimTick(tick), true, &timeline)
+                    .unwrap();
+            }
+            assert_eq!(
+                model.latest_communication_tick(&timeline),
+                Ok(expected),
+                "{period:?} after {passed} ticks"
+            );
         }
     }
 

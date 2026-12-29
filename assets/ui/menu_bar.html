@@ -1,0 +1,35 @@
+<template>
+  <!-- The title bar of the window (crates/lunco-workbench/src/menu_bar.rs). It covers the strip the dock leaves free. -->
+  <property name="title">—</property>
+  <node id="bar-root">
+  <node id="bar" tag:ui_bar_part="bar" tag:ui_anchor="menu.bar" pickable="true true" tag:ui_window_drag="true">
+    <node id="bar-left" tag:ui_bar_part="left">
+      <node tag:class="bar-inset" tag:ui_show="system_buttons"></node>
+      <node id="bar-menus"></node>
+      <node tag:ui_anchor="toolbar.run">
+        <button tag:class="bar-button" tag:ui_show="!paused" tag:ui_tooltip="Pause simulation" tag:aria_label="Pause simulation"
+                on_press="runtime_ui_authored_action" tag:command="SetTimeTransport" tag:arg_playing="false">
+          <node tag:class="bar-pause"></node><node tag:class="bar-pause"></node>
+        </button>
+        <button tag:class="bar-button bar-resume" tag:ui_show="paused" tag:ui_tooltip="Resume simulation" tag:aria_label="Resume simulation"
+                on_press="runtime_ui_authored_action" tag:command="SetTimeTransport" tag:arg_playing="true"><text>Resume</text></button>
+      </node>
+    </node>
+    <node id="bar-title"><text id="bar-title-text">{title}</text></node>
+    <node id="bar-right" tag:ui_bar_part="right">
+      <node id="bar-tabs"></node>
+      <node id="bar-pickers"></node>
+      <node tag:class="bar-window" tag:ui_show="window_buttons">
+        <button tag:class="bar-button" tag:ui_anchor="window.minimize" tag:ui_tooltip="Minimize" tag:aria_label="Minimize"
+                on_press="runtime_ui_authored_action" tag:command="MinimizeWindow"><node tag:class="bar-minimize"></node></button>
+        <button tag:class="bar-button" tag:ui_anchor="window.maximize" tag:ui_show="!maximized" tag:ui_tooltip="Maximize" tag:aria_label="Maximize"
+                on_press="runtime_ui_authored_action" tag:command="MaximizeWindow"><node tag:class="bar-maximize"></node></button>
+        <button tag:class="bar-button" tag:ui_anchor="window.maximize" tag:ui_show="maximized" tag:ui_tooltip="Restore" tag:aria_label="Restore"
+                on_press="runtime_ui_authored_action" tag:command="MaximizeWindow"><node tag:class="bar-restore"></node></button>
+        <button tag:class="bar-button bar-close" tag:ui_anchor="window.close" tag:ui_tooltip="Close" tag:aria_label="Close"
+                on_press="runtime_ui_authored_action" tag:command="CloseWindow"><text>×</text></button>
+      </node>
+    </node>
+  </node>
+  </node>
+</template>

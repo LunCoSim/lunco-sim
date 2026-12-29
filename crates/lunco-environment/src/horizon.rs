@@ -697,7 +697,6 @@ pub fn finish_horizon_bakes(
         Without<RenderLayers>,
     >,
 ) {
-    use bevy::tasks::futures_lite::future;
     for (entity, mut task, mesh3d, config, shared) in &mut q {
         if task.source
             != (StaticHorizonSource {
@@ -708,7 +707,7 @@ pub fn finish_horizon_bakes(
             commands.entity(entity).try_remove::<HorizonBakeTask>();
             continue;
         }
-        let Some(result) = future::block_on(future::poll_once(&mut task.task)) else {
+        let Some(result) = lunco_core_runtime::poll_work(&mut task.task) else {
             continue;
         };
         install_horizon_map(

@@ -4,7 +4,6 @@
 //! single menu for visibility; camera and time menus retain their domain controls.
 
 use bevy::prelude::*;
-use lunco_capture::camera_feed::{CameraFeeds, MAX_CAMERA_FEEDS};
 use lunco_settings::{AppSettingsExt, SettingsSection};
 use lunco_workbench_core::{
     HudVisibility, MenuCtx, SetAllHudVisibility, WorkbenchMenuRegistry, WorkbenchSnapshot,
@@ -78,9 +77,7 @@ pub(crate) fn register_time_menu(world: &mut World) {
     let Some(mut menus) = world.get_resource_mut::<WorkbenchMenuRegistry>() else {
         return;
     };
-    menus.register_time_menu(|ui, ctx| {
-        super::celestial_time::sky_clock_menu_ui(ui, ctx);
-    });
+    menus.register_time_menu(super::celestial_time::sky_clock_menu);
 }
 
 const CELESTIAL_VIEW_SURFACE_ID: &str = "celestial-view";
@@ -93,109 +90,65 @@ fn scene_view_available(ctx: &MenuCtx<'_>) -> bool {
     )
 }
 
-fn visibility_row(
-    ui: &mut bevy_egui::egui::Ui,
-    value: &mut Option<bool>,
-    available: bool,
-    label: &str,
-) {
-    if let Some(enabled) = (HudVisibility {
-        enabled: value.unwrap_or(false),
-        available,
-    })
-    .menu_row(ui, label, *value)
-    .choice
-    {
-        *value = enabled;
-    }
-}
-
 /// Register the native owners in the common HUD menu.
 fn register_hud_settings_menu(world: &mut World) {
     let Some(mut menus) = world.get_resource_mut::<WorkbenchMenuRegistry>() else {
         return;
     };
-    menus.register_hud_menu(lunco_workbench_core::HudMenuGroup::BuiltIn, |ui, ctx| {
-        use bevy_egui::egui;
-
-        ui.label(
-            egui::RichText::new("User-controlled HUDs")
-                .strong()
-                .text_style(lunco_theme::TypographyRole::Label.text_style()),
-        );
-
-        let Some(mut overlays) = ctx.resource::<OverlaySettings>().copied() else {
+    menus.register_hud_menu(lunco_workbench_core::HudMenuGroup::BuiltIn, |menu, ctx| {
+        let Some(overlays) = ctx.resource::<OverlaySettings>().copied() else {
             return;
         };
-        let original_overlays = overlays;
-        let in_view = scene_view_available(ctx);
-        lunco_viz::graph_hud_menu_ui(ui, ctx, in_view);
-        super::camera_feed::camera_hud_menu_ui(ui, ctx, in_view);
-
-        if let Some(feeds) = ctx.resource::<CameraFeeds>() {
-            let camera_view_count = feeds.instances.len();
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Camera views").strong());
-                ui.label(
-                    egui::RichText::new(format!("{camera_view_count}/{MAX_CAMERA_FEEDS}"))
-                        .weak()
-                        .small(),
-                );
-                let add_view = ui.add_enabled(
-                    camera_view_count < MAX_CAMERA_FEEDS,
-                    egui::Button::new("+ Add camera view"),
-                );
-                if add_view
-                    .on_hover_text(
-                        "Open another independent camera view. Choose its camera from the view toolbar.",
-                    )
-                    .on_disabled_hover_text(
-                        "All camera views are in use. Close a view before adding another.",
-                    )
-                    .clicked()
-                {
-                    ctx.trigger(super::camera_feed::AddCameraView {});
+        let available = scene_view_available(ctx);
+        lunco_viz::graph_hud_menu(menu, ctx, available);
+        super::camera_feed::camera_hud_menu(menu, ctx, available);
+        let shown = |preference: Option<bool>| HudVisibility {
+            enabled: preference.unwrap_or(false),
+            available,
+        };
+        let preference = overlays.sky_clock;
+        menu.hud(
+            "sky_clock",
+            "Time HUD",
+            shown(preference),
+            preference,
+            move |ctx, sky_clock| {
+                ctx.set_resource(OverlaySettings {
+                    sky_clock,
+                    ..overlays
+                });
+            },
+        );
+        let preference = overlays.view_switcher;
+        menu.hud(
+            "view_switcher",
+            "Surface view switcher",
+            shown(preference),
+            preference,
+            move |ctx, view_switcher| {
+                ctx.set_resource(OverlaySettings {
+                    view_switcher,
+                    ..overlays
+                });
+            },
+        );
+        let moved = ctx
+            .resource::<RuntimeSurfaceLayouts>()
+            .is_some_and(|layouts| layouts.get(CELESTIAL_VIEW_SURFACE_ID).is_some());
+        menu.item(
+            "reset_view_switcher",
+            "Reset the switcher's position",
+            |ctx| {
+                let Some(mut layouts) = ctx.resource::<RuntimeSurfaceLayouts>().cloned() else {
+                    return;
+                };
+                if layouts.reset(CELESTIAL_VIEW_SURFACE_ID) {
+                    ctx.set_resource(layouts);
                 }
-            });
-        } else {
-            ui.label(egui::RichText::new("Camera views unavailable").weak());
-        }
-
-        visibility_row(ui, &mut overlays.sky_clock, in_view, "Time HUD");
-        visibility_row(ui, &mut overlays.view_switcher, in_view, "Surface view switcher");
-        if overlays != original_overlays {
-            ctx.set_resource(overlays);
-        }
-
-        let Some(mut surface_layouts) = ctx.resource::<RuntimeSurfaceLayouts>().cloned() else {
-            return;
-        };
-        let has_surface_override = surface_layouts.get(CELESTIAL_VIEW_SURFACE_ID).is_some();
-        let mut reset_surface_position = false;
-        ui.horizontal(|ui| {
-            ui.label("Surface view switcher position");
-            if ui
-                .add_enabled(has_surface_override, egui::Button::new("Reset position"))
-                .on_hover_text("Restore the authored top-centre position for this Twin.")
-                .on_disabled_hover_text("The switcher is already at its authored position")
-                .clicked()
-            {
-                reset_surface_position = surface_layouts.reset(CELESTIAL_VIEW_SURFACE_ID);
-            }
-        });
-        if reset_surface_position {
-            ctx.set_resource(surface_layouts);
-        }
-        ui.label(
-            egui::RichText::new(if has_surface_override {
-                "Custom position"
-            } else {
-                "Authored default: top-centre"
-            })
-            .weak()
-            .small(),
-        );
-
+            },
+        )
+        .hint("Restore the authored top-centre position for this Twin")
+        .enabled(moved, "The switcher is at its authored position");
     });
 }
 
@@ -215,6 +168,12 @@ fn set_all_native_hud_visibility(
 /// Registers [`OverlaySettings`] (persisted) and its menu rows.
 pub(crate) fn plugin(app: &mut App) {
     app.register_settings_section::<OverlaySettings>();
+    lunco_ui::settings_panel::register_settings_page(
+        app,
+        "time",
+        "Time",
+        super::celestial_time::sky_clock_rows,
+    );
     app.add_systems(Startup, (register_time_menu, register_hud_settings_menu))
         .add_observer(set_all_native_hud_visibility);
 }

@@ -135,6 +135,7 @@ fn show_tooltip(
     roots: Query<(Entity, &RuntimeUiSurface)>,
     parents: Query<&ChildOf>,
     menus: Query<(), With<MenuPopup>>,
+    menu_items: Query<(), With<bevy_ui_widgets::MenuItem>>,
     theme: Option<Res<lunco_theme::Theme>>,
 ) {
     let hint = |target: Entity| {
@@ -153,8 +154,9 @@ fn show_tooltip(
                 .flatten()
         });
 
-    // A menu is opened where the pointer rests, so a hint would cover it.
-    let wanted = wanted.filter(|_| menus.is_empty());
+    // A menu is opened where the pointer rests, so a hint would cover it. The
+    // hint of one of its rows stands beside it.
+    let wanted = wanted.filter(|(target, _)| menus.is_empty() || menu_items.contains(*target));
 
     if let Some(shown) = &tooltip.shown {
         let current = wanted
@@ -231,12 +233,19 @@ fn show_tooltip(
         ClassList::new("tooltip"),
         GlobalZIndex(TOOLTIP_Z),
         Popover {
-            positions: vec![
-                place(PopoverSide::Bottom, PopoverAlign::Start),
-                place(PopoverSide::Bottom, PopoverAlign::End),
-                place(PopoverSide::Top, PopoverAlign::Start),
-                place(PopoverSide::Top, PopoverAlign::End),
-            ],
+            positions: if menu_items.contains(target) {
+                vec![
+                    place(PopoverSide::Right, PopoverAlign::Start),
+                    place(PopoverSide::Left, PopoverAlign::Start),
+                ]
+            } else {
+                vec![
+                    place(PopoverSide::Bottom, PopoverAlign::Start),
+                    place(PopoverSide::Bottom, PopoverAlign::End),
+                    place(PopoverSide::Top, PopoverAlign::Start),
+                    place(PopoverSide::Top, PopoverAlign::End),
+                ]
+            },
             window_margin: 4.0,
         },
         Pickable::IGNORE,

@@ -95,7 +95,8 @@ fn imported(file: &str, import: &str) -> Option<String> {
         Some(parent) => parent.resolve(&import),
         None => bevy::asset::AssetPath::parse("").resolve(&import),
     };
-    Some(resolved.to_string())
+    // One file has one name, whatever separates folders here.
+    Some(resolved.to_string().replace('\\', "/"))
 }
 
 impl StyleVariableCheck {

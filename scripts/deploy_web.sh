@@ -132,8 +132,11 @@ fi
 
 if [ "$TYPE" != "server" ]; then
     shopt -s globstar nullglob
-    COMPRESSIBLE_EXTS=(wasm js html json css svg ts xml txt map)
-    SKIP_EXTS=(zst br gz png jpg jpeg gif webp woff woff2 ttf otf eot ico)
+    # The simulator's own text formats count too: one USD scene is 11 MB as it
+    # is and 2 MB compressed.
+    COMPRESSIBLE_EXTS=(wasm js html json css svg ts xml txt map
+        usda usd usdc rhai mo wesl wgsl sysml toml md csv geojson jsonl ttf otf)
+    SKIP_EXTS=(zst br gz png jpg jpeg gif webp woff woff2 eot ico)
 
     is_skip_ext() {
         local ext=$1

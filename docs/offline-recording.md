@@ -152,6 +152,7 @@ luncosim --api 4101 --offscreen --render-quality high \
 | `--record-size WxH` | Offscreen target resolution (default 1280x720 — the windowed default, so offscreen takes match windowed ones). A value that is not two positive whole numbers ends the run with exit code 1 and a message; no other size is used in its place. |
 | `--camera NAME` | The camera of the take: a camera's full USD prim path or its leaf name (`--camera Chase`, `--camera /World/Rig/Chase`). It is the operator's choice, as a pick in the Camera menu is: the scene's script (`SetActiveCamera`) and its camera track do not take the view back, so one scene gives a take for each of its cameras without a changed copy. It applies to the startup scene. A name that scene does not have ends the run with exit code 1 and the list of its cameras; no other camera is used in its place. Also works in a window. A script that itself issues the operator's command `SetUserCamera` still changes the view. |
 | `--set PRIM.ATTRIBUTE=VALUE` | Start the scene with another value of an attribute it authors, for this run only (`--set /World/Rig/Chase.focalLength=85`, `--set /World/Display.inputs:view=Track`); several allowed. The value is USD text in the attribute's type; the quotes of a string or token may be left out. Nothing is written to the Twin: the value is an opinion in the session layer of the stage (doc 61, start values). A prim or attribute the scene does not author, or a value of another type, ends the run with exit code 1 and a message that names it. |
+| `--record-encoder <x264\|card>` | Who compresses a direct video take: x264 on the processor (default) or the graphics card's encoder (§3, "Destination decides the format"). |
 | `--render-quality <low\|balanced\|high>` | Explicit renderer quality for this process; the saved Graphics setting stays as it is. `high` is the highest shipped preset and raises shadow, sky-cubemap, lunar-terrain, LOD, and tessellation budgets. It does not replace shader sources authored by the USD scene. |
 
 An unknown or misspelt option ends the launch with exit code 1 and names the closest
@@ -282,16 +283,16 @@ what is in flight.
 
 - **GPU readback** snapshots pixels in the frame that requests the picture and delivers
   them at the next frame's extraction.
-- **Encode + write** runs on worker tasks, never on the main thread (the main thread does
-  zero per-pixel work; the image buffer is *stolen* from the delivery event in O(1)).
-- **Back-pressure, not freezing:** when too many captures or saves are in flight
-  (`MAX_OUTSTANDING_CAPTURES` / `MAX_IN_FLIGHT_SAVES`), the clock **pauses advancing**
-  until the pipeline drains. Determinism is untouched — output is still a pure function
-  of frame index; only wall-clock throughput varies.
-- **Failure policy is drain-and-abort:** a failed save aborts the recording loudly and
-  names the lost frame; frames already handed to workers still land. Never a silent
-  mid-sequence hole. All writes go through `lunco_storage` (atomic temp+rename), so a
-  killed run leaves ignorable `.tmp` files, never a corrupt frame.
+- **Encode and write** run on a thread of their own (`PictureWriter`). The main thread
+  hands it the bytes the card returned, without a copy; the thread drops the padding of
+  the rows and writes each picture to ffmpeg or to its PNG file, one after another, in
+  the order the pictures were asked for.
+- **Back-pressure:** the take waits for the encoder when three pictures are unwritten
+  (`PICTURES_UNWRITTEN`), so its memory does not depend on the encoder's speed (a 4K
+  picture is 33 MB). The clock gets no step meanwhile; no picture is dropped.
+- **A failure of the encoder or the disk ends the take** with exit code 1. The log says
+  how many pictures were written and repeats ffmpeg's own message (`No space left on
+  device`).
 - **A lost graphics device ends the take.** When the device is lost, or a picture cannot be
   read back from the card, the take stops, what is already written is finalized, and the log
   names the reason. An `--offscreen` run then exits with exit code 1. A screenshot or a
@@ -349,6 +350,37 @@ in the app's schedules and 25 to 41 ms in its render, of which the card takes
 16 to 28 ms; the largest timed pass is the transparent one with the
 ray-marched flames and smoke (5 to 12 ms). 30 pictures a second in real time
 is 33 ms a picture.
+
+### A complete view in the frame that moved the camera
+
+A camera that moves over streamed terrain needs other tiles, and those take four
+passes: choose the cover, bake its tiles, bind their materials, publish them.
+Interactively each pass is an app frame. A take runs the same steps
+(`PresentationSettle`) again and again inside the frame whose step the picture shows,
+after the cameras have their pose and before transforms and visibility
+(`settle_terrain_views`), so that frame is the picture. It does this only when the
+clock has arrived at the picture, not on the way of a long seek. What is not complete
+after two seconds stays pending; the recorder then waits for it in further frames.
+
+A wait for another thread sleeps. Work that ends raises the process's
+`lunco_core_runtime::work_signal()`, which wakes the frame that waits; the frame
+compares the signal's count with the one it read before it looked for results, so work
+that ends in between is not slept over. A view that names the same unfinished work for
+300 s ends the take with that name in the log.
+
+### The same pictures each time
+
+A picture depends on the scene and the step, not on the speed of the computer:
+
+- the terrain's height certificate, which refines the choice of tiles, is computed on a
+  worker; a take waits for it before its first picture;
+- the time that shaders read (`globals.time`) is the simulation time of the picture in
+  a take, not the time since the app started, so a flame flickers alike in each take.
+
+`recording_repeats` in the render gate records a flight over terrain twice, the second
+time on one processor core, and compares the files byte by byte. Coplanar faces of a
+model can still differ in single pixels, because they are drawn in the order in which
+they loaded; contacts of the physics engine can differ after a landing (§10).
 
 Do not pace a take from outside (a CPU quota, a sleep) and do not record
 lead-in pictures to cut off afterwards: neither is needed.
@@ -465,7 +497,39 @@ picture,sim_s,wall_s,/World/Rover.speed,/World/Engine.thrust
   cycle, a co-simulated model, the presentation, the read-back, ...), so a
   frame that draws nothing names its reason;
 - the cameras a picture draws, with order and target;
-- the mean and longest step of each co-simulated model in its worker.
+- the mean and longest step of each co-simulated model in its worker;
+- what a picture costs the writer's thread: converting it, and handing it to the
+  encoder or the file.
+
+Five seconds (150 pictures) of a lunar landing and of a rover drive beside the ship, both
+over streamed terrain, High quality, `--record-preset veryfast`, on an RTX 5060 Laptop
+with a 32-thread processor. Each value is without the lead-in. *Before* is the recorder
+that settled its terrain over several frames and wrote to ffmpeg on the main thread:
+
+| Take | Before: s a picture, app frames | Now | What limits it now |
+|---|---|---|---|
+| Landing, 1920x1080 | 0.084 s, 4.9 (3.9 wait for looks) | 0.039 s, 1.1 | the app's frame (26 ms, of it the terrain's tiles) |
+| Landing, 3840x2160 | 0.157 s, 5.3 (4.3 looks) | 0.073 s, 1.1 | drawing (54 ms on the card) |
+| Rover, 1920x1080 | 0.051 s, 1.9 (0.9 looks) | 0.034 s, 1.0 | the app's frame (22 ms) |
+| Rover, 3840x2160 | 0.187 s, 2.7 (1.7 looks) | 0.122 s, 1.2 | x264 (89 ms a picture; other programs used the processor) |
+
+Where the time of a picture goes now, ms. The columns run beside each other, so they do
+not add up: the app waits for the render only as long as it is not busy itself, and the
+card's work is part of the render:
+
+| Take | App's schedules | Then waits for the render | Card | Writer: x264 | Writer: card encoder | Frames that draw, that wait |
+|---|---|---|---|---|---|---|
+| Landing, 1920x1080 | 26 | 11 | 21 | 5 | | 1.0, 0.1 (looks) |
+| Landing, 3840x2160 | 31 | 37 | 54 | 25 | 19 | 1.0, 0.1 (looks) |
+| Rover, 1920x1080 | 22 | 11 | 20 | 5 | | 1.0, 0.0 |
+| Rover, 3840x2160 | 36 | 52 | 71 | 89 | 69 | 1.0, 0.2 (encoder) |
+
+Before, the landing's drawing frame at 4K spent 6 ms in the app and waited 101 ms for the
+render, and 4.3 further frames waited for the looks.
+
+A picture that waits for the read-back alone costs no app frame: the next one is asked
+for meanwhile. The encoder's share grows with the load of the processor: with the
+machine busy x264 needed 70 to 320 ms for a 4K picture, the card's encoder 19 to 69 ms.
 
 A path-traced picture is one app frame for each sample. A 1920x1080 picture
 of the booster catch at 128 samples takes 1.9 s (360 pictures in 11.6
@@ -507,10 +571,17 @@ Every five seconds a take logs how far it is:
 ```
 
 A picture that takes more than two seconds gets one line that says what it
-waits for (the scene's visuals, the simulation's step, the card). The take ends
-with its totals, `279 pictures in 20.3 s: 0.07 s and 7.6 app frames a picture (0.02 s stepping the
-simulation, 0.05 s drawing and reading back)`. The split says which side to make cheaper:
-the models and scripts of the scene, or its materials.
+waits for (the scene's visuals, the simulation's step, the card, the encoder). The take
+ends with its totals:
+
+```text
+150 pictures in 19.0 s: 0.127 s and 2.1 app frames a picture (0.030 s in the app's own frames, 0.040 s waiting for the picture to be drawn, 0.053 s waiting for the scene's looks)
+```
+
+They include the lead-in. Each moment of the take counts once, so the shares add up:
+the app's own frames step the simulation and ask for pictures; between two frames the
+app waits for the drawing that runs beside it; any other frame counts for what it waited
+for. The largest share says what to make cheaper.
 `GetOfflineRecordingStatus` reports the same as `frames_last_picture` and
 `seconds_last_picture`. A take that ends with fewer pictures than
 `--record-frames` or `--record-at` asked for exits with an error.
@@ -518,12 +589,16 @@ the models and scripts of the scene, or its materials.
 ### Destination decides the format
 
 `output_dir` ending in `.mp4` / `.mkv` / `.mov` streams frames straight into a spawned
-`ffmpeg` (libx264, one file, ~2 MB per 10 s at 720p instead of ~1.2 GB of PNGs); anything
+`ffmpeg` (H.264, one file, ~2 MB per 10 s at 720p instead of ~1.2 GB of PNGs); anything
 else is a directory receiving a `frame_%06d.png` sequence. `ffmpeg` is probed before
 arming a video take; if unavailable the request is rejected. Choose a PNG directory
-explicitly to record a frame sequence. The recorder writes each delivered frame synchronously to
-the selected sink (each camera's output has its own), so ffmpeg pipe back-pressure holds the deterministic clock just
-like a slow PNG write; no writer thread or reorder buffer can change frame order.
+explicitly to record a frame sequence. Each camera's output has its own encoder.
+
+`--record-encoder` says who compresses: `x264` on the processor (default: it works
+on every computer), or `card`, the graphics card's encoder (`h264_nvenc`, then
+`h264_vaapi`), which leaves the processor to the simulation. Each is tried with the size of
+the take first. Without one that works x264 encodes the take, and a warning says so and
+why.
 
 ---
 
@@ -793,10 +868,14 @@ A capture is reproducible only if every source of wall-clock dependence is pinne
   holds that frame's virtual time until the shared terrain-readiness status clears.
   On native hosts, cover preparation and tile baking stay asynchronous and mesh
   uploads are bounded per `Update`. Worker timing changes only the real time
-  needed to produce a frame, not the simulation tick or captured LOD cover. Web
+  needed to produce a frame, not the simulation tick or captured LOD cover (§3, "The
+  same pictures each time"). Web
   cover preparation still needs worker transport. This is distinct from the
   authored per-terrain `LodFrozen`, which stops re-selection outright.
 - **Camera** — camera paths are evaluated once per render frame on the path's own clock;
   the earlier fixed-cadence + `overstep_fraction()` smoothing was **not** reproducible
   because the residual is wall-clock derived. See
   [51-cinematic-camera.md](architecture/51-cinematic-camera.md).
+- **Contacts** — after bodies touch the ground, two runs of one scene can drift apart by
+  centimetres in a minute. Take pictures that must match in one run
+  (`--record-cameras`).
