@@ -67,11 +67,12 @@ mod documents;
 mod error;
 mod file_kind;
 mod manifest;
+pub mod overrides;
 mod requirements;
 mod settings_schema;
 
 pub use dependencies::{
-    DependencyTwin, TwinDependencies, TwinDependencyProblem, TwinDependencyReason,
+    DependencyStatus, DependencyTwin, TwinDependencies, TwinDependencyProblem, TwinDependencyReason,
 };
 #[cfg(feature = "bevy")]
 pub use document_kind_registry::DocumentKindRegistryPlugin;
@@ -173,6 +174,11 @@ pub enum TwinMode {
 /// Hidden, unlike the journal's visible `history/`, because it is a derived,
 /// disposable cache rather than a durable record.
 pub const RUNTIME_SUBDIR: &str = ".lunco/runtime";
+
+/// The local settings of a project, which are never shared.
+pub fn project_settings_path(root: &Path) -> PathBuf {
+    root.join(".lunco").join("settings.json")
+}
 
 /// Optional environment marker for throwaway scene, render, and editor
 /// acceptance runs. External launchers can set this before starting the process;

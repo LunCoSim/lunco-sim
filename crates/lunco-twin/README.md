@@ -42,7 +42,9 @@ remote-twin milestone.
 
 `[[dependencies]]` names other Twins, in any folder, whose files this one uses as
 `twin://<name>/…`. `TwinDependencies::resolve` reads the whole graph from the
-manifests when the Twin opens and lists the entries that cannot be used. The
+manifests when the Twin opens and lists the entries that cannot be used.
+`overrides` replaces a used Twin by a local folder, from `.lunco/settings.json` or
+for one run. The
 rules are in
 [`13-twin-and-workflow.md`](../../docs/architecture/13-twin-and-workflow.md#twins-use-other-twins).
 

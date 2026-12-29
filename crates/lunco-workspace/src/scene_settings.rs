@@ -97,9 +97,23 @@ pub fn twin_scene_loading_setting(
     }
 }
 
-/// Canonical local settings file for a project root.
-pub fn project_settings_path(root: &Path) -> PathBuf {
-    root.join(".lunco").join("settings.json")
+pub use lunco_twin::project_settings_path;
+
+/// Keep the project settings out of version control: `.lunco/` holds what
+/// belongs to one computer. A `.gitignore` that is there already is left alone.
+/// Every writer of the project settings calls it first.
+pub(crate) fn keep_project_settings_local(root: &Path) -> Result<(), String> {
+    let path = root.join(".lunco").join(".gitignore");
+    match lunco_storage::entry_kind_file_sync(&path) {
+        Ok(_) => return Ok(()),
+        Err(lunco_storage::StorageError::NotFound) => {}
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    }
+    lunco_storage::write_file_sync(
+        &path,
+        b"# Written by LunCoSim: this folder belongs to one computer.\n*\n",
+    )
+    .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 /// Read project overrides. Must run on a worker.
@@ -351,6 +365,7 @@ fn start_project_write(
         ));
     }
     let path = project_settings_path(&root);
+    let project = root.clone();
     revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     let task = AsyncComputeTaskPool::get().spawn(async move {
         match field {
@@ -371,6 +386,7 @@ fn start_project_write(
                 lunco_settings::read_optional_section::<crate::ProjectTelemetrySettings>(&path)?;
             }
         }
+        keep_project_settings_local(&project)?;
         match value {
             ProjectSettingValue::Bool(value) => lunco_settings::write_optional_field(
                 &path,

@@ -636,6 +636,11 @@ impl TwinManifest {
         Ok(uuid)
     }
 
+    /// Parse the text of a `twin.toml`.
+    pub fn parse(text: &str) -> Result<Self, TwinError> {
+        Ok(toml::from_str(text)?)
+    }
+
     /// Read and parse `twin.toml` from disk.
     pub fn read(path: &Path) -> Result<Self, TwinError> {
         Self::read_with_diagnostics(path).map(|(manifest, _)| manifest)

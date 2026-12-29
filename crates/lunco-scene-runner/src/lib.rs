@@ -2149,6 +2149,9 @@ pub fn run() -> u8 {
         eprintln!("verification selection failed: {error}");
         return 2;
     }
+    if let Ok(scene) = std::path::absolute(&cli.scene) {
+        twin_suite::print_overrides(&scene);
+    }
     let determinism_reference = match cli.determinism_reference.as_deref() {
         Some(path) => match load_determinism_reference(path) {
             Ok(reference) => Some(reference),

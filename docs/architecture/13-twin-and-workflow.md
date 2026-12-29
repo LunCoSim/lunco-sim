@@ -141,9 +141,38 @@ import "twin://griffin/tools/masses" as masses;
   `twin-dependencies`, and in `ValidateTwin`. The Twin opens and the other
   dependencies work; a scene that uses the name reports the missing layer and
   where to declare it.
+- **The command fills in the entry.** In the Twin's folder,
+  `luncosim twin add ../griffin` writes name, UUID and path, and refuses an
+  entry that would not work. `luncosim twin status` lists every Twin in use, its
+  folder and its problem; `--json` and the `ReadTwinDependencies` query give the
+  same to programs.
 - **Not carried yet:** a host refuses a Twin with dependencies, because clients
   receive the files of its folder only, and `ExportTwin` packs only that folder.
   The browser build does not read them.
+
+#### A local folder instead
+
+To work on Griffin and this Twin together, use another folder for it on this
+computer, for this project:
+
+```sh
+luncosim twin override griffin ~/dev/griffin   # until it is removed
+luncosim twin override griffin --remove
+luncosim --twin . --twin-override griffin=/work/griffin   # one run
+luncosim --twin . --no-twin-overrides                     # as everybody else
+```
+
+The override is a line in `.lunco/settings.json`; `twin.toml` does not change.
+LunCoSim puts a `.gitignore` in `.lunco/` so that it is not committed. There is
+no override for the whole computer.
+
+- It replaces the Twin everywhere in the graph, also where another dependency
+  uses it. For a Twin that only a dependency uses, give its UUID as the name.
+- Only the overrides of the opened Twin count, never those of a Twin it uses.
+- A missing folder, another UUID or a name that nothing uses is an error. The
+  declared folder is not used in its place.
+- Each override in use is in Recent Events (`TWIN_OVERRIDE_ACTIVE`), in
+  `twin status`, and in the output of `luncosim test` and `test-twin`.
 
 `lunco_twin::TwinDependencies` reads the graph when the Twin opens, and
 [`TwinRoots`](55-scene-addressing-and-roots.md) mounts it. The gate is

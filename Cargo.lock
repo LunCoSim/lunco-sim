@@ -12912,6 +12912,7 @@ dependencies = [
  "bevy",
  "ignore",
  "lunco-assets-core",
+ "lunco-assets-path",
  "lunco-command-contracts",
  "lunco-core",
  "lunco-doc",
@@ -12926,6 +12927,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml_edit 0.25.12+spec-1.1.0",
+ "uuid",
  "workspace-hack",
  "zip 9.0.5",
 ]

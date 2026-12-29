@@ -42,8 +42,12 @@
 //! of Untitled buffers, external-change watchers. Those land in follow-up
 //! milestones once this surface is wired into the UI.
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cli_twin;
 pub mod collision_settings;
 pub mod dependencies_check;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dependency_edit;
 pub mod export;
 pub mod journal_persistence;
 mod new_document;

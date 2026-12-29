@@ -131,10 +131,12 @@ Engine reads and dataset installation probes use
 is installed even when the shared download cache is empty.
 Twin reads use the manifest routes admitted into `TwinRoots`; unlisted Twin
 paths resolve only in the authored Twin folder.
-To use a file of another Twin, declare that Twin in `[[dependencies]]` of
-`twin.toml` and reference `twin://<name>/<rel>`; see
+To use a file of another Twin, declare that Twin with
+`luncosim twin add FOLDER` and reference `twin://<name>/<rel>`; see
 [Twins use other Twins](../../docs/architecture/13-twin-and-workflow.md#twins-use-other-twins).
-Do not copy the file or write a path that leaves the Twin.
+Do not copy the file or write a path that leaves the Twin. `luncosim twin status
+--json` lists the used Twins and what is wrong with them; `luncosim twin override
+NAME FOLDER` uses a local folder instead, on this computer only.
 `twin://<source-identity>/<rel>` is the canonical Twin source address used by
 scene commands and persisted source identity. UI labels resolve it to the
 mounted Twin's display name and relative path. For legacy sources without a

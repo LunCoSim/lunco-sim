@@ -554,6 +554,28 @@ if [[ ${#EDITOR_SCENES[@]} -gt 0 ]]; then
 fi
 
 # ── Twin verification suite pass ────────────────────────────────────────────
+# `luncosim twin` and the override flags are read before any app exists, so no
+# scene test can observe them. The fixture has three unusable entries: status
+# must name them and exit 1, and show the folder an override puts in place.
+if [[ -z "$FILTER" || "twin_dependencies_status" == *"$FILTER"* ]]; then
+    echo
+    echo "==> Twin dependency status (luncosim twin status)"
+    status_log="$LOG_DIR/twin_dependencies_status.log"
+    status_twins=assets/scenes/tests/twin_dependencies
+    "$BIN" twin status --json --twin "$status_twins/site" \
+        --twin-override engine="$status_twins/thruster" >"$status_log" 2>&1
+    status_exit=$?
+    if [[ $status_exit -ne 1 ]] \
+        || ! grep -q '"problem": "twin-dependency-missing"' "$status_log" \
+        || ! grep -q '"overridden_by": "--twin-override"' "$status_log" \
+        || ! "$BIN" twin status --twin "$status_twins/griffin" >>"$status_log" 2>&1; then
+        echo "FAIL  twin_dependencies_status: expected exit 1 with the override and the unusable entries, then 0 (exit $status_exit, log $status_log)"
+        overall=1
+    else
+        echo "PASS  twin_dependencies_status: overrides and unusable entries are listed"
+    fi
+fi
+
 # `luncosim test-twin` answers with a process exit code, which no scene test
 # can observe. The fixture Twin has one passing and one failing case: the suite
 # must name both verdicts and exit 1; a Twin whose cases all pass exits 0.

@@ -101,6 +101,7 @@ impl Plugin for WorkspaceApiQueriesPlugin {
         registry.register(ListRecentFilesProvider);
         registry.register(ListTwinProvider);
         registry.register(ReadActiveTwinContractProvider);
+        registry.register(ReadTwinDependenciesProvider);
         registry.register(ReadActiveWorkspaceProvider);
         registry.register(SceneLoadingSettingsProvider);
         registry.register(PhysicsEscapeGuardSettingsProvider);
@@ -465,6 +466,58 @@ impl ApiQueryProvider for ListTwinProvider {
 struct ReadActiveTwinContractProvider;
 
 struct ReadActiveWorkspaceProvider;
+
+/// The Twins that the active Twin uses, as `luncosim twin status --json` prints
+/// them. They are the ones read when the Twin was opened.
+struct ReadTwinDependenciesProvider;
+
+impl ApiQueryProvider for ReadTwinDependenciesProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
+    fn name(&self) -> &'static str {
+        "ReadTwinDependencies"
+    }
+
+    fn execute(&self, world: &World, _params: &ApiValue) -> ApiQueryResult {
+        let ws = world.get_resource::<WorkspaceResource>().ok_or_else(|| {
+            ApiQueryError::new(
+                ApiErrorCode::InternalError,
+                "ReadTwinDependencies requires WorkspacePlugin",
+            )
+        })?;
+        let Some(twin) = ws.active_twin.and_then(|id| ws.twin(id)) else {
+            return Ok(Some(api_value!({ "open": false })));
+        };
+        let text = |value: Option<String>| value.map_or(ApiValue::Unit, ApiValue::Str);
+        let dependencies: Vec<_> = twin
+            .dependencies()
+            .status(&twin.display_name())
+            .into_iter()
+            .map(|row| {
+                api_value!({
+                    "address": row.address,
+                    "name": row.name,
+                    "owner": row.owner,
+                    "twin": text(row.twin),
+                    "version": text(row.version),
+                    "uuid": text(row.uuid.map(|uuid| uuid.to_string())),
+                    "folder": text(row.folder.map(|folder| folder.to_string_lossy().into_owned())),
+                    "overridden_by": text(row.overridden_by.map(str::to_owned)),
+                    "problem": text(row.problem.map(str::to_owned)),
+                    "message": text(row.message),
+                })
+            })
+            .collect();
+        Ok(Some(api_value!({
+            "open": true,
+            "twin": twin.display_name(),
+            "root": twin.root.to_string_lossy().into_owned(),
+            "dependencies": dependencies,
+        })))
+    }
+}
 
 impl ApiQueryProvider for ReadActiveWorkspaceProvider {
     fn owner(&self) -> lunco_api::WorldOwner {

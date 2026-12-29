@@ -32,5 +32,12 @@ fn main() -> lunco_luncosim_core::AppExit {
     ) {
         return exit;
     }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Err(error) = lunco_luncosim_runtime::admit_twin_overrides(&args) {
+        eprintln!("luncosim-server: {error}");
+        return lunco_luncosim_core::AppExit::Error(
+            std::num::NonZeroU8::new(2).expect("two is not zero"),
+        );
+    }
     lunco_luncosim_runtime::run_headless()
 }

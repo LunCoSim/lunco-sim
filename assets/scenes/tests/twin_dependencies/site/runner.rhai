@@ -11,7 +11,7 @@ const TIMEOUT_TICKS = 3000;
 fn simulation_dependencies(me, ctx) {
     let tank = find_path("/World/Tank");
     #{ modelica_entities: [tank], entity_reads: [tank], entity_writes: [],
-       query_reads: ["GetDiagnostics", "ValidateTwin"], required_inputs: [] }
+       query_reads: ["GetDiagnostics", "ReadTwinDependencies", "ValidateTwin"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
@@ -48,6 +48,8 @@ fn on_tick(me, ctx) {
     let errors = if validation != () && validation.state == "ready" { validation.report.errors } else { [] };
     let tank = get(find_path("/World/Tank"), "ModelicaVariables.values");
     let missing = errors.filter(|e| e.contains("+motor/engine.usda"));
+    let used = query("ReadTwinDependencies", #{}).dependencies;
+    let engine = used.filter(|d| d.address == "lander+engine");
     report_verdict([
         t_true(composed("/World/Lander/Leg"), "a file of the lander's Twin references the file beside it"),
         t_true(composed("/World/Lander/Engine/Thruster"), "`engine` in the lander's Twin is the thruster"),
@@ -61,6 +63,9 @@ fn on_tick(me, ctx) {
             && reported(findings, "twin-dependency-wrong-uuid", "impostor")
             && reported(findings, "twin-dependency-cycle", "back"),
             "each unusable entry is reported once: " + findings),
+        t_true(engine.len() == 1 && engine[0].twin == "thruster" && engine[0].owner == "griffin"
+            && used.filter(|d| d.problem != ()).len() == 3,
+            "the query lists each Twin in use and each unusable entry: " + used),
         t_true(missing.len() > 0 && missing[0].contains("`motor` must be a usable entry in [[dependencies]]"),
             "validation names the undeclared Twin and says where to declare it: " + errors),
         t_true(errors.filter(|e| e.contains("`gone`") && e.contains("correct `path`")).len() == 1,

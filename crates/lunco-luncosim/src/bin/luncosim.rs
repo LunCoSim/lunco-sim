@@ -28,6 +28,21 @@ fn main() -> lunco_luncosim_core::AppExit {
         return lunco_luncosim_core::AppExit::Success;
     }
 
+    // The command line can replace a used Twin for this run. Every mode below
+    // reads Twins, so the flags are read before any of them starts.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if let Err(error) = lunco_luncosim_runtime::admit_twin_overrides(&args) {
+            eprintln!("luncosim: {error}");
+            std::process::exit(2);
+        }
+        // `luncosim twin …` reads or changes the Twins that a Twin uses.
+        if args.first().is_some_and(|arg| arg == "twin") {
+            std::process::exit(lunco_luncosim_runtime::run_twin_command(&args[1..]));
+        }
+    }
+
     // `luncosim datasets …` downloads, prepares or lists the datasets of a Twin
     // and exits; no app is built. The modes below search every argument for
     // their name, so this one is matched first: a Twin folder may be named `test`.

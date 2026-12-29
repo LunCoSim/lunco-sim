@@ -654,6 +654,19 @@ fn bind_dataset_plan_policy(
     );
 }
 
+/// Read the flags that replace a used Twin for this run. See
+/// [`lunco_twin::overrides`].
+#[cfg(not(target_arch = "wasm32"))]
+pub fn admit_twin_overrides(args: &[String]) -> Result<(), String> {
+    lunco_twin::overrides::admit_run_overrides(args)
+}
+
+/// Answer `luncosim twin ARGS…` and return the exit code of the process.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_twin_command(args: &[String]) -> i32 {
+    lunco_workspace::cli_twin::run(args)
+}
+
 /// What this build of the runtime gives a launch: the compiled features that
 /// decide which launch options are available, and the default ports that the
 /// help names. A launcher that links the window application sets `ui` and

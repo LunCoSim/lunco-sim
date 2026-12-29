@@ -378,6 +378,26 @@ pub static LAUNCH_OPTIONS: &[LaunchOption] = &[
         help: "Disable automatic default-scene loading for this run.",
     },
     LaunchOption {
+        names: &["--twin-override"],
+        arity: Arity::Value("NAME=FOLDER"),
+        equals: false,
+        hosts: ALL,
+        needs: None,
+        section: Section::General,
+        help: "Use the Twin in FOLDER for the dependency NAME in this run.\n\
+               May be repeated. `luncosim twin override` does it for every\n\
+               run on this computer.",
+    },
+    LaunchOption {
+        names: &["--no-twin-overrides"],
+        arity: Arity::Flag,
+        equals: false,
+        hosts: ALL,
+        needs: None,
+        section: Section::General,
+        help: "Ignore the Twin overrides in .lunco/settings.json.",
+    },
+    LaunchOption {
         names: &["--datasets"],
         arity: Arity::Flag,
         equals: false,
@@ -1026,6 +1046,7 @@ fn usage(command: Command, build: &Build) -> String {
                 "    luncosim --validate PATH…\n    \
                  luncosim rhai [--api PORT] [-e SNIPPET | -f FILE]\n    \
                  luncosim sun --lat DEG --lon DEG --utc TIME [--body moon|earth]\n    \
+                 luncosim twin add|status|override [ARGS…]\n    \
                  luncosim datasets fetch|list --twin DIR\n    \
                  luncosim test --scene PATH\n",
             );

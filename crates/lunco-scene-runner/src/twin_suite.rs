@@ -22,10 +22,11 @@ const FORWARDED: &[&str] = &[
     "--jitter",
     "--seed",
     "--readiness-timeout",
+    lunco_twin::overrides::OVERRIDE_FLAG,
 ];
 
 /// Flags without a value, forwarded unchanged to every case process.
-const FORWARDED_SWITCHES: &[&str] = &["--datasets"];
+const FORWARDED_SWITCHES: &[&str] = &["--datasets", lunco_twin::overrides::NO_OVERRIDES_FLAG];
 
 /// The verdict of one case process, read from its exit code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +65,7 @@ USAGE:
     luncosim test-twin --twin <PATH> [--case TEXT]... [--jobs N] [--case-timeout SECS]
                [--logs DIR] [--max-ticks N] [--tick-hz HZ] [--threads N]
                [--jitter FRAC] [--seed U64] [--readiness-timeout SECS]
-               [--datasets]
+               [--datasets] [--twin-override NAME=FOLDER]... [--no-twin-overrides]
 
     --twin PATH          REQUIRED. Twin folder whose twin.toml declares [verification] cases.
     --case TEXT          Run only the cases whose name contains TEXT. May be repeated.
@@ -190,6 +191,30 @@ fn verdict_lines(output: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Name every local folder that replaces a declared Twin, so that a result shows
+/// what was tested. `path` is the Twin or a file of it.
+pub(crate) fn print_overrides(path: &std::path::Path) {
+    let Some(root) = path
+        .ancestors()
+        .find(|folder| folder.join(lunco_twin::MANIFEST_FILENAME).is_file())
+    else {
+        return;
+    };
+    // A Twin that cannot be read fails where it is opened.
+    let Ok(dependencies) = lunco_twin::TwinDependencies::read(root) else {
+        return;
+    };
+    for row in dependencies.status("") {
+        if let (Some(source), Some(folder)) = (row.overridden_by, row.folder) {
+            println!(
+                "luncosim test uses override  {}={}  from={source}",
+                row.address,
+                folder.display()
+            );
+        }
+    }
+}
+
 /// Run the suite and return the process exit code.
 pub(crate) fn run() -> u8 {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -262,6 +287,8 @@ pub(crate) fn run() -> u8 {
         lunco_luncosim_core::GIT_SHA,
         lunco_luncosim_core::PRODUCT_VERSION,
     );
+
+    print_overrides(&twin.root);
 
     // Preflight runs without an application, with the same authored policies
     // as `luncosim --validate <dir>`.
