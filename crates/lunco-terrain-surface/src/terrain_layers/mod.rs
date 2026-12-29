@@ -627,7 +627,7 @@ pub(crate) fn warn_of_unfelt_relief(
                 "[terrain] craters of {from:.2} to {below:.2} m radius are drawn, but contacts sampled every {step:.3} m \
                  leave them out or flatten them: wheels cross them as if the ground were flat. Raise \
                  lunco:layer:colliderDepth by {} on the dem layer, or raise minFeature.",
-                (below / from).log2().ceil().max(1.0)
+                libm::log2(below / from).ceil().max(1.0)
             );
         }
     }

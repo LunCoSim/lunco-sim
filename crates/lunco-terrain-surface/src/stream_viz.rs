@@ -245,7 +245,7 @@ impl SelectionClip {
     ) -> Option<Self> {
         let (normal_quantum, offset_quantum) = match projection {
             TerrainProjection::Perspective { fov_y_rad, .. } => {
-                let tangent = (0.5 * fov_y_rad).tan();
+                let tangent = libm::tan(0.5 * fov_y_rad);
                 // A configured pixel-error interval expressed as a normal
                 // direction increment at the perspective projection boundary.
                 (
@@ -449,7 +449,7 @@ impl CameraMotion {
             };
         } else if dt > 0.0 {
             if let Some((velocity, dt)) = self.last_step.replace((step / dt, dt)) {
-                let weight = 1.0 - (-dt / MOTION_SMOOTHING_S).exp();
+                let weight = 1.0 - libm::exp(-dt / MOTION_SMOOTHING_S);
                 self.velocity = self.velocity.lerp(velocity, weight);
             }
             self.position = position;
@@ -509,7 +509,7 @@ impl TerrainVisualDemand {
         self.path()
             .map(|eye| {
                 let [x, z] = [eye.x - self.focus[0], eye.z - self.focus[1]];
-                region.distance_to([eye.x, eye.z]) + 0.5 * x.hypot(z)
+                region.distance_to([eye.x, eye.z]) + 0.5 * libm::hypot(x, z)
             })
             .fold(f64::INFINITY, f64::min)
     }
@@ -712,7 +712,7 @@ impl TerrainDetailDemands {
                 return None;
             };
             let (local, forward) = demand.terrain_poses.get(&terrain)?;
-            let focal_px = demand.screen_height_px / (2.0 * (0.5 * fov_y_rad).tan());
+            let focal_px = demand.screen_height_px / (2.0 * libm::tan(0.5 * fov_y_rad));
             Some((
                 demand.entity,
                 *local,
@@ -2390,7 +2390,7 @@ fn band_bucket(morph_end: f32) -> u32 {
         return u32::MAX;
     }
     // Quarter-log steps (~±12% band granularity).
-    (morph_end.max(1.0).ln() * 4.0).floor() as u32
+    (libm::logf(morph_end.max(1.0)) * 4.0).floor() as u32
 }
 
 /// Snap a selected morph band to its bucket's representative values, so the tile
@@ -2402,7 +2402,7 @@ fn snap_band(morph_end: f32, morph_ratio: f32) -> (f32, f32, u32) {
     if bucket == u32::MAX {
         return (1.0e20, 1.0e21, bucket);
     }
-    let end = (bucket as f32 * 0.25).exp();
+    let end = libm::expf(bucket as f32 * 0.25);
     (morph_ratio * end, end, bucket)
 }
 
@@ -4935,7 +4935,7 @@ pub(crate) fn visual_max_depth(
     let local = f64::from(oracle.half_extent());
     let domain = f64::from(oracle.domain_half_extent());
     let ratio = domain / local;
-    let levels = ratio.log2();
+    let levels = libm::log2(ratio);
     if !ratio.is_finite() || ratio < 1.0 || levels.fract() != 0.0 {
         return Err("visual terrain domain must be a power-of-two local expansion");
     }

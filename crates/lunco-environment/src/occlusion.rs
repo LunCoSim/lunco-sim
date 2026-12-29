@@ -55,7 +55,7 @@ pub fn fraction_clear_of_body(
         return 1.0;
     }
     let separation = to_body.angle_between(direction);
-    1.0 - covered_disc_fraction(separation, target_radius_rad, (radius / distance).asin())
+    1.0 - covered_disc_fraction(separation, target_radius_rad, libm::asin(radius / distance))
 }
 
 /// Fraction of a disc of angular radius `target` covered by one of angular
@@ -72,7 +72,7 @@ fn covered_disc_fraction(separation: f64, target: f64, cover: f64) -> f64 {
     if separation <= cover - target {
         return 1.0;
     }
-    let plane_cover = cover.tan();
+    let plane_cover = libm::tan(cover);
     if separation <= target - cover {
         return (plane_cover / target).powi(2).min(1.0);
     }
@@ -92,12 +92,12 @@ fn covered_disc_fraction(separation: f64, target: f64, cover: f64) -> f64 {
 /// Area of the segment a chord cuts from a circle of `radius`, with half-chord
 /// `half_width` at signed distance `to_chord` from the centre.
 fn circular_segment_area(radius: f64, half_width: f64, to_chord: f64) -> f64 {
-    let half_angle = half_width.atan2(to_chord);
+    let half_angle = libm::atan2(half_width, to_chord);
     let shape = if half_angle < 1.0e-3 {
         // x - sin(x)cos(x) loses every digit for a short chord.
         2.0 / 3.0 * half_angle.powi(3)
     } else {
-        half_angle - half_angle.sin() * half_angle.cos()
+        half_angle - libm::sin(half_angle) * libm::cos(half_angle)
     };
     radius * radius * shape
 }

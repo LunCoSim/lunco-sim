@@ -203,7 +203,7 @@ pub struct BakeReplyHeader {
 
 /// Bump when [`encode_grid_blob`]'s layout or the bake semantics change, so
 /// stale cache entries are never matched (content-addressed → no explicit purge).
-pub const GRID_CACHE_VERSION: u64 = 3;
+pub const GRID_CACHE_VERSION: u64 = 4;
 
 /// OPFS namespace for full-resolution worker-baked DEM grids.
 pub const DEM_GRID_CACHE_NAMESPACE: &str = "terrain/dem-grid";

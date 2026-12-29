@@ -6,6 +6,7 @@ license.workspace = true
 description = "Precision-preserving geometry kernels shared by authored tools and scene projection"
 
 [dependencies]
+libm = { workspace = true }
 bevy_math = { workspace = true }
 bevy_reflect = { workspace = true }
 serde = { workspace = true }

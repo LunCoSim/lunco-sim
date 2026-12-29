@@ -345,10 +345,10 @@ fn prepare_globe_collision(
             }
             continue;
         }
-        let max_lod = (radius * std::f64::consts::FRAC_PI_2 / settings.contact_tile_span_m)
-            .log2()
-            .ceil()
-            .max(0.0);
+        let max_lod =
+            libm::log2(radius * std::f64::consts::FRAC_PI_2 / settings.contact_tile_span_m)
+                .ceil()
+                .max(0.0);
         if !max_lod.is_finite() || max_lod > 24.0 {
             waiting = true;
             holds.set(PhysicsHolds::SAFETY_FAILURE, true);

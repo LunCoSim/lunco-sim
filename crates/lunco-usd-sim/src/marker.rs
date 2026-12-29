@@ -46,7 +46,7 @@ use lunco_render::{ScreenConstantMarker, ScreenConstantMarkerVisibility, camera:
 /// DIAMETER at `distance`. Shared by the system and its tests so the size
 /// contract is asserted against the arithmetic that actually runs.
 fn marker_scale(angular_deg: f32, distance: f64) -> f64 {
-    distance * ((angular_deg as f64).to_radians() * 0.5).tan()
+    distance * libm::tan((angular_deg as f64).to_radians() * 0.5)
 }
 
 /// Hold every [`ScreenConstantMarker`] at its authored apparent size.

@@ -74,15 +74,15 @@ impl SkyPicture {
     ) -> Self {
         let radius = tables.sun_angular_radius_rad();
         let texels = |luminance: DVec3| (luminance / of.texel_luminance).as_vec3();
-        let solid_angle = TAU * (1.0 - radius.cos());
+        let solid_angle = TAU * (1.0 - libm::cos(radius));
         let disc = |i: usize| {
             if solid_angle <= 0.0 {
                 return Vec4::ZERO;
             }
             let across = 2.0 * i as f64 / (SUN_DISC_VALUES - 1) as f64 - 1.0;
             let elevation = of.sun_elevation_rad + across * radius;
-            let light =
-                tables.transmittance(of.height_m, elevation.sin()) * of.illuminance / solid_angle;
+            let light = tables.transmittance(of.height_m, libm::sin(elevation)) * of.illuminance
+                / solid_angle;
             let limit = of.sun_disc_luminance / light.max_element().max(f64::MIN_POSITIVE);
             texels(light * limit.min(1.0)).extend(0.0)
         };

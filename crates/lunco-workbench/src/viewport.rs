@@ -401,7 +401,7 @@ pub(super) fn set_workbench_backdrop(
 /// cannot act on a press delivered to Bevy's higher-order UI camera.
 pub(super) fn reserve_overlay_pointer(ctx: &egui::Context, regions: &[(Entity, egui::Rect)]) {
     for &(entity, rect) in regions {
-        egui::Area::new(egui::Id::new(("retained-overlay", entity)))
+        egui::Area::new(egui::Id::unique(("retained-overlay", entity)))
             .order(egui::Order::Tooltip)
             .fixed_pos(rect.min)
             .default_size(rect.size())

@@ -211,8 +211,8 @@ behind an environment variable or a manual step.
 
 For cross-run determinism, keep profile selection and state comparison in the
 authored Rhai test. It reads the runner's typed parameters, selects a matching
-profile from the host platform's
-`scripts/tests/fixtures/deterministic-physics-reference-<os>-<arch>.json`, and
+profile from
+`scripts/tests/fixtures/deterministic-physics-reference.json`, and
 requests only the expected row for each selected state. Rust decodes that JSON
 at the `luncosim test --determinism-reference PATH` process boundary and serves
 typed rows through the existing `query(...)` bridge. Rhai compares the six
@@ -265,9 +265,10 @@ headless or windowed; the fields and the `dropped == 0` rule are in
 [`test-via-api`](../test-via-api/SKILL.md#read-the-logged-warnings-and-errors).
 `clean_start_warnings.rhai` is the example.
 
-The Linux reference holds for the C math library of Ubuntu 24.04 (glibc 2.39);
-capture and replay it there. On another glibc one last-bit difference in a
-Modelica value is a difference between computers, not a replay fault.
+One reference holds for every computer. A last-bit difference on another system
+is a fault: look for a standard-library `sin`, `powf` or `exp` in simulation code
+(`scripts/check_portable_math.sh`) or a kernel chosen by processor type.
+`scripts/check_same_bits.sh` imitates another computer on this one.
 
 When refreshing that reference, capture an identified pre-change production
 artifact, then require its uninstrumented authored gate to replay every profile
@@ -296,7 +297,7 @@ offered and followed generation, projected prims, bound and pending
 identities, mirrored versus unmatched snapshot bodies, and `stalled` /
 `stalls_completed`, and `posed_bodies`, `pose_error_m` (largest composed-grid
 versus mirrored distance), `pose_failure`, `ease_alpha` (fixed-step overstep
-fraction in [0, 1]) and `eased_bodies`, plus `stage_ops_applied`,
+fraction in [0, 1]), `eased_bodies` (moving) and `resting_bodies`, plus `stage_ops_applied`,
 `stage_replacements` and `stage_error` for mirrored USD edits, and
 `signals_demanded`, the simulation signals whose samples the window plots
 read (see `signal_demand_mirroring.rhai`), and `transport_rate`,

@@ -86,7 +86,7 @@ use wgpu_types::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 fn tan_sun_radius(diameter_deg: f32) -> f32 {
     // Angular projection is the explicit GPU boundary; f64 keeps the 180-degree
     // schema endpoint on the positive side of the tangent singularity.
-    ((f64::from(diameter_deg).to_radians() * 0.5).tan()) as f32
+    (libm::tan(f64::from(diameter_deg).to_radians() * 0.5)) as f32
 }
 
 /// Resolve the standard UsdLux angular-size fallback without turning an
@@ -166,7 +166,7 @@ pub fn horizon_march_parameters(steps: usize) -> Vec4 {
 /// rendered terrain.
 pub fn disc_fraction_above_edge(x: f64) -> f64 {
     let x = x.clamp(-1.0, 1.0);
-    ((-x).acos() + x * (1.0 - x * x).max(0.0).sqrt()) / std::f64::consts::PI
+    (libm::acos(-x) + x * (1.0 - x * x).max(0.0).sqrt()) / std::f64::consts::PI
 }
 
 /// Baked heightfield living on the terrain entity, with the GPU texture that
@@ -293,7 +293,7 @@ impl HorizonShadowCacheConfig {
     pub fn requires_sample(&self, sun_local: Vec3, tan_radius: f32) -> bool {
         self.enabled
             && self.quality_is_valid()
-            && sun_local.y.atan2(sun_local.xz().length()) + tan_radius.atan() > 0.0
+            && libm::atan2f(sun_local.y, sun_local.xz().length()) + libm::atanf(tan_radius) > 0.0
     }
 }
 
@@ -412,7 +412,7 @@ impl HorizonShadowCache {
         let sun_local = sun_local.normalize_or_zero();
         // Chord length retains small angular differences without cos(theta)
         // rounding to one at the rendering precision boundary.
-        let chord = 2.0 * (threshold_deg.to_radians() * 0.5).sin();
+        let chord = 2.0 * libm::sinf(threshold_deg.to_radians() * 0.5);
         self.sample.sun_local.distance_squared(sun_local) <= chord * chord
     }
 }

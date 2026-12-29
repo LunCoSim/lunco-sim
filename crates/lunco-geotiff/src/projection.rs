@@ -188,8 +188,11 @@ impl SourceRaster {
                 let rho = 2.0
                     * radius_m
                     * scale
-                    * (std::f64::consts::FRAC_PI_4 - sign * latitude / 2.0).tan();
-                (rho * longitude.sin(), -sign * rho * longitude.cos())
+                    * libm::tan(std::f64::consts::FRAC_PI_4 - sign * latitude / 2.0);
+                (
+                    rho * libm::sin(longitude),
+                    -sign * rho * libm::cos(longitude),
+                )
             }
             RasterProjection::Equirectangular {
                 parallel_deg,
@@ -198,7 +201,7 @@ impl SourceRaster {
             } => {
                 let longitude = (longitude_deg - origin_lon + 180.0).rem_euclid(360.0) - 180.0;
                 (
-                    radius_m * longitude.to_radians() * parallel_deg.to_radians().cos(),
+                    radius_m * longitude.to_radians() * libm::cos(parallel_deg.to_radians()),
                     radius_m * (latitude_deg - origin_lat).to_radians(),
                 )
             }
@@ -208,16 +211,16 @@ impl SourceRaster {
             } => {
                 let center_lat = latitude_deg.to_radians();
                 let delta_lon = (longitude_deg - origin_lon).to_radians();
-                let visible = center_lat.sin() * latitude.sin()
-                    + center_lat.cos() * latitude.cos() * delta_lon.cos();
+                let visible = libm::sin(center_lat) * libm::sin(latitude)
+                    + libm::cos(center_lat) * libm::cos(latitude) * libm::cos(delta_lon);
                 if visible < 0.0 {
                     return [f64::NAN, f64::NAN];
                 }
                 (
-                    radius_m * latitude.cos() * delta_lon.sin(),
+                    radius_m * libm::cos(latitude) * libm::sin(delta_lon),
                     radius_m
-                        * (center_lat.cos() * latitude.sin()
-                            - center_lat.sin() * latitude.cos() * delta_lon.cos()),
+                        * (libm::cos(center_lat) * libm::sin(latitude)
+                            - libm::sin(center_lat) * libm::cos(latitude) * libm::cos(delta_lon)),
                 )
             }
         };
@@ -251,15 +254,15 @@ fn transverse_mercator(
     ];
     let e = (f * (2.0 - f)).sqrt();
     let gauss = |latitude: f64, delta_lon: f64| -> (f64, f64) {
-        let sin_lat = latitude.sin();
-        let t = (sin_lat.atanh() - e * (e * sin_lat).atanh()).sinh();
-        let xi = t.atan2(delta_lon.cos());
-        let eta = (delta_lon.sin() / (1.0 + t * t).sqrt()).atanh();
+        let sin_lat = libm::sin(latitude);
+        let t = libm::sinh(libm::atanh(sin_lat) - e * libm::atanh(e * sin_lat));
+        let xi = libm::atan2(t, libm::cos(delta_lon));
+        let eta = libm::atanh(libm::sin(delta_lon) / (1.0 + t * t).sqrt());
         let (mut x, mut y) = (eta, xi);
         for (j, a) in alpha.iter().enumerate() {
             let k = 2.0 * (j + 1) as f64;
-            x += a * (k * xi).cos() * (k * eta).sinh();
-            y += a * (k * xi).sin() * (k * eta).cosh();
+            x += a * libm::cos(k * xi) * libm::sinh(k * eta);
+            y += a * libm::sin(k * xi) * libm::cosh(k * eta);
         }
         (x, y)
     };
@@ -280,7 +283,8 @@ pub fn equirectangular_geographic_offset(
 ) -> [f64; 2] {
     [
         lat_deg + (north / radius_m).to_degrees(),
-        (lon_deg + (east / (radius_m * lat_deg.to_radians().cos())).to_degrees()).rem_euclid(360.0),
+        (lon_deg + (east / (radius_m * libm::cos(lat_deg.to_radians()))).to_degrees())
+            .rem_euclid(360.0),
     ]
 }
 
@@ -312,12 +316,15 @@ pub fn orthographic_geographic_offset(
     let z = radial_squared.sqrt();
     let lat = lat_deg.to_radians();
     let lon = lon_deg.to_radians();
-    let ux = z * lat.cos() * lon.cos() - x * lon.sin() - y * lat.sin() * lon.cos();
-    let uy = z * lat.cos() * lon.sin() + x * lon.cos() - y * lat.sin() * lon.sin();
-    let uz = z * lat.sin() + y * lat.cos();
+    let ux = z * libm::cos(lat) * libm::cos(lon)
+        - x * libm::sin(lon)
+        - y * libm::sin(lat) * libm::cos(lon);
+    let uy = z * libm::cos(lat) * libm::sin(lon) + x * libm::cos(lon)
+        - y * libm::sin(lat) * libm::sin(lon);
+    let uz = z * libm::sin(lat) + y * libm::cos(lat);
     Some([
-        uz.clamp(-1.0, 1.0).asin().to_degrees(),
-        uy.atan2(ux).to_degrees().rem_euclid(360.0),
+        libm::asin(uz.clamp(-1.0, 1.0)).to_degrees(),
+        libm::atan2(uy, ux).to_degrees().rem_euclid(360.0),
     ])
 }
 

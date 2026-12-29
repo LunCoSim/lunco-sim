@@ -149,7 +149,11 @@ impl Outputs {
         for (output, picture) in pictures.into_iter().enumerate() {
             if self.take.video {
                 #[cfg(not(target_arch = "wasm32"))]
-                self.write_video(output, picture, cost)
+                {
+                    self.write_video(output, picture, cost)
+                }
+                #[cfg(target_arch = "wasm32")]
+                Err("a browser page has no video encoder; record pictures".to_owned())
             } else {
                 let path = self.take.paths[output].join(format!("frame_{number:06}.png"));
                 let began = web_time::Instant::now();

@@ -164,31 +164,34 @@ impl IauRotation {
             let e12 = e(239.961, 0.164_357_3);
             let e13 = e(25.053, 12.959_008_8);
 
-            ra += -3.8787 * e1.sin() - 0.1204 * e2.sin() + 0.0700 * e3.sin() - 0.0172 * e4.sin()
-                + 0.0072 * e6.sin()
-                - 0.0052 * e10.sin()
-                + 0.0043 * e13.sin();
+            ra += -3.8787 * libm::sin(e1) - 0.1204 * libm::sin(e2) + 0.0700 * libm::sin(e3)
+                - 0.0172 * libm::sin(e4)
+                + 0.0072 * libm::sin(e6)
+                - 0.0052 * libm::sin(e10)
+                + 0.0043 * libm::sin(e13);
 
-            dec += 1.5419 * e1.cos() + 0.0239 * e2.cos() - 0.0278 * e3.cos() + 0.0068 * e4.cos()
-                - 0.0029 * e6.cos()
-                + 0.0009 * e7.cos()
-                + 0.0008 * e10.cos()
-                - 0.0009 * e13.cos();
+            dec += 1.5419 * libm::cos(e1) + 0.0239 * libm::cos(e2) - 0.0278 * libm::cos(e3)
+                + 0.0068 * libm::cos(e4)
+                - 0.0029 * libm::cos(e6)
+                + 0.0009 * libm::cos(e7)
+                + 0.0008 * libm::cos(e10)
+                - 0.0009 * libm::cos(e13);
 
             // The d² term and the E-series on W: the Moon's physical libration
             // in longitude. Small (≤ 0.13°) but it is exactly the term that
             // makes "the near side faces Earth" true to arcminutes.
-            w += -1.4e-12 * d * d + 3.5610 * e1.sin() + 0.1208 * e2.sin() - 0.0642 * e3.sin()
-                + 0.0158 * e4.sin()
-                + 0.0252 * e5.sin()
-                - 0.0066 * e6.sin()
-                - 0.0047 * e7.sin()
-                - 0.0046 * e8.sin()
-                + 0.0028 * e9.sin()
-                + 0.0052 * e10.sin()
-                + 0.0040 * e11.sin()
-                + 0.0019 * e12.sin()
-                - 0.0044 * e13.sin();
+            w += -1.4e-12 * d * d + 3.5610 * libm::sin(e1) + 0.1208 * libm::sin(e2)
+                - 0.0642 * libm::sin(e3)
+                + 0.0158 * libm::sin(e4)
+                + 0.0252 * libm::sin(e5)
+                - 0.0066 * libm::sin(e6)
+                - 0.0047 * libm::sin(e7)
+                - 0.0046 * libm::sin(e8)
+                + 0.0028 * libm::sin(e9)
+                + 0.0052 * libm::sin(e10)
+                + 0.0040 * libm::sin(e11)
+                + 0.0019 * libm::sin(e12)
+                - 0.0044 * libm::sin(e13);
         }
 
         (ra.to_radians(), dec.to_radians(), w.to_radians())
@@ -231,8 +234,8 @@ impl IauRotation {
 /// Unit vector from right ascension / declination (radians), in the frame those
 /// angles are measured in.
 fn unit_from_ra_dec(ra: f64, dec: f64) -> DVec3 {
-    let (sin_ra, cos_ra) = ra.sin_cos();
-    let (sin_dec, cos_dec) = dec.sin_cos();
+    let (sin_ra, cos_ra) = libm::sincos(ra);
+    let (sin_dec, cos_dec) = libm::sincos(dec);
     DVec3::new(cos_dec * cos_ra, cos_dec * sin_ra, sin_dec)
 }
 
@@ -246,7 +249,7 @@ fn unit_from_ra_dec(ra: f64, dec: f64) -> DVec3 {
 /// 2. ecliptic → Bevy: the pure axis swap `(x, z, −y)` from
 ///    `coords::ecliptic_to_bevy` (Bevy Y = ecliptic north).
 pub fn icrf_to_bevy(p: DVec3) -> DVec3 {
-    let (sin_e, cos_e) = OBLIQUITY_J2000_DEG.to_radians().sin_cos();
+    let (sin_e, cos_e) = libm::sincos(OBLIQUITY_J2000_DEG.to_radians());
     // 1. equatorial → ecliptic.
     let ecl = DVec3::new(p.x, p.y * cos_e + p.z * sin_e, -p.y * sin_e + p.z * cos_e);
     // 2. ecliptic → Bevy Y-up.
@@ -262,7 +265,7 @@ pub fn icrf_to_bevy(p: DVec3) -> DVec3 {
 /// real trap — it produced a spurious 281.04° for a prime meridian whose RA is
 /// 280.15°).
 pub fn bevy_to_icrf(p: DVec3) -> DVec3 {
-    let (sin_e, cos_e) = OBLIQUITY_J2000_DEG.to_radians().sin_cos();
+    let (sin_e, cos_e) = libm::sincos(OBLIQUITY_J2000_DEG.to_radians());
     // 1. Bevy Y-up → ecliptic.
     let ecl = DVec3::new(p.x, -p.z, p.y);
     // 2. ecliptic → equatorial.

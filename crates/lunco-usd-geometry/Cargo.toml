@@ -6,6 +6,7 @@ license.workspace = true
 description = "Reusable geometry evaluators and mesh builders for OpenUSD projections"
 
 [dependencies]
+libm = { workspace = true }
 # Geometry owns the mesh-data boundary but not a renderer. These Bevy leaf
 # crates provide POD math, mesh containers, and asset usage flags without
 # enabling bevy_render, wgpu, or a window backend.

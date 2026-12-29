@@ -63,6 +63,11 @@ lunco-assets-catalog.workspace = true
 lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The browser runner serves the events of its thread between two updates.
+lunco-wasm-thread = { version = "0.1.0-dev", path = "../lunco-wasm-thread" }
+wasm-bindgen-futures = { workspace = true }
+
 [dev-dependencies]
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
 crossbeam-channel.workspace = true

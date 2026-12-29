@@ -74,6 +74,9 @@ lunco-twin = { path = "../lunco-twin" }
 lunco-workspace = { path = "../lunco-workspace" }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+lunco-wasm-thread = { version = "0.1.0-dev", path = "../lunco-wasm-thread" }
+
 [features]
 default = []
 api-transport = [

@@ -46,7 +46,7 @@ impl RevolvedProfileMeshData {
         if crease_angle_deg == 0.0 {
             return Ok(());
         }
-        let threshold = crease_angle_deg.to_radians().cos();
+        let threshold = libm::cos(crease_angle_deg.to_radians());
         let mut incident = vec![Vec::new(); self.points.len()];
         for (corner, index) in self.face_vertex_indices.iter().enumerate() {
             incident[*index as usize].push(self.face_varying_normals[corner]);
@@ -202,9 +202,9 @@ pub fn revolve_profile(
             for segment in 0..segments {
                 let angle = tau * segment as f64 / segments as f64;
                 points.push(DVec3::new(
-                    point.x * angle.cos(),
+                    point.x * libm::cos(angle),
                     point.y,
-                    point.x * angle.sin(),
+                    point.x * libm::sin(angle),
                 ));
             }
         }

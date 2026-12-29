@@ -135,7 +135,7 @@ pub(super) fn render_layout(
     body.min.y += theme.spacing.titlebar_height;
     let mut viewport_ui = egui::Ui::new(
         ctx.clone(),
-        "lunco_workbench_viewport".into(),
+        egui::Id::unique("lunco_workbench_viewport"),
         egui::UiBuilder::new()
             .layer_id(egui::LayerId::background())
             .max_rect(body),
@@ -315,7 +315,7 @@ pub(super) fn render_layout(
                     vacant_leaf_rect(dock).map(|leaf| leaf.shrink(theme.spacing.window_padding))
                 && rect.is_positive()
             {
-                egui::Area::new(egui::Id::new("empty_work_area"))
+                egui::Area::new(egui::Id::unique("empty_work_area"))
                     .fixed_pos(rect.left_top())
                     .constrain_to(rect)
                     .interactable(false)
@@ -397,7 +397,7 @@ pub(super) fn render_layout(
             let mut activate = None;
             let card_width = (ctx.viewport_rect().width() - theme.spacing.window_padding * 4.0)
                 .clamp(0.0, 560.0);
-            egui::Area::new(egui::Id::new("lunco_viewport_empty_placeholder"))
+            egui::Area::new(egui::Id::unique("lunco_viewport_empty_placeholder"))
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .interactable(!actions.is_empty())
                 .show(ctx, |ui| {
@@ -560,7 +560,10 @@ fn render_floating_panels(
         };
         let rect = floating_rect(bounds, &panel);
         egui::Window::new(tab.debug_id())
-            .id(egui::Id::new(("workbench_floating_panel", tab.debug_id())))
+            .id(egui::Id::unique((
+                "workbench_floating_panel",
+                tab.debug_id(),
+            )))
             .title_bar(false)
             .collapsible(false)
             .resizable(false)

@@ -196,7 +196,7 @@ impl<'a> FrameTree<'a> {
         // µ = m2 / (m1 + m2)
         let mu = gm_s / total;
         // Hill radius factor — the scale of the collinear points' offset from the secondary.
-        let hill = (mu / 3.0).powf(1.0 / 3.0);
+        let hill = libm::pow(mu / 3.0, 1.0 / 3.0);
 
         let unit = r * (1.0 / d);
         Some(match point {

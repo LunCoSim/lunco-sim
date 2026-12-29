@@ -95,7 +95,7 @@ pub fn normal_slope_map_rows<S: HeightSource>(
             let (x, z) = texel_world(region, res, ix, iz);
             let n = src.normal_at(x, z, eps);
             normals.push([n[0] as f32, n[1] as f32, n[2] as f32]);
-            slopes.push(n[1].clamp(-1.0, 1.0).acos() as f32);
+            slopes.push(libm::acos(n[1].clamp(-1.0, 1.0)) as f32);
         }
     }
     Some((normals, slopes))
@@ -211,7 +211,7 @@ impl AoRayLattice {
         let rays = (0..dirs)
             .flat_map(|d| {
                 let a = std::f64::consts::TAU * (d as f64) / (dirs as f64);
-                let (dx, dz) = (a.cos(), a.sin());
+                let (dx, dz) = (libm::cos(a), libm::sin(a));
                 (1..=steps).map(move |s| {
                     let dist = radius * (s as f64) / (steps as f64);
                     (dx * dist, dz * dist, dist)
@@ -461,10 +461,10 @@ pub fn albedo_map_rows<S: HeightSource>(
             let lap = second_difference_bounded(src, x, z, eps, source_half_extent, true)
                 + second_difference_bounded(src, x, z, eps, source_half_extent, false);
             // Concave (positive Laplacian) → darker; convex → brighter.
-            let curve = (-lap * CURVATURE_TONE_SCALE_M).tanh() as f32;
+            let curve = libm::tanh(-lap * CURVATURE_TONE_SCALE_M) as f32;
             let slope = if source_half_extent.is_finite() {
                 let n = normal_at_bounded(src, x, z, eps, source_half_extent);
-                n[1].clamp(-1.0, 1.0).acos() as f32
+                libm::acos(n[1].clamp(-1.0, 1.0)) as f32
             } else {
                 src.slope_at(x, z, eps) as f32
             };

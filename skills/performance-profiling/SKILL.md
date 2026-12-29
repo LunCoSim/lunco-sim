@@ -156,6 +156,12 @@ measurements.
   the scene in a pre-existing session. Report concurrent GPU/CPU workloads and
   classify affected numbers as contention-affected, not clean acceptance. Do
   not use Tracy's instrumented number as acceptance evidence.
+  For the web build, count `requestAnimationFrame` calls in a page whose computer
+  builds nothing, and record the graphics chip that `AdapterInfo` names in its
+  console. A headless Chrome (`--use-angle=gl-egl`) draws with the first EGL
+  driver, often the integrated chip; for an NVIDIA card start it with
+  `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json`.
+  A page thread that idles below 60 FPS waits for the graphics chip.
   For a two-session target, record the companion process identity and workload.
   `scripts/api/test_terrain_contact_visual.py --companion-pid <pid>` requires
   that process to remain alive throughout the measured drive and records its

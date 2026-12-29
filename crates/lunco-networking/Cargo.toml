@@ -128,13 +128,14 @@ interprocess = { version = "2", optional = true }
 
 # Browser (wasm): client-only WebTransport. Cert digest comes from the URL hash.
 [target.'cfg(target_family = "wasm")'.dependencies]
+# The page address: `NetworkMode::from_url` and the certificate pin read it on the
+# thread that simulates.
+lunco-wasm-thread = { version = "0.1.0-dev", path = "../lunco-wasm-thread" }
 # Client-only: exactly the shared set from [workspace.dependencies], with none of
 # the native block's server/dangerous-config additions.
 lightyear = { workspace = true, optional = true }
-# Non-optional: `NetworkMode::from_url` (query parse + `performance.now()` for a
-# per-tab client id) and the client adapter's cert-digest read both need it, and
-# the crate is only ever compiled when the `networking` feature pulls it in.
-web-sys = { workspace = true, features = ["Window", "Location", "Performance"] }
+# `Math.random()` for the client id of a tab.
+js-sys = { workspace = true }
 # Drives the async OPFS asset-persist future on the main thread without blocking
 # (the wasm counterpart of the native `AsyncComputeTaskPool` spawn). Only ever
 # compiled when the `networking` feature pulls this crate in (see note above).

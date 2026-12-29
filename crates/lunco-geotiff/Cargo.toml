@@ -6,6 +6,7 @@ license.workspace = true
 description = "GeoTIFF georeferencing tags — read and write the 'geo' half of a GeoTIFF"
 
 [dependencies]
+libm = { workspace = true }
 # TIFF container I/O — the same crate the asset processor encodes with and the
 # terrain baker decodes with (one workspace pin). Pure Rust, wasm-safe.
 lunco-celestial-data = { path = "../lunco-celestial-data" }

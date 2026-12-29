@@ -186,7 +186,7 @@ pub trait HeightSource: Send + Sync {
     /// hazard / traversability layers.
     fn slope_at(&self, x: f64, z: f64, eps: f64) -> f64 {
         let n = self.normal_at(x, z, eps);
-        n[1].clamp(-1.0, 1.0).acos()
+        libm::acos(n[1].clamp(-1.0, 1.0))
     }
 }
 

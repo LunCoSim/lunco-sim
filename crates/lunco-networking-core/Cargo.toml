@@ -6,6 +6,7 @@ license.workspace = true
 description = "Transport-independent client netcode and replicated session state"
 
 [dependencies]
+libm = { workspace = true }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
 lunco-cosim = { path = "../lunco-cosim" }
 lunco-cosim-core = { path = "../lunco-cosim-core" }

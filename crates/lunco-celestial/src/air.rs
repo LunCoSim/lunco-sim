@@ -153,9 +153,9 @@ impl Air {
         let ratio = WAVELENGTHS_NM / 550.0;
         at_550
             * DVec3::new(
-                ratio.x.powf(-self.aerosol_angstrom_exponent),
-                ratio.y.powf(-self.aerosol_angstrom_exponent),
-                ratio.z.powf(-self.aerosol_angstrom_exponent),
+                libm::pow(ratio.x, -self.aerosol_angstrom_exponent),
+                libm::pow(ratio.y, -self.aerosol_angstrom_exponent),
+                libm::pow(ratio.z, -self.aerosol_angstrom_exponent),
             )
     }
 }

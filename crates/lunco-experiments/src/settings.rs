@@ -22,12 +22,9 @@ fn default_max_parallel() -> usize {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let cores = web_sys::window()
-            .map(|w| w.navigator().hardware_concurrency())
-            .filter(|n| n.is_finite() && *n >= 1.0)
-            .map(|n| n as usize)
-            .unwrap_or(1);
-        cores.saturating_sub(1).clamp(1, 4)
+        lunco_wasm_thread::processor_count()
+            .saturating_sub(1)
+            .clamp(1, 4)
     }
 }
 

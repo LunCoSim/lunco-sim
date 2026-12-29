@@ -139,7 +139,7 @@ fn page_spec(
     if !radius.is_finite() || radius <= 0.0 || !focal_px.is_finite() || focal_px <= 0.0 {
         return None;
     }
-    let chunk_span = 2.0_f64.powf((radius * 0.5).log2().round());
+    let chunk_span = libm::pow(2.0_f64, libm::log2(radius * 0.5).round());
     let side = chunk_span * CHUNKS as f64;
     if !side.is_finite() || side >= 2.0 * extent {
         return None;

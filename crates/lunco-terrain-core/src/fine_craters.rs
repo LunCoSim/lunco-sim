@@ -110,7 +110,7 @@ impl FineCrater {
             (x - self.center[0]) / self.radius,
             (z - self.center[1]) / self.radius,
         ];
-        let far = q[0].hypot(q[1]);
+        let far = libm::hypot(q[0], q[1]);
         if far >= REACH / 0.9 {
             return 0.0;
         }
@@ -183,9 +183,9 @@ impl FineCraters {
         }) {
             return None;
         }
-        let fresh = b[1].powf(self.freshness);
-        let (s2, c2) = (std::f64::consts::TAU * b[2]).sin_cos();
-        let (s3, c3) = (std::f64::consts::TAU * c[0]).sin_cos();
+        let fresh = libm::pow(b[1], self.freshness);
+        let (s2, c2) = libm::sincos(std::f64::consts::TAU * b[2]);
+        let (s3, c3) = libm::sincos(std::f64::consts::TAU * c[0]);
         Some(FineCrater {
             center,
             radius,
@@ -270,7 +270,7 @@ impl ClearStrip {
         let b = [self.to[0] - self.from[0], self.to[1] - self.from[1]];
         let t =
             ((a[0] * b[0] + a[1] * b[1]) / (b[0] * b[0] + b[1] * b[1]).max(1e-9)).clamp(0.0, 1.0);
-        (a[0] - b[0] * t).hypot(a[1] - b[1] * t)
+        libm::hypot(a[0] - b[0] * t, a[1] - b[1] * t)
     }
 }
 
@@ -311,7 +311,7 @@ impl HeightModifier for FineCraters {
                             c.center[0].clamp(rect[0], rect[2]),
                             c.center[1].clamp(rect[1], rect[3]),
                         ];
-                        if (near[0] - c.center[0]).hypot(near[1] - c.center[1])
+                        if libm::hypot(near[0] - c.center[0], near[1] - c.center[1])
                             < REACH / 0.9 * c.radius
                         {
                             down += c.depth;

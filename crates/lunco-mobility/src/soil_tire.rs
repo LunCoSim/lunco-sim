@@ -103,7 +103,7 @@ impl<'a> PatchResponse<'a> {
             tread_gain_bound: 0.0,
         };
         if let Some(soil) = soil.filter(|_| !curve.knots.is_empty() && load > 0.0) {
-            let angle = lateral_speed.abs().atan2(longitudinal_speed.abs());
+            let angle = libm::atan2(lateral_speed.abs(), longitudinal_speed.abs());
             let inputs = [
                 total,
                 load,
@@ -170,7 +170,7 @@ impl<'a> PatchResponse<'a> {
         let lateral_error = if self.stiffness == 0.0 || v_lat == 0.0 {
             0.0
         } else {
-            let magnitude = rolling.hypot(v_lat);
+            let magnitude = libm::hypot(rolling, v_lat);
             self.stiffness * (1.0 + (v_lat.abs() / magnitude) * (velocity_scale / magnitude))
         };
         // Near rolling, subtracting two nearly equal tread/hub speeds can

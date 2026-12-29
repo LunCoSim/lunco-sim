@@ -31,7 +31,7 @@ use std::f64::consts::PI;
 
 /// Bump this when the synthesis math or raster layout changes so cached bakes
 /// keyed by it are invalidated.
-pub const REGOLITH_DETAIL_REVISION: u32 = 3;
+pub const REGOLITH_DETAIL_REVISION: u32 = 4;
 
 /// Repeat width of the lunar regolith detail. Wide enough to hold craters up to
 /// about two metres, which meets the resolution of a typical site DEM.
@@ -91,7 +91,7 @@ impl RegolithDetailSpec {
             hurst: 0.8,
             roughness_rms_slope: 0.08,
             roughness_max_wavelength_m: 0.5,
-            crater_density: 10f64.powf(-1.1),
+            crater_density: libm::pow(10f64, -1.1),
             crater_min_texels: 5.0,
             crater_max_fraction: 0.28,
             clod_density: 10.0,
@@ -202,7 +202,7 @@ pub fn bake_regolith_detail(spec: &RegolithDetailSpec) -> RegolithDetailMaps {
     let mut surface = Vec::with_capacity(n * n * 4);
     let mut luminance_sum = 0.0f64;
     for i in 0..n * n {
-        let linear = (spec.mature_albedo * tone[i].exp()).clamp(0.0, 1.0);
+        let linear = (spec.mature_albedo * libm::exp(tone[i])).clamp(0.0, 1.0);
         let encoded = unit_u8(linear_to_srgb(linear));
         luminance_sum += srgb_to_linear(f64::from(encoded) / 255.0);
         albedo_srgb.extend_from_slice(&[encoded, encoded, encoded, 255]);
@@ -251,9 +251,9 @@ fn fractal_height(spec: &RegolithDetailSpec, rng: &mut SplitMix64) -> Vec<f64> {
             if k == 0.0 {
                 continue;
             }
-            let taper = (-(k / (0.7 * half)).powi(4)).exp();
-            let high_pass = 1.0 - (-(k / cut_on).powi(4)).exp();
-            let amplitude = k.powf(-(1.0 + spec.hurst)) * taper * high_pass;
+            let taper = libm::exp(-(k / (0.7 * half)).powi(4));
+            let high_pass = 1.0 - libm::exp(-(k / cut_on).powi(4));
+            let amplitude = libm::pow(k, -(1.0 + spec.hurst)) * taper * high_pass;
             let (g0, g1) = rng.gaussian_pair();
             field[row * n + col] = (amplitude * g0, amplitude * g1);
         }
@@ -316,7 +316,7 @@ fn stamp_craters(
         .map(|_| {
             let diameter = truncated_power_law(rng.unit(), d_min, d_max, 2.0);
             // Most craters at equilibrium are degraded; few keep a fresh bowl.
-            let freshness = rng.unit().powf(3.0);
+            let freshness = libm::pow(rng.unit(), 3.0);
             (
                 rng.unit() * spec.tile_size_m,
                 rng.unit() * spec.tile_size_m,
@@ -355,7 +355,7 @@ fn stamp_craters(
 fn crater_shape(r: f64, softness: f64) -> (f64, f64) {
     let inside = 1.0 - smoothstep(1.0 - softness, 1.0 + softness * 0.5, r);
     let bowl = (r * r - 1.0) * inside;
-    let crest = (-((r - 1.0) / (0.18 + softness)).powi(2)).exp();
+    let crest = libm::exp(-((r - 1.0) / (0.18 + softness)).powi(2));
     let ejecta = if r > 1.0 {
         r.powi(-3) * (1.0 - smoothstep(1.8, 2.6, r))
     } else {
@@ -379,7 +379,7 @@ fn stamp_clods(
     let area = spec.tile_size_m * spec.tile_size_m;
     let b = spec.clod_size_exponent;
     let expected = spec.clod_density
-        * (1.0 - (spec.clod_max_diameter_m / spec.clod_min_diameter_m).powf(-b))
+        * (1.0 - libm::pow(spec.clod_max_diameter_m / spec.clod_min_diameter_m, -b))
         * area;
     let count = rng.poisson(expected);
     for _ in 0..count {
@@ -401,11 +401,11 @@ fn stamp_clods(
         let base = sample_wrapped(height, n, cx / texel, cy / texel);
         let brightness = 0.28 + 0.2 * rng.unit();
         for_each_wrapped_offset(n, texel, cx, cy, radius * 1.4, |index, dx, dy| {
-            let angle = dy.atan2(dx);
+            let angle = libm::atan2(dy, dx);
             let outline = radius
                 * (1.0
-                    + lobe_amp[0] * (2.0 * angle + lobes[0]).cos()
-                    + lobe_amp[1] * (3.0 * angle + lobes[1]).cos());
+                    + lobe_amp[0] * libm::cos(2.0 * angle + lobes[0])
+                    + lobe_amp[1] * libm::cos(3.0 * angle + lobes[1]));
             let r = (dx * dx + dy * dy).sqrt() / outline;
             if r >= 1.0 {
                 // A thin fillet of fines banked against the clod.
@@ -413,7 +413,7 @@ fn stamp_clods(
                 height[index] = height[index].max(base + fillet);
                 return;
             }
-            let dome = base + exposed * radius * (1.0 - r * r).sqrt().powf(0.7);
+            let dome = base + exposed * radius * libm::pow((1.0 - r * r).sqrt(), 0.7);
             if dome > height[index] {
                 height[index] = dome;
                 let edge = 1.0 - smoothstep(0.75, 1.0, r);
@@ -427,9 +427,9 @@ fn stamp_clods(
 /// Inverse CDF of a cumulative power law `N(>D) ∝ D^-b` truncated to
 /// `[min, max]`.
 fn truncated_power_law(u: f64, min: f64, max: f64, b: f64) -> f64 {
-    let a = min.powf(-b);
-    let z = max.powf(-b);
-    (a - u * (a - z)).powf(-1.0 / b).clamp(min, max)
+    let a = libm::pow(min, -b);
+    let z = libm::pow(max, -b);
+    libm::pow(a - u * (a - z), -1.0 / b).clamp(min, max)
 }
 
 /// Visit every texel within `reach` of a point, wrapping around the tile, and
@@ -526,7 +526,7 @@ fn horizon_fields(height: &[f64], n: usize, texel: f64) -> Vec<[f64; 3]> {
     let dirs: Vec<(f64, f64)> = (0..DIRECTIONS)
         .map(|d| {
             let a = d as f64 * 2.0 * PI / DIRECTIONS as f64;
-            (a.cos(), a.sin())
+            (libm::cos(a), libm::sin(a))
         })
         .collect();
     let occlude_rows = |first_row: usize, out: &mut [[f64; 3]]| {
@@ -618,7 +618,7 @@ fn fft_1d(data: &mut [(f64, f64)]) {
     let mut len = 2;
     while len <= n {
         let angle = 2.0 * PI / len as f64;
-        let (w_re, w_im) = (angle.cos(), angle.sin());
+        let (w_re, w_im) = (libm::cos(angle), libm::sin(angle));
         for start in (0..n).step_by(len) {
             let (mut cur_re, mut cur_im) = (1.0, 0.0);
             for k in 0..len / 2 {
@@ -650,7 +650,7 @@ fn linear_to_srgb(v: f64) -> f64 {
     if v <= 0.003_130_8 {
         v * 12.92
     } else {
-        1.055 * v.powf(1.0 / 2.4) - 0.055
+        1.055 * libm::pow(v, 1.0 / 2.4) - 0.055
     }
 }
 
@@ -658,7 +658,7 @@ fn srgb_to_linear(v: f64) -> f64 {
     if v <= 0.040_45 {
         v / 12.92
     } else {
-        ((v + 0.055) / 1.055).powf(2.4)
+        libm::pow((v + 0.055) / 1.055, 2.4)
     }
 }
 
@@ -682,8 +682,8 @@ impl SplitMix64 {
     fn gaussian_pair(&mut self) -> (f64, f64) {
         let u1 = 1.0 - self.unit();
         let u2 = self.unit();
-        let r = (-2.0 * u1.ln()).sqrt();
-        (r * (2.0 * PI * u2).cos(), r * (2.0 * PI * u2).sin())
+        let r = (-2.0 * libm::log(u1)).sqrt();
+        (r * libm::cos(2.0 * PI * u2), r * libm::sin(2.0 * PI * u2))
     }
 
     fn poisson(&mut self, mean: f64) -> usize {
@@ -694,7 +694,7 @@ impl SplitMix64 {
             let (g, _) = self.gaussian_pair();
             return (mean + g * mean.sqrt()).round().max(0.0) as usize;
         }
-        let limit = (-mean).exp();
+        let limit = libm::exp(-mean);
         let mut product = self.unit();
         let mut count = 0;
         while product > limit {

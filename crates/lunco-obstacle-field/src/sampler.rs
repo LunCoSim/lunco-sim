@@ -42,7 +42,7 @@ fn gaussian(rng: &mut ChaCha8Rng) -> f32 {
     // u1 in (0,1] to keep ln() finite.
     let u1: f32 = 1.0 - rng.random::<f32>();
     let u2: f32 = rng.random::<f32>();
-    (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos()
+    (-2.0 * libm::logf(u1)).sqrt() * libm::cosf(std::f32::consts::TAU * u2)
 }
 
 impl SizeDist {
@@ -54,17 +54,17 @@ impl SizeDist {
             // Evaluated in f64 so a steep exponent over a wide band keeps its tail.
             let b = f64::from(self.exponent);
             let (lo, hi) = (f64::from(self.min), f64::from(self.max));
-            let q = (lo / hi).powf(b);
+            let q = libm::pow(lo / hi, b);
             let u = f64::from(rng.random::<f32>());
-            let d = lo * (1.0 - u * (1.0 - q)).powf(-1.0 / b);
+            let d = lo * libm::pow(1.0 - u * (1.0 - q), -1.0 / b);
             return (d as f32).clamp(self.min, self.max);
         }
         if self.sigma <= 0.0 || self.mode <= 0.0 {
             return self.mode.clamp(self.min, self.max);
         }
         // Log-normal with the given mode: mode = exp(mu - sigma^2) → mu = ln(mode) + sigma^2.
-        let mu = self.mode.ln() + self.sigma * self.sigma;
-        let v = (mu + self.sigma * gaussian(rng)).exp();
+        let mu = libm::logf(self.mode) + self.sigma * self.sigma;
+        let v = libm::expf(mu + self.sigma * gaussian(rng));
         v.clamp(self.min, self.max)
     }
 }
@@ -167,7 +167,7 @@ fn poisson_positions(rng: &mut ChaCha8Rng, h: f32, min_spacing: f32, cap: usize)
         for _ in 0..K {
             let ang = rng.random::<f32>() * std::f32::consts::TAU;
             let rad = rng.random_range(r..=2.0 * r);
-            let cand = origin + Vec2::new(ang.cos(), ang.sin()) * rad;
+            let cand = origin + Vec2::new(libm::cosf(ang), libm::sinf(ang)) * rad;
             if cand.x < -h || cand.x > h || cand.y < -h || cand.y > h {
                 continue;
             }

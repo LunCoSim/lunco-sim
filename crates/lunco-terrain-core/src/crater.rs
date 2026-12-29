@@ -124,8 +124,10 @@ impl Crater {
         if self.bowl_power < 1.0 || !self.bowl_power.is_finite() {
             return None;
         }
-        let nearest = (self.center[0].clamp(rect[0], rect[2]) - self.center[0])
-            .hypot(self.center[1].clamp(rect[1], rect[3]) - self.center[1]);
+        let nearest = libm::hypot(
+            self.center[0].clamp(rect[0], rect[2]) - self.center[0],
+            self.center[1].clamp(rect[1], rect[3]) - self.center[1],
+        );
         if nearest >= self.reach() {
             return Some([0.0; 2]);
         }
@@ -233,17 +235,19 @@ pub(crate) const APRON_FRAC: f64 = 0.25;
 /// Gaussian bump `exp(−((d−c)/σ)²)`.
 #[inline]
 fn gauss(d: f64, center: f64, sigma: f64) -> f64 {
-    (-((d - center) / sigma).powi(2)).exp()
+    libm::exp(-((d - center) / sigma).powi(2))
 }
 
 /// Exact radial range of an axis-aligned rectangle.
 pub(crate) fn radial_bounds(rect: [f64; 4], center: [f64; 2], radius: f64) -> [f64; 2] {
-    let near = (center[0] - center[0].clamp(rect[0], rect[2]))
-        .hypot(center[1] - center[1].clamp(rect[1], rect[3]));
-    let far = (center[0] - rect[0])
-        .abs()
-        .max((center[0] - rect[2]).abs())
-        .hypot((center[1] - rect[1]).abs().max((center[1] - rect[3]).abs()));
+    let near = libm::hypot(
+        center[0] - center[0].clamp(rect[0], rect[2]),
+        center[1] - center[1].clamp(rect[1], rect[3]),
+    );
+    let far = libm::hypot(
+        (center[0] - rect[0]).abs().max((center[0] - rect[2]).abs()),
+        (center[1] - rect[1]).abs().max((center[1] - rect[3]).abs()),
+    );
     [near / radius, far / radius]
 }
 /// Enclose the total radial profile, retaining cancellation between bowl, rim
@@ -264,7 +268,7 @@ pub(crate) fn profile_bounds(
     }
     let bowl = |r: f64| {
         if r < 1.0 {
-            -depth * (1.0 - r.powf(power))
+            -depth * (1.0 - libm::pow(r, power))
         } else {
             0.0
         }
@@ -316,8 +320,8 @@ pub(crate) fn profile_derivative_bounds(
 ) -> [f64; 2] {
     let mut bounds = [0.0; 2];
     if d[0] < 1.0 {
-        let a = depth * power * d[0].powf(power - 1.0);
-        let b = depth * power * d[1].min(1.0).powf(power - 1.0);
+        let a = depth * power * libm::pow(d[0], power - 1.0);
+        let b = depth * power * libm::pow(d[1].min(1.0), power - 1.0);
         bounds = [a.min(b), a.max(b)];
         if d[1] > 1.0 {
             bounds[0] = bounds[0].min(0.0);
@@ -397,7 +401,7 @@ pub fn crater_profile_rim_limited(
     rim_sigma_n: f64,
 ) -> f64 {
     let bowl = if d < 1.0 {
-        -depth * (1.0 - d.powf(bowl_power))
+        -depth * (1.0 - libm::pow(d, bowl_power))
     } else {
         0.0
     };
@@ -430,7 +434,7 @@ pub fn crater_profile_limited(
     sigma_n: f64,
 ) -> f64 {
     let bowl = if d < 1.0 {
-        -depth * (1.0 - d.powf(bowl_power))
+        -depth * (1.0 - libm::pow(d, bowl_power))
     } else {
         0.0
     };
@@ -790,7 +794,7 @@ impl Prepared {
         }
         let d = d2.sqrt() / self.radius;
         let bowl = if d < 1.0 {
-            -self.depth * (1.0 - d.powf(self.bowl_power))
+            -self.depth * (1.0 - libm::pow(d, self.bowl_power))
         } else {
             0.0
         };
@@ -1075,7 +1079,7 @@ impl crate::modifier::HeightModifier for Craters {
                         let c = &self.index.craters[g.idx[e] as usize];
                         let nx = c.center[0].clamp(rect[0], rect[2]);
                         let nz = c.center[1].clamp(rect[1], rect[3]);
-                        if (nx - c.center[0]).hypot(nz - c.center[1]) >= c.reach() {
+                        if libm::hypot(nx - c.center[0], nz - c.center[1]) >= c.reach() {
                             continue;
                         }
                         let b = c.delta_bounds(rect, self.min_wavelength)?;

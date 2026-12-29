@@ -197,9 +197,29 @@ property values later can grow a stage.
 window mirrors collider shapes and poses with no solver. The sim revalidates any
 placement before committing it.
 
-**Browser.** There is no simulation thread on the page host. The same boundary
-runs both Worlds in turn on one thread. This is an explicit driver, also used by
-stage 5 and by tests.
+**Browser.** The page draws and the simulation has a thread, as on a desktop:
+the thread is a Web Worker that runs the page's own wasm module on the page's
+memory (`lunco-wasm-thread`), so the same channels, rings and `Arc`s cross the
+boundary. What a browser does differently stays in that crate and in the two
+hosts:
+
+- The page may not sleep. `page_thread_waits` finishes the linked module: every
+  wait of the standard library's locks goes through `lunco_thread_wait32`,
+  which sleeps on a thread and looks again at once on the page. A lock that
+  both sides take is held for a short time only.
+- The page cannot wait for the simulation to start either. The window `App` runs
+  at once, because the renderer needs its canvas, and a plugin that is not
+  `ready` holds its first update until the simulation has published.
+- Receipts, sockets and fetches reach a thread through its event loop. The
+  simulation's headless runner is therefore a future there, which serves events
+  between two updates (`lunco_wasm_thread::pause`) and holds the same pacing.
+- Only the page has the address, the local storage and the canvas. A thread gets
+  the address at its start (`page_url`) and hands storage writes to the page
+  (`run_on_page`).
+
+Companion workers (Modelica, DEM) stay modules of their own; the thread that asks
+for their work owns them. The page needs cross-origin isolation, which
+`build_web.sh serve` and the deploy's nginx configuration provide.
 
 ## 5. Blockers found in the current code
 
@@ -436,8 +456,12 @@ the stage that moves it.
      the simulation tick interval (`SimSnapshot::step_secs`) and is steered by
      the arrival rate; each fixed step takes the next waiting snapshot in tick
      order and poses it, the plugin captures the easing endpoints around that
-     step, and its overstep fraction places presented poses between them. The status reports that fraction (`ease_alpha`) and
-     the bodies with both endpoints (`eased_bodies`).
+     step, and its overstep fraction places presented poses between them. A body
+     that moved less than 0.1 mm keeps its presented pose and has no endpoints
+     (`rest_unmoved_bodies`): easing writes the `Transform` of every body that
+     has them, and each write recomputes the positions, visibility and shadows of
+     all parts of the body. The status reports the fraction (`ease_alpha`), the
+     bodies that ease (`eased_bodies`) and those at rest (`resting_bodies`).
    - Live poses. A command or script may pose an entity the snapshot does not
      carry. `forward_live_pose_to_presentation` sends that pose with its tick;
      the window shows it when it presents the tick and eases it at the phase of
@@ -1002,9 +1026,8 @@ the stage that moves it.
       `TerrainStaticVisual` in the window, which builds its static mesh from
       the mirrored oracle off-thread.
 
-      One World both simulates and renders in two hosts only: the windowless
-      `--offscreen` recorder, which has no window to keep responsive, and the
-      browser page, which has one thread.
+      One World both simulates and renders in one host only: the windowless
+      `--offscreen` recorder, which has no window to keep responsive.
 
       Recording. `--record-offline` captures in the window World and drives
       the simulation's clock through `lunco-time`'s recording clock. The

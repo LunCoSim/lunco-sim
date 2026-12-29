@@ -9,6 +9,13 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() -> lunco_luncosim_core::AppExit {
+    // The JavaScript bindings start the module, and so `main`, on every thread
+    // of the page. A thread gets its work from the page.
+    #[cfg(target_family = "wasm")]
+    if !lunco_wasm_thread::is_page() {
+        return lunco_luncosim_core::AppExit::Success;
+    }
+
     #[cfg(all(windows, feature = "ui"))]
     lunco_luncosim_ui::initialize_windows_console();
 

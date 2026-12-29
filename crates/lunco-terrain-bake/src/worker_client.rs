@@ -7,14 +7,15 @@
 //! drain. The worker emits TWO replies per job — a [`BakeStage::Coarse`] preview,
 //! then [`BakeStage::Full`].
 //!
-//! Single-threaded page → `thread_local!` state (same pattern as the Modelica
-//! transport). Only ONE DEM worker: bakes are rare (scene load / regenerate) and
+//! Each thread that bakes has a worker of its own, so the state is
+//! `thread_local!`; only the address of the worker is shared. Only ONE DEM worker: bakes are rare (scene load / regenerate) and
 //! a second instance would just double memory. [`bake_regolith_detail`] runs the
 //! same bundle once in a worker of its own.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 use js_sys::{Array, Float64Array, Object, Promise, Reflect, Uint8Array};
 use lunco_obstacle_field::field::HeightGrid;
@@ -38,9 +39,11 @@ pub struct WorkerReply {
     pub grid: Result<HeightGrid, String>,
 }
 
+/// Where the worker is served.
+static WORKER_URL: OnceLock<String> = OnceLock::new();
+
 thread_local! {
     static POOL: RefCell<Option<WorkerPool>> = const { RefCell::new(None) };
-    static WORKER_URL: RefCell<Option<String>> = const { RefCell::new(None) };
     static REPLIES: RefCell<VecDeque<WorkerReply>> = RefCell::new(VecDeque::new());
     /// Ids dispatched but not yet terminated (a `Full` reply, an error, or a
     /// [`cancel`] ends a job; `Coarse` keeps it). On a worker-level crash
@@ -79,13 +82,13 @@ pub fn inflight_count() -> usize {
 /// Register the worker bootstrap URL (e.g. `./dem-worker/dem_worker_bootstrap.js`)
 /// WITHOUT spawning — the worker is created lazily on the first [`dispatch`].
 pub fn set_worker_url(url: &str) {
-    WORKER_URL.with(|u| *u.borrow_mut() = Some(url.to_string()));
+    let _ = WORKER_URL.set(url.to_string());
 }
 
 /// Whether a worker URL has been registered (i.e. the web build staged the DEM
 /// worker). Callers fall back to the inline path when this is false.
 pub fn is_available() -> bool {
-    WORKER_URL.with(|u| u.borrow().is_some())
+    WORKER_URL.get().is_some()
 }
 
 /// Ensure the single DEM worker is spawned and HEALTHY, creating the pool on first
@@ -95,7 +98,8 @@ fn ensure_pool() -> Result<(), JsValue> {
     POOL.with(|p| {
         if p.borrow().is_none() {
             let url = WORKER_URL
-                .with(|u| u.borrow().clone())
+                .get()
+                .cloned()
                 .ok_or_else(|| JsValue::from_str("dem worker url not set"))?;
             // The DEM worker posts only structured-object replies (never the
             // handshake string), so no wire-id enforcement is needed here.
@@ -288,7 +292,8 @@ pub async fn bake_regolith_detail(
             .unwrap_or_else(|| format!("the regolith worker failed: {error:?}"))
     };
     let url = WORKER_URL
-        .with(|u| u.borrow().clone())
+        .get()
+        .cloned()
         .ok_or("the web build has no terrain worker")?;
     let spec_bytes = bincode::serde::encode_to_vec(spec, bincode::config::standard())
         .map_err(|error| error.to_string())?;

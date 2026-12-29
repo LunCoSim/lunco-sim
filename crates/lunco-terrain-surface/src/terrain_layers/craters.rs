@@ -101,7 +101,7 @@ impl TerrainLayer for CraterFieldLayer {
             // erodes faster than the bowl, the whole profile rounds off
             // (softness feeds the same closed-form blur as the Nyquist gate),
             // and the floor flattens (paraboloid p=2 fresh → flat dish p=6).
-            let depth_k = 1.0 - 0.85 * u.powf(0.7);
+            let depth_k = 1.0 - 0.85 * libm::pow(u, 0.7);
             let rim_k = (1.0 - u) * (1.0 - u);
             let softness = 0.03 + 0.45 * u * u;
             let depth = radius * self.craters.depth_ratio as f64 * depth_k * depth_scatter;
@@ -159,9 +159,9 @@ impl TerrainLayer for CraterFieldLayer {
                     // over-zoom synthesiser's band.
                     let rmin = (self.craters.size.min as f64).max(ANALYTIC_RADIUS_FLOOR_M);
                     let rmax = (self.craters.size.max as f64).max(rmin + 0.1);
-                    let q = (rmin / rmax).powf(a);
+                    let q = libm::pow(rmin / rmax, a);
                     let uu = hash_size_draw.hash(i);
-                    rmin * (1.0 - uu * (1.0 - q)).powf(-1.0 / a)
+                    rmin * libm::pow(1.0 - uu * (1.0 - q), -1.0 / a)
                 } else {
                     p.size as f64
                 };
@@ -205,8 +205,8 @@ impl TerrainLayer for CraterFieldLayer {
                 let u = 0.45 + 0.5 * hash_sec7.hash(i);
                 let mut c = morph(radius, u, 0.8);
                 c.center = [
-                    parent.center[0] + az.cos() * range,
-                    parent.center[1] + az.sin() * range,
+                    parent.center[0] + libm::cos(az) * range,
+                    parent.center[1] + libm::sin(az) * range,
                 ];
                 craters[i] = c;
             }

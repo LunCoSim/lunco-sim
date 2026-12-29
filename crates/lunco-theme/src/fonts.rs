@@ -41,7 +41,7 @@ pub struct FontsInstalled(pub Option<std::sync::Arc<Vec<u8>>>);
 
 /// egui memory key marking a context that already has the fallback fonts.
 pub(crate) fn installed_marker() -> egui::Id {
-    egui::Id::new("lunco_theme.fallback_fonts_installed")
+    egui::Id::unique("lunco_theme.fallback_fonts_installed")
 }
 
 /// Install the font bytes supplied by the shared asset runtime.

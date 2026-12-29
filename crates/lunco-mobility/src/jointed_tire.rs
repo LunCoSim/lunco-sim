@@ -989,7 +989,8 @@ fn solve_wheel(job: &WheelJob, full_dt: f64) -> Result<WheelSolve, String> {
         })
         .collect();
     let angle = |contact: &TireContact, tread: f64| {
-        (-contact.v_lat).atan2(
+        libm::atan2(
+            -contact.v_lat,
             contact
                 .v_long
                 .abs()
@@ -1142,7 +1143,7 @@ fn solve_wheel(job: &WheelJob, full_dt: f64) -> Result<WheelSolve, String> {
             sample.slip_angle_rad += share
                 * fraction
                 * if responses[i].is_soil() {
-                    (-contact.v_lat).atan2(contact.v_long.abs())
+                    libm::atan2(-contact.v_lat, contact.v_long.abs())
                 } else {
                     angle(contact, (interval.speed + housing_speed) * tire.radius)
                 };

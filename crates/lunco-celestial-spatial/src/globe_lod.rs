@@ -255,7 +255,7 @@ impl SiteSurfaceSource {
                 levels: boundary_signal_levels(
                     samples,
                     posting_m,
-                    boundary_smoothing_sigma(width_m.hypot(width_m), posting_m),
+                    boundary_smoothing_sigma(libm::hypot(width_m, width_m), posting_m),
                 )?,
             },
         })
@@ -360,7 +360,7 @@ fn boundary_signal_levels(
             });
             break;
         }
-        let sigma_m = previous.sigma_m.hypot(stride as f64 * posting_m);
+        let sigma_m = libm::hypot(previous.sigma_m, stride as f64 * posting_m);
         let samples = (0..count)
             .map(|index| {
                 let taps = [-2isize, -1, 0, 1, 2].map(|offset| {
@@ -474,7 +474,7 @@ impl HeightSource for BoundaryBlendSource {
         );
         let distance_x = x - edge_x;
         let distance_z = z - edge_z;
-        let distance = distance_x.hypot(distance_z);
+        let distance = libm::hypot(distance_x, distance_z);
         let x_side = if distance_x < 0.0 { 0 } else { 1 };
         let z_side = if distance_z < 0.0 { 3 } else { 2 };
         if distance_x.abs() >= self.collar_widths[x_side]
@@ -693,7 +693,7 @@ impl GlobeHandoff {
         let collar_widths = [collar_m; 4];
         let max_east = half_extent + collar_widths[0].max(collar_widths[1]);
         let max_north = half_extent + collar_widths[2].max(collar_widths[3]);
-        if max_east.hypot(max_north) >= render_radius_m {
+        if libm::hypot(max_east, max_north) >= render_radius_m {
             return Err("DEM footprint and edge stitch exceed the orthographic tangent chart");
         }
         // Bound sphere-chord error by one quarter of a measured posting;

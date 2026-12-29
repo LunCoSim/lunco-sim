@@ -264,7 +264,8 @@ pub(crate) fn update_wheel_spin(
         let patch = |omega: f64| {
             let tread = omega * r;
             let denom = v_long.abs().max(tread.abs()).max(minimum_slip_speed);
-            let angle = (-v_lat).atan2(
+            let angle = libm::atan2(
+                -v_lat,
                 v_long
                     .abs()
                     .max(tread.abs())

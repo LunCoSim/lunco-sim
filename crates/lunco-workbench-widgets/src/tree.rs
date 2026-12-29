@@ -190,7 +190,7 @@ mod tests {
                     let start = ui.cursor().top();
                     super::branch_header(
                         ui,
-                        egui::Id::new(("row", open)),
+                        egui::Id::unique(("row", open)),
                         open,
                         Some(open),
                         |ui| {

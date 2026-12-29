@@ -290,7 +290,7 @@ pub(crate) fn angular_frame_coordinate(
     let perpendicular = local_axis.any_orthonormal_vector();
     let first = frame1 * perpendicular;
     let second = frame2 * perpendicular;
-    let angle = first.cross(second).dot(axis).atan2(first.dot(second));
+    let angle = libm::atan2(first.cross(second).dot(axis), first.dot(second));
     angle.is_finite().then_some((angle, axis))
 }
 

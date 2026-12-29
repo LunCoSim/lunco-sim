@@ -21,10 +21,10 @@ workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [features]
 default = ["bevy"]
-bevy = ["dep:bevy", "dep:lunco-workspace", "dep:lunco-settings", "dep:web-sys"]
+bevy = ["dep:bevy", "dep:lunco-workspace", "dep:lunco-settings", "dep:lunco-wasm-thread"]
 
 [lints]
 workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { workspace = true, features = ["Window", "Navigator"], optional = true }
+lunco-wasm-thread = { version = "0.1.0-dev", path = "../lunco-wasm-thread", optional = true }

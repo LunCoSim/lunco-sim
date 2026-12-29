@@ -6,6 +6,7 @@ license.workspace = true
 description = "Headless celestial mechanics, ephemeris, geodesy, and semantic reference frames"
 
 [dependencies]
+libm = { workspace = true }
 # Semantic astronomy uses ECS components/resources and Bevy's double-precision
 # math, but it does not depend on BigSpace, Avian, terrain, rendering, or UI.
 bevy = { workspace = true }

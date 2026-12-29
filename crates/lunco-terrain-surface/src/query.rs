@@ -139,7 +139,7 @@ impl TerrainHeightSampler {
                 terrain: terrain.entity,
                 height: posed.frame_height(local),
                 normal: normal.to_array(),
-                slope: normal.y.clamp(-1.0, 1.0).acos(),
+                slope: libm::acos(normal.y.clamp(-1.0, 1.0)),
             })
         })
     }

@@ -103,6 +103,12 @@ package checks after changing skill metadata or packaging.
   (for example `extent` or a color), and that boundary must name the conversion
   and validate its range. Geometry dimensions such as `UsdGeomCylinder.radius`
   and `.height` use the schema's `double` fields.
+- **The simulation has the same bits on every computer.** Code that computes
+  simulation state calls `libm::sin`, `libm::pow`, `libm::exp` and the like,
+  never the methods of `f64`/`f32`, whose last digit depends on the machine's C
+  library, and never a kernel chosen by the processor's vector width.
+  `scripts/check_portable_math.sh` enforces it; add a crate there when it starts
+  to compute simulation state.
 - Keep the Rust core lean. Rust exposes the generic, low-level capabilities that
   authored behavior needs; most product behavior, policy, scenario glue, and
   tutorial flow belongs in Rhai. Add Rust behavior only when it is an

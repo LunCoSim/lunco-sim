@@ -140,7 +140,7 @@ impl LoadingIndicator {
             // Use a fresh ui scoped to the button rect so we get an
             // egui-managed Response (hover, click, focus) rather than
             // hand-rolling hit-testing on the painter.
-            let id = ui.id().with(("busy_cancel", ev.busy_id));
+            let id = ui.scope_id().with(("busy_cancel", ev.busy_id));
             let resp = ui.interact(btn_rect, id, egui::Sense::click());
             let bg = if resp.hovered() {
                 theme.colors.surface1

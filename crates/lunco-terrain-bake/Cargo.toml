@@ -5,8 +5,8 @@ edition = "2024"
 license.workspace = true
 description = "Pure (bevy/avian-free) DEM bake pipeline shared by the native async task and the wasm Web Worker: decode GeoTIFF → crop/resample → stamp craters → HeightGrid."
 
-# A second wasm-bindgen bin: the off-thread DEM bake worker. wasm32 has no OS
-# threads, so the multi-second GeoTIFF decode + crater stamp would freeze the
+# A second wasm-bindgen bin: the off-thread DEM bake worker. A browser has
+# no pool threads, so the multi-second GeoTIFF decode + crater stamp would freeze the
 # page; this runs it in a Web Worker (separate wasm instance / linear memory),
 # mirroring `lunica_worker`. Native `cargo build` gets an inert stub main.
 [[bin]]
@@ -14,6 +14,7 @@ name = "dem_worker"
 path = "src/bin/dem_worker.rs"
 
 [dependencies]
+libm = { workspace = true }
 # The pure `HeightSource` trait (std + serde only) the resampler samples through.
 lunco-terrain-core = { workspace = true }
 # `HeightGrid`, `CraterLayer`/`SizeDist`, `sample_layer`/`Placement`, `MeshData`.

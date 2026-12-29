@@ -98,7 +98,7 @@ impl ColorAlpha for egui::Color32 {
 /// egui data-cache id under which the active [`Theme`] is published for
 /// the current frame.
 fn active_theme_id() -> egui::Id {
-    egui::Id::new("lunco_theme.active")
+    egui::Id::unique("lunco_theme.active")
 }
 
 /// Publish the active theme into the egui data cache for this frame.
@@ -845,7 +845,7 @@ struct HudLayers {
 }
 
 fn hud_layers_id() -> egui::Id {
-    egui::Id::new("lunco_theme_hud_layers")
+    egui::Id::unique("lunco_theme_hud_layers")
 }
 
 /// Raise the HUD layers registered since the previous call above the docked
@@ -1102,6 +1102,17 @@ impl Theme {
         visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, w.widget_border);
         visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, w.widget_border);
 
+        let widgets = &mut visuals.widgets;
+        for widget in [
+            &mut widgets.noninteractive,
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
+            &mut widgets.open,
+        ] {
+            widget.corner_radius = self.rounding.button.into();
+        }
+
         visuals.selection.bg_fill = self.tokens.selection_fill;
         visuals.selection.stroke = egui::Stroke::new(1.0, w.selection_stroke);
 
@@ -1177,7 +1188,11 @@ fn publish_active_theme(mut contexts: Query<&mut bevy_egui::EguiContext>, theme:
         let present = ctx.data(|d| d.get_temp::<Arc<Theme>>(active_theme_id()).is_some());
         if theme.is_changed() || !present {
             store_active(ctx, &theme);
-            ctx.all_styles_mut(|style| theme.typography.apply_to_style(style));
+            ctx.all_styles_mut(|style| {
+                theme.typography.apply_to_style(style);
+                style.spacing.button_padding =
+                    egui::Vec2::from(theme.spacing.button_padding.to_array());
+            });
             // Presentation changed outside any pass; show it on the next one.
             ctx.request_repaint();
         }
@@ -1266,8 +1281,8 @@ mod tests {
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let ctx = &ui.ctx().clone();
-            let general = HudTier::General.area(ctx, egui::Id::new("general"));
-            let specific = HudTier::Specific.area(ctx, egui::Id::new("specific"));
+            let general = HudTier::General.area(ctx, egui::Id::unique("general"));
+            let specific = HudTier::Specific.area(ctx, egui::Id::unique("specific"));
             // Registered and painted general-first; stacking still puts it on top.
             general.show(ctx, |ui| ui.label("general"));
             specific.show(ctx, |ui| ui.label("specific"));
@@ -1278,7 +1293,7 @@ mod tests {
         let position = |name: &str| {
             order
                 .iter()
-                .position(|layer| layer.id == egui::Id::new(name))
+                .position(|layer| layer.id == egui::Id::unique(name))
                 .expect("HUD layer")
         };
         assert!(position("specific") < position("general"));
@@ -1332,6 +1347,10 @@ mod tests {
         assert!(unread.is_empty(), "{unread:?}");
         assert_eq!(theme.typography.body, 18.0);
         assert_eq!(theme.rounding.button, 5.5);
+        assert_eq!(
+            theme.to_visuals().widgets.hovered.corner_radius,
+            egui::CornerRadius::from(5.5)
+        );
         assert_eq!(theme.spacing.item_spacing, 0.0);
         for sheet in [
             ":root { --font-body: 18; }",

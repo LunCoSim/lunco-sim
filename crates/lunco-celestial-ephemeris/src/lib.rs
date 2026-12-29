@@ -402,7 +402,7 @@ mod position_cache_tests {
 /// with downstream geodesy. The obliquity is shared with the IAU pole transform.
 pub fn equatorial_to_ecliptic(p: IcrfAu) -> EclipticAu {
     let epsilon = lunco_celestial::iau::OBLIQUITY_J2000_DEG.to_radians();
-    let (sin_e, cos_e) = epsilon.sin_cos();
+    let (sin_e, cos_e) = libm::sincos(epsilon);
     let p = p.raw();
     EclipticAu::new(DVec3::new(
         p.x,

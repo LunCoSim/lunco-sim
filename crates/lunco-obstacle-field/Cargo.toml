@@ -6,6 +6,7 @@ license.workspace = true
 description = "Procedural crater + rock field generation for rover testing in LunCoSim"
 
 [dependencies]
+libm = { workspace = true }
 kurbo = { workspace = true }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
 # RENDER-FREE, and now also PHYSICS-FREE. `bevy_mesh` gives `Mesh`; nothing here

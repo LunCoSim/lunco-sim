@@ -122,7 +122,7 @@ fn sky_clock_ui(
     // ── Seek to a date ────────────────────────────────────────────────────
     //
     // A replacement scene seeds a new draft from its installed clock.
-    let buf_id = egui::Id::new("sky_clock_seek_buf");
+    let buf_id = egui::Id::unique("sky_clock_seek_buf");
     let mut buf = ui
         .data(|d| d.get_temp::<(lunco_core::SceneTransitionId, String)>(buf_id))
         .filter(|(owner, _)| *owner == scene)
@@ -323,7 +323,7 @@ pub(crate) fn draw_celestial_time(
     };
 
     lunco_theme::HudTier::General
-        .area(ctx, egui::Id::new("celestial_time"))
+        .area(ctx, egui::Id::unique("celestial_time"))
         .anchor(egui::Align2::LEFT_TOP, egui::vec2(12.0, 40.0))
         .interactable(true)
         .show(ctx, |ui| {

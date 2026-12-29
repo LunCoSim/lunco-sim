@@ -29,10 +29,21 @@
 //! every match.
 #![allow(unreachable_patterns)]
 
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
 use async_trait::async_trait;
 
 use crate::shipped_files::{ShippedFiles, shipped_files};
 use crate::{Storage, StorageEntryKind, StorageError, StorageHandle, StorageResult};
+
+/// The records of this origin as the page read them when it first used its
+/// storage, with every change since. Only the page can reach `localStorage`;
+/// its threads read and change the records here, and the page saves them.
+static RECORDS: OnceLock<Mutex<BTreeMap<String, String>>> = OnceLock::new();
+
+const FILE_PREFIX: &str = "lunco-fs:";
+const MEMORY_PREFIX: &str = "lunco-mem:";
 
 /// Browser-`localStorage` backend. Zero-sized — all state lives in the
 /// origin's `localStorage`, shared across every `WebStorage` instance
@@ -56,13 +67,60 @@ impl WebStorage {
             })
     }
 
+    /// The records, which the page reads on its first use. A page uses its
+    /// storage before it starts a thread.
+    fn records() -> StorageResult<MutexGuard<'static, BTreeMap<String, String>>> {
+        let records = match RECORDS.get() {
+            Some(records) => records,
+            None => {
+                let storage = Self::local_storage()?;
+                let mut saved = BTreeMap::new();
+                for index in 0..storage.length().map_err(read_failed)? {
+                    let Some(key) = storage.key(index).map_err(read_failed)? else {
+                        continue;
+                    };
+                    if !key.starts_with(FILE_PREFIX) && !key.starts_with(MEMORY_PREFIX) {
+                        continue;
+                    }
+                    if let Some(value) = storage.get_item(&key).map_err(read_failed)? {
+                        saved.insert(key, value);
+                    }
+                }
+                RECORDS.get_or_init(|| Mutex::new(saved))
+            }
+        };
+        Ok(records.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Change one record and save it; `None` removes it. The page reports
+    /// a failed save as the result. A thread has gone on by the time the page
+    /// saves, so there a failure is reported in the log.
+    fn save(key: String, value: Option<String>) -> StorageResult<()> {
+        if lunco_wasm_thread::is_page() {
+            save_on_page(&key, value.as_deref())?;
+        } else {
+            let (key, value) = (key.clone(), value.clone());
+            lunco_wasm_thread::run_on_page(move || {
+                if let Err(error) = save_on_page(&key, value.as_deref()) {
+                    web_sys::console::error_1(&format!("{key} is not saved: {error}").into());
+                }
+            });
+        }
+        let mut records = Self::records()?;
+        match value {
+            Some(value) => records.insert(key, value),
+            None => records.remove(&key),
+        };
+        Ok(())
+    }
+
     /// Derive the `localStorage` key for a handle. Only `File` / `Memory`
     /// are addressable on the web today; the remote/FSA variants are
     /// handled by their own backends.
     fn key(handle: &StorageHandle) -> Result<String, StorageError> {
         match handle {
-            StorageHandle::File(path) => Ok(format!("lunco-fs:{}", path.display())),
-            StorageHandle::Memory(k) => Ok(format!("lunco-mem:{k}")),
+            StorageHandle::File(path) => Ok(format!("{FILE_PREFIX}{}", path.display())),
+            StorageHandle::Memory(k) => Ok(format!("{MEMORY_PREFIX}{k}")),
             _ => Err(StorageError::Unsupported(
                 "WebStorage addresses File / Memory handles only".into(),
             )),
@@ -112,15 +170,9 @@ impl WebStorage {
             return Ok(bytes.to_vec());
         }
         let key = Self::key(handle)?;
-        let hex = Self::local_storage()?
-            .get_item(&key)
-            .map_err(|error| {
-                StorageError::Io(std::io::Error::other(format!(
-                    "localStorage read failed: {error:?}"
-                )))
-            })?
-            .ok_or(StorageError::NotFound)?;
-        from_hex_bounded(&hex, max_bytes)
+        let records = Self::records()?;
+        let hex = records.get(&key).ok_or(StorageError::NotFound)?;
+        from_hex_bounded(hex, max_bytes)
     }
 }
 
@@ -132,22 +184,15 @@ impl Storage for WebStorage {
 
     async fn write(&self, handle: &StorageHandle, bytes: &[u8]) -> StorageResult<()> {
         let key = Self::writable_key(handle)?;
-        let ls = Self::local_storage()?;
-        ls.set_item(&key, &to_hex(bytes)).map_err(|_| {
-            // The common failure is `QuotaExceededError`; localStorage
-            // gives us no structured error, so surface a generic I/O.
-            StorageError::Io(std::io::Error::other("localStorage write failed (quota?)"))
-        })
+        Self::save(key, Some(to_hex(bytes)))
     }
 
     async fn delete(&self, handle: &StorageHandle) -> StorageResult<()> {
         let key = Self::writable_key(handle)?;
-        let ls = Self::local_storage()?;
-        if ls.get_item(&key).ok().flatten().is_none() {
+        if !Self::records()?.contains_key(&key) {
             return Err(StorageError::NotFound);
         }
-        ls.remove_item(&key)
-            .map_err(|_| StorageError::Io(std::io::Error::other("localStorage remove failed")))
+        Self::save(key, None)
     }
 
     async fn entry_kind(&self, handle: &StorageHandle) -> StorageResult<StorageEntryKind> {
@@ -178,17 +223,12 @@ impl Storage for WebStorage {
     async fn rename(&self, from: &StorageHandle, to: &StorageHandle) -> StorageResult<()> {
         let from_key = Self::writable_key(from)?;
         let to_key = Self::writable_key(to)?;
-        let ls = Self::local_storage()?;
-        let Some(value) = ls.get_item(&from_key).ok().flatten() else {
-            return Err(StorageError::NotFound);
-        };
-        ls.set_item(&to_key, &value).map_err(|_| {
-            StorageError::Io(std::io::Error::other(
-                "localStorage rename destination failed",
-            ))
-        })?;
-        ls.remove_item(&from_key)
-            .map_err(|_| StorageError::Io(std::io::Error::other("localStorage rename failed")))
+        let value = Self::records()?
+            .get(&from_key)
+            .cloned()
+            .ok_or(StorageError::NotFound)?;
+        Self::save(to_key, Some(value))?;
+        Self::save(from_key, None)
     }
 
     async fn exists(&self, handle: &StorageHandle) -> bool {
@@ -198,10 +238,7 @@ impl Storage for WebStorage {
         let Ok(key) = Self::key(handle) else {
             return false;
         };
-        Self::local_storage()
-            .ok()
-            .and_then(|ls| ls.get_item(&key).ok().flatten())
-            .is_some()
+        Self::records().is_ok_and(|records| records.contains_key(&key))
     }
 
     async fn is_writable(&self, handle: &StorageHandle) -> bool {
@@ -209,6 +246,23 @@ impl Storage for WebStorage {
         // (which a real `write` reports), except what the page shipped.
         Self::writable_key(handle).is_ok()
     }
+}
+
+fn read_failed(error: wasm_bindgen::JsValue) -> StorageError {
+    StorageError::Io(std::io::Error::other(format!(
+        "localStorage read failed: {error:?}"
+    )))
+}
+
+fn save_on_page(key: &str, value: Option<&str>) -> StorageResult<()> {
+    let storage = WebStorage::local_storage()?;
+    match value {
+        Some(value) => storage.set_item(key, value),
+        None => storage.remove_item(key),
+    }
+    // The common failure is `QuotaExceededError`; localStorage gives us no
+    // structured error, so surface a generic I/O.
+    .map_err(|_| StorageError::Io(std::io::Error::other("localStorage write failed (quota?)")))
 }
 
 /// Lower-case hex encoding. `localStorage` only holds DOMStrings, so
@@ -281,7 +335,6 @@ mod tests {
         let handle = StorageHandle::File(std::path::PathBuf::from("bounded owner # % Мир.mo"));
         let storage = WebStorage::new();
         let key = WebStorage::key(&handle).expect("owned fixture key");
-        let local = WebStorage::local_storage().expect("owned browser storage");
         storage
             .write(&handle, b"abc")
             .await
@@ -302,7 +355,7 @@ mod tests {
                 .contains("byte budget")
         );
         assert!(storage.read_bounded(&handle, 0).await.is_err());
-        local.set_item(&key, "zz").expect("corrupt optional record");
+        WebStorage::save(key.clone(), Some("zz".into())).expect("corrupt optional record");
         assert!(
             storage
                 .read_bounded(&handle, 2)
@@ -311,7 +364,7 @@ mod tests {
                 .to_string()
                 .contains("non-hex")
         );
-        local.set_item(&key, "abc").expect("odd optional record");
+        WebStorage::save(key.clone(), Some("abc".into())).expect("odd optional record");
         assert!(
             storage
                 .read_bounded(&handle, 2)
@@ -320,7 +373,7 @@ mod tests {
                 .to_string()
                 .contains("odd hex")
         );
-        local.remove_item(&key).expect("retire owned fixture");
+        WebStorage::save(key, None).expect("retire owned fixture");
         assert!(matches!(
             storage.read_bounded(&handle, 3).await,
             Err(StorageError::NotFound)
