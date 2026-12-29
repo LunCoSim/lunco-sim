@@ -1105,7 +1105,8 @@ the camera.
 
 `RenderInventory.shadow_maps` reports the maps `drawn` and `kept` in the last
 rendered frame, how many of the drawn ones began with a copy (`drawn_on_copy`), and
-`spot_sizes`. The scene test `shadow_map_retention` holds both sides: all maps
+`spot_sizes`. `drawn_in_total` and `drawn_on_copy_in_total` count over all frames so far,
+so two reads tell what was drawn between them. The scene test `shadow_map_retention` holds both sides: all maps
 are kept while nothing moves or a caster only creeps, and the shadows follow a
 caster that moves, disappears or returns, and a light that moves.
 `shadow_map_terrain` does the same for ground under a lamp and a camera that flies.
