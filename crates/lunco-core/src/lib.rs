@@ -52,7 +52,7 @@ pub use commands::{
     ActiveCommandId, ApiCommandMarker, CommandDeclaration, CommandOrigin, CommandOutcome,
     CommandResults, CommandSettled, DeferredCommandAppExt, DeferredCommands, EditIntent,
     HandledCommands, LocalCommandRoute, OwnedCommand, PendingApiRequest, SpawnEntity, WorldOwner,
-    route_local_command,
+    observe_command_occurrence, observe_command_route,
 };
 pub use cycles::{
     RuntimeClock, RuntimeCycle, RuntimeCycleSet, RuntimeExecutionContext,

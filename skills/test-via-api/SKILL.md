@@ -853,7 +853,9 @@ rather than asking the user:
    for input, panels, cameras and viewports.
    `#[Command]` emits the `Event`/`Reflect`/`reflect(Event)` derives and
    `#[on_command]` generates the `register_type` + `add_observer` wiring —
-   you don't write them by hand.
+   you don't write them by hand. The macros add no observer system of their
+   own per command: `lunco_core` projects and routes every command with one
+   shared function each, which keeps the binary small.
 2. Add the observer fn to the `register_commands!(...)` list in
    `crates/lunco-modelica-ui/src/ui/commands/mod.rs` (use the
    `module::fn` path form, e.g. `inspect::on_my_command`).

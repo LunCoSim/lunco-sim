@@ -377,8 +377,9 @@ target/web/<binary>/                          # wasm-bindgen intermediate
 Three levers, wired into the build + page:
 
 1. **Release profile (build step).** `[profile.web-release]` sets
-   `opt-level = "s"`, `lto = "thin"`, `codegen-units = 1`, `strip = true`,
-   `panic = "abort"`. Measured on the Crater Cup page in December 2026:
+   `opt-level = "s"` and `panic = "abort"`, and takes `lto = "thin"`,
+   `codegen-units = 1` and `strip = true` from `release`. Measured on the
+   Crater Cup page in December 2026:
    `opt-level = 3`, for every crate or only for those that work in each frame,
    draws no more pictures per second, and the second adds 3.5 MB to the gzip
    download. A

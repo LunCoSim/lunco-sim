@@ -252,7 +252,7 @@ pub fn Command(attr: TokenStream, item: TokenStream) -> TokenStream {
                 owner: #owner,
                 install_route: |app: &mut bevy::prelude::App| {
                     app.register_type::<#name>();
-                    app.add_observer(::lunco_core::route_local_command::<#name>);
+                    ::lunco_core::observe_command_route::<#name>(app);
                 },
             }
         }
@@ -330,7 +330,6 @@ pub fn on_command(attr: TokenStream, item: TokenStream) -> TokenStream {
     let existing_params: Vec<_> = func.sig.inputs.iter().skip(1).collect();
 
     let register_fn_name = Ident::new(&format!("__register_{}", fn_name), fn_name.span());
-    let project_fn_name = Ident::new(&format!("__project_{}", fn_name), fn_name.span());
 
     // A handler with a return type opts into result recording: the wrapper runs
     // the body with its declared return type, then — if a transport set the
@@ -373,18 +372,6 @@ pub fn on_command(attr: TokenStream, item: TokenStream) -> TokenStream {
     };
 
     let expanded = quote! {
-        /// Project this typed command onto the shared script/telemetry event bus.
-        #fn_vis fn #project_fn_name(
-            _trigger: bevy::prelude::On<#cmd_type>,
-            active_command: Option<bevy::prelude::Res<::lunco_core::ActiveCommandId>>,
-            mut commands: bevy::prelude::Commands,
-        ) {
-            commands.trigger(::lunco_core::CommandOccurred {
-                name: stringify!(#cmd_type).to_string(),
-                origin: active_command.and_then(|active| active.origin()),
-            });
-        }
-
         /// Generated registration function — call via `register_commands!`.
         #fn_vis fn #register_fn_name(app: &mut bevy::prelude::App) {
             app.register_type::<#cmd_type>();
@@ -399,7 +386,8 @@ pub fn on_command(attr: TokenStream, item: TokenStream) -> TokenStream {
                 .get_resource_or_init::<::lunco_core::HandledCommands>()
                 .insert(<#cmd_type as bevy::reflect::TypePath>::short_type_path());
             app.add_observer(#fn_name);
-            app.add_observer(#project_fn_name);
+            // Project the command onto the shared script/telemetry event bus.
+            ::lunco_core::observe_command_occurrence::<#cmd_type>(app);
         }
 
         #observer_fn

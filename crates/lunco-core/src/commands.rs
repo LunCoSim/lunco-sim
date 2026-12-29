@@ -5,9 +5,13 @@
 //! reflected edit intent, and ECS result resources.
 
 use crate::Command;
+use bevy::ecs::observer::{ObserverRunner, TriggerContext};
 use bevy::ecs::reflect::ReflectEvent;
-use bevy::prelude::{App, Event, Reflect, Resource};
+use bevy::ecs::world::DeferredWorld;
+use bevy::prelude::{App, Component, Entity, Event, Observer, Reflect, Resource, World};
+use bevy::ptr::PtrMut;
 use bevy::reflect::std_traits::ReflectDefault;
+use bevy::reflect::{PartialReflect, TypePath};
 use lunco_command_contracts::{Ack, Reject};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -101,29 +105,104 @@ impl LocalCommandRoute {
     }
 }
 
-/// Observer installed by [`LocalCommandRoute::install`] for command `T`.
-pub fn route_local_command<T>(
-    trigger: bevy::prelude::On<T>,
-    active: Option<bevy::prelude::Res<ActiveCommandId>>,
-    mut commands: bevy::prelude::Commands,
-) where
-    T: bevy::prelude::Event + bevy::reflect::PartialReflect + bevy::reflect::TypePath + Clone,
-{
-    let command = trigger.event().clone();
+/// What the shared observer runners know about the command they observe. It
+/// sits on the observer entity, so every command uses the same two runners
+/// instead of compiling an observer system of its own.
+#[derive(Component)]
+struct CommandObserver {
+    /// Reflected short type path of the command.
+    name: &'static str,
+    /// Copy the triggered command out of its event pointer, which must point to
+    /// that command.
+    capture: unsafe fn(PtrMut) -> Box<dyn PartialReflect>,
+}
+
+impl CommandObserver {
+    fn of<T: Event + PartialReflect + TypePath + Clone>() -> Self {
+        Self {
+            name: T::short_type_path(),
+            capture: |event| {
+                // SAFETY: the caller passes a pointer to a `T`.
+                Box::new(unsafe { event.deref_mut::<T>() }.clone())
+            },
+        }
+    }
+}
+
+fn spawn_command_observer<T: Event + PartialReflect + TypePath + Clone>(
+    app: &mut App,
+    runner: ObserverRunner,
+) {
+    let world = app.world_mut();
+    let key = world.register_event_key::<T>();
+    // SAFETY: `key` is the event key of `T`, the type `CommandObserver::of::<T>`
+    // reads.
+    let observer = unsafe { Observer::with_dynamic_runner(runner).with_event_key(key) };
+    world.spawn((CommandObserver::of::<T>(), observer));
+}
+
+/// Install the observer that sends a local trigger of command `T` through this
+/// App's [`LocalCommandRoute`].
+pub fn observe_command_route<T: Event + PartialReflect + TypePath + Clone>(app: &mut App) {
+    spawn_command_observer::<T>(app, run_command_route);
+}
+
+/// Install the observer that projects command `T` onto the shared
+/// [`crate::CommandOccurred`] fact.
+pub fn observe_command_occurrence<T: Event + PartialReflect + TypePath + Clone>(app: &mut App) {
+    spawn_command_observer::<T>(app, run_command_occurrence);
+}
+
+/// # Safety
+/// `event` must point to the command type of the observer's [`CommandObserver`].
+unsafe fn run_command_route(
+    mut world: DeferredWorld,
+    observer: Entity,
+    _: &TriggerContext,
+    event: PtrMut,
+    _: PtrMut,
+) {
+    let Some(&CommandObserver { name, capture }) = world.get::<CommandObserver>(observer) else {
+        return;
+    };
+    // SAFETY: `spawn_command_observer::<T>` gives the observer the event key and
+    // the capture function of the same `T`, so `event` points to a `T`.
+    let command = unsafe { capture(event) };
     // The command crosses after this observer returns, and it belongs to the
     // command that was active when it was triggered.
-    let active = active.map(|active| active.clone());
-    commands.queue(move |world: &mut bevy::prelude::World| {
+    let active = world.get_resource::<ActiveCommandId>().cloned();
+    world.commands().queue(move |world: &mut World| {
         let forward = world.resource::<LocalCommandRoute>().forward;
         let previous = world.remove_resource::<ActiveCommandId>();
         if let Some(active) = active {
             world.insert_resource(active);
         }
-        forward(world, T::short_type_path(), Box::new(command));
+        forward(world, name, command);
         world.remove_resource::<ActiveCommandId>();
         if let Some(previous) = previous {
             world.insert_resource(previous);
         }
+    });
+}
+
+/// # Safety
+/// It reads no pointer, so every event is admitted.
+unsafe fn run_command_occurrence(
+    mut world: DeferredWorld,
+    observer: Entity,
+    _: &TriggerContext,
+    _: PtrMut,
+    _: PtrMut,
+) {
+    let Some(&CommandObserver { name, .. }) = world.get::<CommandObserver>(observer) else {
+        return;
+    };
+    let origin = world
+        .get_resource::<ActiveCommandId>()
+        .and_then(ActiveCommandId::origin);
+    world.commands().trigger(crate::CommandOccurred {
+        name: name.to_string(),
+        origin,
     });
 }
 
