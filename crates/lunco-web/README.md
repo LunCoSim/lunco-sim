@@ -2,16 +2,20 @@
 
 Shared **web-frontend boot and tool-host** library for LunCoSim wasm apps.
 
-Two halves of one concern — dismissing the HTML loading screen the moment the
-app is actually interactive (not a frame sooner):
+Two halves of one concern: one loading screen from the first byte until the user
+can act in the scene:
 
 - **Browser side** — `web/lunco-boot.{js,css}` (static assets, copied into every
   `dist/<app>/` by `scripts/build_web.sh`). `lunco-boot.js` exports
-  `boot({ init, bundleUrl, wasmUrl, wasmSize, title })`: it injects the loader card,
-  streams the wasm download with a progress bar, forces
-  `Content-Type: application/wasm` for streaming compile, calls the bundle's
-  `init()`, and surfaces errors. A per-app `index.html` reduces to a ~15-line
-  config call. `lunco-boot.css` carries the loader styles, the `#bevy`
+  `boot({ init, bundleUrl, wasmUrl, wasmSize, workerWasmUrl, title, start })`: it
+  shows the loading screen, streams the wasm download with its progress, forces
+  `Content-Type: application/wasm` for streaming compile and calls the bundle's
+  `init()`. A failure (no WebGL 2, a panic, lost graphics) takes the place of the
+  progress with its reason and a button. A per-app `index.html` reduces to a
+  ~15-line config call. `lunco-start.js` is the `start` of the shared template: it
+  joins the server or loads the scene of `scenes.json` and shows the steps
+  (connecting, loading, preparing n of m models, drawing) from `NetworkStatus` and
+  `GetReadiness`. `lunco-boot.css` carries the loader styles, the `#bevy`
   focus-ring fix, and the dark backdrop — themeable via `--lc-accent` /
   `--lc-backdrop` CSS variables. `bundleUrl` is the script that the threads of the
   page load too. A page with threads needs cross-origin isolation
@@ -24,9 +28,8 @@ app is actually interactive (not a frame sooner):
   stays in the typed engine command bus. The generated page exposes this as
   `window.lunco_mount_rhai_tool` after importing the boot module.
 - **Rust side** — **`WebReadyPlugin`** (this crate). After Bevy paints its first
-  egui frame it calls `window.__lc_app_ready()`, which fades the loader out.
-  Hiding earlier (on `init()` resolve) would flash a blank canvas during the
-  plugin-build gap.
+  egui frame it calls `window.__lc_app_ready()`: the application answers API
+  requests, so `boot` runs `start` and then fades the loading screen out.
 
 ## Usage
 

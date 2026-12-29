@@ -114,9 +114,12 @@ pub const ASSET_MANIFEST_FILE_NAME: &str = "manifest.json";
 /// library-relative path to text, which a page fetches before it starts.
 pub const ENGINE_SOURCES_FILE_NAME: &str = "sources.json";
 
-/// Kinds of engine files the program reads synchronously while it starts:
-/// scripts, their manifests and the Modelica library.
-pub const ENGINE_SOURCE_EXTENSIONS: [&str; 3] = ["mo", "rhai", "toml"];
+/// Kinds of engine files a page brings along in [`ENGINE_SOURCES_FILE_NAME`]:
+/// what the program reads synchronously while it starts (scripts, their
+/// manifests and the Modelica library), and the many small texts of the
+/// interface and the shaders, each of which would be a request of its own.
+pub const ENGINE_SOURCE_EXTENSIONS: [&str; 7] =
+    ["css", "html", "json", "mo", "rhai", "toml", "wesl"];
 
 /// Return the URL path of the engine's text sources.
 pub fn engine_sources_url() -> String {

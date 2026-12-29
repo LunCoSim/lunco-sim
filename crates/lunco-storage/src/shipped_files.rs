@@ -76,6 +76,12 @@ pub fn install_shipped_files(
         .map_err(|_| StorageError::AlreadyExists)
 }
 
+/// The bytes of a file the page [shipped](install_shipped_files).
+#[cfg(target_arch = "wasm32")]
+pub fn read_shipped_file(path: &Path) -> Option<&'static [u8]> {
+    shipped_files()?.read(path)
+}
+
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn shipped_files() -> Option<&'static ShippedFiles> {
     SHIPPED.get()

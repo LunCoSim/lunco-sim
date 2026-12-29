@@ -271,8 +271,8 @@ def drive(name: str, host, driving, watching, rover: int, press, release) -> Non
 def share_session(host: ProductionSession, desktop: ProductionSession, page: Browser) -> None:
     wait_for_ready(desktop.port)
     wait_until("the desktop client's scene", lambda: network(desktop)["scene_admitted"], 120)
-    wait_until("the page to start the application",
-               lambda: page.evaluate("!!document.querySelector('#lc-loading.hidden')"), 180, 1.0)
+    wait_until("the page to show the scene",
+               lambda: page.evaluate("!!document.querySelector('#lc-loading.hidden')"), 420, 1.0)
     wait_until("the page to admit the host's scene", lambda: network(page)["scene_admitted"], 240, 1.0)
     ready = {}
 

@@ -12,7 +12,7 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 extern "C" {
-    /// Shows the reason on the page's loading card (`lunco-boot.js`).
+    /// Shows the reason on the page's loading screen (`lunco-boot.js`).
     #[wasm_bindgen(catch, js_namespace = window, js_name = __lc_app_failed)]
     fn show_start_failure(reason: &str) -> Result<(), JsValue>;
 }

@@ -135,7 +135,10 @@ text does not replace the empty-state headline.
 The workbench loading backdrop covers the main viewport in two phases. While
 the simulation prepares the scene (`SceneLoading`), nothing renders behind it:
 the selected camera stays bound but inactive, so frame work does not compete
-with scene preparation for the CPU. Once the simulation is prepared, the camera
+with scene preparation for the CPU. A browser is the exception: it compiles each
+render pipeline on the page's own thread, while the simulation prepares on
+another, so there the camera renders behind the backdrop from the moment the
+scene is mounted. Once the simulation is prepared, the camera
 renders behind the backdrop (`SceneViewport::rendering_behind_cover`) until the
 window World draws the view's first complete frame (`first_frame`
 presentation readiness: meshes loaded, no surface waiting for its textures, no

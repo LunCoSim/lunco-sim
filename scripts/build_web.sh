@@ -513,8 +513,9 @@ generate_bindings() {
     # to the bundle. Missing = the page can't start, so warn loudly.
     local boot_src="$PROJECT_DIR/crates/lunco-web/web"
     if [ -f "$boot_src/lunco-boot.js" ] && [ -f "$boot_src/lunco-boot.css" ]; then
-        cp "$boot_src/lunco-boot.js" "$boot_src/lunco-boot.css" "$boot_src/lunco-thread.js" "$dist_dir/"
-        info "Copied lunco-boot.{js,css} and lunco-thread.js → $dist_dir/"
+        cp "$boot_src/lunco-boot.js" "$boot_src/lunco-boot.css" "$boot_src/lunco-start.js" "$boot_src/lunco-thread.js" "$dist_dir/"
+        cp -r "$boot_src/fonts" "$dist_dir/"
+        info "Copied lunco-boot.{js,css}, lunco-start.js and lunco-thread.js → $dist_dir/"
     else
         warn "Missing crates/lunco-web/web/lunco-boot.{js,css} — page won't boot"
     fi
@@ -715,6 +716,7 @@ generate_bindings() {
             # Still ensure the dist wasm is content-hashed (idempotent) — a
             # bare-named worker left by an older build would otherwise persist.
             hash_worker_wasm "$worker_dist_dir" "$worker_bin"
+            name_worker_wasm_in_page "$dist_dir" "$worker_bin"
             return 0
         fi
         info "Generating bindings for worker bundle: $worker_bin"
@@ -737,6 +739,7 @@ generate_bindings() {
         # unaffected, and their content changes per build so a conditional GET
         # refreshes them.
         hash_worker_wasm "$worker_dist_dir" "$worker_bin"
+        name_worker_wasm_in_page "$dist_dir" "$worker_bin"
         # Web Worker entry shim. wasm-bindgen --target web exports `init`
         # but doesn't run it; this tiny module imports + calls it so the
         # `#[wasm_bindgen(start)]` worker entry actually fires.
@@ -795,6 +798,14 @@ assert_wire_lockstep() {
         exit 1
     fi
     success "Wire lockstep OK — main + worker both bake $id"
+}
+
+# Tell the page the name of the worker wasm, which it puts into the browser's
+# cache while the application starts.
+name_worker_wasm_in_page() {
+    local dist="$1" bin="$2" wasm
+    wasm=$(basename "$(ls "$dist/worker/${bin}_bg-"*.wasm | head -1)")
+    sed -i "s|__LC_WORKER_WASM__|./worker/$wasm|" "$dist/index.html"
 }
 
 hash_worker_wasm() {

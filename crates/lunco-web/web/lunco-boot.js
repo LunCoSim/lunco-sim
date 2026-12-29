@@ -1,15 +1,15 @@
-// Shared LunCoSim wasm boot loader — see crates/lunco-web/src/lib.rs.
+// Shared LunCoSim wasm boot loader, see crates/lunco-web/src/lib.rs.
 //
 // A per-app index.html is reduced to a config call:
 //
 //   import init, * as wasm from './lunica.js';
 //   import { boot } from './lunco-boot.js';
-//   const __LC_WASM_SIZE__ = 0;            // injected by build_web.sh
-//   boot({ init, bundleUrl: './lunica.js', wasmUrl: './lunica_bg.wasm', wasmSize: __LC_WASM_SIZE__, title: 'Lunica' });
+//   boot({ init, bundleUrl: './lunica.js', wasmUrl: './lunica_bg.wasm', title: 'Lunica' });
 //
-// `boot` injects the loader card, streams the wasm with a progress bar,
-// runs `init()`, and leaves the loader up until Bevy's WebReadyPlugin
-// calls `window.__lc_app_ready()` after the first frame paints.
+// `boot` shows the loading screen, streams the wasm with its progress and runs
+// `init()`. Bevy's WebReadyPlugin calls `window.__lc_app_ready()` when the
+// application answers; then the `start` hook opens the first scene, and the
+// screen goes away when that is done.
 
 /**
  * Mount a trusted HTML fragment as a browser-side Rhai tool.
@@ -109,32 +109,167 @@ export async function mountRhaiTool({ htmlUrl, cssUrl, root = document.body } = 
     };
 }
 
+// Where each step ends on the progress line, in percent, and how many seconds
+// the line takes to get there when the step cannot measure itself.
+const STEPS = {
+    download: { end: 55 },
+    start: { end: 65, seconds: 8 },
+    connect: { end: 70, seconds: 4 },
+    scene: { end: 82, seconds: 12 },
+    prepare: { end: 95 },
+    draw: { end: 99, seconds: 6 },
+};
+
+/** The loading screen: one step at a time, or the reason why there is none. */
+class LoadingScreen {
+    constructor(title) {
+        this.root = document.createElement('div');
+        this.root.id = 'lc-loading';
+        this.root.setAttribute('role', 'status');
+        this.root.innerHTML =
+            '<div class="screen">' +
+            '<div class="title"></div>' +
+            '<div class="bar"><div class="fill"></div></div>' +
+            '<div class="line"><div class="phase"></div><div class="detail"></div></div>' +
+            '<div class="actions"></div>' +
+            '</div>';
+        const part = (name) => this.root.querySelector(`.${name}`);
+        this.phase = part('phase');
+        this.detail = part('detail');
+        this.fill = part('fill');
+        this.actions = part('actions');
+        part('title').textContent = title;
+        this.reached = 0;
+        document.body.appendChild(this.root);
+    }
+
+    get failed() {
+        return this.root.classList.contains('error');
+    }
+
+    /**
+     * Show a step. The line never goes back.
+     * @param {string} name    key of STEPS
+     * @param {string} text    what happens now
+     * @param {string} [detail]
+     * @param {number} [share] how much of the step is done, 0 to 1, when known
+     */
+    step(name, text, detail = '', share) {
+        if (this.failed) return;
+        this.phase.textContent = text;
+        this.detail.textContent = detail;
+        const names = Object.keys(STEPS);
+        const { end, seconds = 0.3 } = STEPS[name];
+        const start = STEPS[names[names.indexOf(name) - 1]]?.end ?? 0;
+        const target = share === undefined ? end : start + (end - start) * Math.min(1, share);
+        if (target <= this.reached) return;
+        this.reached = target;
+        this.fill.style.transitionDuration = `${share === undefined ? seconds : 0.3}s`;
+        this.fill.style.width = `${target.toFixed(1)}%`;
+    }
+
+    /**
+     * Show why the page stopped, and what the user can do.
+     * @param {string} title
+     * @param {string} reason
+     * @param {Object<string, () => void>} [actions] button text to its action
+     */
+    fail(title, reason, actions = { Reload: () => location.reload() }) {
+        // The first reason is the cause; the later ones follow from it.
+        if (this.failed) return;
+        this.root.classList.add('error');
+        this.root.classList.remove('hidden');
+        this.phase.textContent = title;
+        this.detail.textContent = reason;
+        this.actions.replaceChildren(...Object.entries(actions).map(([text, run]) => {
+            const button = document.createElement('button');
+            button.textContent = text;
+            button.addEventListener('click', run);
+            return button;
+        }));
+    }
+
+    /** Leave a failure behind and show steps again. */
+    resume() {
+        this.root.classList.remove('error');
+        this.actions.replaceChildren();
+    }
+
+    hide() {
+        if (!this.failed) this.root.classList.add('hidden');
+    }
+}
+
+const formatBytes = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
+
+const formatTime = (seconds) => {
+    if (!Number.isFinite(seconds) || seconds <= 0) return '';
+    if (seconds < 60) return `${Math.ceil(seconds)} s left`;
+    return `${Math.ceil(seconds / 60)} min left`;
+};
+
+/**
+ * Fetch the wasm and show its progress. The browser compiles the chunks as
+ * they arrive.
+ */
+async function streamWasm(url, unpackedSize, screen, arrived) {
+    screen.step('download', 'Downloading', '', 0);
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
+    // The browser unpacks the download before the page sees it, and tells the
+    // size of the packed download in Content-Length. The share of the unpacked
+    // bytes that arrived gives the progress, and with the packed size the
+    // megabytes of the download itself.
+    const download = parseInt(response.headers.get('Content-Length') || '0', 10);
+    const packed = response.headers.has('Content-Encoding');
+    const total = unpackedSize > 0 ? unpackedSize : (packed ? 0 : download);
+    const packing = !packed ? 1 : (total > 0 ? download / total : 0);
+    const start = performance.now();
+    let received = 0;
+    const counter = new TransformStream({
+        transform(chunk, controller) {
+            received += chunk.byteLength;
+            const elapsed = (performance.now() - start) / 1000;
+            const done = packing > 0 ? formatBytes(received * packing) : '';
+            const left = elapsed > 1 && total > 0 ? (total - received) * elapsed / received : 0;
+            screen.step('download', 'Downloading', [
+                done && total > 0 ? `${done} of ${formatBytes(total * packing)}` : done,
+                formatTime(left),
+            ].filter(Boolean).join(' · '), total > 0 ? received / total : 0);
+            controller.enqueue(chunk);
+        },
+        flush() {
+            screen.step('start', 'Starting');
+            arrived();
+        },
+    });
+    // Some servers omit `Content-Type: application/wasm`; without it
+    // wasm-bindgen compiles only after the whole download.
+    const headers = new Headers(response.headers);
+    headers.set('Content-Type', 'application/wasm');
+    return new Response(response.body.pipeThrough(counter), {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+    });
+}
+
 /**
  * @param {object} cfg
  * @param {(opts:{module_or_path:Response})=>Promise<any>} cfg.init  wasm-bindgen init
  * @param {string} cfg.bundleUrl   origin-relative URL of the bundle's JavaScript, for its threads
  * @param {string} cfg.wasmUrl     origin-relative URL of the `*_bg.wasm`
  * @param {number} [cfg.wasmSize]  unpacked wasm bytes, for the progress of a packed download
- * @param {string} [cfg.title]     loader card title
+ * @param {string} [cfg.workerWasmUrl] wasm that the application's workers load
+ *     later; the browser's cache gets it while the application starts
+ * @param {string} [cfg.title]     name on the loading screen
  * @param {string} [cfg.accent]    CSS colour override for --lc-accent
+ * @param {(screen:LoadingScreen)=>Promise<void>} [cfg.start]  opens the first
+ *     scene once the application answers; the screen stays until it returns
  */
-export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, title = 'LunCoSim', accent, onReady } = {}) {
+export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, workerWasmUrl, title = 'LunCoSim', accent, start } = {}) {
     if (accent) document.documentElement.style.setProperty('--lc-accent', accent);
-
-    // Build the loader card once — its markup lives here, not in each
-    // app's html, so adding an app is a config call with no copy-paste.
-    const root = document.createElement('div');
-    root.id = 'lc-loading';
-    const card = document.createElement('div');
-    card.className = 'card';
-    card.innerHTML =
-        '<div class="title"></div>' +
-        '<div class="phase">Loading…</div>' +
-        '<div class="detail">&nbsp;</div>' +
-        '<div class="bar"><div class="fill"></div></div>';
-    card.querySelector('.title').textContent = title;
-    root.appendChild(card);
-    document.body.appendChild(root);
+    const screen = new LoadingScreen(title);
 
     // Bevy's WindowPlugin targets canvas:"#bevy"; make sure it exists.
     if (!document.getElementById('bevy')) {
@@ -143,155 +278,71 @@ export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, title = 'Lu
         document.body.appendChild(canvas);
     }
 
-    const phaseE = card.querySelector('.phase');
-    const detailE = card.querySelector('.detail');
-    const fillE = card.querySelector('.bar > .fill');
-    const setPhase = (t) => { phaseE.textContent = t; };
-    const setDetail = (t) => { detailE.innerHTML = t || '&nbsp;'; };
-    const setProgress = (pct) => {
-        root.classList.remove('indeterminate');
-        fillE.style.width = `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`;
-    };
-    const setIndeterminate = () => root.classList.add('indeterminate');
-    const setError = (msg) => {
-        // Threads share the memory of the page, which a browser allows only to
-        // an isolated page.
-        if (!window.crossOriginIsolated && msg.includes('SharedArrayBuffer')) {
-            msg = 'This page needs HTTPS (or localhost) and the headers'
-                + ' Cross-Origin-Opener-Policy: same-origin and'
-                + ' Cross-Origin-Embedder-Policy: require-corp.';
-        }
-        root.classList.add('error');
-        root.classList.remove('indeterminate');
-        root.classList.remove('hidden');
-        setPhase('Failed');
-        setDetail(msg);
-        fillE.style.width = '100%';
-    };
-
     // Each thread of the application imports the bundle again.
     window.__lc_bundle_url = new URL(bundleUrl, location.href).href;
 
+    const cannotStart = (reason) => screen.fail(`${title} cannot start`, reason);
     // Called by the wasm side when it cannot start.
-    window.__lc_app_failed = setError;
+    window.__lc_app_failed = cannotStart;
+
+    // A panic of the application ends as a trap of its module.
+    const stopped = (error) => {
+        if (!(error instanceof WebAssembly.RuntimeError)) return;
+        screen.fail(`${title} stopped`, 'An error ended the program. The console of the browser has the details.');
+    };
+    window.addEventListener('error', (event) => stopped(event.error));
+    window.addEventListener('unhandledrejection', (event) => stopped(event.reason));
 
     // The browser takes the graphics away when its graphics process or the
     // driver restarts. The simulator cannot rebuild what it had on the card,
     // so the page says so and starts again when the user asks.
     document.getElementById('bevy').addEventListener('webglcontextlost', () => {
         console.error('[boot] the browser lost the graphics context');
-        setError('The graphics driver restarted and the picture is lost.');
-        setPhase('Graphics stopped');
-        const reload = document.createElement('button');
-        reload.textContent = 'Reload';
-        reload.addEventListener('click', () => location.reload());
-        card.appendChild(reload);
+        screen.fail('The graphics stopped', 'The graphics driver restarted and the picture is lost.');
     }, { once: true });
 
-    // NOTE: no JS canvas-resize handler. Bevy's `fit_canvas_to_parent`
-    // owns the canvas drawing-buffer size and writes it every frame; a JS
-    // handler setting `canvas.width/height` fights the engine on every
-    // resize (regressed the sandbox once — see git history). The loader
-    // card is CSS-centred and needs no sizing.
+    // Bevy's `fit_canvas_to_parent` owns the size of the canvas; a handler here
+    // would fight it on every resize.
 
-    // Called by WebReadyPlugin (Rust) after the first egui frame paints.
-    window.__lc_app_ready = function () {
-        root.classList.add('hidden');
-        // Post-boot hook: the app is live and `window.lunco_api` is attached,
-        // so this is where a deploy autoloads its default scene (see the
-        // `onReady` autoloader in index.html). Isolated in try/catch — a
-        // failing autoload must never wedge the (already-painted) app.
-        if (typeof onReady === 'function') {
-            try {
-                Promise.resolve(onReady()).catch((e) => console.error('[boot] onReady failed', e));
-            } catch (e) {
-                console.error('[boot] onReady threw', e);
-            }
+    // Called by WebReadyPlugin (Rust) when the application answers.
+    window.__lc_app_ready = async () => {
+        try {
+            await start?.(screen);
+        } catch (error) {
+            console.error('[boot] the first scene cannot be opened', error);
+            screen.fail('The scene cannot be opened', String(error?.message || error), {
+                Reload: () => location.reload(),
+                'Continue without it': () => {
+                    screen.resume();
+                    screen.hide();
+                },
+            });
         }
+        screen.hide();
     };
 
-    const fmtBytes = (n) => (n / 1048576).toFixed(1) + ' MB';
-    const fmtRate = (bps) => {
-        if (bps <= 0) return '';
-        if (bps > 1048576) return (bps / 1048576).toFixed(1) + ' MB/s';
-        if (bps > 1024) return (bps / 1024).toFixed(0) + ' KB/s';
-        return bps.toFixed(0) + ' B/s';
-    };
-    const fmtEta = (s) => {
-        if (!isFinite(s) || s <= 0) return '';
-        if (s < 60) return `${Math.ceil(s)}s left`;
-        const m = Math.floor(s / 60);
-        return `${m}m ${Math.ceil(s - m * 60)}s left`;
-    };
-
-    // Streaming wasm load: wrap the fetch body in a TransformStream that
-    // counts bytes for the progress UI, then hand the still-streaming
-    // Response to init(). The browser compiles chunks as they arrive
-    // (compileStreaming), overlapping download and compile.
-    async function streamWasmResponse(url) {
-        setPhase('Downloading');
-        setDetail('connecting…');
-        setIndeterminate();
-        const resp = await fetch(url);
-        if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
-        // The browser unpacks the download before the page sees it, and tells the
-        // size of the packed download in Content-Length. The share of the
-        // unpacked bytes that arrived gives the progress, and with the packed
-        // size the megabytes and the speed of the download itself.
-        const download = parseInt(resp.headers.get('Content-Length') || '0', 10);
-        const packed = resp.headers.has('Content-Encoding');
-        const total = wasmSize > 0 ? wasmSize : (packed ? 0 : download);
-        const packing = !packed ? 1 : (total > 0 ? download / total : 0);
-
-        const start = performance.now();
-        let lastT = start, lastReceived = 0, received = 0, speed = 0;
-        const SMOOTH = 0.2;
-
-        const counter = new TransformStream({
-            transform(chunk, controller) {
-                received += chunk.byteLength;
-                const now = performance.now();
-                const dt = (now - lastT) / 1000;
-                if (dt > 0.05) {
-                    const inst = (received - lastReceived) / dt;
-                    speed = speed === 0 ? inst : speed * (1 - SMOOTH) + inst * SMOOTH;
-                    lastT = now;
-                    lastReceived = received;
-                }
-                const done = packing > 0 ? fmtBytes(received * packing) : '';
-                const eta = total > 0 && speed > 0 ? (total - received) / speed : 0;
-                if (total > 0) setProgress((received / total) * 100);
-                setDetail([
-                    done && total > 0 ? `${done} / ${fmtBytes(total * packing)}` : done,
-                    fmtRate(speed * packing),
-                    fmtEta(eta),
-                ].filter(Boolean).join(' · '));
-                controller.enqueue(chunk);
-            },
-            flush() {
-                setPhase('Starting');
-                setDetail('initialising…');
-                setIndeterminate();
-            },
-        });
-
-        // Some servers omit `Content-Type: application/wasm`; force it so
-        // wasm-bindgen's compileStreaming doesn't fall back to buffered.
-        const headers = new Headers(resp.headers);
-        headers.set('Content-Type', 'application/wasm');
-        return new Response(resp.body.pipeThrough(counter), {
-            status: resp.status,
-            statusText: resp.statusText,
-            headers,
-        });
+    if (!document.createElement('canvas').getContext('webgl2')) {
+        cannotStart('This browser offers no WebGL 2. Turn on hardware acceleration in its settings, or use another browser.');
+        return;
     }
-
+    const cacheWorker = () => {
+        if (!workerWasmUrl) return;
+        fetch(workerWasmUrl)
+            .then((response) => response.arrayBuffer())
+            .catch((error) => console.warn('[boot] the worker file is not cached', error));
+    };
     try {
-        const wasmResp = await streamWasmResponse(wasmUrl);
-        await init({ module_or_path: wasmResp });
-        // Loader stays up until the wasm side calls __lc_app_ready().
-    } catch (e) {
-        console.error(e);
-        setError(String(e && e.message ? e.message : e));
+        await init({ module_or_path: await streamWasm(wasmUrl, wasmSize, screen, cacheWorker) });
+        // The screen stays until the wasm side calls __lc_app_ready().
+    } catch (error) {
+        console.error(error);
+        const reason = String(error?.message || error);
+        // The threads of the application share the memory of the page, which a
+        // browser allows only to an isolated page.
+        cannotStart(!window.crossOriginIsolated && reason.includes('SharedArrayBuffer')
+            ? 'This page needs HTTPS (or localhost) and the headers'
+                + ' Cross-Origin-Opener-Policy: same-origin and'
+                + ' Cross-Origin-Embedder-Policy: require-corp.'
+            : reason);
     }
 }

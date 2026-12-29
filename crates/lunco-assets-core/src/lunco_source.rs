@@ -14,7 +14,8 @@
 //! See `docs/architecture/56-asset-resolution-and-cache.md`.
 //!
 //! **One root plan, every platform.** Native sources use the shared entry
-//! selector and storage opener; wasm uses Bevy's maintained HTTP reader. HTTP requests encode literal filename components through
+//! selector and storage opener; wasm reads the files the page brought along
+//! from memory and the others with Bevy's maintained HTTP reader. HTTP requests encode literal filename components through
 //! its request mapper. The browser resolves the same chain over HTTP as
 //! native resolves over directories — the fallback is not a native-only
 //! convenience that silently disappears on web.
@@ -561,11 +562,12 @@ fn library_asset_reader(root: &str) -> Box<dyn ErasedAssetReader> {
         // TODO: stream browser HTTP bodies through the shared bounded reader.
         // HttpWasmAssetReader materializes the response before returning its
         // Reader, so consumer limits do not bound this backend's allocation.
-        Box::new(
-            bevy::asset::io::wasm::HttpWasmAssetReader::new(root).with_request_mapper(|path| {
-                std::borrow::Cow::Owned(crate::asset_path::http_asset_path(path))
-            }),
-        )
+        Box::new(PageReader {
+            root: PathBuf::from(root),
+            http: bevy::asset::io::wasm::HttpWasmAssetReader::new(root).with_request_mapper(
+                |path| std::borrow::Cow::Owned(crate::asset_path::http_asset_path(path)),
+            ),
+        })
     }
 }
 
@@ -632,6 +634,39 @@ mod browser_transport_tests {
                 .expect("worker fetch uses the same literal filename transport");
             assert_eq!(bytes, expected, "{filename}");
         }
+    }
+}
+
+/// Reads a directory of the page: a file the page brought along
+/// ([`crate::ENGINE_SOURCES_FILE_NAME`]) from memory, any other over HTTP.
+#[cfg(target_arch = "wasm32")]
+struct PageReader {
+    root: PathBuf,
+    http: bevy::asset::io::wasm::HttpWasmAssetReader,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl AssetReader for PageReader {
+    async fn read<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
+        if let Some(bytes) = lunco_storage::read_shipped_file(&self.root.join(path)) {
+            return Ok(Box::new(bevy::asset::io::SliceReader::new(bytes)) as Box<dyn Reader>);
+        }
+        ErasedAssetReader::read(&self.http, path).await
+    }
+
+    async fn read_meta<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
+        ErasedAssetReader::read_meta(&self.http, path).await
+    }
+
+    async fn read_directory<'a>(
+        &'a self,
+        path: &'a Path,
+    ) -> Result<Box<PathStream>, AssetReaderError> {
+        AssetReader::read_directory(&self.http, path).await
+    }
+
+    async fn is_directory<'a>(&'a self, path: &'a Path) -> Result<bool, AssetReaderError> {
+        AssetReader::is_directory(&self.http, path).await
     }
 }
 

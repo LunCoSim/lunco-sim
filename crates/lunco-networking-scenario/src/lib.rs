@@ -176,9 +176,8 @@ pub struct ScenarioManifestMsg {
     /// Git-style Merkle root of the asset list — `scenario_revision()`. The
     /// client diffs this against its cached revision to short-circuit a re-fetch.
     pub revision: [u8; 32],
-    /// Stable logical source authority assigned by the asset owner, normally
-    /// the `twin.toml` name. Simultaneous duplicate names are disambiguated.
-    /// Mount-local load authorities must not cross this wire boundary.
+    /// Name of the Twin in its `twin.toml`, shown to people. The identity of
+    /// the scenario is `scenario_id`.
     pub name: String,
     /// Optional entry-point scene path relative to the scenario root (from
     /// `[usd] default_scene`). `None` = no USD scene to auto-load. No

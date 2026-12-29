@@ -46,13 +46,16 @@ a transport layer that bridges the channels to the worker over
    them on `ModelicaChannels`, and registers the `tx_res` / `tx_cmd` handles
    with `lunco_modelica_execution::worker_transport::register_result_sender` /
    `register_command_sender` so JS-side bridges can reach them.
-2. **Worker spawn.** The first Modelica compile, document parse, or fast run
-   calls `lunco_modelica_execution::worker_transport::ensure_pool_spawned`, which constructs a
+2. **Worker spawn.** The start of a scene load, or the first Modelica compile,
+   document parse, or fast run calls `lunco_modelica_execution::worker_transport::ensure_pool_spawned`, which constructs a
    `web_sys::Worker` of `type=module`, attaches an
    `onmessage` closure that decodes `WireResult` and pushes `Result` into
    `tx_res` and `Log` lines into `bevy::log::info!("[worker] …")`, and
    stashes the worker pool in the transport owner. The worker JS
    bundle is loaded via the **bootstrap adapter** (see "Bootstrap" below).
+   The page's boot loader fetches the worker's wasm into the browser's cache as
+   soon as the application itself has arrived, so the pool does not wait for a
+   download.
 3. **Worker init.** Inside the Worker, `lunco-modelica-execution/src/bin/lunica_worker.rs::run()` runs
    under `wasm_bindgen(start)`. It installs `self.onmessage`, posts back
    `WireResult::Log("ready")`, and parks.
@@ -75,6 +78,17 @@ a transport layer that bridges the channels to the worker over
    `worker.post_message(...)`. If the worker is unavailable, each command
    receives an explicit lifecycle failure; simulation is never run on the page
    thread and commands never remain queued indefinitely.
+   A live model stays in one worker, its home, because its compiled artifact and
+   its solver are there. `ModelHomes` places a model on the worker with the
+   least model source when it is first prepared or compiled, and every later
+   command of the entity goes to that worker. In a pool of three or more the
+   last worker takes no live models, so a Fast Run stalls none. Worker 0, the
+   primary, solves coupled initial equations and answers for source roots. The
+   other hosts load the same roots (`ReplicateSourceRoot`) and report only a
+   failure; a worker that lacks a root, or was started again, takes no more
+   models, and a model that must move is compiled again on another one.
+   `library_revision` is made from the content of the roots, so it is the same
+   in every worker.
 6. **Worker dispatch.** Worker `onmessage` decodes the envelope:
    - `Command(cmd)` → `lunco_modelica_worker::worker::process_worker_command(state, cmd, |r| post_result(r))`.
      This is the single wasm command-dispatch path.
@@ -115,6 +129,7 @@ ownership but does not move this commit off-thread.
 ```rust
 pub enum WireMessage {
     Command(ModelicaCommand),
+    ReplicateSourceRoot(ModelicaCommand),
     InstallParsedLibraryCompressed { bytes: Vec<u8>, provide_to_main: bool },
     InstallLibraryIndexFromSource { bytes: Vec<u8> },
     ParseDocument { /* document identity, generation, URI, source */ },
@@ -124,6 +139,7 @@ pub enum WireMessage {
 }
 pub enum WireResult {
     Result(ModelicaResult),
+    SourceRootReplicaFailed { error: String },
     LibraryReady { docs: usize },
     LibraryFailed { error: String },
     LibraryIndexChunk { /* bounded metadata */ },
@@ -382,7 +398,8 @@ Three levers, wired into the build + page:
    Crater Cup page in December 2026:
    `opt-level = 3`, for every crate or only for those that work in each frame,
    draws no more pictures per second, and the second adds 3.5 MB to the gzip
-   download. A
+   download. In the Modelica worker it adds 2.5 MB and opens the scene no
+   sooner. A
    `wasm-opt -O2` pass makes the module 9 % smaller on disk, but 10 % larger
    once it is compressed, and no faster.
 2. **Streaming compile (page-side, free).** `crates/lunco-web/web/index.html`

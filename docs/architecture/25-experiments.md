@@ -529,7 +529,7 @@ Spawning is the **only** `#[cfg]` split:
 |---|---|---|
 | Primitive | fallible `std::thread::Builder::spawn` per run (fresh rumoca thread-locals) | persistent `WorkerPool`, reused across runs |
 | Cap | `max_parallel`, default `available_parallelism() - 1` clamped `1..=4` | `max_parallel` clamped `1..=8` (`MAX_WORKERS = 8`) |
-| Note | — | worker 0 is primary (parse/compile/MSL); Fast Runs prefer a free non-primary worker |
+| Note | — | worker 0 is primary (source roots, MSL); Fast Runs prefer a free worker without live models |
 
 **Rayon does not oversubscribe.** rumoca uses one process-wide global rayon
 pool (`available_parallelism() - 2`) shared by every concurrent compile, so it

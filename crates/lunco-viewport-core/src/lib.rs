@@ -30,9 +30,9 @@ pub struct SceneViewport {
     /// Monotonic start of initial scene preparation while the workbench covers
     /// the main view.
     pub loading_since: Option<Instant>,
-    /// The simulation has prepared the scene and the cover stays up until the
-    /// view's first complete frame: the selected camera renders behind it.
-    /// While the simulation prepares, the camera stays inactive.
+    /// The cover stays up until the view's first complete frame, and the
+    /// selected camera renders behind it. Until the host sets this, the camera
+    /// stays inactive.
     pub rendering_behind_cover: bool,
     /// Physical `(position, size)` sub-rect inside the window, or `None` for
     /// the full window.

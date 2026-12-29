@@ -47,7 +47,7 @@ pub use file_storage::FileStorage;
 mod shipped_files;
 
 #[cfg(target_arch = "wasm32")]
-pub use shipped_files::install_shipped_files;
+pub use shipped_files::{install_shipped_files, read_shipped_file};
 
 #[cfg(target_arch = "wasm32")]
 pub mod web_storage;

@@ -1498,7 +1498,7 @@ scene-teardown boundary. It has no workbench layout, panel, Twin, or
 domain-policy ownership.
 
 **`lunco-web`**
-Shared web frontend for the wasm apps. Provides the streaming loader (`web/lunco-boot.{js,css}`), `WebReadyPlugin`, which signals the HTML loader once Bevy paints its first frame, and `mountRhaiTool`, which mounts trusted HTML/CSS tool bundles whose actions execute through the existing Rhai bridge.
+Shared web frontend for the wasm apps. Provides the streaming loader (`web/lunco-boot.{js,css}`), `WebReadyPlugin`, which signals the HTML loader once the application answers, `web/lunco-start.js`, which opens the first scene and keeps the loading screen until its first complete picture, and `mountRhaiTool`, which mounts trusted HTML/CSS tool bundles whose actions execute through the existing Rhai bridge.
 
 ---
 

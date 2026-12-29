@@ -467,7 +467,7 @@ no manual hunt.
 | `lunco-usd-commands/src/lib.rs` usd document load | ✅ reads through the storage abstraction |
 | Modelica source-root admission | ✅ `lunco-modelica-source-roots` owns Application/Twin registration, manifest-aware Twin resolution, ordered `TwinClosed` unloads, and stale-preparation fences; filesystem enumeration is delegated to `lunco-assets-runtime`, and the compiler host installs/removes the returned source sets |
 | `lunco-modelica-library/source_library.rs` source-library fetch | ✅ owns source-library admission and browser fetch state; the wasm worker handoff is a typed bridge implemented by `lunco-modelica-execution`, so compiler-only consumers do not own the fetch implementation |
-| Files a page is shipped with | ✅ the page starts by reading `assets/sources.json`, which `scripts/build_web.sh` writes; `lunco-storage::shipped_files` answers the reads and directory listings of those files |
+| Files a page is shipped with | ✅ the page starts by reading `assets/sources.json`, which `scripts/build_web.sh` writes; `lunco-storage::shipped_files` answers the reads and directory listings of those files, and the asset readers of the page take them from there before they ask the server |
 | `lunco-assets-runtime::models` runtime inventory | ✅ reads the authored `assets/models/` tree through `lunco-storage`; no compiled snapshot or embedded fallback |
 
 ## Related foot-guns (same rule applies)
