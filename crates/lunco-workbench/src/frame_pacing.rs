@@ -1,7 +1,7 @@
-//! Steady frame pacing for the focused workbench window.
+//! Optional steady frame pacing for the focused workbench window.
 //!
-//! An uncapped interactive loop renders as fast as the CPU and GPU allow. Its
-//! frame intervals then follow every variation in per-frame work (most visibly
+//! The window is uncapped unless the user chooses a target: the interactive loop
+//! renders as fast as the CPU and GPU allow. Its frame intervals then follow every variation in per-frame work (most visibly
 //! the frames that carry a 60 Hz simulation tick), and the sustained full load
 //! drives a laptop into its power and thermal limits, lowering clock speed for
 //! every thread. Pacing to a target rate gives evenly spaced frames and leaves
@@ -41,10 +41,19 @@ const SPIN_MARGIN: Duration = Duration::from_micros(800);
 /// loading notice to move.
 const COVERED_FRAME_INTERVAL: Duration = Duration::from_millis(66);
 
+/// Version of the stored section; an older one is migrated when it is read.
+const FRAME_PACING_SCHEMA_VERSION: u32 = 1;
+
+/// The default that unversioned sections stored without the user's choosing it.
+const UNVERSIONED_DEFAULT_FPS: u16 = 120;
+
 /// Persisted frame pacing. Stored under `"frame_pacing"`.
 #[derive(Resource, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(default)]
 pub struct FramePacingSettings {
+    /// Version of this stored section; a section without one reads as 0.
+    #[serde(default)]
+    schema_version: u32,
     /// Target frames per second for the focused window; `None` is uncapped.
     pub target_fps: Option<u16>,
 }
@@ -52,7 +61,8 @@ pub struct FramePacingSettings {
 impl Default for FramePacingSettings {
     fn default() -> Self {
         Self {
-            target_fps: Some(120),
+            schema_version: FRAME_PACING_SCHEMA_VERSION,
+            target_fps: None,
         }
     }
 }
@@ -76,6 +86,17 @@ impl lunco_settings::SettingsSection for FramePacingSettings {
                 FRAME_RATE_RANGE.end()
             )),
             _ => Ok(()),
+        }
+    }
+
+    /// The settings file lists every section's defaults, so an unversioned
+    /// section holds the old default whether or not the user chose it.
+    fn migrate_persisted(&mut self) {
+        if self.schema_version == 0 {
+            self.schema_version = FRAME_PACING_SCHEMA_VERSION;
+            if self.target_fps == Some(UNVERSIONED_DEFAULT_FPS) {
+                self.target_fps = None;
+            }
         }
     }
 }
@@ -242,16 +263,17 @@ mod tests {
     #[test]
     fn target_rate_is_validated() {
         use lunco_settings::SettingsSection;
-        assert!(FramePacingSettings::default().validate_section().is_ok());
-        assert!(
-            FramePacingSettings { target_fps: None }
-                .validate_section()
-                .is_ok()
+        assert_eq!(
+            FramePacingSettings::default().interval(),
+            None,
+            "the window is uncapped until the user chooses a rate"
         );
+        assert!(FramePacingSettings::default().validate_section().is_ok());
         for fps in [0, 14, 501] {
             assert!(
                 FramePacingSettings {
-                    target_fps: Some(fps)
+                    target_fps: Some(fps),
+                    ..default()
                 }
                 .validate_section()
                 .is_err()
@@ -259,11 +281,28 @@ mod tests {
         }
         assert_eq!(
             FramePacingSettings {
-                target_fps: Some(125)
+                target_fps: Some(125),
+                ..default()
             }
             .interval(),
             Some(Duration::from_millis(8))
         );
+    }
+
+    #[test]
+    fn a_stored_old_default_becomes_uncapped_once() {
+        use lunco_settings::SettingsSection;
+        let read = |stored: &str| {
+            let mut settings: FramePacingSettings = serde_json::from_str(stored).unwrap();
+            settings.migrate_persisted();
+            settings.target_fps
+        };
+        assert_eq!(read(r#"{"target_fps":120}"#), None);
+        assert_eq!(read(r#"{"target_fps":60}"#), Some(60));
+        let mut chosen = FramePacingSettings::default();
+        chosen.target_fps = Some(120);
+        let stored = serde_json::to_string(&chosen).unwrap();
+        assert_eq!(read(&stored), Some(120), "a rate chosen since then stays");
     }
 
     #[test]

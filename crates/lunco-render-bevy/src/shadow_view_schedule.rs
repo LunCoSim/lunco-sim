@@ -342,6 +342,7 @@ fn publish_shadow_map_work(
             kept,
             drawn_on_copy: maps.drawn_on_copy(),
             spot_sizes,
+            ..Default::default()
         });
     }
 }

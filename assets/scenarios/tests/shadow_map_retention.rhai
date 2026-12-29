@@ -32,6 +32,9 @@ const SPOT_RELIT = [-1.0, 0.0, 0.9];
 const PATCH_M = 0.012;
 const SETTLE_FRAMES = 60;
 const CHANGE_FRAMES = 12;
+// The bar counts as resting once it has stood still for 30 frames, which draws the map of
+// the spot light a last time. So a change is over when this many reads find no new map.
+const QUIET_READS = 40;
 const MOVING_FRAMES = 20;
 const CREEPING_STATE = "back";
 const CREEP_M = 1.0e-7;
@@ -92,6 +95,17 @@ fn enter(phase) {
     this.phase = phase;
     this.frames = 0;
     this.reads = [];
+}
+
+// The window draws many frames in one step of this script, so the maps that were drawn
+// are counted over all frames between the first read and the last.
+fn read_work(work) {
+    this.reads.push(#{ drawn: work.shadow_maps.drawn_in_total.to_int(), on_copy: work.shadow_maps.drawn_on_copy_in_total.to_int() });
+}
+
+fn work_between_reads() {
+    if this.reads.is_empty() { return #{ drawn: 0, on_copy: 0 }; }
+    #{ drawn: this.reads[-1].drawn - this.reads[0].drawn, on_copy: this.reads[-1].on_copy - this.reads[0].on_copy }
 }
 
 fn place(path, position) {
@@ -166,15 +180,13 @@ fn on_tick(me, ctx) {
     }
     let name = states()[this.state].name;
     if this.phase == "moving" {
-        // A little further in every frame, so that a read finds a frame at work.
         this.place(BAR, [MOVE_M * min(1.0, this.frames.to_float() / MOVING_FRAMES.to_float()), 0.0, 0.05]);
         let work = this.window_query("work", "RenderInventory", #{ group_limit: 1 });
-        if work != () { this.reads.push(#{ drawn: work.shadow_maps.drawn.to_int(), on_copy: work.shadow_maps.drawn_on_copy.to_int() }); }
+        if work != () { this.read_work(work); }
         if this.frames < MOVING_FRAMES + 2 { return; }
-        let most = this.reads.reduce(|sum, v| if v.drawn > sum { v.drawn } else { sum }, 0);
-        let on_copy = this.reads.reduce(|sum, v| if v.on_copy > sum { v.on_copy } else { sum }, 0);
-        this.check(most >= LEAST_MAPS, "the maps are drawn while the bar moves: up to " + most);
-        this.check(on_copy == 1, "the map of the spot light starts from a copy of the wall: " + on_copy);
+        let work = this.work_between_reads();
+        this.check(work.drawn >= LEAST_MAPS, "the maps are drawn while the bar moves: " + work.drawn);
+        this.check(work.on_copy >= 1, "the map of the spot light starts from a copy of the wall: " + work.on_copy);
         this.enter("change");
         return;
     }
@@ -189,7 +201,13 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == "change" {
-        if this.frames >= CHANGE_FRAMES { this.enter("still"); }
+        if this.frames < CHANGE_FRAMES { return; }
+        if name == TREMBLING_STATE { this.enter("still"); return; }
+        let work = this.window_query("work", "RenderInventory", #{ group_limit: 1 });
+        if work == () { return; }
+        this.read_work(work);
+        if this.work_between_reads().drawn > 0 { this.reads = [this.reads[-1]]; }
+        if this.reads.len >= QUIET_READS { this.enter("still"); }
         return;
     }
     if this.phase == "still" {
@@ -197,16 +215,16 @@ fn on_tick(me, ctx) {
         let work = this.window_query("work", "RenderInventory", #{ group_limit: 1 });
         if work == () { return; }
         this.measures["sizes_" + name] = work.shadow_maps.spot_sizes;
-        this.reads.push(#{ drawn: work.shadow_maps.drawn.to_int(), kept: work.shadow_maps.kept.to_int(), on_copy: work.shadow_maps.drawn_on_copy.to_int() });
+        this.read_work(work);
         if this.reads.len < STILL_READS { return; }
+        let between = this.work_between_reads();
         if name == TREMBLING_STATE {
-            let on_copy = this.reads.reduce(|sum, v| if v.on_copy > sum { v.on_copy } else { sum }, 0);
-            this.check(on_copy == 1, "while the mote trembles, the bar and the wall come from the copy: " + on_copy);
+            this.check(between.on_copy >= 1, "while the mote trembles, the bar and the wall come from the copy: " + between.on_copy);
             this.enter("look");
             return;
         }
-        let drawn = this.reads.reduce(|sum, v| sum + v.drawn, 0);
-        let kept = this.reads[0].kept;
+        let drawn = between.drawn;
+        let kept = work.shadow_maps.kept.to_int();
         this.check(drawn == 0 && kept >= LEAST_MAPS, name + if name == CREEPING_STATE { ": the bar only creeps" } else { ": nothing moves" } + ", so all maps are kept: " + kept + " kept, " + drawn + " drawn");
         this.enter("look");
         return;
