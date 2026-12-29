@@ -90,7 +90,7 @@ Use the current value's owner to choose the update path:
 | Generated live waypoint sensors and markers | `SetRuntimeMarker`, `QueryRuntimeMarkers` and the active route policy | Author waypoint definitions with an explicit Author action |
 | Generated route and drag presentation | `SetSceneViewObject`, `InspectSceneViewObject`, and `SetSceneViewObjectPosition` | Author route points and committed placement in USD |
 | Environment lighting | `SetEnvironmentLight` (live by default) | Explicit Persistent intent for supported USD lighting settings |
-| Solver and contact participation of independent bodies | `SetSceneParticipation` validates complete poses, independent bodies, contact shapes, radio blockers and view writes before applying them together | Author the initial body definitions and masses when preparing the scene |
+| Solver and contact participation of bodies | `SetSceneParticipation` validates complete poses, bodies with every movable body jointed to them, contact shapes, radio blockers and view writes before applying them together | Author the initial body definitions and masses when preparing the scene |
 | Contact participation of an admitted collider | `SetColliderEnabled` on the native collider entity | Author `PhysicsCollisionAPI` and `physics:collisionEnabled` |
 | Object appearance during interactive tuning | `SetObjectProperty` (live by default) | Commit with `intent: "Persistent"` when the user accepts the setting |
 | Topology, composition or authoring metadata | Commit typed USD operations and reconcile the affected projection | The same document transaction |
@@ -122,6 +122,12 @@ admitted collision shape and optional positive mass. An empty plan retires the
 group. Runtime group keys and IDs remain outside USD namespace and persistence.
 `MoveEntity`, `SetSceneParticipation`, and the physics query operate on those
 identities directly.
+
+Bodies that joints tie together take part together. A `bodies` list that switches
+one of them names every movable body jointed to it with the same state, and is
+rejected with the missing bodies' names otherwise. The joints follow the bodies:
+they leave the solver when the bodies do and return with them. A static body that
+a joint is anchored to keeps its own state.
 
 Opening a physical door is a runtime action.
 Read its authored initial state, limits, travel, or hinge configuration from

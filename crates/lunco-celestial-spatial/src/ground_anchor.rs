@@ -23,7 +23,7 @@ use lunco_core_runtime::{SimulationProgress, SimulationProgressKey, SimulationPr
 use lunco_physics::{PhysicsJointLink, PhysicsObjectPaused, PhysicsPoseSeeded};
 use lunco_spatial::coords::grid_relative_pose;
 use lunco_terrain_surface::query::TerrainHeightSampler;
-use lunco_terrain_surface::{DemHeightField, DemTerrainRequest};
+use lunco_terrain_surface::{DemHeightField, DemTerrainRequest, TerrainPoseInPhysicsFrame};
 
 use crate::queries::ground_on_vertical;
 
@@ -53,7 +53,15 @@ enum Unplaced {
 /// The facts that can change where an anchored entity stands.
 #[derive(SystemParam)]
 pub(crate) struct GroundAnchorChanges<'w, 's> {
-    terrain: Query<'w, 's, (), Changed<DemHeightField>>,
+    terrain: Query<
+        'w,
+        's,
+        (),
+        (
+            With<DemHeightField>,
+            Or<(Changed<DemHeightField>, Changed<TerrainPoseInPhysicsFrame>)>,
+        ),
+    >,
     site: Query<'w, 's, (), (With<SiteAnchor>, Changed<GeodeticAnchor>)>,
     anchors: Query<'w, 's, (), Or<(Changed<GroundAnchor>, Changed<GeodeticAnchorRefused>)>>,
     bodies: Query<'w, 's, (), Or<(Added<RigidBody>, Added<Collider>)>>,
@@ -78,19 +86,30 @@ impl GroundAnchorChanges<'_, '_> {
 pub(crate) struct SceneGround<'w, 's> {
     site: SceneSite<'w, 's>,
     roots: Query<'w, 's, Entity, With<SiteAnchor>>,
-    terrains: Query<'w, 's, (Entity, &'static DemHeightField)>,
+    /// The maps with a place in the active physics frame.
+    terrains: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static DemHeightField,
+            &'static TerrainPoseInPhysicsFrame,
+        ),
+    >,
     requested: Query<'w, 's, (), (With<DemTerrainRequest>, Without<DemHeightField>)>,
+    unplaced: Query<'w, 's, (), (With<DemHeightField>, Without<TerrainPoseInPhysicsFrame>)>,
     progress: Option<Res<'w, SimulationProgress>>,
 }
 
 impl SceneGround<'_, '_> {
-    /// Whether a terrain without a height field yet is on its way.
+    /// Whether a terrain without a height field or a place yet is on its way.
     fn is_preparing(&self) -> bool {
         !self.requested.is_empty()
+            || !self.unplaced.is_empty()
             || self.progress.as_deref().is_some_and(|progress| {
                 progress.blockers().any(|blocker| {
                     blocker.key.owner == SimulationProgressOwner::TerrainPreparation
-                        && !self.terrains.iter().any(|(terrain, _)| {
+                        && !self.terrains.iter().any(|(terrain, ..)| {
                             blocker.key == SimulationProgressKey::terrain_preparation(terrain)
                         })
                 })

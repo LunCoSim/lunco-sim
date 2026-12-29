@@ -728,7 +728,7 @@ fn parse_value(metadata: &PortMetadata, typed: &str) -> Result<f64, String> {
         .trim()
         .parse()
         .map_err(|_| "enter a number".to_owned())?;
-    metadata.validate(value).map(|()| value)
+    metadata.validate(value)
 }
 
 fn range_label(metadata: &PortMetadata) -> Option<String> {

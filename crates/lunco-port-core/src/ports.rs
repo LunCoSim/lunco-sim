@@ -986,28 +986,56 @@ impl PortMetadata {
         Ok(())
     }
 
-    /// Validate a value before dispatching it to a writable port.
-    pub fn validate(&self, value: f64) -> Result<(), String> {
+    /// Validate a value before dispatching it to a writable port, and return the
+    /// value to write. See [`Self::admit_value`].
+    pub fn validate(&self, value: f64) -> Result<f64, String> {
         self.validate_contract()
             .map_err(|error| error.to_string())?;
-        self.validate_value(value)
+        self.admit_value(value)
     }
 
-    fn validate_value(&self, value: f64) -> Result<(), String> {
+    /// Admit a value to the declared range.
+    ///
+    /// A calculation that ends exactly at a limit can miss it by rounding: a
+    /// solver answers `-3e-136` where the physics says zero. A value beyond a
+    /// limit by no more than [`Self::round_off`] is that limit, and the limit is
+    /// what gets written, so no reader ever sees a value outside the range.
+    /// Everything further out is refused.
+    fn admit_value(&self, value: f64) -> Result<f64, String> {
         if !value.is_finite() {
             return Err("value must be finite".into());
         }
-        if let Some(min) = self.min {
-            if value < min {
-                return Err(format!("value must be ≥ {min:?}"));
-            }
+        if let Some(min) = self.min
+            && value < min
+        {
+            return if min - value <= self.round_off() {
+                Ok(min)
+            } else {
+                Err(format!("value must be ≥ {min:?}"))
+            };
         }
-        if let Some(max) = self.max {
-            if value > max {
-                return Err(format!("value must be ≤ {max:?}"));
-            }
+        if let Some(max) = self.max
+            && value > max
+        {
+            return if value - max <= self.round_off() {
+                Ok(max)
+            } else {
+                Err(format!("value must be ≤ {max:?}"))
+            };
         }
-        Ok(())
+        Ok(value)
+    }
+
+    /// Largest distance beyond a limit that counts as arithmetic rounding:
+    /// `1e-12` of the larger limit, some thousands of `f64` rounding steps. A
+    /// range whose only limit is zero carries no scale and uses the port's unit.
+    fn round_off(&self) -> f64 {
+        const RELATIVE: f64 = 1.0e-12;
+        let scale = [self.min, self.max]
+            .into_iter()
+            .flatten()
+            .fold(0.0, |scale: f64, limit| scale.max(limit.abs()));
+        RELATIVE * if scale > 0.0 { scale } else { 1.0 }
     }
 }
 
@@ -1649,6 +1677,9 @@ impl fmt::Display for PortWriteError {
 
 impl std::error::Error for PortWriteError {}
 
+/// Owner callback that stores an admitted value in its slot.
+type PortCommit = fn(&mut World, Entity, u64, f64);
+
 /// A validated input snapshot retained for a later, revalidated batch commit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreparedPortWrite {
@@ -1822,7 +1853,7 @@ impl InputWriteTransaction<'_> {
         locator: &ResolvedPort,
         value: f64,
     ) -> Result<(), PortWriteError> {
-        let commit = self.context.registry.preflight_resolved_input_write(
+        let (commit, value) = self.context.registry.preflight_resolved_input_write(
             self.context.revision,
             locator,
             value,
@@ -2594,13 +2625,14 @@ impl PortRegistry {
         Ok(())
     }
 
-    /// Validate numerical samples against their admitted engineering contract.
+    /// Admit a numerical sample to its engineering contract and return the value
+    /// to write.
     fn validate_input_sample(
         name: &str,
         metadata: &PortMetadata,
         validation: Result<(), PortMetadataError>,
         value: f64,
-    ) -> Result<(), PortWriteError> {
+    ) -> Result<f64, PortWriteError> {
         validation.map_err(|error| PortWriteError {
             port: name.to_string(),
             owner: Some(metadata.source.to_string()),
@@ -2616,7 +2648,7 @@ impl PortRegistry {
             });
         }
         metadata
-            .validate_value(value)
+            .admit_value(value)
             .map_err(|reason| PortWriteError {
                 port: name.to_string(),
                 owner: Some(metadata.source.to_string()),
@@ -2627,8 +2659,7 @@ impl PortRegistry {
                     max: metadata.max,
                     reason,
                 },
-            })?;
-        Ok(())
+            })
     }
 
     /// Validate a write without changing simulation state. Callers that need
@@ -2653,7 +2684,8 @@ impl PortRegistry {
         let direction = owner.direction;
         let metadata =
             (self.backends[owner.backend].metadata)(world, entity, &name, direction, owner.slot);
-        Self::validate_input_sample(&name, &metadata, metadata.validate_contract(), value)?;
+        let value =
+            Self::validate_input_sample(&name, &metadata, metadata.validate_contract(), value)?;
         let backend = &self.backends[owner.backend];
         let slot = owner
             .slot
@@ -2741,8 +2773,8 @@ impl PortRegistry {
             writers.push(self.preflight_prepared_input_write(context, write)?);
         }
 
-        for (write, commit) in prepared.iter().zip(writers) {
-            commit(world, write.entity, write.slot, write.value);
+        for (write, (commit, value)) in prepared.iter().zip(writers) {
+            commit(world, write.entity, write.slot, value);
         }
         Ok(())
     }
@@ -2761,7 +2793,7 @@ impl PortRegistry {
         &self,
         context: PortContractContext<'_>,
         prepared: &PreparedPortWrite,
-    ) -> Result<fn(&mut World, Entity, u64, f64), PortWriteError> {
+    ) -> Result<(PortCommit, f64), PortWriteError> {
         self.preflight_input_contract(
             context.revision,
             prepared.backend,
@@ -2780,7 +2812,7 @@ impl PortRegistry {
         locator: &ResolvedPort,
         value: f64,
         current: impl FnOnce(&PortContractLease) -> bool,
-    ) -> Result<fn(&mut World, Entity, u64, f64), PortWriteError> {
+    ) -> Result<(PortCommit, f64), PortWriteError> {
         if locator.side != ResolvedPortSide::Input {
             return Err(PortWriteError {
                 port: locator.name.to_string(),
@@ -2810,7 +2842,7 @@ impl PortRegistry {
         lease: &PortContractLease,
         value: f64,
         current: impl FnOnce(&PortContractLease) -> bool,
-    ) -> Result<fn(&mut World, Entity, u64, f64), PortWriteError> {
+    ) -> Result<(PortCommit, f64), PortWriteError> {
         let stale = || PortWriteError {
             port: name.to_string(),
             owner: Some(metadata.source.to_string()),
@@ -2826,13 +2858,14 @@ impl PortRegistry {
         if lease.owner_keys.len() != backend_index + 1 || !current(lease) {
             return Err(stale());
         }
-        Self::validate_input_sample(name, metadata, metadata_validation, value)?;
+        let value = Self::validate_input_sample(name, metadata, metadata_validation, value)?;
         let backend = self.backends.get(backend_index).ok_or_else(stale)?;
-        backend.write_slot.ok_or_else(|| PortWriteError {
+        let commit = backend.write_slot.ok_or_else(|| PortWriteError {
             port: name.to_string(),
             owner: Some(metadata.source.to_string()),
             kind: PortWriteErrorKind::UnsupportedWritePath,
-        })
+        })?;
+        Ok((commit, value))
     }
 
     // ── Resolve→slot fast path ─────────────────────────────────────────────────
@@ -2917,9 +2950,10 @@ impl PortRegistry {
         value: f64,
     ) -> Result<(), PortWriteError> {
         let context = PortContractContext::capture(self, world);
-        let commit = self.preflight_resolved_input_write(context.revision, r, value, |lease| {
-            context.is_current(entity, lease)
-        })?;
+        let (commit, value) =
+            self.preflight_resolved_input_write(context.revision, r, value, |lease| {
+                context.is_current(entity, lease)
+            })?;
         commit(world, entity, r.slot, value);
         Ok(())
     }
@@ -2936,9 +2970,10 @@ impl PortRegistry {
         value: f64,
     ) -> Result<PreparedPortWrite, PortWriteError> {
         let context = PortContractContext::capture(self, world);
-        self.preflight_resolved_input_write(context.revision, r, value, |lease| {
-            context.is_current(entity, lease)
-        })?;
+        let (_, value) =
+            self.preflight_resolved_input_write(context.revision, r, value, |lease| {
+                context.is_current(entity, lease)
+            })?;
         let prepared = PreparedPortWrite {
             backend: r.backend,
             entity,
@@ -4644,6 +4679,37 @@ mod tests {
         assert_eq!(entities.len(), 2);
         assert!(entities.contains(&first));
         assert!(entities.contains(&second));
+    }
+
+    #[test]
+    fn a_value_that_misses_a_limit_by_rounding_is_the_limit() {
+        let range = |min, max| {
+            PortMetadata::scalar(
+                PortDirection::In,
+                None,
+                min,
+                max,
+                "test",
+                "test",
+                true,
+                None,
+            )
+        };
+        let opening = range(Some(0.0), Some(1.0));
+        assert_eq!(opening.validate(-3.0e-136), Ok(0.0));
+        assert_eq!(opening.validate(1.0 + f64::EPSILON), Ok(1.0));
+        assert_eq!(opening.validate(0.25), Ok(0.25));
+        assert!(opening.validate(-1.0e-9).is_err());
+        assert!(opening.validate(1.0 + 1.0e-9).is_err());
+        assert!(opening.validate(f64::NAN).is_err());
+        // The allowance follows the range, so a tiny range is not blurred.
+        let tiny = range(Some(0.0), Some(1.0e-15));
+        assert!(tiny.validate(1.1e-15).is_err());
+        assert!(tiny.validate(-1.0e-18).is_err());
+        // One zero limit has no scale of its own.
+        let pressure = range(Some(0.0), None);
+        assert_eq!(pressure.validate(-1.0e-14), Ok(0.0));
+        assert!(pressure.validate(-1.0e-9).is_err());
     }
 
     #[test]

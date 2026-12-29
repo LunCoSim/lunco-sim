@@ -3992,11 +3992,12 @@ fn setup_raycast_wheel(
         scale: existing_tf.scale,
     };
 
-    // Build the RayCaster with the non-physical layer mask. The mobility owner
-    // projects the complete joint-connected assembly into the exclusion set
-    // after Avian's runtime joint graph is available; setup cannot infer that
-    // topology from one ChildOf edge.
-    // THE RAY MEASURES FROM THE STRUT TOP, NOT FROM THE PRIM. The wheel prim is the AXLE —
+    // The caster carries the ground query of the wheel: where it starts, how far it
+    // reaches and what it ignores. The mobility owner sweeps the tire's cylinder
+    // along it (`sweep_wheel_ground_contacts`). That owner also projects the complete
+    // joint-connected assembly into the exclusion set, after Avian's runtime joint
+    // graph is available; setup cannot infer that topology from one ChildOf edge.
+    // THE CASTER MEASURES FROM THE STRUT TOP, NOT FROM THE PRIM. The wheel prim is the AXLE —
     // the same point the `physical` realization puts its wheel body at — so casting
     // from the prim itself would hang the hub a whole `rest_length` below the mount
     // and the two realizations would not share a ride height. `strut_offset` derives
@@ -4015,13 +4016,13 @@ fn setup_raycast_wheel(
     // Suspension has no use for contacts beyond its authored travel. Avian's
     // default is an infinite ray, which makes an airborne/out-of-world wheel
     // traverse the entire collider tree every physics tick. The suspension
-    // solver consumes only the nearest contact, so one bounded hit is the
-    // complete physical query and keeps its cost independent of world extent.
+    // solver consumes only the nearest contact, so one bounded query is enough
+    // and its cost does not depend on the extent of the world.
     .with_max_distance(lunco_mobility::suspension_ray_max_distance(
         lunco_mobility::suspension_ray_lead_in(susp.rest_length, params.radius) + susp.rest_length,
     ) as f32)
     .with_max_hits(1);
-    // Mask out the non-physical layers so suspension rays ignore trigger-zone
+    // Mask out the non-physical layers so the wheel ignores trigger-zone
     // sensors (else the wheels ride up on an invisible waypoint sphere) and
     // celestial body spheres (a planet-sized collider that CONTAINS the scene
     // returns distance 0 — see `NON_PHYSICAL_QUERY_LAYERS`).

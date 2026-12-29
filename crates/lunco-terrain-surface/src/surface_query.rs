@@ -240,6 +240,102 @@ fn sample_terrain_surface(
     })
 }
 
+/// One terrain's surface seen from the active physics frame, as a height field
+/// over that frame's own `(x, z)`.
+///
+/// The oracle answers in the terrain's local frame. A lookup by `(x, z)` alone
+/// names a vertical line of the active frame, and on a tilted terrain that line
+/// is not a vertical of the terrain: the surface point has to be found on it.
+pub(crate) struct PosedTerrain<'a> {
+    pub oracle: &'a crate::oracle::SurfaceOracle,
+    pub position: DVec3,
+    pub rotation: DQuat,
+}
+
+impl PosedTerrain<'_> {
+    /// Terrain-local surface point on the active frame's vertical through
+    /// `(x, z)`. Beyond the footprint the rim height continues, so a caller can
+    /// take finite differences there; [`Self::contains`] tells the two apart.
+    fn local_on_vertical(&self, x: f64, z: f64) -> Option<DVec3> {
+        /// Below this sine of the tilt the two verticals are the same line.
+        const LEVEL_SINE: f64 = 1.0e-12;
+        const TOLERANCE_M: f64 = 1.0e-9;
+        const MAX_STEPS: usize = 64;
+        let half = f64::from(self.oracle.domain_half_extent());
+        let height = |local: DVec3| {
+            HeightSource::height_at(
+                self.oracle,
+                local.x.clamp(-half, half),
+                local.z.clamp(-half, half),
+            )
+        };
+        let inverse = self.rotation.inverse();
+        let up = inverse * DVec3::Y;
+        let base = inverse * (DVec3::new(x, self.position.y, z) - self.position);
+        if up.x.abs() <= LEVEL_SINE && up.z.abs() <= LEVEL_SINE && up.y > 0.0 {
+            return Some(DVec3::new(base.x, height(base), base.z));
+        }
+        // Slide along the vertical by the gap to the surface below or above. This
+        // converges while the relief is gentler than the tilt leaves room for.
+        if up.y > f64::EPSILON {
+            let mut along = 0.0;
+            for _ in 0..MAX_STEPS {
+                let local = base + up * along;
+                let gap = local.y - height(local);
+                if !gap.is_finite() {
+                    return None;
+                }
+                if gap.abs() <= TOLERANCE_M {
+                    return Some(local);
+                }
+                along -= gap / up.y;
+            }
+        }
+        // Steep relief on a tilted terrain can meet the vertical more than once.
+        // The topmost point is the ground; the certified ray finds it.
+        let above = half * 4.0 / up.x.hypot(up.z);
+        crate::oracle::raycast_surface(self.oracle, base + up * above, -up, f64::INFINITY)
+            .ok()
+            .flatten()
+    }
+
+    fn contains(&self, local: DVec3) -> bool {
+        let half = f64::from(self.oracle.domain_half_extent());
+        local.x.abs() <= half && local.z.abs() <= half
+    }
+
+    /// The terrain-local surface point under the active frame's `(x, z)`, or
+    /// `None` when the footprint does not cover it.
+    pub(crate) fn local_at(&self, x: f64, z: f64) -> Option<DVec3> {
+        self.local_on_vertical(x, z)
+            .filter(|local| self.contains(*local))
+    }
+
+    /// Height of a terrain-local surface point in the active frame.
+    pub(crate) fn frame_height(&self, local: DVec3) -> f64 {
+        (self.position + self.rotation * local).y
+    }
+
+    /// Unit normal at a terrain-local surface point, in the active frame.
+    pub(crate) fn normal(&self, local: DVec3, eps: f64) -> DVec3 {
+        let normal = normal_at_bounded(
+            self.oracle,
+            local.x,
+            local.z,
+            eps.max(1.0e-6),
+            f64::from(self.oracle.domain_half_extent()),
+        );
+        (self.rotation * DVec3::from_array(normal)).normalize_or_zero()
+    }
+}
+
+impl HeightSource for PosedTerrain<'_> {
+    fn height_at(&self, x: f64, z: f64) -> f64 {
+        self.local_on_vertical(x, z)
+            .map_or(f64::NAN, |local| self.frame_height(local))
+    }
+}
+
 /// Project each terrain owner's full hierarchy into the one active physics
 /// frame. This is continuous spatial state: a terrain may live in a moving
 /// nested grid, so the derived pose is refreshed before input every frame and
@@ -537,7 +633,18 @@ impl GridSurfaceQuery<'_, '_> {
     /// The point's own Y is ignored: this asks "how high is the ground here?",
     /// not "is this point above it?".
     pub fn height_at(&self, p: GridPos) -> Option<f64> {
-        self.sample(p).map(|(_, y)| y)
+        let (frame, _) = self.frame()?;
+        self.terrains.iter().find_map(|(_, terrain, pose)| {
+            if pose.frame != frame {
+                return None;
+            }
+            let posed = PosedTerrain {
+                oracle: terrain.0.as_ref(),
+                position: pose.position,
+                rotation: pose.rotation,
+            };
+            Some(posed.frame_height(posed.local_at(p.0.x, p.0.z)?))
+        })
     }
 
     /// Sample the analytic surface point and its frame-correct normal together.

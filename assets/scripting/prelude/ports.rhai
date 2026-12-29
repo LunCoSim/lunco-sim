@@ -4,12 +4,20 @@
 
 /// Read selected ports and owner metadata. `port_names` are exact names
 /// discovered through ListPorts; callers must state which values they need.
+/// Each name gives one row with its `direction`: the output, or the input when
+/// the name has no output.
 fn read_ports(entity, port_names) {
     query("ReadPorts", #{ api_id: entity, port_names: port_names })
 }
 
+/// Read selected inputs, also where an output has the same name.
+fn read_input_ports(entity, port_names) {
+    query("ReadPorts", #{ api_id: entity, port_names: port_names, direction: "in" })
+}
+
 /// Read selected ports across entities from one immutable simulation-tick snapshot.
-/// Each target is #{api_id: stable_entity_id, port_names: [exact_port_names]}.
+/// Each target is #{api_id: stable_entity_id, port_names: [exact_port_names]},
+/// with `direction: "in"` for inputs that share a name with an output.
 fn read_ports_batch(targets) {
     query("ReadPortsBatch", #{ targets: targets })
 }

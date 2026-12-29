@@ -286,7 +286,7 @@ impl Plugin for LunCoMobilityPlugin {
         )
         .add_systems(
             FixedPostUpdate,
-            cast_wheel_ray_hits_parallel
+            sweep_wheel_ground_contacts
                 .after(SpatialQuerySystems)
                 .in_set(WheelRaycastResultsSet)
                 .run_if(any_with_component::<WheelRaycast>),
@@ -1282,7 +1282,7 @@ pub fn strut_offset(rest_length: f64, wheel_radius: f64) -> f64 {
 /// A ray that starts below the ground surface cannot find that surface. When the
 /// strut top lies below the hub (`rest_length < wheel_radius`), any penetration
 /// deeper than the rest length would put it there, so the ray starts at the hub
-/// instead. [`cast_wheel_ray_hits_parallel`] subtracts this lead-in: every
+/// instead. [`sweep_wheel_ground_contacts`] subtracts this lead-in: every
 /// [`RayHits`] distance of a wheel is measured from the strut top, and is negative
 /// when the ground is above it.
 pub fn suspension_ray_lead_in(rest_length: f64, wheel_radius: f64) -> f64 {
@@ -1311,32 +1311,6 @@ pub fn suspension_ray_max_distance(length: f64) -> f64 {
         return length;
     }
     length + 1.0e-6 * length.max(1.0)
-}
-
-/// Resolve the authored ray's ground contact in the same physics frame as the
-/// wheel hub.
-///
-/// `hit_distance` is measured from the strut top along the wheel's local -Y axis
-/// and is negative when the ground is above the strut top. The returned point is the point at which the ground reaction acts. Both the
-/// analytical suspension force and the analytical tire force must use this
-/// point so the reduced realization preserves the contact lever arm and load
-/// transfer of the physical wheel realization. The wheel entity is the axle
-/// and the strut top follows from the authored suspension. Presentation consumers use
-/// this same reconstruction for contact-derived annotations rather than
-/// rebuilding a second wheel geometry model.
-///
-/// This is the solved ground-contact point for a raycast wheel.
-#[inline]
-pub fn raycast_contact_point(
-    hub_position: DVec3,
-    hub_rotation: DQuat,
-    rest_length: f64,
-    wheel_radius: f64,
-    hit_distance: f64,
-) -> DVec3 {
-    let strut_top =
-        hub_position + hub_rotation * DVec3::Y * strut_offset(rest_length, wheel_radius);
-    strut_top + hub_rotation * DVec3::NEG_Y * hit_distance
 }
 
 /// Upper clamp on the suspension force magnitude (N) applied per spring.
@@ -3284,12 +3258,55 @@ fn suspension_force_mag(compression: f64, spring_k: f64, relative_vel: f64, damp
 
 /// equation, simulating the behavior of a physical tire and strut.
 #[derive(Component, Debug, Default)]
-struct WheelRaycastParallelState {
+struct WheelCastState {
     enabled_before_native_cast: bool,
+    outline: Option<WheelOutline>,
+}
+
+/// The tire's cylinder, prepared for the ground sweep.
+#[derive(Debug)]
+struct WheelOutline {
+    radius: f64,
+    width: f64,
+    axle: DVec3,
+    shape: Collider,
+    /// Turns the shape's own axis onto the wheel-local axle.
+    basis: Quat,
+}
+
+impl WheelOutline {
+    /// Width of a tire whose width is not authored: a disc in the middle plane.
+    const DISC_WIDTH_M: f64 = 1.0e-3;
+
+    /// `None` for a wheel without a radius or an axle, which has no outline.
+    fn new(wheel: &WheelRaycast) -> Option<Self> {
+        let axle = wheel.axle_axis.try_normalize()?;
+        if !(wheel.wheel_radius.is_finite() && wheel.wheel_radius > 0.0) {
+            return None;
+        }
+        // Avian's collider scalars are f32.
+        let shape = Collider::cylinder(
+            wheel.wheel_radius as f32,
+            wheel.wheel_width.max(Self::DISC_WIDTH_M) as f32,
+        );
+        Some(Self {
+            radius: wheel.wheel_radius,
+            width: wheel.wheel_width,
+            axle: wheel.axle_axis,
+            shape,
+            basis: Quat::from_rotation_arc(Vec3::Y, axle.as_vec3()),
+        })
+    }
+
+    fn describes(&self, wheel: &WheelRaycast) -> bool {
+        self.radius == wheel.wheel_radius
+            && self.width == wheel.wheel_width
+            && self.axle == wheel.axle_axis
+    }
 }
 
 #[derive(Component, Debug, Clone, Reflect)]
-#[require(WheelRaycastParallelState, ParkingHold)]
+#[require(WheelCastState, ParkingHold)]
 #[reflect(Component, Default)]
 pub struct WheelRaycast {
     /// Port mapping for suspension telemetry.
@@ -3402,6 +3419,35 @@ impl Default for WheelRaycast {
 }
 
 impl WheelRaycast {
+    /// Where the ground touches the tire: the point at which the suspension and
+    /// tire forces act, in the frame of `hub_position`.
+    ///
+    /// `hit` is this wheel's published contact, whose distance runs from the
+    /// strut top along the wheel's local -Y to the lowest point of the tire. The
+    /// contact lies on the tire's outline in its middle plane, where the outline
+    /// faces the contact normal: below the hub on level ground, ahead of it on a
+    /// step the wheel is climbing.
+    pub fn contact_point(
+        &self,
+        hub_position: DVec3,
+        hub_rotation: DQuat,
+        rest_length: f64,
+        hit: &RayHitData,
+    ) -> DVec3 {
+        let up = hub_rotation * DVec3::Y;
+        let center = hub_position + up * (rest_length - f64::from(hit.distance));
+        center - self.outline_direction(hub_rotation, hit.normal.as_dvec3()) * self.wheel_radius
+    }
+
+    /// Unit direction from the contact to the wheel's centre: the contact normal
+    /// within the wheel's middle plane.
+    fn outline_direction(&self, hub_rotation: DQuat, normal: DVec3) -> DVec3 {
+        let axle = (hub_rotation * self.axle_axis).normalize_or_zero();
+        (normal - axle * normal.dot(axle))
+            .try_normalize()
+            .unwrap_or(hub_rotation * DVec3::Y)
+    }
+
     /// The tire's angular velocity about its axle in rad/s (signed: positive is
     /// forward roll). Real physical state — e.g. wheel-encoder odometry can
     /// integrate ground distance as `spin_velocity * wheel_radius`.
@@ -3474,7 +3520,7 @@ fn report_wheel_force_error(
 
 /// System solving the vertical suspension dynamics.
 ///
-/// **Logic**: Performs a ray-world intersection check. If a hit is detected
+/// **Logic**: Reads the ground contact of the tire's outline. If it lies
 /// within the suspension travel range, it applies an upward force to the
 /// parent chassis based on the compression distance and relative velocity.
 ///
@@ -3485,9 +3531,9 @@ fn report_wheel_force_error(
 /// to avoid pulling the chassis into the ground.
 ///
 /// **Geometry**: the wheel entity transform is the AXLE. The strut top is
-/// [`strut_offset`] above it and the ray points straight down, so `hit_distance`
-/// is the distance from the strut top to the ground and the spring is compressed
-/// when `hit_distance < rest_length`. For a zero-travel wheel that is any
+/// [`strut_offset`] above it and the strut points straight down, so the contact's
+/// distance runs from the strut top to the lowest point of the tire and the
+/// spring is compressed when it is less than `rest_length`. For a zero-travel wheel that is any
 /// penetration of the tire into the ground. The wheel visual is positioned
 /// at `ground_y + wheel_radius`, which in wheel-local Y is the compression, so an
 /// unloaded wheel draws exactly at its authored mount.
@@ -3564,13 +3610,7 @@ fn apply_wheel_suspension(
             if distance >= susp.rest_length {
                 continue;
             }
-            let point = raycast_contact_point(
-                hub.0,
-                heading.0,
-                susp.rest_length,
-                wheel.wheel_radius,
-                distance,
-            );
+            let point = wheel.contact_point(hub.0, heading.0, susp.rest_length, &hit);
             let relative_velocity = carrier.velocity_at_point(GridPos(point)).as_dvec3()
                 - support_state.velocity_at_point(GridPos(point)).as_dvec3();
             let force_magnitude = suspension_force_mag(
@@ -3700,7 +3740,7 @@ fn sync_raycast_wheel_physics_pose(
                 mount.local.rotation * wheel.heading_rotation,
             );
             // Avian transforms this local origin and NEG_Y direction by the
-            // same solved hub rotation used by raycast_contact_point below.
+            // same solved hub rotation that WheelRaycast::contact_point uses.
             let ray_origin =
                 DVec3::Y * suspension_ray_origin(suspension.rest_length, wheel.wheel_radius);
             let lead_in = suspension_ray_lead_in(suspension.rest_length, wheel.wheel_radius);
@@ -3772,7 +3812,7 @@ fn sync_raycast_wheel_physics_pose(
 /// doing the wheel casts. The configured enabled state is restored immediately
 /// after the shared query pass.
 fn suppress_native_wheel_raycasts(
-    mut wheels: Query<(&mut RayCaster, &mut WheelRaycastParallelState), With<WheelRaycast>>,
+    mut wheels: Query<(&mut RayCaster, &mut WheelCastState), With<WheelRaycast>>,
 ) {
     for (mut caster, mut state) in &mut wheels {
         state.enabled_before_native_cast = caster.enabled;
@@ -3780,81 +3820,125 @@ fn suppress_native_wheel_raycasts(
     }
 }
 
-/// Cast wheel rays through Avian's canonical collider trees using Bevy's
-/// automatic parallel-query batching. This mirrors Avian's `RayCaster`
-/// semantics (filter, solid mode, distance, hit limit, and disabled clearing)
-/// while retaining the `RayHits` component consumed by mobility and telemetry.
-/// Wheel hit distances are published from the strut top, not from the ray origin;
-/// see [`suspension_ray_lead_in`].
-fn cast_wheel_ray_hits_parallel(
+/// Find what each wheel stands on, by sweeping the tire's cylinder down the
+/// suspension axis through Avian's collider trees.
+///
+/// The round outline meets a step, a ramp's edge or a gap gradually, so the hub
+/// follows the path of a rolling circle. The sweep starts with the lowest point
+/// of the tire at the [`RayCaster`]'s origin and uses its range and filter. The
+/// result is one [`RayHits`] entry whose distance runs from the strut top to the
+/// lowest point of the tire, see [`suspension_ray_lead_in`]; its normal points
+/// from the contact to the wheel. [`WheelRaycast::contact_point`] gives the
+/// contact itself.
+///
+/// A surface above the wheel's centre blocks a wheel and does not carry it. There
+/// the caster's own ray, which also reaches a surface that the tire has sunk
+/// into, finds the ground below the hub.
+fn sweep_wheel_ground_contacts(
     mut wheels: Query<(
         Entity,
         &mut RayCaster,
         &mut RayHits,
-        &WheelRaycastParallelState,
+        &mut WheelCastState,
         &WheelRaycast,
         &Suspension,
+        &Rotation,
     )>,
     spatial_query: SpatialQuery,
     diagnostics: Option<ResMut<SpatialQueryDiagnostics>>,
 ) {
     let started = bevy::platform::time::Instant::now();
-    wheels
-        .par_iter_mut()
-        .for_each(|(entity, mut caster, mut hits, state, wheel, suspension)| {
+    wheels.par_iter_mut().for_each(
+        |(entity, mut caster, mut hits, mut state, wheel, suspension, rotation)| {
             if state.enabled_before_native_cast {
                 if caster.ignore_self {
                     caster.query_filter.excluded_entities.insert(entity);
                 } else {
                     caster.query_filter.excluded_entities.remove(&entity);
                 }
-
-                hits.clear();
-                let origin = caster.global_origin();
-                let direction = caster.global_direction();
-                if caster.max_hits == 1 {
-                    if let Some(hit) = spatial_query.cast_ray(
-                        origin,
-                        direction,
-                        caster.max_distance,
-                        caster.solid,
-                        &caster.query_filter,
-                    ) {
-                        hits.push(hit);
-                    }
-                } else {
-                    spatial_query.ray_hits_callback(
-                        origin,
-                        direction,
-                        caster.max_distance,
-                        caster.solid,
-                        &caster.query_filter,
-                        |hit| {
-                            if hits.len() < caster.max_hits as usize {
-                                hits.push(hit);
-                                true
-                            } else {
-                                false
-                            }
-                        },
-                    );
+                if state
+                    .outline
+                    .as_ref()
+                    .is_none_or(|outline| !outline.describes(wheel))
+                {
+                    state.outline = WheelOutline::new(wheel);
                 }
+
+                let travel = wheel_axle::suspension_travel(suspension, &hits);
                 let lead_in = suspension_ray_lead_in(suspension.rest_length, wheel.wheel_radius);
-                if lead_in > 0.0 {
-                    for hit in &mut hits.0 {
-                        // Explicit Avian query scalar boundary.
-                        hit.distance = (f64::from(hit.distance) - lead_in) as f32;
-                    }
+                let swept = state.outline.as_ref().and_then(|outline| {
+                    sweep_outline(
+                        &spatial_query,
+                        &caster,
+                        outline,
+                        wheel,
+                        rotation.0,
+                        suspension.rest_length + lead_in - travel,
+                    )
+                });
+                let hit = swept.or_else(|| {
+                    spatial_query.cast_ray(
+                        caster.global_origin(),
+                        caster.global_direction(),
+                        caster.max_distance,
+                        caster.solid,
+                        &caster.query_filter,
+                    )
+                });
+                hits.clear();
+                if let Some(mut hit) = hit {
+                    // Explicit Avian query scalar boundary.
+                    hit.distance = (f64::from(hit.distance) - lead_in) as f32;
+                    hits.push(hit);
                 }
             } else if !hits.is_empty() {
                 hits.clear();
             }
 
             caster.enabled = state.enabled_before_native_cast;
-        });
+        },
+    );
     if let Some(mut diagnostics) = diagnostics {
         diagnostics.update_ray_casters = started.elapsed();
     }
+}
+
+/// Sweep one wheel's outline from the caster's origin, and return the contact as
+/// a ray hit with the distance that the tire's lowest point travelled.
+///
+/// `center_drop` is how far along the sweep the wheel's centre was after the last
+/// step. A contact above it is an obstacle, not ground.
+fn sweep_outline(
+    spatial_query: &SpatialQuery,
+    caster: &RayCaster,
+    outline: &WheelOutline,
+    wheel: &WheelRaycast,
+    hub_rotation: Quat,
+    center_drop: f64,
+) -> Option<RayHitData> {
+    let direction = caster.global_direction();
+    let up = -direction.as_dvec3();
+    let hit = spatial_query.cast_shape(
+        &outline.shape,
+        caster.global_origin() + up * outline.radius,
+        hub_rotation * outline.basis,
+        direction,
+        &ShapeCastConfig {
+            max_distance: caster.max_distance,
+            // A wall that the tire already touches must not end the sweep.
+            ignore_origin_penetration: true,
+            ..ShapeCastConfig::DEFAULT
+        },
+        &caster.query_filter,
+    )?;
+    let normal = hit.normal1.as_dvec3().try_normalize()?;
+    let outward = wheel.outline_direction(hub_rotation.as_dquat(), normal);
+    let contact_drop = f64::from(hit.distance) + outline.radius * outward.dot(up);
+    (normal.dot(up) > 0.0 && contact_drop > center_drop).then_some(RayHitData {
+        entity: hit.entity,
+        distance: hit.distance,
+        normal: hit.normal1,
+    })
 }
 
 /// System applying longitudinal drive torque and lateral friction.
@@ -3980,7 +4064,7 @@ fn apply_wheel_drive(
                     mount.local.translation,
                     mount.local.rotation * wheel.heading_rotation,
                 );
-                // Traction only exists when the ray is hitting the ground.
+                // Traction only exists while the tire touches the ground.
                 let Some(hit) = hits
                     .iter_sorted()
                     .find(|hit| hit.normal.is_finite() && hit.normal.length_squared() > 1.0e-12)
@@ -3992,18 +4076,11 @@ fn apply_wheel_drive(
                     break 'patch;
                 }
 
-                // The tyre force belongs at the ray's contact point, not at
-                // the hub: the wheel-radius moment sets the load transfer
-                // that the next suspension sample reads. The ray starts at
-                // the authored strut top, so reconstruct its hit point in the
-                // same grid-absolute frame as the chassis and ray query.
-                let contact_point = raycast_contact_point(
-                    hub_pos_world.0,
-                    hub_rot_world.0,
-                    susp.rest_length,
-                    wheel.wheel_radius,
-                    f64::from(hit.distance),
-                );
+                // The tyre force belongs at the contact point, not at the hub:
+                // the wheel-radius moment sets the load transfer that the next
+                // suspension sample reads.
+                let contact_point =
+                    wheel.contact_point(hub_pos_world.0, hub_rot_world.0, susp.rest_length, &hit);
                 let support = raycast_travel::support_body(hit.entity, &owners);
                 if support == parent_entity {
                     break 'patch;
@@ -4613,27 +4690,257 @@ mod wheel_raycast_parallel_tests {
         );
         let render_ray_origin = render_rotation.0 * DVec3::Y * strut_offset(0.8, 0.35);
         assert_ne!(render_ray_origin, expected_rotation.0 * expected_ray_origin);
-        // The native cast and the suspension force must use the same contact
-        // point despite vehicle tilt, mount rotation and steering heading.
+        // The ray and the suspension force must use the same contact point on
+        // level ground despite vehicle tilt, mount rotation and steering heading.
         let distance = 0.63;
         let cast_contact = expected_position.0 + expected_rotation.0 * expected_ray_origin
             - expected_rotation.0 * DVec3::Y * distance;
         assert!(
             (cast_contact
-                - raycast_contact_point(
-                    expected_position.0,
-                    expected_rotation.0,
-                    0.8,
-                    0.35,
-                    distance
-                ))
+                - app
+                    .world()
+                    .get::<WheelRaycast>(wheel)
+                    .unwrap()
+                    .contact_point(
+                        expected_position.0,
+                        expected_rotation.0,
+                        0.8,
+                        &RayHitData {
+                            entity: Entity::PLACEHOLDER,
+                            distance: distance as f32,
+                            normal: (expected_rotation.0 * DVec3::Y).as_vec3(),
+                        }
+                    ))
             .length()
-                < 1.0e-12
+                < 1.0e-6
         );
     }
 
+    /// One wheel on a mount that stays level while it moves over static ground.
+    struct WheelTraverse {
+        app: App,
+        wheel: Entity,
+    }
+
+    const TRAVERSE_RADIUS_M: f64 = 0.45;
+    const TRAVERSE_REST_M: f64 = 0.5;
+    /// The unloaded wheel hangs 0.1 m into the level ground at zero height.
+    const TRAVERSE_MOUNT_M: f64 = TRAVERSE_RADIUS_M - 0.1;
+
+    impl WheelTraverse {
+        fn over(ground: impl IntoIterator<Item = (Collider, DVec3, Quat)>) -> Self {
+            let mut app = App::new();
+            app.add_plugins(wheel_cast_plugins);
+            app.finish();
+            for (collider, position, rotation) in ground {
+                app.world_mut().spawn((
+                    RigidBody::Static,
+                    Position(position),
+                    Rotation(rotation),
+                    Transform::from_translation(position.as_vec3()).with_rotation(rotation),
+                    collider,
+                ));
+            }
+            let origin = suspension_ray_origin(TRAVERSE_REST_M, TRAVERSE_RADIUS_M);
+            let wheel = app
+                .world_mut()
+                .spawn((
+                    WheelRaycast {
+                        wheel_radius: TRAVERSE_RADIUS_M,
+                        wheel_width: 0.3,
+                        axle_axis: DVec3::Z,
+                        ..default()
+                    },
+                    Suspension {
+                        rest_length: TRAVERSE_REST_M,
+                        travel_distance: 0.3,
+                        spring_k: 0.0,
+                        damping_c: 0.0,
+                        local_axis: DVec3::Y,
+                    },
+                    Position(DVec3::ZERO),
+                    Rotation(Quat::IDENTITY),
+                    Transform::default(),
+                    RayCaster::new(DVec3::Y * origin, Dir3::NEG_Y)
+                        .with_max_distance(suspension_ray_max_distance(TRAVERSE_REST_M) as f32)
+                        .with_max_hits(1),
+                ))
+                .id();
+            Self { app, wheel }
+        }
+
+        /// The wheel centre's height above the level ground, and the contact.
+        fn at(&mut self, x: f64) -> (f64, DVec3) {
+            let hub = DVec3::new(x, TRAVERSE_MOUNT_M, 0.0);
+            self.app
+                .world_mut()
+                .entity_mut(self.wheel)
+                .insert((Position(hub), Transform::from_translation(hub.as_vec3())));
+            for _ in 0..2 {
+                self.app.update();
+            }
+            let world = self.app.world();
+            let hits = world.get::<RayHits>(self.wheel).unwrap();
+            let hit = hits.first().expect("the wheel stands on something");
+            let contact = world
+                .get::<WheelRaycast>(self.wheel)
+                .unwrap()
+                .contact_point(hub, DQuat::IDENTITY, TRAVERSE_REST_M, hit);
+            (
+                TRAVERSE_MOUNT_M + TRAVERSE_REST_M - f64::from(hit.distance),
+                contact,
+            )
+        }
+    }
+
+    fn wheel_cast_plugins(app: &mut App) {
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            PhysicsPlugins::default(),
+            bevy::asset::AssetPlugin::default(),
+            bevy::mesh::MeshPlugin,
+        ))
+        .add_systems(
+            FixedPostUpdate,
+            suppress_native_wheel_raycasts
+                .before(SpatialQuerySystems)
+                .run_if(any_with_component::<WheelRaycast>),
+        )
+        .add_systems(
+            FixedPostUpdate,
+            sweep_wheel_ground_contacts
+                .after(SpatialQuerySystems)
+                .run_if(any_with_component::<WheelRaycast>),
+        )
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            34,
+        )));
+    }
+
+    fn slab(x: [f64; 2], top: f64) -> (Collider, DVec3, Quat) {
+        let center = DVec3::new((x[0] + x[1]) / 2.0, top - 0.5, 0.0);
+        let shape = Collider::cuboid((x[1] - x[0]) as f32, 1.0, 4.0);
+        (shape, center, Quat::IDENTITY)
+    }
+
+    /// Centre height of a circle resting on the ground at zero height and on
+    /// points of the edges `(x, height)`.
+    fn rolling_circle(x: f64, ground: f64, edges: &[(f64, f64)]) -> f64 {
+        edges
+            .iter()
+            .filter(|(edge, _)| (x - edge).abs() < TRAVERSE_RADIUS_M)
+            .map(|(edge, height)| height + (TRAVERSE_RADIUS_M.powi(2) - (x - edge).powi(2)).sqrt())
+            .fold(ground + TRAVERSE_RADIUS_M, f64::max)
+    }
+
     #[test]
-    fn parallel_wheel_cast_matches_native_query_and_preserves_disabled_state() {
+    fn a_wheel_rolls_over_a_step_and_a_gap_like_a_circle() {
+        const STEP_M: f64 = 0.12;
+        // One 60 Hz step at 1.2 m/s.
+        const ADVANCE_M: f64 = 0.02;
+        const SPRING_N_PER_M: f64 = 50_000.0;
+        const DAMPING_NS_PER_M: f64 = 2_000.0;
+        let ground = [
+            slab([-4.0, 0.0], 0.0),
+            slab([0.0, 1.0], STEP_M),
+            slab([1.12, 4.0], STEP_M),
+        ];
+        let mut traverse = WheelTraverse::over(ground);
+        let mut last: Option<f64> = None;
+        let mut forces = Vec::new();
+        for step in -40..100 {
+            let x = f64::from(step) * ADVANCE_M + 0.001;
+            let (height, contact) = traverse.at(x);
+            let expected = if x < 0.0 {
+                rolling_circle(x, 0.0, &[(0.0, STEP_M)])
+            } else if x <= 1.0 || x >= 1.12 {
+                STEP_M + TRAVERSE_RADIUS_M
+            } else {
+                rolling_circle(x, -1.0, &[(1.0, STEP_M), (1.12, STEP_M)])
+            };
+            assert!(
+                (height - expected).abs() < 1.0e-3,
+                "at x={x} the wheel's centre is {height} m high, a circle's {expected} m"
+            );
+            let center = DVec3::new(x, height, 0.0);
+            assert!((contact.distance(center) - TRAVERSE_RADIUS_M).abs() < 1.0e-6);
+            // The steepest part of this path is where the outline meets the step.
+            let jump = last.map_or(0.0, |last| (height - last).abs());
+            assert!(jump < 0.025, "the hub jumps {jump} m in one step at x={x}");
+            last = Some(height);
+            let normal = (center - contact) / TRAVERSE_RADIUS_M;
+            forces.push(suspension_force_mag(
+                height - TRAVERSE_MOUNT_M,
+                SPRING_N_PER_M,
+                -normal.x * ADVANCE_M * 60.0,
+                DAMPING_NS_PER_M,
+            ));
+        }
+        // A wheel that jumps onto the step loads the spring with its whole height
+        // in one step. A rolling one never has half of that, and no step stands
+        // out from both of its neighbours.
+        let whole_step = SPRING_N_PER_M * STEP_M;
+        for window in forces.windows(3) {
+            let [before, now, after] = [window[0], window[1], window[2]];
+            assert!(
+                (now - before).abs() < 0.5 * whole_step,
+                "{before} N to {now} N"
+            );
+            let spike = now - before.max(after);
+            assert!(spike < 0.05 * whole_step, "{before} N, {now} N, {after} N");
+        }
+    }
+
+    #[test]
+    fn a_wheel_rolls_over_the_edge_of_a_ramp() {
+        let slope = 0.25_f64;
+        let rotation = Quat::from_rotation_z(slope as f32);
+        let half = DVec3::new(2.0, 0.5, 2.0);
+        // The ramp's upper surface starts at the origin and rises towards +x,
+        // where it ends in an edge over the level ground.
+        let center = rotation.as_dquat() * DVec3::new(half.x, -half.y, 0.0);
+        let edge = rotation.as_dquat() * DVec3::new(2.0 * half.x, 0.0, 0.0);
+        let ground = [
+            slab([-4.0, 12.0], 0.0),
+            (Collider::cuboid(4.0, 1.0, 4.0), center, rotation),
+        ];
+        let mut traverse = WheelTraverse::over(ground);
+        for step in -40..40 {
+            let x = f64::from(step) * 0.02 + 0.001;
+            // The mount stands still, so the ramp is felt only while it is low.
+            if x * slope.tan() > 0.15 {
+                break;
+            }
+            let (height, _) = traverse.at(x);
+            let on_ramp = x * slope.tan() + TRAVERSE_RADIUS_M / slope.cos();
+            let expected = if x > -edge.x {
+                on_ramp.max(TRAVERSE_RADIUS_M)
+            } else {
+                TRAVERSE_RADIUS_M
+            };
+            assert!(
+                (height - expected).abs() < 1.0e-3,
+                "at x={x} the wheel's centre is {height} m high, a circle's {expected} m"
+            );
+        }
+    }
+
+    #[test]
+    fn a_wall_does_not_lift_a_wheel() {
+        let ground = [slab([-4.0, 0.0], 0.0), slab([0.0, 2.0], 0.6)];
+        let mut traverse = WheelTraverse::over(ground);
+        for x in [-1.0, -0.44, -0.3, -0.1] {
+            let (height, _) = traverse.at(x);
+            assert!(
+                (height - TRAVERSE_RADIUS_M).abs() < 1.0e-3,
+                "x={x}: {height}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_wheel_without_an_outline_casts_the_ray_and_a_disabled_one_nothing() {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -4650,7 +4957,7 @@ mod wheel_raycast_parallel_tests {
         )
         .add_systems(
             FixedPostUpdate,
-            cast_wheel_ray_hits_parallel
+            sweep_wheel_ground_contacts
                 .after(SpatialQuerySystems)
                 .run_if(any_with_component::<WheelRaycast>),
         );
@@ -5129,15 +5436,33 @@ mod force_law_tests {
     use lunco_spatial::coords::VehicleFrame;
 
     #[test]
-    fn ray_contact_point_follows_authored_strut_geometry() {
+    fn contact_point_follows_authored_strut_geometry() {
         let hub = DVec3::new(2.0, 3.0, 4.0);
         let rotation = DQuat::from_rotation_z(core::f64::consts::FRAC_PI_2);
 
-        // The authored ray starts 0.8 m along local +Y and travels 0.25 m
-        // along local -Y. Under this rotation those directions are -X and +X.
-        let contact = raycast_contact_point(hub, rotation, 1.2, 0.4, 0.25);
+        let wheel = WheelRaycast {
+            wheel_radius: 0.4,
+            axle_axis: DVec3::Z,
+            ..default()
+        };
+        let contact = |normal: Vec3| {
+            let hit = RayHitData {
+                entity: Entity::PLACEHOLDER,
+                distance: 0.25,
+                normal,
+            };
+            wheel.contact_point(hub, rotation, 1.2, &hit)
+        };
 
-        assert!((contact - DVec3::new(1.45, 3.0, 4.0)).length() < 1.0e-12);
+        // The strut top lies 0.8 m along local +Y and the lowest point of the
+        // tire 0.25 m from it along local -Y. Under this rotation those
+        // directions are -X and +X.
+        assert!((contact(Vec3::NEG_X) - DVec3::new(1.45, 3.0, 4.0)).length() < 1.0e-6);
+        // A contact at the side of the outline, and one tilted along the axle.
+        assert!((contact(Vec3::Y) - DVec3::new(1.05, 2.6, 4.0)).length() < 1.0e-6);
+        assert!(
+            (contact(Vec3::new(-0.8, 0.0, 0.6)) - DVec3::new(1.45, 3.0, 4.0)).length() < 1.0e-6
+        );
     }
 
     #[test]

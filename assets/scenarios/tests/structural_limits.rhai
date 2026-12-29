@@ -1,6 +1,6 @@
 // Crash arrest, contact impulse caps, contact reports and joint breaking.
 const TEST_KIND="headless";
-fn bodies() {["Crasher","Passenger","Lander","Fragile","Absorber","Pressed","Capped","Hammer","LateHammer","Towed"]}
+fn bodies() {["Crasher","Passenger","Lander","Fragile","Absorber","Pressed","Capped","Hammer","LateHammer","Towed","Craft","FlapA","FlapB"]}
 fn simulation_dependencies(me,ctx) {
     let ids=[];
     for name in bodies() {ids.push(find_path("/World/"+name));}
@@ -8,11 +8,11 @@ fn simulation_dependencies(me,ctx) {
 }
 fn on_start(me,ctx) {
     this.start=sim_tick();this.done=false;
-    this.crashes=#{};this.reports=#{};this.broken=0;this.paused=#{};
+    this.crashes=#{};this.reports=#{};this.broken=0;this.paused=#{};this.internal=[];
     this.ids=#{};this.stopping=#{Lander:0,Capped:0};
     for name in bodies() {this.ids[name]=find_path("/World/"+name);}
     subscribe("physics.crash");subscribe("physics.contact-report");
-    subscribe("physics.joint-broken");subscribe("simulation-object-paused");
+    subscribe("physics.joint-broken");subscribe("physics.internal-impact");subscribe("simulation-object-paused");
 }
 fn name_of(ids,source) {
     for name in ids.keys() {if ids[name]==source {return name;}}
@@ -24,6 +24,8 @@ fn on_event(me,evt,ctx) {
         this.crashes[name]=if name in this.crashes {this.crashes[name]+"|"+evt.value} else {evt.value};
     } else if evt.name=="physics.contact-report" {
         this.reports[name]=if name in this.reports {this.reports[name]+1} else {1};
+    } else if evt.name=="physics.internal-impact" {
+        this.internal.push(evt.value);
     } else if evt.name=="physics.joint-broken" {
         this.broken+=1;
     } else if evt.name=="simulation-object-paused" && evt.value.contains("structural-crash") {
@@ -43,12 +45,12 @@ fn on_tick(me,ctx) {
     this.done=true;
     let c=this.crashes;
     print("STRUCTURAL LIMITS crashes="+c+" reports="+this.reports+" broken="+this.broken+" paused="+this.paused
-        +" stopping="+this.stopping+" x: crasher="+xpos(this.ids,"Crasher")+" lander="+xpos(this.ids,"Lander")+" capped="+xpos(this.ids,"Capped")+" towed="+xpos(this.ids,"Towed"));
+        +" internal="+this.internal+" craft="+xpos(this.ids,"Craft")+" stopping="+this.stopping+" x: crasher="+xpos(this.ids,"Crasher")+" lander="+xpos(this.ids,"Lander")+" capped="+xpos(this.ids,"Capped")+" towed="+xpos(this.ids,"Towed"));
     report_verdict([
         t_true(c.keys().len()==3 && "Crasher" in c && "Fragile" in c && "Absorber" in c,
             "only the three impacts beyond a limit crash"),
         t_true("Crasher" in c && c["Crasher"].contains("scene's impact speed of 10.0 m/s")
-            && c["Crasher"].contains("across 2 bodies") && !c["Crasher"].contains("|"),
+            && c["Crasher"].contains("2 bodies stopped") && !c["Crasher"].contains("|"),
             "a fast body crashes once, by the scene's speed, with the body jointed to it"),
         t_true("Fragile" in c && c["Fragile"].contains("authored impact speed of 3.0 m/s"),
             "an authored impact speed wins over the scene's"),
@@ -64,5 +66,9 @@ fn on_tick(me,ctx) {
         t_true(this.stopping["Lander"]<=1 && this.stopping["Capped"]>=5,
             "a capped contact stops the body over several steps, an uncapped one at once"),
         t_true(this.broken==1 && xpos(this.ids,"Towed")>0.5, "an overloaded joint breaks once and frees its body"),
+        t_true(this.internal.len()==1 && this.internal[0].contains("Flap"),
+            "two parts of one craft that hit each other are reported once: "+this.internal),
+        t_true(!("Craft" in this.paused) && xpos(this.ids,"Craft")>25.0,
+            "the craft flies on after its own parts hit each other: x="+xpos(this.ids,"Craft")),
     ],"Structural limits","STRUCTURAL_LIMITS");
 }

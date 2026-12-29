@@ -112,7 +112,7 @@ async function step({ ticks }) {
 async function drive({ throttle, steer, brake }) {
   const target = targets[0].api_id;
   const { entities } = await command('ReadPortsBatch', {
-    targets: [{ api_id: target, port_names: controls }],
+    targets: [{ api_id: target, port_names: controls, direction: 'in' }],
   });
   const values = { program_active: 1, autopilot_enable: 0, throttle, steer, brake: Number(brake) };
   const writes = controls.map(name => [name, values[name]]);

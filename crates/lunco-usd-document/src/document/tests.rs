@@ -2222,6 +2222,70 @@ fn set_translate_then_rotate_lists_both_ops() {
 }
 
 #[test]
+fn a_transform_edit_keeps_the_declared_precision_of_the_channel() {
+    let scene = "#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\ndef Xform \"Rig\"\n{\n    float3 xformOp:rotateXYZ = (0, 0, 30)\n    float3 xformOp:scale = (2, 2, 2)\n    uniform token[] xformOpOrder = [\"xformOp:rotateXYZ\", \"xformOp:scale\"]\n}\n";
+    let rig = SdfPath::new("/Rig").unwrap();
+    let declared = |data: &sdf::Data, name: &str| {
+        data.field_as::<openusd::tf::Token>(&rig.append_property(name).unwrap(), "typeName")
+            .map(|name| name.to_string())
+    };
+    for layer in [LayerId::root(), LayerId::runtime()] {
+        let mut doc = UsdDocument::with_origin(
+            DocumentId::new(66),
+            scene,
+            DocumentOrigin::writable_file("target/single_precision_channel.usda"),
+        );
+        doc.apply(UsdOp::SetRotate {
+            edit_target: layer.clone(),
+            path: "/Rig".into(),
+            value: [0.0, 45.0, 0.0],
+        })
+        .unwrap();
+        doc.apply(UsdOp::SetScale {
+            edit_target: layer.clone(),
+            path: "/Rig".into(),
+            value: [3.0, 3.0, 3.0],
+        })
+        .unwrap();
+        doc.apply(UsdOp::SetTranslate {
+            edit_target: layer.clone(),
+            path: "/Rig".into(),
+            value: [1.0, 2.0, 3.0],
+        })
+        .unwrap();
+
+        let data = if layer == LayerId::root() {
+            doc.data()
+        } else {
+            doc.runtime_data()
+        };
+        assert_eq!(
+            declared(data, "xformOp:rotateXYZ").as_deref(),
+            Some("float3")
+        );
+        assert_eq!(declared(data, "xformOp:scale").as_deref(), Some("float3"));
+        assert_eq!(
+            declared(data, "xformOp:translate").as_deref(),
+            Some("double3")
+        );
+        assert_eq!(
+            data.prim_attribute_value::<[f32; 3]>(&rig, "xformOp:rotateXYZ"),
+            Some([0.0, 45.0, 0.0])
+        );
+
+        // A value that single precision cannot hold is refused, not stored as inf.
+        assert!(matches!(
+            doc.apply(UsdOp::SetScale {
+                edit_target: layer,
+                path: "/Rig".into(),
+                value: [1.0e300, 1.0, 1.0],
+            }),
+            Err(DocumentError::ValidationFailed(_))
+        ));
+    }
+}
+
+#[test]
 fn set_scale_authors_standard_op_and_typed_undo() {
     let scene = "#usda 1.0\n(\n    metersPerUnit = 1\n)\ndef Xform \"Rig\"\n{\n}\n";
     let mut doc = UsdDocument::with_origin(

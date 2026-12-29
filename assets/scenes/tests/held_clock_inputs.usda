@@ -1,0 +1,69 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World" (
+    doc = "A load hangs from a sliding joint. A presentation script writes the joint's target while the recording clock is held."
+)
+{
+    def PhysicsScene "Physics"
+    {
+        vector3f physics:gravityDirection = (0, -1, 0)
+        float physics:gravityMagnitude = 9.81
+    }
+
+    def Xform "Base" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        double3 xformOp:translate = (0, 30, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        bool physics:kinematicEnabled = true
+        float physics:mass = 1
+    }
+
+    def Cube "Load" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        double size = 0.5
+        double3 xformOp:translate = (0, 28, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float physics:mass = 10
+    }
+
+    def PhysicsPrismaticJoint "Lift" (
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+    )
+    {
+        rel physics:body0 = </World/Base>
+        rel physics:body1 = </World/Load>
+        uniform token physics:axis = "Y"
+        point3f physics:localPos0 = (0, 0, 0)
+        point3f physics:localPos1 = (0, 2, 0)
+        float physics:lowerLimit = -1.5
+        float physics:upperLimit = 1.5
+        float drive:linear:physics:targetPosition = 0
+        float drive:linear:physics:maxForce = 5000
+        float drive:linear:physics:stiffness = 4000
+        float drive:linear:physics:damping = 400
+        double outputs:displacement
+    }
+
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 10000
+        float3 xformOp:rotateXYZ = (-45, 30, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/held_clock_inputs.rhai@
+    }
+}

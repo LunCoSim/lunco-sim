@@ -23,8 +23,8 @@ fn send(target, intents, held) {
 
 fn inputs(target, names) {
     let found = #{};
-    for port in query("ReadPorts", #{api_id:target, port_names:names}).ports {
-        if port.direction == "in" && port.metadata.source == "input surface" {
+    for port in query("ReadPorts", #{api_id:target, port_names:names, direction:"in"}).ports {
+        if port.metadata.source == "input surface" {
             found[port.name] = port.value;
         }
     }

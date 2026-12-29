@@ -80,11 +80,13 @@ remains a human-readable presentation label and must not be used to construct
 scene paths.
 
 The scalar-port prelude provides `read_ports(entity, port_names)`,
+`read_input_ports(entity, port_names)`,
 `read_ports_batch(targets)`, `read_modelica_step_samples(targets)`,
 `write_ports(entity, writes)`,
 `write_ports_batch(batches)`, and `actuator_status(entity, command_port,
-measured_port, rate_port, tolerance, rate_tolerance)`. Port reads include the
-owner's unit, frame, limits, authority, and writability contract. Batch reads
+measured_port, rate_port, tolerance, rate_tolerance)`. A name that is both an
+input and an output reads as the output; `read_input_ports` reads the inputs. Port
+reads include the owner's unit, frame, limits, authority, and writability contract. Batch reads
 share one `sim_tick`; batch writes are admitted as one validated transaction.
 `actuator_status` reports settled only when both the target error and measured
 rate are within their supplied tolerances. Scripts select targets and decide

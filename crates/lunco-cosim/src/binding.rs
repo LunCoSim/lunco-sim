@@ -218,6 +218,28 @@ pub fn on_remove_port_surface(
     revision.request();
 }
 
+/// Retire every connection that has lost an endpoint.
+///
+/// An endpoint leaves with its entity, for example a joint that `DetachJoint`
+/// releases while a model drives it. Its wires carry nothing any more, so they go
+/// with it: this is a change of the topology, not a broken contract. An input that
+/// loses its source keeps the last value it received.
+pub(crate) fn retire_orphaned_connections(world: &mut World) {
+    let mut connections = world.query::<(Entity, &SimConnection)>();
+    let orphaned: Vec<Entity> = connections
+        .iter(world)
+        .filter(|(_, wire)| {
+            [wire.start_element, wire.end_element]
+                .into_iter()
+                .any(|end| end != Entity::PLACEHOLDER && !world.entities().contains(end))
+        })
+        .map(|(edge, _)| edge)
+        .collect();
+    for edge in orphaned {
+        world.despawn(edge);
+    }
+}
+
 /// Bind only after a lifecycle transition requested a new revision.  Missing
 /// endpoints remain pending while the epoch is open; after sealing, an exact
 /// named-port miss is terminal and recorded once here, never in propagation.
@@ -229,6 +251,7 @@ pub fn bind_connections(world: &mut World) {
     if !should_bind {
         return;
     }
+    retire_orphaned_connections(world);
     let (sealed, epoch) = {
         let revision = world.resource::<BindingRevision>();
         (revision.sealed, revision.epoch())
@@ -731,6 +754,41 @@ mod tests {
         world.resource_mut::<BindingRevision>().request();
         world.run_system_once(bind_connections).unwrap();
         assert!(world.get::<BoundConnection>(edge).is_some());
+    }
+
+    #[test]
+    fn a_connection_goes_with_either_of_its_endpoints() {
+        for removed in 0..2 {
+            let (mut world, source, target) = world_with_ports("target");
+            let wire = |start_element, end_element| SimConnection {
+                start_element,
+                start_connector: "source".into(),
+                start_is_input: true,
+                end_element,
+                end_connector: "target".into(),
+                scale: 1.0,
+                offset: 0.0,
+            };
+            let edge = world.spawn(wire(source, target)).id();
+            let other_target = world
+                .spawn((InputPorts::new(&["target"]), EndpointLifecycle::Ready))
+                .id();
+            let other_source = world
+                .spawn((InputPorts::new(&["source"]), EndpointLifecycle::Ready))
+                .id();
+            let kept = world.spawn(wire(other_source, other_target)).id();
+            world.resource_mut::<BindingRevision>().seal_epoch();
+            world.run_system_once(bind_connections).unwrap();
+            assert!(world.get::<BoundConnection>(edge).is_some());
+
+            world.despawn([source, target][removed]);
+            world.resource_mut::<BindingRevision>().request();
+            world.run_system_once(bind_connections).unwrap();
+
+            assert!(!world.entities().contains(edge));
+            assert!(world.get::<BoundConnection>(kept).is_some());
+            assert!(world.resource::<CosimDiagnostics>().faults.is_empty());
+        }
     }
 
     #[test]

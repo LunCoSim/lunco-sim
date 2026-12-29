@@ -17,7 +17,7 @@ fn on_start(me, ctx) {
 fn port(name, port_name) {
     let record = read_ports(find_path(ROOT + "/" + name), [port_name]);
     let v = ();
-    if record != () && record.ports != () { for p in record.ports { if v == () || p.direction != "in" { v = p.value; } } }
+    if record != () && record.ports != () { v = record.ports[0].value; }
     v
 }
 

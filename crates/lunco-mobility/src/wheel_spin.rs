@@ -185,17 +185,12 @@ pub(crate) fn update_wheel_spin(
             ) else {
                 continue;
             };
-            // Decompose in the CONTACT plane (the ray-hit normal), not a flat
+            // Decompose in the CONTACT plane (the contact normal), not a flat
             // wheel basis — the same basis `apply_wheel_drive` applies the force
             // in, so a leaning or side-sloped wheel splits slip correctly.
             if let Some(hit) = contact {
-                let contact_pos = crate::raycast_contact_point(
-                    hub_pos.0,
-                    hub_rot.0,
-                    suspension.rest_length,
-                    r,
-                    f64::from(hit.distance),
-                );
+                let contact_pos =
+                    wheel.contact_point(hub_pos.0, hub_rot.0, suspension.rest_length, &hit);
                 let carrier_vel = body_point_velocity(
                     vlin,
                     vang,

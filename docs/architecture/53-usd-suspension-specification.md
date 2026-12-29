@@ -15,7 +15,7 @@ The repo has two, and they are not interchangeable. Pick by what the spring carr
 | Use for | **raycast wheels** on a reduced vehicle realization | any **physical suspension member** whose load passes through a rigid-body joint: wheels, landing legs, dampers, deployables |
 | Authored as | `PhysxVehicleSuspensionAPI` (+ `LunCoSuspensionAPI` for `restLength`), on the wheel prim or on a suspension prim bound from a `PhysxVehicleWheelAttachmentAPI` | `PhysicsPrismaticJoint` with the standard `PhysicsDriveAPI:linear`; the joint owns axis, anchors, limits, and rotational lock, and the drive owns the axial spring-damper |
 | Parameters | `physxVehicleSuspension:springStrength` / `:springDamperRate`, `lunco:suspension:restLength`, `physxVehicleSuspension:travelDistance` | standard `drive:linear:physics:{targetPosition,targetVelocity,stiffness,damping,maxForce,type}`; `physics:lowerLimit` / `:upperLimit` own the stroke |
-| Ground contact | a **ray** from the attachment finds the ground; no wheel collider carries the load | ordinary rigid-body **contacts** between the foot/pad collider and the ground |
+| Ground contact | the tire's **outline**, swept from the attachment along the suspension, finds the ground; no wheel collider carries the load | ordinary rigid-body **contacts** between the foot/pad collider and the ground |
 | Who integrates the spring | `lunco-mobility`'s `apply_wheel_suspension`, analytically (§3.3) | Avian's native prismatic joint drive in the existing substep solver |
 | Stroke and reaction read from | the `WheelRaycast` / `Suspension` components | the joint's own cosim ports, `displacement` (m, signed) and `force` (N) — `lunco-cosim`'s `JOINT_DISPLACEMENT_PORT` / `JOINT_FORCE_PORT` |
 
@@ -152,7 +152,7 @@ the complete authored mechanism without a LunCo-specific prismatic API.
 
 The two mechanisms fail differently, and this is the difference that matters.
 
-A raycast wheel's spring is fed by a **ray**, so it is immune to what the rest of
+A raycast wheel's spring is fed by a **query**, so it is immune to what the rest of
 the vehicle touches: nothing else can intercept the load. A prismatic strut is
 fed by **ordinary contacts**, so it competes with every other collider on the leg.
 Give the leg a second way to reach the ground and that path takes the load, because
@@ -381,7 +381,14 @@ gravity axis. Missing support is consumed as an unsupported physical state; it i
 never converted into a permanent activation hold or a guessed world-up placement.
 
 ### 3.3. Physics & Visual Updates (`lunco-mobility`)
-* **`apply_wheel_suspension`:** Uses the composed `WheelBodyMount`, native ray hit and shared read-only force state to solve Hooke's spring-damper equations from contact-relative motion. The ground reaction and its dynamic-support opposite act at the same authored ray contact point, retaining the physical lever arm and load-transfer moment.
+* **`apply_wheel_suspension`:** Uses the composed `WheelBodyMount`, swept ground contact and shared read-only force state to solve Hooke's spring-damper equations from contact-relative motion. The ground reaction and its dynamic-support opposite act at the same contact point, retaining the physical lever arm and load-transfer moment.
+
+`sweep_wheel_ground_contacts` moves the outline of the tire, its radius and full
+width, along the suspension and reports the first surface it touches as the
+wheel's one hit. The distance runs to the tire's lowest point, and
+`WheelRaycast::contact_point` gives the touched point, which lies ahead of or
+behind the hub on an edge. A step or a gap is therefore crossed over the arc of
+the tire. A surface touched above the hub is a wall and gives no support.
 
 The reduced wheel cast follows the solved hub frame, including the mounted
 strut orientation and current steering heading. Its local origin is the

@@ -162,8 +162,8 @@ Queries return structured data from the simulation. They use the same `POST /api
 | `FindModel` | `{"query": string, "limit": u64?}` | Fuzzy search across bundled, Twin, admitted source libraries, and open docs. Bundled results remain available in hosts without an active Workspace session; Twin/open-document matches are included when `WorkspacePlugin` is present. |
 | `GetShareLink` | `{"doc_id": u64?}` | Generate a sharing URL for the document source. |
 | `CosimStatus` | `{"include_values": bool?, "include_entities": bool?}` | List USD-driven cosim entities with live telemetry. Both options default to `true`; `include_values: false` omits input/output maps and verbose model/error details, while `include_entities: false` returns only counts, synchronization state, and an aggregate Modelica step profile. |
-| `ReadPorts` | `{"api_id": u64, "port_names": string[]}` | Read selected exposed ports and their owner-supplied type, unit, range, source, authority, and write contract. `port_names` requires 1–128 distinct names discovered with `ListPorts`. |
-| `ReadPortsBatch` | `{"targets": [{"api_id": u64, "port_names": string[]}, ...]}` | Read selected ports for multiple stable entity identities with one shared simulation tick. The selected result is limited to 128 rows across the batch. |
+| `ReadPorts` | `{"api_id": u64, "port_names": string[], "direction": "in" \| "out"?}` | Read selected exposed ports and their owner-supplied type, unit, range, source, authority, and write contract. `port_names` requires 1–128 distinct names discovered with `ListPorts`. |
+| `ReadPortsBatch` | `{"targets": [{"api_id": u64, "port_names": string[], "direction": "in" \| "out"?}, ...]}` | Read selected ports for multiple stable entity identities with one shared simulation tick. The selected result is limited to 128 rows across the batch. |
 | `ReadModelicaStepSamples` | `{"targets": [{"api_id": u64, "input_names": string[], "output_names": string[]}, ...]}` | Read selected inputs and outputs from each Modelica participant's last accepted solver step, including session, step, and simulation-time interval. The selected result is limited to 128 rows across the batch. |
 | `ReadActuatorStatus` | `{"api_id": u64, "command_port": string, "measured_port": string, "rate_port": string, "tolerance": f64, "rate_tolerance": f64}` | Report target, measured value, error, rate, limits, and whether an actuator is within position and motion tolerances. |
 | `InspectVehicleTrail` | `{"id": u64}` | Read bounded solved-wheel contact history and its transient render publication: physical and rendered full widths, current contact, disconnected stroke endpoints, point counts, terrain/contact-mesh projection and terminal publication errors. Registered by the shared visual trail plugin in viewport and GPU recorder hosts. |
@@ -248,7 +248,14 @@ The document snapshot's top-level `revision` advances whenever its diagnostic
 content changes. `DiscoverSchema` lists this contract, including the exactly-
 one-of input rule.
 
-`ReadPorts` and `ReadPortsBatch` are read-only projections of the shared `lunco-port-core::ports::PortRegistry`. Both require exact `port_names` discovered with `ListPorts`; names are never treated as filters or inferred from a prefix. The registry samples only selected names while preserving every declared direction and owner row for each selected name.
+`ReadPorts` and `ReadPortsBatch` are read-only projections of the shared `lunco-port-core::ports::PortRegistry`. Both require exact `port_names` discovered with `ListPorts`; names are never treated as filters or inferred from a prefix. The registry samples only selected names.
+
+Each requested name answers with exactly one row, in the order of the request. A
+name can be both an input and an output of one entity: the `angle` of a driven
+joint is its commanded target and its measured angle. Without `direction` the row
+is the output, and the input only when no output has that name, which is the rule
+of `port(id, name)` in Rhai. `direction: "in"` reads the input, and `direction:
+"out"` accepts outputs only. `ListPorts` lists both sides.
 `ReadModelicaStepSamples` reads the exact input vector sent to a Modelica solver and the output vector returned by that same accepted step. Each participant's sample carries its session and step identities plus the input and output times; `sample: ()` means no step has been accepted in the current session. Its `sim_tick` records when the query read the participant snapshots, while the per-participant times identify the solver transaction itself.
 Each returned port has `value` (`f64` when sampled, `()` when the declared
 owner has no live sample), `metadata.type` (currently `scalar`), optional
@@ -256,6 +263,8 @@ typed `unit`, optional `frame`, optional inclusive `range` bounds, the owning
 `source`, current control `authority`, and `writable`. Consumers must use
 `writable` and the declared bounds before sending `SetPorts`; the command path
 remains authoritative and rejects undeclared inputs rather than creating them.
+A value that misses a limit only by rounding (at most 10⁻¹² of the larger limit)
+is written as that limit; any larger excess is rejected.
 Input writes and fast-path input locators use the same precedence-winning
 declared owner. A selected owner's refusal is terminal; it cannot redirect the
 write to a lower-precedence owner. Live `RunLint` reports duplicate public

@@ -15,7 +15,7 @@
 
 use bevy::prelude::*;
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneChangeBatch, prim_index::UsdPrimIndex};
-use lunco_usd_bevy_stage::{UsdRead, UsdStageAsset};
+use lunco_usd_bevy_stage::{UsdInstanceRoot, UsdRead, UsdStageAsset};
 use openusd::sdf::Path as SdfPath;
 use openusd_schemas::lux::tokens as ltok;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -1108,7 +1108,12 @@ pub(crate) fn apply_transform_edits_live(
             });
         }
     }
-    for (entity, channels, transform, translation) in transforms {
+    for (entity, mut channels, transform, translation) in transforms {
+        // Whoever spawned an instance owns the place of its root.
+        if world.get::<UsdInstanceRoot>(entity).is_some() {
+            channels.translate = false;
+            channels.rotate = false;
+        }
         if channels.translate {
             seat_authored_translate(world, entity, translation);
         }

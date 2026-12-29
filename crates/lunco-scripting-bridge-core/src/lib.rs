@@ -1560,13 +1560,25 @@ pub fn query_answer<B: ValueBuilder>(b: &B, id: u64) -> B::Value {
 // simulation uses — language-neutral, so rhai and python share it.
 
 /// Read a co-sim port value on entity `gid`. `None` means the canonical
-/// co-simulation namespace has no port with that name. The scripting `get` verb
+/// co-simulation namespace has no port with that name. A name that is both an
+/// input and an output gives the output. The scripting `get` verb
 /// consults it after the generic reflected component namespace.
 pub fn read_port(gid: u64, name: &str) -> Option<f64> {
     with_world(|world| {
         let entity = resolve_entity(world, gid)?;
         let registry = world.get_resource::<lunco_port_core::ports::PortRegistry>()?;
         registry.read_port(world, entity, name)
+    })
+    .flatten()
+}
+
+/// Read the **input** named `name` on entity `gid`, also where an output has the
+/// same name. `None` means the entity has no such input.
+pub fn read_input_port(gid: u64, name: &str) -> Option<f64> {
+    with_world(|world| {
+        let entity = resolve_entity(world, gid)?;
+        let registry = world.get_resource::<lunco_port_core::ports::PortRegistry>()?;
+        registry.read_input_port(world, entity, name)
     })
     .flatten()
 }

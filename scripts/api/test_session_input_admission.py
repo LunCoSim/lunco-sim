@@ -153,14 +153,9 @@ def wait_for_input_value(
     deadline = time.monotonic() + TIMEOUT_S
     while time.monotonic() < deadline:
         ports = execute(
-            session, "ReadPorts", {"api_id": target_gid, "port_names": [name]}
+            session, "ReadPorts", {"api_id": target_gid, "port_names": [name], "direction": "in"}
         ).get("ports") or []
-        if any(
-            port.get("name") == name
-            and port.get("direction") == "in"
-            and port.get("value") == value
-            for port in ports
-        ):
+        if any(port.get("value") == value for port in ports):
             return
         time.sleep(0.02)
     raise RuntimeError(
@@ -215,13 +210,10 @@ def wait_for_port_values(
     deadline = time.monotonic() + TIMEOUT_S
     while time.monotonic() < deadline:
         ports = execute(
-            session, "ReadPorts", {"api_id": target_gid, "port_names": list(expected)}
+            session, "ReadPorts",
+            {"api_id": target_gid, "port_names": list(expected), "direction": "in"},
         ).get("ports") or []
-        actual = {
-            port.get("name"): port.get("value")
-            for port in ports
-            if port.get("direction") == "in"
-        }
+        actual = {port.get("name"): port.get("value") for port in ports}
         if all(actual.get(name) == value for name, value in expected.items()):
             return
         time.sleep(0.02)

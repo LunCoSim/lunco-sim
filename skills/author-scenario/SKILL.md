@@ -141,7 +141,10 @@ are delivered on an eligible scenario pass.
 
 Use `simulation_dependencies(me, ctx)` to declare simulation-clock Modelica
 port/event dependencies, generic live entities accessed through direct
-`get`, `port`, `ReadPorts`, or direct mutation, and broad API query providers.
+`get`, `port`, `input_port`, `ReadPorts`, or direct mutation, and broad API query
+providers. A name that is both an output and an input of one entity, such as a
+driven joint's `angle`, reads as the output through `port` and `read_ports`; read
+the commanded value with `input_port` or `read_input_ports`.
 The owner uses the plan for startup admission and runtime access checks. Return
 all five plan arrays even when empty. Omitting a field is a source error:
 

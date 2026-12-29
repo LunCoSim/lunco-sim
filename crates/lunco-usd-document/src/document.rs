@@ -2906,10 +2906,7 @@ impl<'a> UsdEditSession<'a> {
                 // hardest to spot.
                 let conv = self.composed_stage_convention()?;
                 let authored = conv.stage_point_d(DVec3::from_array(value)).to_array();
-                stage
-                    .create_attribute(format!("{path}.xformOp:translate"), "double3")
-                    .map_err(author_err)?
-                    .set(authored)
+                author::author_xform_channel(&stage, &path, "xformOp:translate", authored)
                     .map_err(author_err)?;
                 let restore_order = append_op.then(|| {
                     let mut order = composed_order.clone();
@@ -3162,11 +3159,7 @@ impl<'a> UsdEditSession<'a> {
                     "xformOp:scale" => conv.stage_scale_vec_d(DVec3::from_array(value)).to_array(),
                     _ => unreachable!(),
                 };
-                stage
-                    .create_attribute(format!("{path}.{name}"), "double3")
-                    .map_err(author_err)?
-                    .set(authored)
-                    .map_err(author_err)?;
+                author::author_xform_channel(&stage, &path, &name, authored).map_err(author_err)?;
                 if let Some(order) = &order {
                     stage
                         .create_attribute(format!("{path}.xformOpOrder"), "token[]")
@@ -3206,10 +3199,7 @@ impl<'a> UsdEditSession<'a> {
                 // Convert the local rotation in double precision at the stage boundary.
                 let conv = self.composed_stage_convention()?;
                 let authored = conv.stage_euler_xyz_deg(value);
-                stage
-                    .create_attribute(format!("{path}.xformOp:rotateXYZ"), "double3")
-                    .map_err(author_err)?
-                    .set(authored)
+                author::author_xform_channel(&stage, &path, "xformOp:rotateXYZ", authored)
                     .map_err(author_err)?;
                 let restore_order = append_op.then(|| {
                     let mut order = composed_order.clone();
@@ -3270,10 +3260,7 @@ impl<'a> UsdEditSession<'a> {
                 stage.override_prim(&prim_sdf).map_err(author_err)?;
                 let conv = self.composed_stage_convention()?;
                 let authored = conv.stage_scale_vec_d(DVec3::from_array(value)).to_array();
-                stage
-                    .create_attribute(format!("{path}.xformOp:scale"), "double3")
-                    .map_err(author_err)?
-                    .set(authored)
+                author::author_xform_channel(&stage, &path, "xformOp:scale", authored)
                     .map_err(author_err)?;
                 let restore_order = append_op.then(|| {
                     let mut order = composed_order.clone();

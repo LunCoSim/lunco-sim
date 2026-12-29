@@ -4819,7 +4819,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `poses` | `Vec < RuntimePose >` |  Complete live poses. Targets must not be ancestors of one another. |
-| `bodies` | `Vec < BodyParticipation >` |  Independent bodies and all their attached contact shapes. |
+| `bodies` | `Vec < BodyParticipation >` |  Bodies with all their attached contact shapes. Bodies that joints tie together are named together, and their joints follow. |
 | `colliders` | `Vec < ParticipationSwitch >` |  Individual admitted shapes outside the requested bodies. |
 | `occluders` | `Vec < ParticipationSwitch >` |  Admitted sight-line blockers, independent of contact shapes. |
 | `views` | `Vec < SceneViewBatch >` |  Presentation writes to publish with this transition. |

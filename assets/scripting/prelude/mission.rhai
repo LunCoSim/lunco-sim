@@ -284,11 +284,8 @@ fn port_value(text) {
     let id = __timeline_prim(at.prim, false);
     if id == () || id <= 0 { return (); }
     let record = read_ports(id, [at.port]);
-    let v = ();
-    if record != () && record.ports != () {
-        for p in record.ports { if v == () || p.direction != "in" { v = p.value; } }
-    }
-    v
+    if record == () || record.ports == () { return (); }
+    record.ports[0].value
 }
 
 /// Does `[ "/Prim/Path.port", ">", value ]` hold now? A port that is not there yet does not.

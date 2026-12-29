@@ -450,11 +450,13 @@ impl CanonicalStage {
             .map_err(|error| anyhow!("invalid stage convention: {error}"))?
             .stage_point_d(bevy::math::DVec3::from_array(value))
             .to_array();
-        self.stage
-            .create_attribute(format!("{}.xformOp:translate", path.as_str()), "double3")
-            .map_err(|e| anyhow!("author translate at {path}: {e}"))?
-            .set(value)
-            .map_err(|e| anyhow!("set translate at {path}: {e}"))?;
+        lunco_usd_authoring::author::author_xform_channel(
+            &self.stage,
+            path.as_str(),
+            "xformOp:translate",
+            value,
+        )
+        .map_err(|e| anyhow!("author translate at {path}: {e}"))?;
         self.insert_xform_op(path, "xformOp:translate")
     }
 
@@ -469,11 +471,13 @@ impl CanonicalStage {
         let value = crate::stage_convention(&self.view())
             .map_err(|error| anyhow!("invalid stage convention: {error}"))?
             .stage_euler_xyz_deg(value);
-        self.stage
-            .create_attribute(format!("{}.xformOp:rotateXYZ", path.as_str()), "double3")
-            .map_err(|e| anyhow!("author rotate at {path}: {e}"))?
-            .set(value)
-            .map_err(|e| anyhow!("set rotate at {path}: {e}"))?;
+        lunco_usd_authoring::author::author_xform_channel(
+            &self.stage,
+            path.as_str(),
+            "xformOp:rotateXYZ",
+            value,
+        )
+        .map_err(|e| anyhow!("author rotate at {path}: {e}"))?;
         self.insert_xform_op(path, "xformOp:rotateXYZ")
     }
 
@@ -488,11 +492,13 @@ impl CanonicalStage {
         let value = crate::stage_convention(&self.view())
             .map_err(|error| anyhow!("invalid stage convention: {error}"))?
             .stage_scale_vec_d(bevy::math::DVec3::from_array(value));
-        self.stage
-            .create_attribute(format!("{}.xformOp:scale", path.as_str()), "double3")
-            .map_err(|e| anyhow!("author scale at {path}: {e}"))?
-            .set(value.to_array())
-            .map_err(|e| anyhow!("set scale at {path}: {e}"))?;
+        lunco_usd_authoring::author::author_xform_channel(
+            &self.stage,
+            path.as_str(),
+            "xformOp:scale",
+            value.to_array(),
+        )
+        .map_err(|e| anyhow!("author scale at {path}: {e}"))?;
         self.insert_xform_op(path, "xformOp:scale")
     }
 

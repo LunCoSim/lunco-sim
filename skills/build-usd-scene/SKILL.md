@@ -123,7 +123,9 @@ environment or silently choose a second clock.
 The engine runs in **one fixed canonical frame: Y-up, right-handed, −Z-forward,
 SI metres, f64.** Any external asset (USD `upAxis`/`metersPerUnit`, glTF, Blender)
 is converted **once, at the importer** — never branch on convention in your own
-placement math. A `position` you pass to `SpawnEntity` is Y-up metres.
+placement math. A `position` you pass to `SpawnEntity` is Y-up metres. It and
+`rotation` replace the translation and rotation that the asset's root authors; the
+root's scale stays.
 
 ## The command surface
 

@@ -28,7 +28,7 @@
 use std::sync::Arc;
 
 use bevy::ecs::query::QueryState;
-use bevy::math::DVec3;
+use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use lunco_api::queries::{
     ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQueryResult, api_param_array,
@@ -38,13 +38,13 @@ use lunco_api::registry::ApiEntityRegistry;
 use lunco_api_core::{ApiErrorCode, ApiValue, api_value};
 use lunco_spatial::coords::GridPos;
 use lunco_terrain_core::{
-    AspectField, BoundedHeightSource, ElevationField, HeightSource, SlopeField, Square,
-    SurfaceField, field_map, normal_at_bounded,
+    AspectField, ElevationField, HeightSource, SlopeField, Square, SurfaceField, field_map,
 };
 
 use crate::oracle::DemHeightField;
 use crate::oracle::SurfaceOracle;
 use crate::stream_viz::{TerrainDetailDemands, TerrainStreamStatus};
+use crate::surface_query::{PosedTerrain, TerrainPoseInPhysicsFrame};
 
 /// Largest raster a single `TerrainField` query may materialise per side (256×256 =
 /// 65 k texels). A deliberate readback for a tool/analyst, not a streaming path — the
@@ -53,10 +53,40 @@ const FIELD_MAX_RES: usize = 256;
 /// Maximum points returned by one analytic terrain sample request.
 const HEIGHTS_MAX_POINTS: usize = 4096;
 
+/// One analytic terrain with its committed pose in the active physics frame.
+struct PlacedTerrain {
+    entity: Entity,
+    oracle: Arc<SurfaceOracle>,
+    position: DVec3,
+    rotation: DQuat,
+}
+
+impl PlacedTerrain {
+    fn new((entity, field, pose): (Entity, &DemHeightField, &TerrainPoseInPhysicsFrame)) -> Self {
+        Self {
+            entity,
+            oracle: field.0.clone(),
+            position: pose.position,
+            rotation: pose.rotation,
+        }
+    }
+
+    fn posed(&self) -> PosedTerrain<'_> {
+        PosedTerrain {
+            oracle: self.oracle.as_ref(),
+            position: self.position,
+            rotation: self.rotation,
+        }
+    }
+}
+
 /// The analytic DEM terrains of a World at one moment. Every query that reports
 /// the height of the ground samples it here.
+///
+/// A terrain counts from the moment its pose in the active physics frame is
+/// published. Until then it is still loading, and no place on it is known.
 pub struct TerrainHeightSampler {
-    terrains: Vec<(Entity, Arc<SurfaceOracle>)>,
+    terrains: Vec<PlacedTerrain>,
     /// Central-difference step for normals, metres; the DEM sample spacing when
     /// the caller names none.
     eps: Option<f64>,
@@ -81,45 +111,35 @@ impl TerrainHeightSampler {
     pub fn new(world: &World, params: &ApiValue, query_name: &str) -> Result<Self, ApiQueryError> {
         Ok(Self {
             eps: optional_height_eps(params, query_name)?,
-            terrains: height_terrains(world, query_name)?,
+            terrains: placed_terrains(world, query_name)?,
         })
     }
 
     /// Take terrains that a system has already queried, with the DEM sample
     /// spacing as the step for normals.
     pub fn of_terrains<'a>(
-        terrains: impl IntoIterator<Item = (Entity, &'a DemHeightField)>,
+        terrains: impl IntoIterator<Item = (Entity, &'a DemHeightField, &'a TerrainPoseInPhysicsFrame)>,
     ) -> Self {
         Self {
             eps: None,
-            terrains: terrains
-                .into_iter()
-                .map(|(entity, field)| (entity, field.0.clone()))
-                .collect(),
+            terrains: terrains.into_iter().map(PlacedTerrain::new).collect(),
         }
     }
 
     /// The ground at grid-absolute `(x, z)`, or `None` when no DEM covers it.
     pub fn sample(&self, x: f64, z: f64) -> Option<TerrainHeightSample> {
-        let point = GridPos(DVec3::new(x, 0.0, z));
-        self.terrains.iter().find_map(|(terrain, oracle)| {
-            let height = crate::surface_query::height_in_footprint(oracle.as_ref(), point)?;
+        self.terrains.iter().find_map(|terrain| {
+            let posed = terrain.posed();
+            let local = posed.local_at(x, z)?;
             let eps = self
                 .eps
-                .unwrap_or_else(|| oracle.spacing() as f64)
-                .max(1e-6);
-            let normal = normal_at_bounded(
-                oracle.as_ref(),
-                point.0.x,
-                point.0.z,
-                eps,
-                oracle.domain_half_extent() as f64,
-            );
+                .unwrap_or_else(|| f64::from(terrain.oracle.spacing()));
+            let normal = posed.normal(local, eps);
             Some(TerrainHeightSample {
-                terrain: *terrain,
-                height,
-                normal,
-                slope: normal[1].clamp(-1.0, 1.0).acos(),
+                terrain: terrain.entity,
+                height: posed.frame_height(local),
+                normal: normal.to_array(),
+                slope: normal.y.clamp(-1.0, 1.0).acos(),
             })
         })
     }
@@ -145,20 +165,16 @@ impl TerrainHeightSample {
     }
 }
 
-fn height_terrains(
-    world: &World,
-    query_name: &str,
-) -> Result<Vec<(Entity, Arc<SurfaceOracle>)>, ApiQueryError> {
-    let Some(mut query) = QueryState::<(Entity, &DemHeightField)>::try_new(world) else {
+fn placed_terrains(world: &World, query_name: &str) -> Result<Vec<PlacedTerrain>, ApiQueryError> {
+    let Some(mut query) =
+        QueryState::<(Entity, &DemHeightField, &TerrainPoseInPhysicsFrame)>::try_new(world)
+    else {
         return Err(ApiQueryError::new(
             ApiErrorCode::InternalError,
             format!("{query_name}: DEM query is unavailable"),
         ));
     };
-    Ok(query
-        .iter(world)
-        .map(|(entity, field)| (entity, field.0.clone()))
-        .collect())
+    Ok(query.iter(world).map(PlacedTerrain::new).collect())
 }
 
 fn optional_height_eps(params: &ApiValue, query_name: &str) -> Result<Option<f64>, ApiQueryError> {
@@ -388,32 +404,22 @@ impl ApiQueryProvider for TerrainFieldProvider {
                     )
                 })?,
         };
-        let center = GridPos(DVec3::new(x, 0.0, z));
-
-        // Snapshot DEM terrains, releasing the world borrow (see `TerrainHeight`).
-        let Some(mut q) = QueryState::<(Entity, &DemHeightField)>::try_new(world) else {
-            return Err(ApiQueryError::new(
-                ApiErrorCode::InternalError,
-                "TerrainField: DEM query is unavailable",
-            ));
-        };
-        let terrains: Vec<Arc<SurfaceOracle>> = q.iter(world).map(|(_, hf)| hf.0.clone()).collect();
-
-        // First terrain whose footprint covers the region centre wins. The DEM
-        // frame IS the grid frame (see `TerrainHeight`), so the grid-absolute
-        // centre addresses the oracle directly, in f64 (`.0` at the oracle
-        // boundary — `Square` is DEM-frame math).
-        for oracle in terrains {
-            let hx = oracle.domain_half_extent() as f64;
-            if center.0.x.abs() + half > hx || center.0.z.abs() + half > hx {
+        // The first terrain that covers the whole region wins. The raster is
+        // sampled in the active physics frame, so its elevation, slope and aspect
+        // are those of the ground where it stands.
+        for terrain in placed_terrains(world, "TerrainField")? {
+            let posed = terrain.posed();
+            let covered = [(-half, -half), (-half, half), (half, -half), (half, half)]
+                .into_iter()
+                .all(|(dx, dz)| posed.local_at(x + dx, z + dz).is_some());
+            if !covered {
                 continue;
             }
             let region = Square {
-                center: [center.0.x, center.0.z],
+                center: [x, z],
                 half,
             };
-            let bounded = BoundedHeightSource::new(oracle.as_ref(), hx);
-            let data = field_map(field.as_ref(), &bounded, &region, res);
+            let data = field_map(field.as_ref(), &posed, &region, res);
             let (mut min, mut max) = (f32::INFINITY, f32::NEG_INFINITY);
             for &v in &data {
                 min = min.min(v);
@@ -460,7 +466,7 @@ fn parse_point(v: Option<&ApiValue>) -> Option<GridPos> {
 }
 
 /// `TerrainRaycast` — does terrain relief block a ray? Resolves the composed DEM
-/// oracle in the grid-absolute frame; generic geometry, no physics, no domain.
+/// oracle at the terrain's pose in the grid-absolute frame; generic geometry, no physics, no domain.
 ///
 /// params: `{ origin:[x,y,z], target:[x,y,z] }` **or** `{ origin, dir:[x,y,z],
 /// max?:f64 }`. `origin`/`target`/`dir` also accept `{x,y,z}` maps. `max`
@@ -556,27 +562,25 @@ impl ApiQueryProvider for TerrainRaycastProvider {
             ));
         };
 
-        let Some(mut q) = QueryState::<(Entity, &DemHeightField)>::try_new(world) else {
-            return Err(ApiQueryError::new(
-                ApiErrorCode::InternalError,
-                "TerrainRaycast: DEM query is unavailable",
-            ));
-        };
-        let terrains: Vec<(Entity, Arc<SurfaceOracle>)> =
-            q.iter(world).map(|(e, hf)| (e, hf.0.clone())).collect();
-
         // Use the same composed-surface ray query as cursor picking. A bounded
         // failure is a query error, never an apparent clear ray.
         let mut best: Option<(f64, GridPos, Entity)> = None;
-        for (entity, oracle) in terrains {
-            let hit =
-                crate::oracle::raycast_surface_distance(oracle.as_ref(), origin.0, dir, max, 0.05)
-                    .map_err(|error| {
-                        ApiQueryError::new(
-                            ApiErrorCode::InternalError,
-                            format!("TerrainRaycast could not certify the surface: {error}"),
-                        )
-                    })?;
+        for terrain in placed_terrains(world, "TerrainRaycast")? {
+            let entity = terrain.entity;
+            let inverse = terrain.rotation.inverse();
+            let hit = crate::oracle::raycast_surface_distance(
+                terrain.oracle.as_ref(),
+                inverse * (origin.0 - terrain.position),
+                inverse * dir,
+                max,
+                0.05,
+            )
+            .map_err(|error| {
+                ApiQueryError::new(
+                    ApiErrorCode::InternalError,
+                    format!("TerrainRaycast could not certify the surface: {error}"),
+                )
+            })?;
             if let Some(t) = hit {
                 if best.is_none_or(|(bt, _, _)| t < bt) {
                     best = Some((t, origin + dir * t, entity));
@@ -1140,11 +1144,85 @@ mod tests {
             half_extent: 10.0,
             heights,
         };
+        let oracle = Arc::new(SurfaceOracle::bare(Arc::new(grid)));
         world
-            .spawn(DemHeightField(Arc::new(SurfaceOracle::bare(Arc::new(
-                grid,
-            )))))
+            .spawn((DemHeightField(oracle), pose(DVec3::ZERO, DQuat::IDENTITY)))
             .id()
+    }
+
+    fn pose(position: DVec3, rotation: DQuat) -> TerrainPoseInPhysicsFrame {
+        TerrainPoseInPhysicsFrame {
+            frame: Entity::PLACEHOLDER,
+            position,
+            rotation,
+        }
+    }
+
+    /// The tilted terrain is a plane, so every answer has a closed form at any
+    /// pose: `n · (p − c) = 0` with the plane's turned normal `n`.
+    #[test]
+    fn every_query_answers_where_the_terrain_stands() {
+        let position = DVec3::new(300.0, 500.0, -40.0);
+        for rotation in [
+            DQuat::IDENTITY,
+            DQuat::from_rotation_y(0.7),
+            DQuat::from_rotation_y(-1.1) * DQuat::from_rotation_z(0.35),
+        ] {
+            let mut world = World::new();
+            let terrain = tilted_terrain(&mut world);
+            world.entity_mut(terrain).insert(pose(position, rotation));
+            let normal = rotation * DVec3::new(-0.1, 1.0, 0.0).normalize();
+            let ground = |x: f64, z: f64| {
+                position.y - (normal.x * (x - 300.0) + normal.z * (z + 40.0)) / normal.y
+            };
+            let (x, z) = (302.0, -43.0);
+            let d = ok_data(
+                TerrainHeightProvider.execute(&world, &api_value!({"x": x, "z": z, "eps": 1.0})),
+            );
+            assert_eq!(field(&d, "found").as_bool(), Some(true), "{rotation:?}");
+            assert!(
+                (number(field(&d, "height")) - ground(x, z)).abs() < 1e-6,
+                "{d:?}"
+            );
+            for (axis, value) in array(field(&d, "normal")).iter().enumerate() {
+                assert!((number(value) - normal[axis]).abs() < 1e-6, "{d:?}");
+            }
+            assert!(
+                (number(field(&d, "slope")) - normal.y.acos()).abs() < 1e-6,
+                "{d:?}"
+            );
+
+            let d = ok_data(TerrainFieldProvider.execute(
+                &world,
+                &api_value!({"field": "elevation", "x": x, "z": z, "half": 2.0, "res": 2}),
+            ));
+            let corner = number(&array(field(&d, "data"))[0]);
+            assert!((corner - ground(x - 1.0, z - 1.0)).abs() < 1e-3, "{d:?}");
+
+            let d = ok_data(TerrainRaycastProvider.execute(
+                &world,
+                &api_value!({"origin": [x, 520.0, z], "dir": [0.0, -1.0, 0.0]}),
+            ));
+            let hit = number(&array(field(&d, "point"))[1]);
+            // The query lifts nothing: its margin lowers the surface by 5 cm.
+            assert!((hit - ground(x, z)).abs() < 0.06, "{d:?}");
+
+            // No terrain stands around the frame origin.
+            let d =
+                ok_data(TerrainHeightProvider.execute(&world, &api_value!({"x": 5.0, "z": 0.0})));
+            assert_eq!(field(&d, "found").as_bool(), Some(false));
+        }
+    }
+
+    #[test]
+    fn a_terrain_without_a_published_pose_is_not_ground_yet() {
+        let mut world = World::new();
+        let terrain = tilted_terrain(&mut world);
+        world
+            .entity_mut(terrain)
+            .remove::<TerrainPoseInPhysicsFrame>();
+        let d = ok_data(TerrainHeightProvider.execute(&world, &api_value!({"x": 5.0, "z": 0.0})));
+        assert_eq!(field(&d, "found").as_bool(), Some(false));
     }
 
     fn ok_data(result: ApiQueryResult) -> ApiValue {

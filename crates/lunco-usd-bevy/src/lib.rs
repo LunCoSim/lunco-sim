@@ -675,6 +675,7 @@ fn instantiate_usd_prim(
     prim_path: &UsdPrimPath,
     existing_vis: Option<&Visibility>,
     existing_tf: Option<&Transform>,
+    placement: Option<Transform>,
     inherited_member: Option<&UsdInstanceMember>,
     parent_grid: Option<&Grid>,
     preview_only: bool,
@@ -706,6 +707,7 @@ fn instantiate_usd_prim(
         prim_path,
         existing_vis,
         existing_tf,
+        placement,
         inherited_member,
         parent_grid,
         preview_only,
@@ -735,6 +737,7 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
     prim_path: &UsdPrimPath,
     existing_vis: Option<&Visibility>,
     existing_tf: Option<&Transform>,
+    placement: Option<Transform>,
     inherited_member: Option<&UsdInstanceMember>,
     parent_grid: Option<&Grid>,
     preview_only: bool,
@@ -1530,10 +1533,19 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
             }
         };
         // An authored stack owns the complete pose, including zero translation,
-        // identity rotation and authored scale. A primitive that alone uses its
-        // frame composes its geometry basis exactly once onto that pose, not
-        // onto the previous visual projection.
-        let mut transform = usd_tf.unwrap_or_else(|| existing_tf.cloned().unwrap_or_default());
+        // identity rotation and authored scale. The root of a spawned instance is
+        // the exception: whoever spawned it owns its place, as a scene's own
+        // translation and rotation of a referenced asset override the asset's, and
+        // the asset keeps its scale. A primitive that alone uses its frame composes
+        // its geometry basis exactly once onto that pose, not onto the previous
+        // visual projection.
+        let mut transform = match placement {
+            Some(placement) => Transform {
+                scale: usd_tf.map_or(placement.scale, |authored| authored.scale),
+                ..placement
+            },
+            None => usd_tf.unwrap_or_else(|| existing_tf.cloned().unwrap_or_default()),
+        };
         match geometry_basis.filter(|_| !frame_is_shared) {
             Some(basis) => {
                 transform.rotation *= basis;
@@ -1598,11 +1610,15 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
                 return;
             }
         };
-        let mut cell = CellCoord::default();
-        if let Some(position) = exact_translation {
-            (cell, transform.translation) = match parent_grid {
-                Some(grid) => grid.translation_to_grid(position),
-                None => (cell, position.as_vec3()),
+        let mut cell = None;
+        if let Some(position) = exact_translation.filter(|_| placement.is_none()) {
+            transform.translation = match parent_grid {
+                Some(grid) => {
+                    let (coordinate, local) = grid.translation_to_grid(position);
+                    cell = Some(coordinate);
+                    local
+                }
+                None => position.as_vec3(),
             };
             commands
                 .entity(entity)
@@ -1615,12 +1631,17 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
             InheritedVisibility::default(),
             ViewVisibility::default(),
         );
-        if parent_grid.is_some() {
-            commands
-                .entity(entity)
-                .try_insert((cell, spatial_projection));
-        } else {
-            commands.entity(entity).try_insert(spatial_projection);
+        let mut projected = commands.entity(entity);
+        projected.try_insert(spatial_projection);
+        match cell {
+            Some(cell) => {
+                projected.try_insert(cell);
+            }
+            // Without an authored translation the entity stays in its cell.
+            None if parent_grid.is_some() => {
+                projected.try_insert_if_new(CellCoord::default());
+            }
+            None => {}
         }
 
         // Tag entities carrying any authored animated channel (xform, visibility,
@@ -2340,6 +2361,8 @@ fn process_queued_usd_visuals(
             Option<&Visibility>,
             Option<&Transform>,
             Option<&UsdInstanceMember>,
+            Has<UsdInstanceRoot>,
+            Option<&UsdPoseGeometryBasis>,
         ),
         (
             With<UsdSceneProjectionQueued>,
@@ -2416,9 +2439,15 @@ fn process_queued_usd_visuals(
         };
         visual_state.queued_entities.remove(&entity);
         visited += 1;
-        let Ok((entity, prim_path, vis, tf, member)) = q.get(entity) else {
+        let Ok((entity, prim_path, vis, tf, member, instance_root, basis)) = q.get(entity) else {
             continue;
         };
+        // The stored rotation of an earlier projection includes the geometry
+        // basis, which this projection composes again.
+        let placement = tf.filter(|_| instance_root).map(|tf| Transform {
+            rotation: basis.map_or(tf.rotation, |basis| tf.rotation * basis.0.inverse()),
+            ..*tf
+        });
         if stages.get(&prim_path.stage_handle).is_none() {
             continue;
         }
@@ -2481,6 +2510,7 @@ fn process_queued_usd_visuals(
             prim_path,
             vis,
             tf,
+            placement,
             member,
             parent_grid,
             preview_only,

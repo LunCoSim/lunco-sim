@@ -21,12 +21,9 @@ fn simulation_dependencies(me, ctx) {
 }
 
 fn input_port_value(target, name) {
-    let ports = query("ReadPorts", #{ api_id: target, port_names: [name] });
+    let ports = query("ReadPorts", #{ api_id: target, port_names: [name], direction: "in" });
     if ports == () || ports.ports == () { return (); }
-    for port in ports.ports {
-        if port.name == name && port.direction == "in" { return port.value; }
-    }
-    ()
+    ports.ports[0].value
 }
 
 fn finish_test(me, failures) {
@@ -92,7 +89,8 @@ fn on_tick(me, ctx) {
             "a non-input scene root must not expose a fabricated piloted sample"));
         // The body's 10 kg are authored; its cube alone would weigh something else.
         let clean = find_path("/PortOwnerCollision/CleanCase");
-        let masses = read_ports(clean, ["mass"]).ports.map(|port| port.value);
+        let masses = query("ListPorts", #{ api_id: clean }).ports
+            .filter(|port| port.name == "mass").map(|port| port.value);
         failures.push(t_true(masses == [10.0],
             "a rigid body with a shape must list one `mass`, its own 10 kg, got " + masses.to_string()));
         failures.push(t_true(collisions.len() == 1,

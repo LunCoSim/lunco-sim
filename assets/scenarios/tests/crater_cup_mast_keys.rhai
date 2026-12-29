@@ -31,8 +31,8 @@ fn bound_key(bindings, intent) {
 }
 
 fn port(name) {
-    for p in query("ReadPorts", #{api_id: find_path(SCOUT), port_names: [name]}).ports {
-        if p.direction == "in" && p.name == name && p.metadata.source == "input surface" { return p.value; }
+    for p in query("ReadPorts", #{api_id: find_path(SCOUT), port_names: [name], direction: "in"}).ports {
+        if p.name == name && p.metadata.source == "input surface" { return p.value; }
     }
     ()
 }
