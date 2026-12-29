@@ -17,15 +17,18 @@ use bevy::{
     },
     pbr::{
         EARLY_SHADOW_PASS, GpuMeshPreprocessPlugin, LATE_SHADOW_PASS, LightEntity,
-        PreprocessBindGroups, RetainedShadowMaps, Shadow, ShadowView, SkipGpuPreprocess,
-        ViewLightEntities, allocate_uniforms, early_gpu_preprocess,
+        PreprocessBindGroups, RetainedShadowMaps, Shadow, ShadowMapTolerance, ShadowView,
+        SkipGpuPreprocess, ViewLightEntities, allocate_uniforms, early_gpu_preprocess,
         early_prepass_build_indirect_parameters, late_gpu_preprocess,
         late_prepass_build_indirect_parameters, main_build_indirect_parameters,
         per_view_shadow_pass, prepare_lights, shared_shadow_pass, unpack_bins,
     },
-    prelude::{App, Entity, Has, IntoScheduleConfigs, IntoSystem, Or, Query, Res, With, Without},
+    prelude::{
+        App, DetectChangesMut, Entity, Has, IntoScheduleConfigs, IntoSystem, Or, Query, Res,
+        ResMut, With, Without,
+    },
     render::{
-        Render, RenderApp, RenderSystems,
+        Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
         batching::gpu_preprocessing::GpuPreprocessingSupport,
         diagnostic::{DiagnosticsRecorder, RecordDiagnostics, RenderDiagnosticsPlugin},
         occlusion_culling::OcclusionCulling,
@@ -35,6 +38,7 @@ use bevy::{
     },
 };
 use lunco_render::ShadowMapWork;
+use lunco_time::RecordingClockState;
 
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 struct SharedShadowView;
@@ -266,6 +270,9 @@ pub(super) fn build(app: &mut App) {
     };
 
     let work = ShadowMapWork::default();
+    render_app
+        .init_resource::<ShadowMapTolerance>()
+        .add_systems(ExtractSchedule, extract_shadow_map_tolerance);
     render_app.insert_resource(work.clone()).add_systems(
         Render,
         (
@@ -276,6 +283,29 @@ pub(super) fn build(app: &mut App) {
         ),
     );
     app.insert_resource(work);
+}
+
+/// How far a lamp or an object may creep before its shadow is drawn again. Parked
+/// vehicles creep by micrometres a second. The finest shadow texel of a lamp is
+/// several times as wide as this, some centimetres in front of it.
+const RESTING: ShadowMapTolerance = ShadowMapTolerance {
+    distance: 2.0e-5,
+    texels: 1.0 / 64.0,
+};
+
+/// A picture of a take must not depend on what was drawn before the take, so a
+/// recorder that holds the clock gets a new map after any change.
+fn extract_shadow_map_tolerance(
+    clock: Extract<Option<Res<RecordingClockState>>>,
+    mut tolerance: ResMut<ShadowMapTolerance>,
+) {
+    let recorded = clock.as_ref().is_some_and(|clock| clock.held);
+    let wanted = if recorded {
+        ShadowMapTolerance::default()
+    } else {
+        RESTING
+    };
+    tolerance.set_if_neq(wanted);
 }
 
 fn publish_shadow_map_work(maps: Option<Res<RetainedShadowMaps>>, work: Res<ShadowMapWork>) {

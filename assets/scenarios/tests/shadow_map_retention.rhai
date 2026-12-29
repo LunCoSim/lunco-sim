@@ -5,6 +5,8 @@
 // shadow to the left, with cascaded maps, and a spot light throws it to the right.
 // While nothing moves, the renderer must keep every map. The negative cases are
 // the changes: the bar moves, disappears and returns, and the spot light moves.
+// Things at rest in a simulation creep. In one state the bar does, by a hundredth of
+// the width of a shadow texel in a frame, and the maps are kept nevertheless.
 // After each one the shadows must lie where the bar and the lights are now.
 const TEST_KIND = "editor";
 
@@ -21,6 +23,8 @@ const PATCH_M = 0.012;
 const SETTLE_FRAMES = 60;
 const CHANGE_FRAMES = 12;
 const MOVING_FRAMES = 20;
+const CREEPING_STATE = "back";
+const CREEP_M = 1.0e-7;
 const STILL_READS = 5;
 const MAX_PHASE_FRAMES = 900;
 // The Sun's cascades and the map of the spot light.
@@ -159,13 +163,14 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == "still" {
+        if name == CREEPING_STATE { this.place(BAR, [MOVE_M + CREEP_M * this.frames.to_float(), 0.0, 0.05]); }
         let work = this.window_query("work", "RenderInventory", #{ group_limit: 1 });
         if work == () { return; }
         this.reads.push(#{ drawn: work.shadow_maps.drawn.to_int(), kept: work.shadow_maps.kept.to_int() });
         if this.reads.len < STILL_READS { return; }
         let drawn = this.reads.reduce(|sum, v| sum + v.drawn, 0);
         let kept = this.reads[0].kept;
-        this.check(drawn == 0 && kept >= LEAST_MAPS, name + ": nothing moves, so all maps are kept: " + kept + " kept, " + drawn + " drawn");
+        this.check(drawn == 0 && kept >= LEAST_MAPS, name + if name == CREEPING_STATE { ": the bar only creeps" } else { ": nothing moves" } + ", so all maps are kept: " + kept + " kept, " + drawn + " drawn");
         this.enter("look");
         return;
     }

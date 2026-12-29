@@ -79,6 +79,11 @@ these describe projected admission, not GPU acceptance. Run
 `scripts/api/test_shadow_receiver_crop.py --port <free-port> --output <dir>`
 for Rhai admission, negative source, pixel and retirement checks. Native shadow
 attachments clear the full map; receiver bounds restrict draws, not clearing.
+A lamp's map costs geometry more than pixels on an integrated GPU, so look at
+`RenderInventory.shadow_maps` first: at rest all maps must be `kept`. A vertex shader
+that moves vertices by camera distance alone declares
+`//!@capability lunco.vertex.lod-morph.v1`; see
+[shadow maps that stay](../../docs/architecture/render-decoupling.md#shadow-maps-that-stay).
 
 Editor inspection uses a neutral studio rig, camera-local ambient fill and one
 view-sized shadow cascade. Verify those cameras separately from physical scene
