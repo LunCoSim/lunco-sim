@@ -43,6 +43,7 @@
 //! milestones once this surface is wired into the UI.
 
 pub mod collision_settings;
+pub mod dependencies_check;
 pub mod export;
 pub mod journal_persistence;
 mod new_document;

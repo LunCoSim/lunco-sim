@@ -24,7 +24,13 @@
 //! converts the load address to the stable logical source identity used for
 //! provenance. User-facing scene URIs use that logical identity and resolve to
 //! the current authority only at `LoadScene` admission. Twin files author
-//! relative and `lunco://` references, never mount authorities.
+//! relative, `lunco://` and `twin://<dependency name>/` references, never mount
+//! authorities.
+//!
+//! ## Owner-qualified dependency — `twin://<owner>+<name>/<relative>`
+//! `<name>` is what the Twin `<owner>` calls one of its `[[dependencies]]`.
+//! [`lunco_assets_path::canonicalize`] writes this form without knowing any
+//! Twin, so a prefetch and a later lookup agree; the registry resolves it.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -50,6 +56,8 @@ pub struct TwinReadScope {
     logical_identity: String,
     root: PathBuf,
     asset_routes: Vec<TwinAssetRoute>,
+    /// The Twins this one uses, by the name its files give them.
+    dependencies: std::collections::BTreeMap<String, TwinReadScope>,
 }
 
 impl TwinReadScope {
@@ -65,8 +73,25 @@ impl TwinReadScope {
     pub(crate) fn asset_routes(&self) -> &[TwinAssetRoute] {
         &self.asset_routes
     }
-    pub(crate) fn accepts(&self, source_identity: &str) -> bool {
-        source_identity == self.authority || source_identity == self.logical_identity
+    /// The Twin that `authority` addresses in this scope: this Twin, or one it
+    /// uses, by owner-qualified name or by identity.
+    pub(crate) fn resolve(&self, authority: &str) -> Option<&Self> {
+        let mut parts = authority.split(lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR);
+        let owner = self.find_identity(parts.next()?)?;
+        parts.try_fold(owner, |owner, name| {
+            owner
+                .dependencies
+                .get(name)
+                .or_else(|| (owner.logical_identity == name).then_some(owner))
+        })
+    }
+    fn find_identity(&self, identity: &str) -> Option<&Self> {
+        if identity == self.authority || identity == self.logical_identity {
+            return Some(self);
+        }
+        self.dependencies
+            .values()
+            .find_map(|dependency| dependency.find_identity(identity))
     }
     /// Admit a standalone source through the same registry used by the app.
     pub fn declared(logical_identity: &str, root: &Path) -> Result<Self, TwinRootsError> {
@@ -85,15 +110,34 @@ impl TwinReadScope {
         roots.replace_asset_routes(&authority, routes)?;
         roots.read_scope(&authority)
     }
-    pub fn for_twin(
-        twin: &lunco_twin::Twin,
+    /// Admit a standalone Twin and the Twins it uses, each with the asset
+    /// owners its own manifest declares.
+    pub fn declared_with_dependencies(
+        logical_identity: &str,
+        root: &Path,
         routes: Vec<TwinAssetRoute>,
+        dependencies: &lunco_twin::TwinDependencies,
+        dependency_routes: TwinDependencyRoutes,
     ) -> Result<Self, TwinRootsError> {
         let roots = TwinRoots::default();
-        let authority = roots.register_twin(twin)?;
+        let authority = roots.register_authority(logical_identity, root)?;
         roots.replace_asset_routes(&authority, routes)?;
+        // An entry that cannot be mounted leaves its name unresolved, which
+        // the reader of the name reports.
+        roots.mount_dependencies(&authority, dependencies, dependency_routes)?;
         roots.read_scope(&authority)
     }
+}
+
+/// The declared asset owners of each dependency, by its canonical root.
+pub type TwinDependencyRoutes = std::collections::BTreeMap<PathBuf, Vec<TwinAssetRoute>>;
+
+/// A dependency that [`TwinRoots::mount_dependencies`] could not mount.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnmountedDependency {
+    pub root: PathBuf,
+    pub display_name: String,
+    pub error: TwinRootsError,
 }
 
 /// Physical owner selected by a Twin's explicit asset declaration.
@@ -194,8 +238,15 @@ pub enum TwinRootsError {
 /// Manifest UUIDs provide cross-session and cross-peer identity; older manifests
 /// and plain folders retain their encoded display component.
 pub fn logical_twin_source_identity(twin: &lunco_twin::Twin) -> String {
-    let display_name = twin.display_name();
-    if let Some(uuid) = twin.manifest.as_ref().and_then(|manifest| manifest.uuid) {
+    twin_source_identity(
+        &twin.display_name(),
+        twin.manifest.as_ref().and_then(|manifest| manifest.uuid),
+    )
+}
+
+/// [`logical_twin_source_identity`] of a Twin known by its manifest alone.
+pub fn twin_source_identity(display_name: &str, uuid: Option<uuid::Uuid>) -> String {
+    if let Some(uuid) = uuid {
         return format!("uuid-{}", uuid.simple());
     }
     let encode = if display_name == "." || display_name == ".." {
@@ -203,7 +254,7 @@ pub fn logical_twin_source_identity(twin: &lunco_twin::Twin) -> String {
     } else {
         TWIN_NAME_COMPONENT
     };
-    percent_encoding::utf8_percent_encode(&display_name, encode).to_string()
+    percent_encoding::utf8_percent_encode(display_name, encode).to_string()
 }
 
 /// The `twin://<authority>/<rel>` URI naming `rel` inside the mounted Twin — the ONE
@@ -266,6 +317,25 @@ fn replace_twin_source_reference(text: &str, source: &str, display_name: &str) -
     while let Some(offset) = text[cursor..].find(&needle) {
         let start = cursor + offset;
         let end = start + needle.len();
+        // An owner-qualified address continues with the dependency names.
+        let names = &text[end..];
+        let names = &names[..names
+            .find(|character: char| character == '/' || is_source_text_boundary(character))
+            .unwrap_or(names.len())];
+        if names.starts_with(lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR) {
+            output.push_str(&text[cursor..start]);
+            output.push_str(display_name);
+            for name in names[1..].split(lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR) {
+                output.push_str(" / ");
+                output.push_str(name);
+            }
+            cursor = end + names.len();
+            if text[cursor..].starts_with('/') {
+                output.push_str(" / ");
+                cursor += 1;
+            }
+            continue;
+        }
         let next = text[end..].chars().next();
         if next.is_none_or(|character| character == '/' || is_source_text_boundary(character)) {
             output.push_str(&text[cursor..start]);
@@ -347,7 +417,77 @@ struct TwinRootRegistry {
 pub struct TwinRootsSnapshot {
     pub revision: u64,
     logical_roots: HashMap<String, (PathBuf, Option<Vec<TwinAssetRoute>>)>,
+    /// Dependency names of each Twin and the identities they stand for.
+    dependencies: HashMap<String, HashMap<String, String>>,
 }
+impl TwinRootRegistry {
+    /// The live mount that `address` names: a mount authority or a Twin
+    /// identity, followed by the dependency names of an owner-qualified
+    /// address. A Twin without a UUID also answers to its own name.
+    fn authority<'a>(&'a self, address: &str, by_identity: bool) -> Option<&'a str> {
+        let mut parts = address.split(lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR);
+        let owner = parts.next()?;
+        let qualified = address.len() > owner.len();
+        let (mut authority, mut mount) = self
+            .roots
+            .get_key_value(owner)
+            .filter(|_| qualified || !by_identity)
+            .or_else(|| {
+                (qualified || by_identity)
+                    .then(|| {
+                        self.roots
+                            .iter()
+                            .find(|(_, mount)| mount.source_identity == owner)
+                    })
+                    .flatten()
+            })?;
+        for name in parts {
+            if let Some(dependency) = mount.dependencies.get(name) {
+                (authority, mount) = self.roots.get_key_value(dependency)?;
+            } else if mount.source_identity != name {
+                return None;
+            }
+        }
+        Some(authority)
+    }
+
+    fn mount(&self, address: &str) -> Option<&TwinMount> {
+        self.roots.get(self.authority(address, false)?)
+    }
+
+    /// Drop every mount that is neither opened itself nor used by an opened
+    /// one, and return their authorities.
+    fn retire_unused(&mut self) -> Vec<String> {
+        let mut used = HashSet::new();
+        let mut pending = self
+            .roots
+            .iter()
+            .filter(|(_, mount)| mount.opened)
+            .map(|(authority, _)| authority.clone())
+            .collect::<Vec<_>>();
+        while let Some(authority) = pending.pop() {
+            if let Some(mount) = self.roots.get(&authority)
+                && used.insert(authority)
+            {
+                pending.extend(mount.dependencies.values().cloned());
+            }
+        }
+        let retired = self
+            .roots
+            .keys()
+            .filter(|authority| !used.contains(*authority))
+            .cloned()
+            .collect::<Vec<_>>();
+        for authority in &retired {
+            self.roots.remove(authority);
+            #[cfg(all(feature = "file_watcher", not(target_arch = "wasm32")))]
+            self.watch.unwatch(authority);
+        }
+        TwinRoots::clear_overlays_for_authorities(&mut self.overlays, &retired);
+        retired
+    }
+}
+
 impl TwinRootsSnapshot {
     /// Resolve an authored logical Twin source identity in this admitted scope snapshot.
     /// Transport authorities and stale-origin rejection belong to the live
@@ -372,23 +512,33 @@ impl TwinRootsSnapshot {
         referencing_file: &Path,
         relative: &Path,
     ) -> Result<Option<PathBuf>, TwinRootsError> {
-        let owner = self
-            .logical_roots
-            .values()
-            .filter(|(root, _)| referencing_file.starts_with(root))
-            .max_by_key(|(root, _)| root.components().count());
-        match owner {
+        match self.owner_of(referencing_file).map(|(_, owner)| owner) {
             Some((root, Some(routes))) => resolve_twin_relative_file(root, relative, routes),
             Some((_, None)) => Err(TwinRootsError::AssetRoutesUnavailable),
             None => Ok(None),
         }
     }
+
+    /// The identity `twin://<authority>/…` addresses when `referencing_file`
+    /// authors it: a dependency of the Twin that owns the file, or `authority`.
+    fn authored_identity<'a>(&'a self, authority: &'a str, referencing_file: &Path) -> &'a str {
+        self.owner_of(referencing_file)
+            .and_then(|(owner, _)| self.dependencies.get(owner)?.get(authority))
+            .map_or(authority, String::as_str)
+    }
+
+    fn owner_of(&self, file: &Path) -> Option<(&String, &(PathBuf, Option<Vec<TwinAssetRoute>>))> {
+        self.logical_roots
+            .iter()
+            .filter(|(_, (root, _))| file.starts_with(root))
+            .max_by_key(|(_, (root, _))| root.components().count())
+    }
 }
 
 /// The local file an authored reference names, for tools that inspect a file
 /// closure without the asset server. `lunco://` resolves in `assets_root`;
-/// `twin://<identity>/` through the admitted Twin snapshot; `twin:/rel` in the
-/// Twin that contains `referencing_file`. Layer-relative references are joined
+/// `twin://<identity>/` through the admitted Twin snapshot; `twin://<name>/` and
+/// `twin:/rel` as the Twin that contains `referencing_file` means them. Layer-relative references are joined
 /// by the caller's closure; anything else has no local file.
 pub fn local_reference_file(
     reference: &str,
@@ -416,7 +566,10 @@ pub fn local_reference_file(
             return Ok(None);
         };
         return match twins {
-            Some(twins) => twins.resolve_authored_file(identity, &relative),
+            Some(twins) => twins.resolve_authored_file(
+                twins.authored_identity(identity, referencing_file),
+                &relative,
+            ),
             None => Ok(None),
         };
     }
@@ -429,6 +582,10 @@ struct TwinMount {
     display_name: String,
     admission: u64,
     asset_routes: Option<Vec<TwinAssetRoute>>,
+    /// Opened itself, rather than mounted only for a Twin that uses it.
+    opened: bool,
+    /// Mount authorities of the Twins this one uses, by the name it gives them.
+    dependencies: std::collections::BTreeMap<String, String>,
 }
 
 /// Convert a Bevy load address to the stable, scheme-stripped source path used
@@ -582,28 +739,125 @@ impl TwinRoots {
     /// Capture the exact current authority, logical identity and canonical root
     /// under one registry read. A retired authority cannot produce a read scope.
     pub fn read_scope(&self, authority: &str) -> Result<TwinReadScope, TwinRootsError> {
+        fn capture(
+            registry: &TwinRootRegistry,
+            authority: &str,
+        ) -> Result<TwinReadScope, TwinRootsError> {
+            let (authority, mount) = registry
+                .roots
+                .get_key_value(authority)
+                .ok_or_else(|| TwinRootsError::UnknownAuthority(authority.to_owned()))?;
+            Ok(TwinReadScope {
+                authority: authority.clone(),
+                logical_identity: mount.source_identity.clone(),
+                root: mount.root.clone(),
+                asset_routes: mount
+                    .asset_routes
+                    .clone()
+                    .ok_or(TwinRootsError::AssetRoutesUnavailable)?,
+                // Twins cannot depend on each other, so this ends.
+                dependencies: mount
+                    .dependencies
+                    .iter()
+                    .map(|(name, used)| Ok((name.clone(), capture(registry, used)?)))
+                    .collect::<Result<_, TwinRootsError>>()?,
+            })
+        }
         let registry = self
             .registry
             .read()
             .map_err(|_| TwinRootsError::RegistryPoisoned)?;
-        let root = registry
+        capture(&registry, authority)
+    }
+
+    /// Mount the Twins that the mounted Twin `authority` uses and bind the
+    /// names each of them declares. `routes` holds the asset owners each
+    /// manifest declares. They are readable while a Twin that uses them is
+    /// open, but are not open themselves: [`Self::authorities`] leaves them out.
+    ///
+    /// A dependency that cannot be mounted is returned, and its name stays
+    /// unresolved; the others are bound.
+    pub fn mount_dependencies(
+        &self,
+        authority: &str,
+        dependencies: &lunco_twin::TwinDependencies,
+        mut routes: TwinDependencyRoutes,
+    ) -> Result<Vec<UnmountedDependency>, TwinRootsError> {
+        let mut mounted = HashMap::new();
+        let mut failed = Vec::new();
+        for (root, twin) in dependencies.twins() {
+            let result = self
+                .register(
+                    twin_source_identity(&twin.manifest.name, twin.manifest.uuid),
+                    twin.manifest.name.clone(),
+                    root.clone(),
+                    None,
+                    false,
+                )
+                .and_then(|used| {
+                    self.replace_asset_routes(&used, routes.remove(root).unwrap_or_default())?;
+                    Ok(used)
+                });
+            match result {
+                Ok(used) => {
+                    mounted.insert(root, used);
+                }
+                Err(error) => failed.push(UnmountedDependency {
+                    root: root.clone(),
+                    display_name: twin.manifest.name.clone(),
+                    error,
+                }),
+            }
+        }
+        let bind = |names: &std::collections::BTreeMap<String, PathBuf>| {
+            names
+                .iter()
+                .filter_map(|(name, root)| Some((name.clone(), mounted.get(root)?.clone())))
+                .collect()
+        };
+        let mut registry = self
+            .registry
+            .write()
+            .map_err(|_| TwinRootsError::RegistryPoisoned)?;
+        for (root, twin) in dependencies.twins() {
+            if let Some(mount) = mounted
+                .get(root)
+                .and_then(|used| registry.roots.get_mut(used))
+            {
+                mount.dependencies = bind(&twin.names);
+            }
+        }
+        registry
             .roots
-            .get(authority)
-            .ok_or_else(|| TwinRootsError::UnknownAuthority(authority.to_owned()))?;
-        let logical_identity = registry
-            .logical_identities
-            .get(authority)
-            .ok_or_else(|| TwinRootsError::UnknownAuthority(authority.to_owned()))?;
-        let asset_routes = root
-            .asset_routes
-            .clone()
-            .ok_or(TwinRootsError::AssetRoutesUnavailable)?;
-        Ok(TwinReadScope {
-            authority: authority.to_owned(),
-            logical_identity: logical_identity.clone(),
-            root: root.root.clone(),
-            asset_routes,
-        })
+            .get_mut(authority)
+            .ok_or_else(|| TwinRootsError::UnknownAuthority(authority.to_owned()))?
+            .dependencies = bind(dependencies.names());
+        registry.retire_unused();
+        registry.revision = registry
+            .revision
+            .checked_add(1)
+            .ok_or(TwinRootsError::RegistryExhausted)?;
+        Ok(failed)
+    }
+
+    /// The name of the Twin that owns `file` when it is mounted only because an
+    /// open Twin uses it. Such files are read-only: they are edited in their
+    /// own Twin. `file` is canonical.
+    pub fn dependency_owning(&self, file: &Path) -> Result<Option<String>, TwinRootsError> {
+        let registry = self
+            .registry
+            .read()
+            .map_err(|_| TwinRootsError::RegistryPoisoned)?;
+        let mut owners = registry
+            .roots
+            .values()
+            .filter(|mount| file.starts_with(&mount.root))
+            .collect::<Vec<_>>();
+        if owners.iter().any(|mount| mount.opened) {
+            return Ok(None);
+        }
+        owners.sort_by_key(|mount| mount.root.components().count());
+        Ok(owners.last().map(|mount| mount.display_name.clone()))
     }
 
     /// Replace the manifest-owned physical locations for one mounted Twin.
@@ -664,8 +918,7 @@ impl TwinRoots {
             .read()
             .map(|registry| {
                 registry
-                    .roots
-                    .get(authority)
+                    .mount(authority)
                     .map(|mount| (mount.root.clone(), mount.asset_routes.clone()))
             })
             .map_err(|_| TwinRootsError::RegistryPoisoned)
@@ -715,6 +968,22 @@ impl TwinRoots {
                         .ok_or_else(|| TwinRootsError::UnknownAuthority(authority.clone()))
                 })
                 .collect::<Result<_, _>>()?,
+            dependencies: registry
+                .roots
+                .values()
+                .filter(|mount| !mount.dependencies.is_empty())
+                .map(|mount| {
+                    let names = mount
+                        .dependencies
+                        .iter()
+                        .filter_map(|(name, used)| {
+                            let used = registry.roots.get(used)?;
+                            Some((name.clone(), used.source_identity.clone()))
+                        })
+                        .collect();
+                    (mount.source_identity.clone(), names)
+                })
+                .collect(),
         })
     }
 
@@ -744,11 +1013,12 @@ impl TwinRoots {
     /// route state for the same root. Authored source identity and display name
     /// remain independent.
     pub fn register_twin(&self, twin: &lunco_twin::Twin) -> Result<String, TwinRootsError> {
-        self.register_authority_with_display_name_and_routes(
+        self.register(
             logical_twin_source_identity(twin),
             twin.display_name(),
             twin.root.clone(),
             None,
+            true,
         )
     }
 
@@ -780,20 +1050,16 @@ impl TwinRoots {
         display_name: impl Into<String>,
         root: impl Into<PathBuf>,
     ) -> Result<String, TwinRootsError> {
-        self.register_authority_with_display_name_and_routes(
-            logical_identity,
-            display_name,
-            root,
-            Some(Vec::new()),
-        )
+        self.register(logical_identity, display_name, root, Some(Vec::new()), true)
     }
 
-    fn register_authority_with_display_name_and_routes(
+    fn register(
         &self,
         logical_identity: impl Into<String>,
         display_name: impl Into<String>,
         root: impl Into<PathBuf>,
         asset_routes: Option<Vec<TwinAssetRoute>>,
+        opened: bool,
     ) -> Result<String, TwinRootsError> {
         let requested_identity = logical_identity.into();
         let display_name = display_name.into();
@@ -811,9 +1077,10 @@ impl TwinRoots {
             .registry
             .write()
             .map_err(|_| TwinRootsError::RegistryPoisoned)?;
-        if let Some((authority, _)) = registry.roots.iter().find(|(_, mount)| {
+        if let Some((authority, mount)) = registry.roots.iter_mut().find(|(_, mount)| {
             mount.root == canonical && mount.source_identity == requested_identity
         }) {
+            mount.opened |= opened;
             return Ok(authority.clone());
         }
         if registry
@@ -850,6 +1117,8 @@ impl TwinRoots {
                 display_name,
                 admission,
                 asset_routes,
+                opened,
+                dependencies: Default::default(),
             },
         );
         #[cfg(all(feature = "file_watcher", not(target_arch = "wasm32")))]
@@ -871,11 +1140,14 @@ impl TwinRoots {
         &self,
         authority: &str,
     ) -> Result<String, TwinRootsError> {
-        self.registry
+        let registry = self
+            .registry
             .read()
-            .map_err(|_| TwinRootsError::RegistryPoisoned)?
+            .map_err(|_| TwinRootsError::RegistryPoisoned)?;
+        registry
             .logical_identities
             .get(authority)
+            .or_else(|| Some(&registry.mount(authority)?.source_identity))
             .cloned()
             .ok_or_else(|| TwinRootsError::UnknownAuthority(authority.to_string()))
     }
@@ -921,8 +1193,7 @@ impl TwinRoots {
             .read()
             .map_err(|_| TwinRootsError::RegistryPoisoned)?;
         let mount = registry
-            .roots
-            .get(authority)
+            .mount(authority)
             .ok_or_else(|| TwinRootsError::UnknownAuthority(authority.to_owned()))?;
         Ok(mount.display_name.clone())
     }
@@ -933,7 +1204,7 @@ impl TwinRoots {
             .registry
             .read()
             .map_err(|_| TwinRootsError::RegistryPoisoned)?;
-        if let Some(mount) = registry.roots.get(source) {
+        if let Some(mount) = registry.mount(source) {
             return Ok(mount.display_name.clone());
         }
         registry
@@ -1011,7 +1282,8 @@ impl TwinRoots {
         )))
     }
 
-    /// Current load authority for an exact logical source identity, when mounted.
+    /// Current load authority for an exact logical source identity or an
+    /// owner-qualified dependency address, when mounted.
     /// Used by scenario synchronization to reuse an editable local root instead
     /// of shadowing it with the downloaded copy.
     pub fn mounted_authority_for_logical(
@@ -1022,16 +1294,7 @@ impl TwinRoots {
             .registry
             .read()
             .map_err(|_| TwinRootsError::RegistryPoisoned)?;
-        Ok(registry
-            .roots
-            .keys()
-            .find(|authority| {
-                registry
-                    .logical_identities
-                    .get(*authority)
-                    .is_some_and(|identity| identity == logical)
-            })
-            .cloned())
+        Ok(registry.authority(logical, true).map(str::to_owned))
     }
 
     /// Serve `bytes` in place of the on-disk file at `twin://<authority>/<rel>`. The
@@ -1110,11 +1373,18 @@ impl TwinRoots {
     /// Overlay bytes registered for the reader-facing relative `path`
     /// (`<authority>/<rel>`), if any.
     fn overlay_for(&self, path: &Path) -> Result<Option<Arc<Vec<u8>>>, TwinRootsError> {
-        let path = PathBuf::from(crate::asset_path::slashed(path));
-        self.registry
+        let path = crate::asset_path::slashed(path);
+        let registry = self
+            .registry
             .read()
-            .map(|registry| registry.overlays.get(&path).cloned())
-            .map_err(|_| TwinRootsError::RegistryPoisoned)
+            .map_err(|_| TwinRootsError::RegistryPoisoned)?;
+        Ok(split_twin_rel(&path).and_then(|(address, relative)| {
+            let authority = registry.authority(address, false)?;
+            registry
+                .overlays
+                .get(&overlay_key(authority, relative))
+                .cloned()
+        }))
     }
 
     /// Absolute root folder of an open Twin, by `twin://` authority. Public
@@ -1123,12 +1393,7 @@ impl TwinRoots {
     pub fn root_for(&self, authority: &str) -> Result<Option<PathBuf>, TwinRootsError> {
         self.registry
             .read()
-            .map(|registry| {
-                registry
-                    .roots
-                    .get(authority)
-                    .map(|mount| mount.root.clone())
-            })
+            .map(|registry| registry.mount(authority).map(|mount| mount.root.clone()))
             .map_err(|_| TwinRootsError::RegistryPoisoned)
     }
 
@@ -1155,12 +1420,47 @@ impl TwinRoots {
             })
     }
 
-    /// Current load authorities, ordered by stable logical source identity.
+    /// The live mount that a `twin://` address names, by mount authority, Twin
+    /// identity, or either one followed by dependency names.
+    pub fn authority_for_address(&self, address: &str) -> Result<Option<String>, TwinRootsError> {
+        let registry = self
+            .registry
+            .read()
+            .map_err(|_| TwinRootsError::RegistryPoisoned)?;
+        Ok(registry
+            .authority(address, false)
+            .or_else(|| registry.authority(address, true))
+            .map(str::to_owned))
+    }
+
+    /// Load authorities of the Twins that are mounted only because an open one
+    /// uses them.
+    pub fn dependency_authorities(&self) -> Result<Vec<String>, TwinRootsError> {
+        self.registry
+            .read()
+            .map(|registry| {
+                registry
+                    .roots
+                    .iter()
+                    .filter(|(_, mount)| !mount.opened)
+                    .map(|(authority, _)| authority.clone())
+                    .collect()
+            })
+            .map_err(|_| TwinRootsError::RegistryPoisoned)
+    }
+
+    /// Load authorities of the open Twins, ordered by stable logical source
+    /// identity. Twins mounted only because an open one uses them are not open.
     pub fn authorities(&self) -> Result<Vec<String>, TwinRootsError> {
         self.registry
             .read()
             .map(|registry| {
-                let mut v: Vec<String> = registry.roots.keys().cloned().collect();
+                let mut v: Vec<String> = registry
+                    .roots
+                    .iter()
+                    .filter(|(_, mount)| mount.opened)
+                    .map(|(authority, _)| authority.clone())
+                    .collect();
                 v.sort_by(|left, right| {
                     registry
                         .logical_identities
@@ -1308,8 +1608,9 @@ impl TwinRoots {
         }
     }
 
-    /// Retire every registered Twin authority backed by `root`, including its
-    /// composed-document overlays. A closed workspace Twin must not remain a
+    /// Close every registered Twin authority backed by `root` and retire each
+    /// mount that no open Twin uses any more, with its composed-document
+    /// overlays. A closed workspace Twin must not remain a
     /// valid source for a late asset request from the outgoing scene.
     pub fn unregister_root(&self, root: impl AsRef<Path>) -> Result<(), TwinRootsError> {
         let target = canonical_root(root.as_ref())?;
@@ -1317,24 +1618,20 @@ impl TwinRoots {
             .registry
             .write()
             .map_err(|_| TwinRootsError::RegistryPoisoned)?;
-        let removed: Vec<_> = registry
-            .roots
-            .iter()
-            .filter(|(_, mount)| mount.root == target)
-            .map(|(name, _)| name.clone())
-            .collect();
-        if !removed.is_empty() {
+        let mut closed = Vec::new();
+        for (authority, mount) in &mut registry.roots {
+            if mount.root == target {
+                mount.opened = false;
+                closed.push(authority.clone());
+            }
+        }
+        Self::clear_overlays_for_authorities(&mut registry.overlays, &closed);
+        if !registry.retire_unused().is_empty() {
             registry.revision = registry
                 .revision
                 .checked_add(1)
                 .ok_or(TwinRootsError::RegistryExhausted)?;
         }
-        for name in &removed {
-            registry.roots.remove(name);
-            #[cfg(all(feature = "file_watcher", not(target_arch = "wasm32")))]
-            registry.watch.unwatch(name);
-        }
-        Self::clear_overlays_for_authorities(&mut registry.overlays, &removed);
         Ok(())
     }
 
@@ -1348,16 +1645,15 @@ impl TwinRoots {
             .registry
             .write()
             .map_err(|_| TwinRootsError::RegistryPoisoned)?;
-        if registry.roots.contains_key(authority) {
+        if let Some(mount) = registry.roots.get_mut(authority) {
+            mount.opened = false;
+            Self::clear_overlays_for_authorities(&mut registry.overlays, &[authority.to_owned()]);
+            registry.retire_unused();
             registry.revision = registry
                 .revision
                 .checked_add(1)
                 .ok_or(TwinRootsError::RegistryExhausted)?;
-            registry.roots.remove(authority);
-            #[cfg(all(feature = "file_watcher", not(target_arch = "wasm32")))]
-            registry.watch.unwatch(authority);
         }
-        Self::clear_overlays_for_authorities(&mut registry.overlays, &[authority.to_string()]);
         Ok(())
     }
 }
@@ -1614,6 +1910,164 @@ impl AssetReader for TwinReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn twin_folder(root: &Path, name: &str, dependencies: &[(&str, &str)]) -> PathBuf {
+        let folder = root.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("part.txt"), name).unwrap();
+        let entries = dependencies
+            .iter()
+            .map(|(name, path)| {
+                format!("[[dependencies]]\nname = \"{name}\"\npath = \"../{path}\"\n")
+            })
+            .collect::<String>();
+        std::fs::write(
+            folder.join("twin.toml"),
+            format!("name = \"{name}\"\nversion = \"1.0.0\"\n{entries}"),
+        )
+        .unwrap();
+        lunco_storage::canonicalize_file_path(&folder).unwrap()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn open_twin(roots: &TwinRoots, folder: &Path) -> String {
+        let lunco_twin::TwinMode::Twin(twin) = lunco_twin::TwinMode::open(folder).unwrap() else {
+            panic!("{} is not a Twin", folder.display());
+        };
+        let authority = roots.register_twin(&twin).unwrap();
+        roots.replace_asset_routes(&authority, Vec::new()).unwrap();
+        let unmounted = roots
+            .mount_dependencies(&authority, twin.dependencies(), Default::default())
+            .unwrap();
+        assert!(unmounted.is_empty(), "{unmounted:?}");
+        authority
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn dependency_names_resolve_in_the_twin_that_declares_them() {
+        let temp = tempfile::tempdir().unwrap();
+        let site = twin_folder(
+            temp.path(),
+            "site",
+            &[("lander", "griffin"), ("engine", "motor")],
+        );
+        let griffin = twin_folder(temp.path(), "griffin", &[("engine", "other")]);
+        let motor = twin_folder(temp.path(), "motor", &[]);
+        let other = twin_folder(temp.path(), "other", &[]);
+        let roots = TwinRoots::default();
+        let authority = open_twin(&roots, &site);
+        let file = |address: &str| roots.resolve_file(address, Path::new("part.txt")).unwrap();
+        for owner in [authority.as_str(), "site"] {
+            for (names, folder) in [
+                ("+lander", &griffin),
+                ("+engine", &motor),
+                ("+lander+engine", &other),
+                ("+site", &site),
+            ] {
+                assert_eq!(
+                    file(&format!("{owner}{names}")),
+                    Some(folder.join("part.txt")),
+                    "{owner}{names}"
+                );
+            }
+        }
+        assert_eq!(file(&format!("{authority}+motor")), None, "undeclared");
+        assert_eq!(roots.authorities().unwrap(), [authority.clone()]);
+        let used = roots
+            .authority_for_address(&format!("{authority}+lander"))
+            .unwrap()
+            .unwrap();
+        assert!(roots.dependency_authorities().unwrap().contains(&used));
+
+        // An authored name binds to the live mount of the dependency.
+        let origin = bevy::asset::AssetPath::from_path_buf(Path::new(&authority).join("a.usda"))
+            .with_source(TWIN_SCHEME);
+        let load = |reference: &str| {
+            let path =
+                crate::asset_path::load_asset_path(reference, Some(&origin), Some(&roots), None)
+                    .unwrap();
+            crate::asset_path::source_uri_for_address(
+                &crate::asset_path::anchor_of(&path),
+                Some(&roots),
+            )
+        };
+        assert_eq!(
+            load("twin://lander/part.txt").unwrap(),
+            "twin://griffin/part.txt"
+        );
+        assert!(load("twin://motor/part.txt").is_err());
+
+        let shown = roots
+            .display_source_text(&format!("twin://{authority}+lander/part.txt is gone"))
+            .unwrap();
+        assert_eq!(shown, "site / lander / part.txt is gone");
+
+        // The same files are read without a running application.
+        let scope = roots.read_scope(&authority).unwrap();
+        let read =
+            |id: &str| crate::lunco_source::read_asset_bytes_in_scope(id, None, Some(&scope), 64);
+        assert_eq!(
+            read("twin://site+lander+engine/part.txt").unwrap(),
+            b"other"
+        );
+        assert_eq!(
+            read("twin://site+motor/part.txt").unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        assert_eq!(
+            local_reference_file(
+                "twin://engine/part.txt",
+                &griffin.join("a.usda"),
+                None,
+                Some(&roots.snapshot().unwrap())
+            )
+            .unwrap(),
+            Some(other.join("part.txt"))
+        );
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_used_twin_is_read_only_and_leaves_with_its_last_user() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = twin_folder(temp.path(), "first", &[("shared", "griffin")]);
+        let second = twin_folder(temp.path(), "second", &[("shared", "griffin")]);
+        let griffin = twin_folder(temp.path(), "griffin", &[]);
+        let part = griffin.join("part.txt");
+        let roots = TwinRoots::default();
+        let one = open_twin(&roots, &first);
+        let two = open_twin(&roots, &second);
+        let used = |owner: &str| roots.root_for(&format!("{owner}+shared")).unwrap();
+        assert_eq!(
+            roots.dependency_owning(&part).unwrap().as_deref(),
+            Some("griffin")
+        );
+        assert_eq!(
+            roots.dependency_owning(&first.join("part.txt")).unwrap(),
+            None
+        );
+
+        // Opened itself, it is edited like any Twin; closing it keeps it for
+        // the Twins that use it.
+        open_twin(&roots, &griffin);
+        assert_eq!(roots.dependency_owning(&part).unwrap(), None);
+        roots.unregister_root(&griffin).unwrap();
+        assert_eq!(
+            roots.dependency_owning(&part).unwrap().as_deref(),
+            Some("griffin")
+        );
+
+        roots.unregister_root(&first).unwrap();
+        assert_eq!(used(&one), None);
+        assert_eq!(used(&two), Some(griffin.clone()));
+        roots.unregister_root(&second).unwrap();
+        assert_eq!(
+            roots.mounted_authority_for_logical("griffin").unwrap(),
+            None
+        );
+    }
 
     #[test]
     #[cfg(not(target_arch = "wasm32"))]

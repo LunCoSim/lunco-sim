@@ -390,8 +390,11 @@ fn live_dataset_scopes(
     // Preview documents can mount the same admitted root through several
     // authorities. A real open Twin owns its store; otherwise one deterministic
     // mounted authority owns standalone-source preparation.
+    // The Twins that an open one uses bring their datasets with them.
     let mut owners = std::collections::BTreeMap::new();
-    for authority in roots.authorities().map_err(|e| e.to_string())? {
+    let opened = roots.authorities().map_err(|e| e.to_string())?;
+    let used = roots.dependency_authorities().map_err(|e| e.to_string())?;
+    for authority in opened.into_iter().chain(used) {
         if let Some(root) = roots.root_for(&authority).map_err(|e| e.to_string())? {
             let source_identity = roots
                 .logical_identity_for_authority(&authority)

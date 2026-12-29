@@ -156,6 +156,12 @@ impl TwinInspectionInput {
                 .into_iter()
                 .map(|error| format!("Twin component registry: {error}")),
         );
+        registry_errors.extend(
+            twin.dependencies()
+                .problems()
+                .iter()
+                .map(lunco_twin::TwinDependencyProblem::message),
+        );
         let documents = twin.document_declarations();
         registry_errors.extend(documents.problems);
         let runtime_ui = documents
@@ -527,23 +533,13 @@ fn inspect_usd_file(
             return;
         }
     };
-    let route_scope = lunco_assets_datasets::DatasetScope::Twin {
-        source_identity: lunco_assets_core::logical_twin_source_identity(twin),
-        authority: None,
-        display_name: twin.display_name(),
-        root: twin.root.clone(),
-    };
-    let routes = match lunco_assets_catalog::read_twin_asset_routes(&route_scope) {
-        Ok(routes) => routes,
-        Err(error) => {
-            read_errors.push(error);
-            return;
-        }
-    };
-    let read_scope = match lunco_assets_core::TwinReadScope::for_twin(twin, routes) {
+    let read_scope = match crate::validate::twin_read_scope(
+        &lunco_assets_core::logical_twin_source_identity(twin),
+        &twin.root,
+    ) {
         Ok(scope) => scope,
         Err(error) => {
-            read_errors.push(error.to_string());
+            read_errors.push(error);
             return;
         }
     };

@@ -1,0 +1,21 @@
+#usda 1.0
+(
+    defaultPrim = "Lander"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Lander"
+{
+    def Xform "Leg" (
+        prepend references = @./leg.usda@
+    )
+    {
+    }
+
+    def Xform "Engine" (
+        prepend references = @twin://engine/engine.usda@
+    )
+    {
+    }
+}

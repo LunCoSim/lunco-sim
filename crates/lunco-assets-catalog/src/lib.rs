@@ -291,6 +291,53 @@ pub fn read_twin_asset_routes(
     }
 }
 
+/// Read the declared asset owners of every Twin in `dependencies`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_dependency_asset_routes(
+    dependencies: &lunco_twin::TwinDependencies,
+) -> Result<lunco_assets_core::TwinDependencyRoutes, String> {
+    dependencies
+        .twins()
+        .iter()
+        .map(|(root, twin)| {
+            let name = &twin.manifest.name;
+            let routes = read_twin_asset_routes(&DatasetScope::Twin {
+                source_identity: lunco_assets_core::twin_source_identity(name, twin.manifest.uuid),
+                authority: None,
+                display_name: name.clone(),
+                root: root.clone(),
+            })
+            .map_err(|error| format!("Twin `{name}`: {error}"))?;
+            Ok((root.clone(), routes))
+        })
+        .collect()
+}
+
+/// The scope in which the Twin in `root` reads files outside a running
+/// application: its own, and those of the Twins its `twin.toml` declares.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_twin_scope(
+    source_identity: &str,
+    root: &std::path::Path,
+) -> Result<lunco_assets_core::TwinReadScope, String> {
+    let routes = read_twin_asset_routes(&DatasetScope::Twin {
+        source_identity: source_identity.to_owned(),
+        authority: None,
+        display_name: source_identity.to_owned(),
+        root: root.to_path_buf(),
+    })?;
+    let dependencies = lunco_twin::TwinDependencies::read(root).map_err(|e| e.to_string())?;
+    let dependency_routes = read_dependency_asset_routes(&dependencies)?;
+    lunco_assets_core::TwinReadScope::declared_with_dependencies(
+        source_identity,
+        root,
+        routes,
+        &dependencies,
+        dependency_routes,
+    )
+    .map_err(|error| error.to_string())
+}
+
 /// Read policy-selected Twin routes from browser storage before mounting.
 #[cfg(target_arch = "wasm32")]
 pub async fn read_twin_asset_routes(

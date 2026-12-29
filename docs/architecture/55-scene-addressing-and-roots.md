@@ -14,6 +14,8 @@ scene lifecycle starts:
 | `lunco://<rel>` | the engine asset library | shipped/portable refs |
 | `twin://<source-identity>/<rel>` | a canonical Twin source address | scene commands and persisted source identity |
 | `twin://<authority>/<rel>` | a registered Twin mount | internal asset loading |
+| `twin://<name>/<rel>` | a Twin the authoring Twin declares in `[[dependencies]]` | layers and scripts of that Twin |
+| `twin://<owner>+<name>/<rel>` | the same, with the Twin that means the name | layer and import identifiers |
 | absolute fs path | nothing | **every user-facing picker** |
 
 The last is what a human always has — a file dialog, a CLI arg, a drag-drop —
@@ -206,6 +208,18 @@ its root or dataset declarations. A current opaque mount authority is also
 accepted internally; a retired authority is never reinterpreted as a source
 identity. If neither address names a current mount, the scene reports a generic
 missing-source fault without exposing the mount lease.
+
+A dependency name has a meaning only in the Twin that declares it, so
+`lunco_assets_path::canonicalize` qualifies it with the owner of the referring
+file: `@twin://griffin/a.usda@` in Twin `X` is `twin://X+griffin/a.usda`, and a
+name used inside Griffin continues the chain (`twin://X+griffin+engine/…`).
+This is text only, so the layer prefetch, the USD resolver and Rhai imports
+produce one identifier without knowing any Twin. `TwinRoots` alone resolves the
+chain to a live mount; `+` cannot occur in an identity or a name. Loads go to the
+dependency's own authority, so an asset used under two names is loaded once.
+Dependencies are mounted with the Twin that uses them, are left out of
+`TwinRoots::authorities()` because they are not open, and are retired with
+their last user.
 
 A legacy manifest without a UUID and a plain folder derive their source
 identity from the encoded display name. That preserves local loading, but the

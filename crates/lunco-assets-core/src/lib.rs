@@ -83,9 +83,11 @@ pub use lunco_source::{
 };
 pub use scheme_registry::{SchemeRegistry, SchemeRegistryError};
 pub use twin_source::{
-    TWIN_SCHEME, TwinAssetRoute, TwinAssetStorage, TwinReadScope, TwinRoots, TwinRootsError,
-    TwinRootsSnapshot, local_reference_file, logical_twin_source_identity, parse_twin_root_uri,
-    parse_twin_uri, redact_opaque_twin_authorities, split_twin_rel, stable_source_path, twin_uri,
+    TWIN_SCHEME, TwinAssetRoute, TwinAssetStorage, TwinDependencyRoutes, TwinReadScope, TwinRoots,
+    TwinRootsError, TwinRootsSnapshot, UnmountedDependency, local_reference_file,
+    logical_twin_source_identity, parse_twin_root_uri, parse_twin_uri,
+    redact_opaque_twin_authorities, split_twin_rel, stable_source_path, twin_source_identity,
+    twin_uri,
 };
 
 /// Explicit native asset-library root override.

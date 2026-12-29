@@ -115,7 +115,19 @@ impl std::fmt::Display for StageDependencyDiagnostic {
             "USD composition dependency `{}` referenced by `{}` was not found; the available parts \
              were loaded, but this authored arc remains unresolved",
             self.dependency, self.referring_layer
-        )
+        )?;
+        // An owner-qualified address that reached this point still carries the
+        // name, whether its Twin was not declared or the file is missing.
+        let name = lunco_assets_core::parse_twin_uri(&self.dependency)
+            .and_then(|(twin, _)| twin.rsplit_once(lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR));
+        if let Some((_, name)) = name {
+            write!(
+                formatter,
+                "; `{name}` must be a usable entry in [[dependencies]] of the twin.toml that owns \
+                 the referring file, and its Twin must have this file"
+            )?;
+        }
+        Ok(())
     }
 }
 

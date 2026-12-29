@@ -1663,6 +1663,13 @@ fn collect_scenario_input(
             twin.root.display()
         ));
     };
+    // Clients receive the files of this folder only.
+    if let Some(dependency) = manifest.dependencies.first() {
+        return Err(format!(
+            "cannot host `{}`: it uses the Twin `{}` ([[dependencies]]), whose files are not sent to clients",
+            manifest.name, dependency.name
+        ));
+    }
     let Some(uuid) = manifest.uuid else {
         return Ok(None);
     };

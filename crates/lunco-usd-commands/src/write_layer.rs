@@ -142,6 +142,7 @@ mod native {
         command: Option<u64>,
     ) -> Result<Checking, String> {
         let path = target_file(world, &request.path)?;
+        crate::refuse_dependency_file(world.get_resource::<lunco_assets_core::TwinRoots>(), &path)?;
         refuse_protected_document(world, &path)?;
         let twin = world
             .get_resource::<WorkspaceResource>()

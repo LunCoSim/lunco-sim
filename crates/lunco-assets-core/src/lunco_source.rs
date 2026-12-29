@@ -273,12 +273,19 @@ pub fn read_asset_bytes_in_scope(
                 format!("Twin asset `{id}` has no composing Twin root"),
             )
         })?;
-        if !scope.accepts(name) {
+        let Some(scope) = scope.resolve(name) else {
+            // An unusable dependency is a missing file for the layer that
+            // names it; any other foreign Twin is refused.
+            let kind = if name.contains(lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR) {
+                std::io::ErrorKind::NotFound
+            } else {
+                std::io::ErrorKind::InvalidInput
+            };
             return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
+                kind,
                 format!("Twin asset `{id}` is outside the captured source scope"),
             ));
-        }
+        };
         let root = scope.root();
         let relative = crate::asset_path::relative_path(rel).ok_or_else(|| {
             std::io::Error::new(

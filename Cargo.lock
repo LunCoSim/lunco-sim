@@ -8161,6 +8161,7 @@ dependencies = [
  "lunco-hooks",
  "lunco-hooks-rhai",
  "lunco-storage",
+ "lunco-twin",
  "rhai",
  "serde",
  "workspace-hack",
@@ -11451,6 +11452,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "inventory",
+ "lunco-assets-path",
  "lunco-doc",
  "lunco-storage",
  "semver",

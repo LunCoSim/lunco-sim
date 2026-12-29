@@ -100,8 +100,16 @@ struct PendingTwinAssetMount {
     display_name: String,
     root: std::path::PathBuf,
     admitted_root: std::path::PathBuf,
-    task: Task<Result<Vec<lunco_assets_core::TwinAssetRoute>, String>>,
+    dependencies: lunco_twin::TwinDependencies,
+    task: Task<Result<PreparedRoutes, String>>,
 }
+
+/// Declared asset owners of a Twin and of the Twins it uses.
+#[cfg(not(target_arch = "wasm32"))]
+type PreparedRoutes = (
+    Vec<lunco_assets_core::TwinAssetRoute>,
+    lunco_assets_core::TwinDependencyRoutes,
+);
 
 fn register_twin_root(
     trigger: On<lunco_workspace::TwinAdded>,
@@ -192,14 +200,21 @@ fn register_twin_root(
             root: twin.root.clone(),
         };
         let route_scope = scope.clone();
+        let dependencies = twin.dependencies().clone();
+        let read = dependencies.clone();
         pending_mounts.0.push_back(PendingTwinAssetMount {
             twin_id,
             authority: assigned,
             display_name: twin.display_name(),
             root: twin.root.clone(),
             admitted_root,
-            task: pool
-                .spawn(async move { lunco_assets_catalog::read_twin_asset_routes(&route_scope) }),
+            dependencies,
+            task: pool.spawn(async move {
+                Ok((
+                    lunco_assets_catalog::read_twin_asset_routes(&route_scope)?,
+                    lunco_assets_catalog::read_dependency_asset_routes(&read)?,
+                ))
+            }),
         });
     }
     #[cfg(target_arch = "wasm32")]
@@ -272,7 +287,7 @@ fn publish_ready_twin_asset_mounts(
         if !still_open {
             continue;
         }
-        let routes = match result {
+        let (routes, dependency_routes) = match result {
             Ok(routes) => routes,
             Err(error) => {
                 if let Some(pending_opens) = pending_opens.as_mut() {
@@ -302,6 +317,28 @@ fn publish_ready_twin_asset_mounts(
                 ),
             );
             continue;
+        }
+        let unmounted =
+            roots.mount_dependencies(&mount.authority, &mount.dependencies, dependency_routes);
+        for message in match unmounted {
+            Ok(unmounted) => unmounted
+                .into_iter()
+                .map(|dependency| {
+                    format!(
+                        "could not mount Twin `{}` in {}, which `{}` uses: {}",
+                        dependency.display_name,
+                        dependency.root.display(),
+                        mount.display_name,
+                        dependency.error
+                    )
+                })
+                .collect(),
+            Err(error) => vec![format!(
+                "could not mount the Twins that `{}` uses: {error}",
+                mount.display_name
+            )],
+        } {
+            lunco_core::trigger_runtime_error(&mut commands, TWIN_ASSET_MOUNT_FAILED, message);
         }
         commands.trigger(TwinAssetMounted {
             twin: mount.twin_id,

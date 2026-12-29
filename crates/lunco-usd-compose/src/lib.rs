@@ -314,10 +314,17 @@ pub fn compose_file_to_stage_with_roots(
         .map_err(|error| anyhow!("cannot resolve USD root {}: {error}", path.display()))?;
     let source_uri = lunco_storage::file_path_to_uri(&absolute)
         .map_err(|error| anyhow!("cannot identify USD root {}: {error}", path.display()))?;
-    let root_id = match assets_root.and_then(|root| path.strip_prefix(root).ok()) {
-        Some(rel) => lunco_assets_core::engine_asset_uri(&lunco_assets_path::slashed(rel)),
-        None => source_uri.clone(),
-    };
+    // A Twin's file is that Twin's also when the engine library contains the
+    // Twin: its `twin:/` and dependency names have a meaning only there.
+    let root_id = twin_root
+        .and_then(|twin| twin.uri_of(&absolute))
+        .or_else(|| {
+            let rel = path.strip_prefix(assets_root?).ok()?;
+            Some(lunco_assets_core::engine_asset_uri(
+                &lunco_assets_path::slashed(rel),
+            ))
+        })
+        .unwrap_or_else(|| source_uri.clone());
     let limits = StageClosureLimits::default();
     let root_bytes = lunco_assets_core::read_asset_bytes_in_scope(
         &source_uri,
