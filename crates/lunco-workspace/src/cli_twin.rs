@@ -4,12 +4,15 @@
 use crate::dependency_edit::{
     DependencyEditError, add_dependency, find_twin_root, remove_overrides, set_override,
 };
+use crate::dependency_fetch::{downloaded_twins, fetch};
+use lunco_twin::downloads::LOCK_FILENAME;
 use lunco_twin::overrides::{NO_OVERRIDES_FLAG, OVERRIDE_FLAG, read_project_overrides};
 use lunco_twin::{DependencyStatus, MANIFEST_FILENAME, TwinDependencies, TwinManifest};
 use std::path::{Path, PathBuf};
 
 const USAGE: &str = "\
 usage: luncosim twin add FOLDER [--name NAME] [--add-uuid] [--twin DIR]
+       luncosim twin fetch [--yes] [--no-data] [--twin DIR]
        luncosim twin status [--json] [--twin DIR]
        luncosim twin override NAME FOLDER [--twin DIR]
        luncosim twin override NAME --remove [--twin DIR]
@@ -19,6 +22,12 @@ usage: luncosim twin add FOLDER [--name NAME] [--add-uuid] [--twin DIR]
 add       Declare the Twin in FOLDER in twin.toml. Its files are then
           twin://NAME/… for this Twin. --add-uuid gives a Twin without a
           UUID one, in its own twin.toml.
+fetch     Download the Twins that come from Git repositories, those they use
+          in turn, and their datasets. twin.lock then names every commit, so
+          everybody gets the same files; keep it in version control. After
+          this the Twin opens without a network. A repository that twin.lock
+          does not name yet is listed and needs --yes. --no-data leaves the
+          datasets out.
 status    Print every Twin in use, its folder and what is wrong with it.
           --json prints the same for programs. With the flags for one run
           (see override) it shows what that run would use.
@@ -34,8 +43,12 @@ another.
 Exit codes: 0 success, 1 failure or an unusable dependency, 2 wrong arguments.
 A failure prints its code in brackets.";
 
-/// Answer `twin ARGS…` and return the exit code of the process.
-pub fn run(args: &[String]) -> i32 {
+/// Downloads the datasets of the Twin in a folder.
+pub type FetchDatasets = fn(&Path) -> Result<(), String>;
+
+/// Answer `twin ARGS…` and return the exit code of the process. A build that can
+/// download datasets passes `datasets`.
+pub fn run(args: &[String], datasets: Option<FetchDatasets>) -> i32 {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!("{USAGE}");
         return 0;
@@ -47,7 +60,7 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
-    match execute(command, &twin) {
+    match execute(command, &twin, datasets) {
         Ok(usable) => i32::from(!usable),
         Err(error) => {
             eprintln!("luncosim twin: [{}] {}", error.code, error.message);
@@ -63,6 +76,10 @@ enum Command {
         name: Option<String>,
         add_uuid: bool,
     },
+    Fetch {
+        accept_new: bool,
+        data: bool,
+    },
     Status {
         json: bool,
     },
@@ -77,7 +94,7 @@ enum Command {
 fn parse(args: &[String]) -> Result<(Command, PathBuf), String> {
     let (action, rest) = args
         .split_first()
-        .ok_or("an action is required: add, status or override")?;
+        .ok_or("an action is required: add, fetch, status or override")?;
     let mut twin = None;
     let mut name = None;
     let mut flags = Vec::new();
@@ -116,6 +133,16 @@ fn parse(args: &[String]) -> Result<(Command, PathBuf), String> {
             name,
             add_uuid: !flags.is_empty(),
         },
+        ("fetch", [], flags)
+            if flags
+                .iter()
+                .all(|flag| matches!(*flag, "--yes" | "--no-data")) =>
+        {
+            Command::Fetch {
+                accept_new: flags.contains(&"--yes"),
+                data: !flags.contains(&"--no-data"),
+            }
+        }
         ("status", [], [] | ["--json"]) => Command::Status {
             json: !flags.is_empty(),
         },
@@ -126,18 +153,24 @@ fn parse(args: &[String]) -> Result<(Command, PathBuf), String> {
         ("override", [name], ["--remove"]) => Command::RemoveOverrides(Some((*name).to_owned())),
         ("override", [], ["--remove-all"]) => Command::RemoveOverrides(None),
         ("override", [], ["--list"]) => Command::ListOverrides,
-        ("add" | "status" | "override", ..) => {
+        ("add" | "fetch" | "status" | "override", ..) => {
             return Err(format!("wrong arguments of {action}"));
         }
         (other, ..) => {
-            return Err(format!("unknown action '{other}': add, status or override"));
+            return Err(format!(
+                "unknown action '{other}': add, fetch, status or override"
+            ));
         }
     };
     Ok((command, twin.unwrap_or_else(|| ".".to_owned()).into()))
 }
 
 /// Carry out `command`; `false` when a dependency cannot be used.
-fn execute(command: Command, twin: &Path) -> Result<bool, DependencyEditError> {
+fn execute(
+    command: Command,
+    twin: &Path,
+    datasets: Option<FetchDatasets>,
+) -> Result<bool, DependencyEditError> {
     match command {
         Command::Add {
             folder,
@@ -160,6 +193,33 @@ fn execute(command: Command, twin: &Path) -> Result<bool, DependencyEditError> {
                 );
             }
             Ok(true)
+        }
+        Command::Fetch { accept_new, data } => {
+            let root = find_twin_root(twin)?;
+            let fetched = fetch(&root, &lunco_storage::cache_dir(), accept_new)?;
+            for (request, commit, left_out) in &fetched.downloaded {
+                println!("Downloaded {request}, commit {commit}");
+                if !left_out.is_empty() {
+                    println!(
+                        "  Left out, because links and submodules are not followed: {}",
+                        left_out.join(", ")
+                    );
+                }
+            }
+            if fetched.lock_changed {
+                println!("{LOCK_FILENAME} changed. Keep it in version control.");
+            }
+            for folder in downloaded_twins(&fetched.graph).iter().filter(|_| data) {
+                let Some(datasets) = datasets else {
+                    println!("This build does not download datasets.");
+                    break;
+                };
+                datasets(folder).map_err(|message| DependencyEditError {
+                    code: "twin-dataset-not-fetched",
+                    message,
+                })?;
+            }
+            status(&root, false)
         }
         Command::Status { json } => status(&find_twin_root(twin)?, json),
         Command::Override { name, folder } => {
@@ -249,6 +309,9 @@ fn status_line(row: &DependencyStatus) -> String {
                 row.version.as_deref().unwrap_or_default(),
                 folder.as_deref().unwrap_or(Path::new("")).display()
             );
+            if let (Some(git), Some(commit)) = (&row.git, &row.commit) {
+                line.push_str(&format!("  ({git}, commit {commit})"));
+            }
             if let Some(source) = row.overridden_by {
                 line.push_str(&format!("  (override: {source})"));
             }
@@ -282,8 +345,20 @@ mod tests {
             parse_line("override lander --remove"),
             Ok((Command::RemoveOverrides(Some("lander".into())), ".".into()))
         );
+        assert_eq!(
+            parse_line("fetch --no-data --yes"),
+            Ok((
+                Command::Fetch {
+                    accept_new: true,
+                    data: false
+                },
+                ".".into()
+            ))
+        );
         for wrong in [
             "",
+            "fetch griffin",
+            "fetch --json",
             "remove x",
             "add",
             "add a b",

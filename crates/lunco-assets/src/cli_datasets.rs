@@ -104,6 +104,15 @@ impl DatasetsCommand {
     }
 }
 
+/// Download and prepare every dataset that the Twin in `root` declares.
+pub fn fetch_all(root: &Path) -> Result<(), String> {
+    fetch(
+        root,
+        &[],
+        &lunco_settings::load_section_from_disk::<DownloadSettings>(),
+    )
+}
+
 /// Download and prepare the selected datasets that are not available yet, then
 /// check each artifact the way the runtime does before it reads one.
 fn fetch(root: &Path, names: &[String], settings: &DownloadSettings) -> Result<(), String> {

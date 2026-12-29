@@ -137,59 +137,7 @@ pub fn asset_manifest_url() -> String {
 // Cache Directory Resolution
 // ============================================================================
 
-/// Resolves the shared cache directory — ONE location for every worktree
-/// and every Twin, holding regenerable artifacts (source library, textures, ephemeris,
-/// engine downloads, and Twin declarations marked `shared = true`). Twin
-/// declarations with the default ownership write beside the Twin; all Twin
-/// readers may still reuse this global pool.
-///
-/// Resolution:
-///
-/// 1. `LUNCOSIM_CACHE` env override (CI, moving GBs to another disk).
-/// 2. `lunco` in the platform's user cache directory (`~/.cache/lunco` on
-///    Linux, `~/Library/Caches/lunco` on macOS, `%LOCALAPPDATA%\lunco` on
-///    Windows).
-///
-/// If no platform cache directory is resolvable, this function panics with an
-/// actionable message. A custom `LUNCOSIM_CACHE` remains the explicit override.
-/// Engine assets have no workspace-local cache. Twin-owned data uses
-/// [`twin_cache_dir`].
-///
-/// This is the primary way to get the cache path — used by texture processors,
-/// ephemeris downloaders, modelica compilers, and any system that reads/writes
-/// cached assets.
-///
-/// # Example
-///
-/// ```
-/// use lunco_assets_core::cache_dir;
-/// let textures = cache_dir().join("textures");
-/// ```
-pub fn cache_dir() -> PathBuf {
-    // wasm32-unknown-unknown has no filesystem — `Path::exists` /
-    // `read_dir` panic with "no filesystem on this platform". Return
-    // a stable nominal path; callers that try to read/write it will
-    // get a clean Err instead of crashing the page.
-    #[cfg(target_arch = "wasm32")]
-    {
-        return PathBuf::from(TWIN_CACHE_DIR_NAME);
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        if let Some(path) = std::env::var_os("LUNCOSIM_CACHE") {
-            return PathBuf::from(path);
-        }
-        let platform_cache = dirs::cache_dir().unwrap_or_else(|| {
-            panic!("unable to resolve the user cache directory; set LUNCOSIM_CACHE explicitly")
-        });
-        global_cache_dir(&platform_cache)
-    }
-}
-
-/// The shared pool inside a platform user cache directory.
-fn global_cache_dir(platform_cache: &Path) -> PathBuf {
-    platform_cache.join("lunco")
-}
+pub use lunco_storage::cache_dir;
 
 /// Cache roots for engine-library references. Bundled files are staged into
 /// `assets/`; downloaded and processed artifacts use the shared global pool.
@@ -233,14 +181,21 @@ fn engine_asset_read_roots_with_shared(root: &Path, shared: &Path) -> Vec<PathBu
 /// shared cache, or (for processed outputs) an explicit Twin-relative path.
 /// `TwinRoots` consumes those manifest routes; it does not search these cache
 /// locations implicitly.
+///
+/// The files of a [downloaded](lunco_twin::downloads) Twin never change, so its
+/// cache lies beside them.
 pub fn twin_cache_dir(twin_root: &std::path::Path) -> PathBuf {
-    twin_root.join(TWIN_CACHE_DIR_NAME)
+    lunco_twin::downloads::generated_data_folder(twin_root)
+        .unwrap_or_else(|| twin_root.to_path_buf())
+        .join(TWIN_CACHE_DIR_NAME)
 }
 
 /// The Twin root whose default cache is `cache`, the inverse of
 /// [`twin_cache_dir`]; `None` for any other directory.
-pub fn twin_root_of_cache(cache: &std::path::Path) -> Option<&std::path::Path> {
-    (cache.file_name()? == TWIN_CACHE_DIR_NAME).then(|| cache.parent())?
+pub fn twin_root_of_cache(cache: &std::path::Path) -> Option<PathBuf> {
+    let folder = (cache.file_name()? == TWIN_CACHE_DIR_NAME).then(|| cache.parent())??;
+    let downloaded = lunco_twin::downloads::root_of_generated_data(folder);
+    Some(downloaded.unwrap_or_else(|| folder.to_path_buf()))
 }
 
 /// Cross-platform temp directory for short-lived scratch files (panic
@@ -1048,11 +1003,14 @@ mod tests {
     }
 
     #[test]
-    fn global_cache_is_lunco_in_the_platform_cache_directory() {
-        assert_eq!(
-            global_cache_dir(Path::new("/home/example/.cache")),
-            PathBuf::from("/home/example/.cache/lunco")
-        );
+    fn the_cache_of_a_downloaded_twin_lies_beside_its_files() {
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let root = lunco_twin::downloads::commit_folder(Path::new("/cache"), commit).join("moon");
+        let cache = twin_cache_dir(&root);
+        assert!(!cache.starts_with(&root), "{cache:?}");
+        assert_eq!(twin_root_of_cache(&cache), Some(root));
+        let own = Path::new("/home/example/moon");
+        assert_eq!(twin_root_of_cache(&twin_cache_dir(own)), Some(own.into()));
     }
 
     #[test]

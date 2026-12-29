@@ -19,6 +19,7 @@ semver = "1"
 ignore = "0.4"
 toml_edit = "0.25"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+lunco-hash = { path = "../lunco-hash", features = ["cid"] }
 lunco-storage      = { path = "../lunco-storage" }
 lunco-settings     = { path = "../lunco-settings" }
 # Twin edit-journal persistence (B1): `JournalResource` (the in-memory journal

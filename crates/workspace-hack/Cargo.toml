@@ -132,6 +132,7 @@ regex-syntax = { version = "0.8" }
 rhai = { git = "https://github.com/LunCoSim/rhai", rev = "1746fa4994dd29b25f06894be8706efe71eff68d", features = ["internals", "metadata", "portable_math", "sync"] }
 rumoca-eval-solve = { git = "https://github.com/LunCoSim/rumoca", rev = "6e2b83074f0031749daa790de36287507531875f", features = ["wire-replay"] }
 rustc-hash = { version = "1" }
+semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["alloc", "derive", "rc"] }
 serde_core = { version = "1", features = ["alloc", "rc"] }
 serde_json = { version = "1", features = ["alloc", "float_roundtrip", "preserve_order", "raw_value", "unbounded_depth"] }
@@ -275,6 +276,7 @@ regex-syntax = { version = "0.8" }
 rhai = { git = "https://github.com/LunCoSim/rhai", rev = "1746fa4994dd29b25f06894be8706efe71eff68d", features = ["internals", "metadata", "portable_math", "sync"] }
 rumoca-eval-solve = { git = "https://github.com/LunCoSim/rumoca", rev = "6e2b83074f0031749daa790de36287507531875f", features = ["wire-replay"] }
 rustc-hash = { version = "1" }
+semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["alloc", "derive", "rc"] }
 serde_core = { version = "1", features = ["alloc", "rc"] }
 serde_json = { version = "1", features = ["alloc", "float_roundtrip", "preserve_order", "raw_value", "unbounded_depth"] }
@@ -344,7 +346,6 @@ rand_core = { version = "0.6", default-features = false, features = ["std"] }
 regex = { version = "1" }
 rustix = { version = "1", features = ["event", "net", "pipe", "process", "shm", "system", "termios", "time"] }
 scopeguard = { version = "1" }
-semver = { version = "1" }
 tracing = { version = "0.1", default-features = false, features = ["log"] }
 ttf-parser = { version = "0.25", features = ["gvar-alloc", "no-std-float"] }
 unicode-properties = { version = "0.1", default-features = false, features = ["emoji", "general-category"] }
@@ -392,7 +393,6 @@ rand_core = { version = "0.6", default-features = false, features = ["std"] }
 regex = { version = "1" }
 rustix = { version = "1", features = ["event", "net", "pipe", "process", "shm", "system", "termios", "time"] }
 scopeguard = { version = "1" }
-semver = { version = "1" }
 syn-dff4ba8e3ae991db = { package = "syn", version = "1", features = ["extra-traits", "full", "visit"] }
 tracing = { version = "0.1", default-features = false, features = ["log"] }
 ttf-parser = { version = "0.25", features = ["gvar-alloc", "no-std-float"] }

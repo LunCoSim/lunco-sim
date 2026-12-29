@@ -48,6 +48,8 @@ pub mod collision_settings;
 pub mod dependencies_check;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dependency_edit;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dependency_fetch;
 pub mod export;
 pub mod journal_persistence;
 mod new_document;
