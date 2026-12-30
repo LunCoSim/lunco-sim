@@ -102,6 +102,9 @@ pub struct ExecutedStep {
     pub config: ProcessConfig,
 }
 
+/// Step kind that fills one prepared height map from others.
+pub const DEM_MERGE: &str = "dem_merge";
+
 /// The receipt is owned by the same transaction as its artifact files.
 pub const RECEIPT: &str = ".pipeline.toml";
 
@@ -125,6 +128,25 @@ fn relative(value: &str) -> bool {
 
 fn code_name(value: &str) -> bool {
     value.split("::").all(name)
+}
+
+impl PipelineStep {
+    /// Results this step reads besides `input`: a [`DEM_MERGE`] step's
+    /// `fill_from`, best first.
+    pub fn fill_from(&self) -> std::io::Result<Vec<&str>> {
+        let Some(value) = self.parameters.get("fill_from") else {
+            return Ok(Vec::new());
+        };
+        value
+            .as_array()
+            .and_then(|ids| ids.iter().map(toml::Value::as_str).collect())
+            .ok_or_else(|| {
+                invalid(format!(
+                    "step '{}': fill_from must be a list of step ids",
+                    self.id
+                ))
+            })
+    }
 }
 
 impl PipelineConfig {
@@ -179,6 +201,15 @@ impl PipelineConfig {
             {
                 return Err(invalid(format!(
                     "invalid pipeline step '{}' (input must precede its consumer)",
+                    step.id
+                )));
+            }
+            let fill_from = step.fill_from()?;
+            if (step.kind == DEM_MERGE) == fill_from.is_empty()
+                || fill_from.iter().any(|id| !steps.contains(*id))
+            {
+                return Err(invalid(format!(
+                    "step '{}': a dem_merge step, and no other, names earlier steps in fill_from",
                     step.id
                 )));
             }

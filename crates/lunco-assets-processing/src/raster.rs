@@ -23,6 +23,19 @@ pub(crate) struct SampledRaster {
     pub frame: Option<GeoFrame>,
 }
 
+/// `filter`: "bilinear" (default) or "cubic", for a map stretched to a much
+/// finer grid, whose cells would otherwise show as facets under a low Sun.
+pub(crate) fn resampling(config: &ProcessConfig) -> std::io::Result<SampleFilter> {
+    match config.parameters.get("filter").map(toml::Value::as_str) {
+        None | Some(Some("bilinear")) => Ok(SampleFilter::Bilinear),
+        Some(Some("cubic")) => Ok(SampleFilter::Cubic),
+        Some(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "filter must be 'bilinear' or 'cubic'",
+        )),
+    }
+}
+
 /// The body frame a recipe declares. A typo fails loudly: writing nothing
 /// would silently downgrade a known frame to unknown.
 pub(crate) fn declared_frame(config: &ProcessConfig) -> std::io::Result<Option<GeoFrame>> {
@@ -180,7 +193,7 @@ pub(crate) fn sample(
     let grid = OutputGrid::new(geo, config, nodes)?;
     let samples =
         grid.lattice
-            .sample(geo, samples, width, height, SampleFilter::Bilinear, || {
+            .sample(geo, samples, width, height, resampling(config)?, || {
                 control.check()
             })?;
     Ok(SampledRaster {

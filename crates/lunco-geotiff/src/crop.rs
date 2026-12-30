@@ -50,6 +50,9 @@ pub enum SampleFilter {
     /// Bilinear over finite neighbours; a sample with no finite neighbour
     /// weight is NaN. For continuous quantities (height, reflectance).
     Bilinear,
+    /// Catmull-Rom over sixteen samples: no creases when a coarse map is
+    /// stretched. Bilinear beside a missing sample. May overshoot at a cliff.
+    Cubic,
     /// The nearest source sample. For categorical rasters (class maps).
     Nearest,
 }
@@ -166,7 +169,7 @@ impl CropLattice {
     }
 
     /// Source-pixel bounds `(x, y, width, height)` read by every lattice
-    /// sample, including the bilinear neighbour. Every lattice sample is
+    /// sample, including the neighbours of the widest filter. Every lattice sample is
     /// examined because a projection can curve the footprint. `check` runs once
     /// per row so a caller can cancel a large lattice.
     pub fn source_window<E: From<CropError>>(
@@ -203,10 +206,11 @@ impl CropLattice {
         if !min_x.is_finite() {
             return Err(CropError::NoOverlap.into());
         }
-        let x = min_x.floor() as u32;
-        let y = min_y.floor() as u32;
-        let end_x = ((max_x.floor() as u32).saturating_add(2)).min(width);
-        let end_y = ((max_y.floor() as u32).saturating_add(2)).min(height);
+        // One sample before and two after: what `SampleFilter::Cubic` reads.
+        let x = (min_x.floor() as u32).saturating_sub(1);
+        let y = (min_y.floor() as u32).saturating_sub(1);
+        let end_x = ((max_x.floor() as u32).saturating_add(3)).min(width);
+        let end_y = ((max_y.floor() as u32).saturating_add(3)).min(height);
         Ok((x, y, end_x - x, end_y - y))
     }
 
@@ -237,6 +241,17 @@ impl CropLattice {
     }
 }
 
+/// Weights of the samples at -1, 0, 1 and 2 for a point `t` past sample 0.
+fn catmull_rom(t: f64) -> [f64; 4] {
+    let (t2, t3) = (t * t, t * t * t);
+    [
+        0.5 * (-t + 2.0 * t2 - t3),
+        0.5 * (2.0 - 5.0 * t2 + 3.0 * t3),
+        0.5 * (t + 4.0 * t2 - 3.0 * t3),
+        0.5 * (t3 - t2),
+    ]
+}
+
 pub(crate) fn reconstruct(
     samples: &[f64],
     width: usize,
@@ -265,6 +280,21 @@ pub(crate) fn reconstruct(
     let y1 = (y0 + 1).min(height - 1);
     let tx = x - x0 as f64;
     let ty = y - y0 as f64;
+    if filter == SampleFilter::Cubic {
+        let (wx, wy) = (catmull_rom(tx), catmull_rom(ty));
+        let mut sum = 0.0;
+        for (j, wy) in wy.into_iter().enumerate() {
+            let row = (y0 + j).saturating_sub(1).min(height - 1);
+            for (i, wx) in wx.into_iter().enumerate() {
+                let col = (x0 + i).saturating_sub(1).min(width - 1);
+                sum += samples[row * width + col] * wx * wy;
+            }
+        }
+        // A missing sample among the sixteen makes the sum NaN: use the four.
+        if sum.is_finite() {
+            return sum;
+        }
+    }
     let mut sum = 0.0;
     let mut weight = 0.0;
     for (index, w) in [
@@ -303,6 +333,22 @@ mod tests {
                 longitude_deg: 0.0,
             },
         }
+    }
+
+    #[test]
+    fn cubic_keeps_samples_and_planes_and_has_no_creases() {
+        let bumps: Vec<f64> = (0..64).map(|i| f64::from(i * 37 % 11)).collect();
+        let at = |samples: &[f64], x, y| reconstruct(samples, 8, 8, x, y, SampleFilter::Cubic);
+        assert!((at(&bumps, 3.0, 4.0) - bumps[4 * 8 + 3]).abs() < 1e-12);
+        let plane: Vec<f64> = (0..64).map(|i| f64::from(2 * (i % 8) + i / 8)).collect();
+        assert!((at(&plane, 3.3, 4.6) - 11.2).abs() < 1e-12);
+        // The slope is the same on both sides of a sample.
+        let slope = |x: f64| (at(&bumps, x + 1e-6, 4.4) - at(&bumps, x - 1e-6, 4.4)) / 2e-6;
+        assert!((slope(3.0 - 1e-5) - slope(3.0 + 1e-5)).abs() < 1e-2);
+        // Beside a missing sample the four nearest decide.
+        let mut hole = plane;
+        hole[2 * 8 + 2] = f64::NAN;
+        assert!((at(&hole, 3.3, 3.6) - 10.2).abs() < 1e-12);
     }
 
     #[test]

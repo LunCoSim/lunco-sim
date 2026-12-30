@@ -14,7 +14,11 @@ fn compile_recipe(process) {
     while !waiting.is_empty() {
         let selected = -1;
         for i in 0..waiting.len {
-            if available.contains(waiting[i].input) {
+            let ready = available.contains(waiting[i].input);
+            if waiting[i].contains("fill_from") {
+                for id in waiting[i].fill_from { ready = ready && available.contains(id); }
+            }
+            if ready {
                 selected = i;
                 break;
             }

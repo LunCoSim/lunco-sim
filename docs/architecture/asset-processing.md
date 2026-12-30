@@ -101,6 +101,81 @@ Each artifact names its producing step, an optional file inside its directory,
 the final relative path, format (`dem`, `image`, `timeseries`, `file`) and optional dimensions.
 The artifact table is the final consumer contract; a planner cannot replace it.
 
+### Merging height maps
+
+`dem_merge` fills the voids of one height map from others, for ground that no
+single product covers. Prepare each map with its own `dem` step on the same
+grid, leave the voids of the better ones open with `voids = "keep"`, and merge:
+
+```toml
+[[site.process.pipeline.steps]]
+id = "near"
+input = "source"                 # 4 m stereo map, a strip through the site
+kind = "dem"
+output = "near"
+voids = "keep"                   # default "fill" interpolates them
+
+[[site.process.pipeline.steps]]
+id = "far"
+input = "lola"                   # 80 m altimeter map, everywhere
+kind = "dem"
+output = "far"
+filter = "cubic"                 # default "bilinear" shows 80 m cells as facets
+source_height_offset_m = -1742587.3
+
+[[site.process.pipeline.steps]]
+id = "height"
+input = "near"                   # best map
+kind = "dem_merge"
+fill_from = ["far"]              # maps behind it, best first
+feather_m = 100.0
+output = "height"
+```
+
+`filter` on any projected step chooses how a georeferenced source is read between
+its samples. `"cubic"` (Catmull-Rom) has no creases, which matters when a map is
+stretched to a much finer grid and lit by a low Sun. It adds no detail, and may
+overshoot a little at a cliff.
+
+A measured sample of the best map is kept unchanged, except within `feather_m`
+of its last measured sample, where it fades into the map behind it. Omitted or
+0, the maps meet in a step. Every map must be on the same grid: equal centre,
+`window_m`, `target_resolution`, `output_projection` and `frame`. Vertical
+datums are not guessed. The step prints how far the maps lie apart where both
+measure; correct a constant difference with that map's `source_height_offset_m`.
+Voids that no map fills follow the rule of a single `dem`: up to 5 % are
+interpolated, more is an error.
+
+Ground filled from a coarse map lacks the craters that map cannot show, and looks
+smooth beside the fine one. `dem_craters` adds invented craters of those sizes,
+in the numbers old lunar ground carries. Put it between the coarse `dem` and the
+merge; the measured ground laid over it then keeps its real craters only:
+
+```toml
+[[site.process.pipeline.steps]]
+id = "rough"
+input = "far"                    # then merge with fill_from = ["rough"]
+kind = "dem_craters"
+output = "rough"
+crater_radius_m = [14.0, 120.0]  # from two grid steps to half the window
+crater_share = 0.2               # of the equilibrium density, about 0.08 / D² per m² wider than D
+seed = 11                        # the same seed gives the same craters
+```
+
+Most of them are old and shallow. Choose `crater_share` by comparing the relief of
+the invented ground with the measured ground beside it: at a lunar site near the
+south pole 0.2 matched a 4 m stereo map, and the default 0.5 was too rough.
+Say in the Twin's documentation that they are invented. Craters finer than the
+grid belong to the scene's `fine_craters` layer. An orthophoto that covers only
+part of the window needs `max_void_fraction` on its `albedo` step (default 0.02);
+ground without a photo gets the even base tone.
+
+Use this for one surface inside one window. For a wide map around a detailed
+one, keep two datasets and join them in the scene with `regionalDemSource`,
+`regionalBlendM` and `regionalHeightOffsetM` on the `dem` terrain layer: the
+far map can then be coarser. For Earth imagery on a latitude/longitude grid,
+use a `composite` entry.
+
 `coverage` emits a node-aligned PNG mask: 255 where source resampling has finite
 coverage, 0 where the DEM processor must interpolate or the source is absent.
 It describes coverage, not additional measurements. `zero_is_nodata = true`

@@ -86,6 +86,25 @@ pub struct Crater {
 }
 
 impl Crater {
+    /// A crater at the origin in degradation state `age`, from 0 (fresh) to 1
+    /// (almost erased). `depth_ratio` (of the radius) and `rim_ratio` (of the
+    /// depth) are the fresh end.
+    ///
+    /// The bowl shallows with age, the rim lip erodes faster than the bowl, the
+    /// profile rounds off (`softness` feeds the same blur as the Nyquist gate)
+    /// and the floor flattens from a paraboloid into a dish.
+    pub fn weathered(radius: f64, age: f64, depth_ratio: f64, rim_ratio: f64) -> Self {
+        let depth = radius * depth_ratio * (1.0 - 0.85 * libm::pow(age, 0.7));
+        Self {
+            center: [0.0; 2],
+            radius,
+            depth,
+            rim_height: depth * rim_ratio * (1.0 - age) * (1.0 - age),
+            softness: 0.03 + 0.45 * age * age,
+            bowl_power: 2.0 + 4.0 * age,
+        }
+    }
+
     /// Absolute reach in metres — past this the crater adds nothing.
     #[inline]
     pub fn reach(&self) -> f64 {

@@ -16,8 +16,11 @@ is included in the bake identity. Spherical polar-stereographic
 registration. Raw PDS/plain rasters use their declared geographic metadata.
 The pure registered regional sampler requires both grids to declare the same
 body frame, projection and center, and takes an explicit vertical offset and
-transition width. It is not yet wired into the runtime terrain oracle; preparing
-a regional crop alone does not extend a scene's terrain.
+transition width. A scene uses it through its `dem` terrain layer: author
+`lunco:layer:regionalDemSource`, `regionalBlendM` and `regionalHeightOffsetM`
+beside `demSource`. Preparing a regional crop alone does not extend a scene's
+terrain. To fill the voids of one map from another inside a single window, use a
+`dem_merge` pipeline step ([Merging height maps](../../docs/architecture/asset-processing.md#merging-height-maps)).
 Build `lunco-terrain-bake`'s `regional_probe` example to check two prepared
 GeoTIFFs. Its local-frame argument is an explicit provenance declaration and
 must agree with any frame already recorded in the local GeoTIFF; the regional
