@@ -1040,59 +1040,107 @@ fn retain_sample(
     // identity so the browser can group it with the same component state as
     // the generated solver channel; do not make the UI reverse-engineer the
     // generated wrapper spelling.
-    let producer_meta = match &channel.source {
-        ChannelSource::Port(port) => signals
-            .meta(&lunco_signal::SignalRef::new(s.source, port.clone()))
-            .cloned(),
+    let producer = match &channel.source {
+        ChannelSource::Port(port) => {
+            signals.meta(&lunco_signal::SignalRef::new(s.source, port.clone()))
+        }
         _ => None,
     };
-    let unit = (!channel.unit.is_empty())
-        .then_some(channel.unit.clone())
-        .or_else(|| producer_meta.as_ref().and_then(|meta| meta.unit.clone()));
-    // The producer's display unit applies only while the declaration keeps the
-    // producer's stored unit; a declared unit of its own presents as itself.
-    let display_unit = producer_meta
-        .as_ref()
-        .filter(|meta| meta.unit == unit)
-        .and_then(|meta| meta.display_unit.clone());
-    let signal_meta = lunco_signal::SignalMeta {
-        description: channel.description.clone().or_else(|| {
-            producer_meta
-                .as_ref()
-                .and_then(|meta| meta.description.clone())
-        }),
-        unit,
-        display_unit,
-        provenance: Some("telemetry".to_string()),
-        group_path: producer_meta
-            .as_ref()
-            .and_then(|meta| meta.group_path.clone()),
-        // An explicit telemetry declaration is a public canonical channel,
-        // even when its source is an internal Modelica port.
-        exposure: lunco_signal::SignalExposure::Public,
-        model_class: producer_meta
-            .as_ref()
-            .and_then(|meta| meta.model_class.clone()),
-        model_variable: producer_meta
-            .as_ref()
-            .and_then(|meta| meta.model_variable.clone()),
-        source_asset: producer_meta
-            .as_ref()
-            .and_then(|meta| meta.source_asset.clone()),
-        canonical_name: Some(channel.name.clone()),
-        presentation: producer_meta
-            .as_ref()
-            .map(|meta| meta.presentation.clone())
-            .unwrap_or_default(),
-    };
-    let expected_meta = RetainedSignalMeta {
-        signal: signal_meta.clone(),
-    };
-    if applied_meta != Some(&expected_meta) {
-        signals.update_meta(signal, signal_meta);
-        commands.entity(s.channel).try_insert(expected_meta);
+    let described = ChannelMeta::new(channel, producer);
+    if applied_meta.is_some_and(|applied| described.is(&applied.signal)) {
+        return;
+    }
+    let meta = described.to_signal_meta();
+    signals.update_meta(signal, meta.clone());
+    commands
+        .entity(s.channel)
+        .try_insert(RetainedSignalMeta { signal: meta });
+}
+
+/// What a channel's signal says about itself, borrowed from the declaration and
+/// from the port it measures, so that a sample that changes nothing copies
+/// nothing.
+struct ChannelMeta<'a> {
+    description: Option<&'a str>,
+    unit: Option<&'a str>,
+    display_unit: Option<&'a str>,
+    canonical_name: &'a str,
+    producer: Option<&'a lunco_signal::SignalMeta>,
+}
+
+impl<'a> ChannelMeta<'a> {
+    fn new(channel: &'a Parameter, producer: Option<&'a lunco_signal::SignalMeta>) -> Self {
+        let unit = (!channel.unit.is_empty())
+            .then_some(channel.unit.as_str())
+            .or_else(|| producer?.unit.as_deref());
+        Self {
+            description: channel
+                .description
+                .as_deref()
+                .or_else(|| producer?.description.as_deref()),
+            unit,
+            // The producer's display unit applies only while the declaration keeps
+            // the producer's stored unit; a declared unit of its own presents as
+            // itself.
+            display_unit: producer
+                .filter(|meta| meta.unit.as_deref() == unit)
+                .and_then(|meta| meta.display_unit.as_deref()),
+            canonical_name: &channel.name,
+            producer,
+        }
+    }
+
+    fn is(&self, meta: &lunco_signal::SignalMeta) -> bool {
+        // Every field is named, so a new one cannot be left out here.
+        let lunco_signal::SignalMeta {
+            description,
+            unit,
+            display_unit,
+            provenance,
+            group_path,
+            exposure,
+            model_class,
+            model_variable,
+            source_asset,
+            canonical_name,
+            presentation,
+        } = meta;
+        let of_producer = |field: fn(&lunco_signal::SignalMeta) -> &Option<String>| {
+            self.producer.and_then(|meta| field(meta).as_deref())
+        };
+        description.as_deref() == self.description
+            && unit.as_deref() == self.unit
+            && display_unit.as_deref() == self.display_unit
+            && provenance.as_deref() == Some(CHANNEL_PROVENANCE)
+            && group_path.as_deref() == of_producer(|meta| &meta.group_path)
+            && *exposure == lunco_signal::SignalExposure::Public
+            && model_class.as_deref() == of_producer(|meta| &meta.model_class)
+            && model_variable.as_deref() == of_producer(|meta| &meta.model_variable)
+            && source_asset.as_deref() == of_producer(|meta| &meta.source_asset)
+            && canonical_name.as_deref() == Some(self.canonical_name)
+            && match self.producer {
+                Some(producer) => *presentation == producer.presentation,
+                None => *presentation == Default::default(),
+            }
+    }
+
+    fn to_signal_meta(&self) -> lunco_signal::SignalMeta {
+        let producer = self.producer.cloned().unwrap_or_default();
+        lunco_signal::SignalMeta {
+            description: self.description.map(str::to_owned),
+            unit: self.unit.map(str::to_owned),
+            display_unit: self.display_unit.map(str::to_owned),
+            provenance: Some(CHANNEL_PROVENANCE.to_owned()),
+            // An explicit telemetry declaration is a public canonical channel,
+            // even when its source is an internal Modelica port.
+            exposure: lunco_signal::SignalExposure::Public,
+            canonical_name: Some(self.canonical_name.to_owned()),
+            ..producer
+        }
     }
 }
+
+const CHANNEL_PROVENANCE: &str = "telemetry";
 
 /// A channel declaration may disappear while its sampled history is still a
 /// mission artifact. Mark only this channel inactive; do not erase the trace.
@@ -1781,6 +1829,35 @@ mod tests {
             }
         });
         seen
+    }
+
+    #[test]
+    fn a_channel_is_described_again_only_when_something_about_it_changed() {
+        let producer = lunco_signal::SignalMeta {
+            description: Some("Current in the winding".to_owned()),
+            unit: Some("A".to_owned()),
+            display_unit: Some("mA".to_owned()),
+            model_class: Some("Motor".to_owned()),
+            ..Default::default()
+        };
+        let channel = Parameter {
+            name: "motor_current".to_owned(),
+            ..Default::default()
+        };
+        let described = ChannelMeta::new(&channel, Some(&producer));
+        let applied = described.to_signal_meta();
+        assert!(described.is(&applied));
+        assert_eq!(applied.display_unit.as_deref(), Some("mA"));
+        assert_eq!(applied.model_class.as_deref(), Some("Motor"));
+
+        let own_unit = Parameter {
+            unit: "kA".to_owned(),
+            ..channel.clone()
+        };
+        let described = ChannelMeta::new(&own_unit, Some(&producer));
+        assert!(!described.is(&applied));
+        assert_eq!(described.to_signal_meta().display_unit, None);
+        assert!(!ChannelMeta::new(&channel, None).is(&applied));
     }
 
     #[test]

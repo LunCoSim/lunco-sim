@@ -23,6 +23,8 @@ pub enum RuntimeUiAudience {
 pub struct RuntimeUiGates {
     pub(crate) values: HashMap<String, bool>,
     pub audience: RuntimeUiAudience,
+    /// Which interface an operator sees.
+    pub interface: RuntimeUiInterface,
 }
 
 /// `run_if` for what is painted over the scene as part of the interface, such as
@@ -52,6 +54,7 @@ pub(crate) fn runtime_ui_is_allowed(
             twin_authored: surface.twin_authored,
             perspective: surface.visible_in_perspective.as_ref(),
             gate: surface.gate.as_deref(),
+            interface: surface.interface,
         },
         layout,
         gates,
@@ -64,6 +67,7 @@ pub(crate) struct SurfaceRules<'a> {
     pub(crate) twin_authored: bool,
     pub(crate) perspective: Option<&'a RuntimeUiPerspectiveFilter>,
     pub(crate) gate: Option<&'a str>,
+    pub(crate) interface: Option<RuntimeUiInterface>,
 }
 
 /// One authored visibility predicate for mounting, retained rendering and the
@@ -91,7 +95,9 @@ pub(crate) fn runtime_ui_visibility_allows(
             return rules.twin_authored && in_perspective(active.or(Some(perspective)));
         }
     }
+    let interface = gates.map(|gates| gates.interface).unwrap_or_default();
     in_perspective(active)
+        && rules.interface.is_none_or(|only| only == interface)
         && rules
             .gate
             .is_none_or(|gate| gates.is_some_and(|gates| gates.allows(gate)))
@@ -122,6 +128,7 @@ pub(crate) fn runtime_surface_available(
                 twin_authored: surface.twin_authored,
                 perspective: surface.visible_in_perspective.as_ref(),
                 gate: surface.gate.as_deref(),
+                interface: surface.interface,
             },
             layout,
             gates,

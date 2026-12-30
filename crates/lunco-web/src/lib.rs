@@ -5,7 +5,7 @@
 //!
 //!   - **Browser side** — `web/lunco-boot.{js,css}` (shipped as static
 //!     assets, copied into every `dist/<app>/` by `scripts/build_web.sh`).
-//!     `lunco-boot.js` exports `boot({ init, wasmUrl, wasmSize, title, start })`:
+//!     `lunco-boot.js` exports `boot({ init, wasmUrl, title, start, … })`:
 //!     it shows the loading screen, streams the wasm download with its
 //!     progress, forces `Content-Type: application/wasm` for
 //!     streaming compile, calls the bundle's `init()`, and shows
@@ -19,7 +19,7 @@
 //!     its first egui frame it calls `window.__lc_app_ready()`: the
 //!     application answers API requests, so `boot` opens the first scene and
 //!     then fades the loading screen out. `picture_resolution` lowers the
-//!     resolution of the canvas where that makes slow frames faster.
+//!     resolution of the 3D scene where that makes slow frames faster.
 //!
 //! Any LunCoSim wasm binary calls `app.add_plugins(WebReadyPlugin)`. On
 //! native the plugin adds nothing, so the same line compiles everywhere.

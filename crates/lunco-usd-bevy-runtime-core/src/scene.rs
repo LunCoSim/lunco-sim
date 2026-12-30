@@ -270,6 +270,35 @@ struct PendingSceneStageOutcome {
     transition_id: Option<lunco_core::SceneTransitionId>,
     stage_id: Option<bevy::asset::AssetId<UsdStageAsset>>,
     outcome: Option<SceneStageAssetOutcome>,
+    /// Late files this load was already built again for, so that a file which
+    /// arrives but still cannot be read ends the wait instead of repeating it.
+    rebuilt_for: std::collections::BTreeSet<String>,
+}
+
+/// Files that the loading scene had to leave out are now installed.
+#[derive(Event, Debug, Clone)]
+pub(crate) struct SceneSourcesArrived {
+    pub id: lunco_core::SceneTransitionId,
+    pub names: String,
+}
+
+/// Layers that `missing` names and that a declared dataset has delivered since:
+/// the layer address with the dataset's name.
+fn arrived_layers(
+    missing: &[lunco_usd_compose::recipe::StageDependencyDiagnostic],
+    registry: &lunco_assets_datasets::DatasetRegistry,
+    roots: Option<&lunco_assets_core::TwinRoots>,
+) -> std::collections::BTreeMap<String, String> {
+    missing
+        .iter()
+        .filter_map(|missing| {
+            // An address that belongs to no dataset stays with the composition policy.
+            let entry = registry.declared_uri(&missing.dependency, roots).ok()??;
+            entry
+                .available()
+                .then(|| (missing.dependency.clone(), entry.name.clone()))
+        })
+        .collect()
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -388,20 +417,17 @@ fn record_scene_load_terminal_outcome(
     datasets: (
         Option<Res<lunco_assets_datasets::SceneDatasetRequirements>>,
         Option<Res<lunco_assets_datasets::DatasetRegistry>>,
+        Option<Res<crate::scene_runtime::PendingSceneRestart>>,
     ),
     mut commands: Commands,
 ) {
     let Some(g) = in_flight else {
         outcomes.read().for_each(drop);
-        pending.transition_id = None;
-        pending.stage_id = None;
-        pending.outcome = None;
+        *pending = PendingSceneStageOutcome::default();
         return;
     };
     if pending.transition_id != Some(g.transition_id) || pending.stage_id != Some(g.stage_id) {
-        pending.transition_id = None;
-        pending.stage_id = None;
-        pending.outcome = None;
+        *pending = PendingSceneStageOutcome::default();
     }
     if let Some(matching) = outcomes
         .read()
@@ -519,6 +545,13 @@ fn record_scene_load_terminal_outcome(
     if still_awaiting || still_projecting {
         return;
     }
+    if datasets
+        .2
+        .as_deref()
+        .is_some_and(|restart| restart.prepares(g.transition_id))
+    {
+        return;
+    }
 
     if let (Some(requirements), Some(registry)) = (&datasets.0, &datasets.1) {
         let root = mount_state.as_deref().and_then(|mount| mount.active_root());
@@ -560,6 +593,22 @@ fn record_scene_load_terminal_outcome(
         .and_then(|stage| stage.recipe.as_deref())
         .map(|recipe| recipe.dependency_diagnostics.as_slice())
         .unwrap_or_default();
+    if let Some(registry) = datasets.1.as_deref() {
+        let arrived = arrived_layers(missing_dependencies, registry, roots.as_deref());
+        if arrived
+            .keys()
+            .any(|layer| !pending.rebuilt_for.contains(layer))
+        {
+            let names: std::collections::BTreeSet<_> = arrived.values().cloned().collect();
+            pending.rebuilt_for.extend(arrived.into_keys());
+            pending.outcome = None;
+            commands.trigger(SceneSourcesArrived {
+                id: g.transition_id,
+                names: names.into_iter().collect::<Vec<_>>().join(", "),
+            });
+            return;
+        }
+    }
     if !missing_dependencies.is_empty() {
         let admission_error = match evaluate_incomplete_composition_policy(
             &hooks,
@@ -1728,6 +1777,95 @@ mod tests {
             assert_eq!(app.world().get_entity(root).is_err(), yields);
             assert!(!app.world().resource::<lunco_core::RuntimeFaults>().active());
         }
+    }
+
+    #[test]
+    fn a_load_is_built_again_once_when_a_missing_layer_arrives() {
+        use lunco_usd_compose::recipe::{StageDependencyDiagnostic, StageRecipe};
+        #[derive(Resource, Default)]
+        struct Arrived(Vec<String>);
+
+        let twin = tempfile::tempdir().unwrap();
+        std::fs::create_dir(twin.path().join(".cache")).unwrap();
+        std::fs::write(twin.path().join(".cache/wheel.usda"), "#usda 1.0\n").unwrap();
+        let roots = lunco_assets_core::TwinRoots::default();
+        let authority = roots.register_authority("fixture", twin.path()).unwrap();
+        let uri = |file: &str| lunco_assets_core::twin_uri(&authority, file);
+        let entry = |name: &str, dest: &str| serde_json::json!({ "name": name, "url": "https://example.invalid/f", "dest": dest });
+        let catalog = serde_json::from_value(serde_json::json!({
+            "wheel": entry("Wheel", "wheel.usda"),
+            "absent": entry("Absent", "absent.usda"),
+        }))
+        .unwrap();
+        let mut registry = lunco_assets_datasets::DatasetRegistry::default();
+        let (scope, _) =
+            lunco_assets_datasets::DatasetScope::for_asset_uri(&uri("wheel.usda"), Some(&roots))
+                .unwrap()
+                .unwrap();
+        registry.register_discovered_scope(scope, Ok(vec![("fixture".to_owned(), Ok(catalog))]));
+
+        let mut recipe = StageRecipe::from_source(
+            uri("scene.usda"),
+            "#usda 1.0\n(\n    defaultPrim = \"World\"\n)\ndef Xform \"World\" {}\n",
+        );
+        for file in ["wheel.usda", "absent.usda", "undeclared.usda"] {
+            recipe
+                .dependency_diagnostics
+                .push(StageDependencyDiagnostic::missing(
+                    uri("scene.usda"),
+                    uri(file),
+                ));
+        }
+        assert_eq!(
+            arrived_layers(&recipe.dependency_diagnostics, &registry, Some(&roots))
+                .into_iter()
+                .collect::<Vec<_>>(),
+            [(uri("wheel.usda"), "Wheel".to_owned())]
+        );
+        recipe.dependency_diagnostics.truncate(1);
+
+        let mut stages = Assets::<UsdStageAsset>::default();
+        let stage_id = stages.add(UsdStageAsset::from_recipe(recipe).unwrap()).id();
+        let mut app = App::new();
+        app.init_resource::<SceneTransitionCoordinator>()
+            .init_resource::<lunco_hooks::HookRegistry>()
+            .init_resource::<CompletedTransitions>()
+            .init_resource::<Arrived>()
+            .insert_resource(stages)
+            .insert_resource(roots)
+            .insert_resource(registry)
+            .add_observer(
+                |event: On<SceneSourcesArrived>, mut seen: ResMut<Arrived>| {
+                    seen.0.push(event.event().names.clone());
+                },
+            );
+        install_scene_lifecycle(&mut app);
+        let transition_id = app
+            .world_mut()
+            .resource_mut::<SceneTransitionCoordinator>()
+            .start(SceneTransition::load("scene.usda", "/World"));
+        app.insert_resource(SceneLoadInFlight {
+            transition_id,
+            path: "scene.usda".to_owned(),
+            stage_id,
+            reloads_stage: false,
+        });
+        let mut loaded = || {
+            app.world_mut()
+                .write_message(SceneStageAssetOutcome::Loaded {
+                    transition_id,
+                    stage_id,
+                });
+            app.update();
+            (
+                app.world().resource::<Arrived>().0.clone(),
+                app.world().contains_resource::<SceneLoadInFlight>(),
+            )
+        };
+        // The incomplete scene does not commit; its sources are read again.
+        assert_eq!(loaded(), (vec!["Wheel".to_owned()], true));
+        // Still unreadable after that: the load ends instead of repeating.
+        assert_eq!(loaded(), (vec!["Wheel".to_owned()], false));
     }
 
     #[test]

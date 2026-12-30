@@ -82,11 +82,29 @@ Status rules:
   because the simulation has its own thread and clock.
 - Offline capture waits for real loading to end. It does not hide the status bar.
 
+### The simple interface
+
+A new user can begin with the scene alone. `SimpleInterface`
+(`lunco-workbench`) takes away the title bar, the tabs, the status bar and
+the floating panels and starts the View task; the button **All tools** brings them back, and **View →
+Simple interface** takes them away again. `ShowSimpleInterface { simple }` is the
+user's choice, which later sessions keep. `OfferSimpleInterface` begins with it
+unless the user has chosen; the web page sends it when its `scenes.json` says
+`"interface": "simple"`. The status bar still appears when the network session is
+broken.
+
+A surface declares `"interface": "simple"` or `"full"` to belong to one of the two.
+The `visitor` surface is the simple one's: `twin_navigation.rhai` publishes its one
+button (drive the selected vehicle or the nearest free rover, or leave it) and a
+hint.
+
 ### 3.1 Rendering contract — how chrome and 3D share the window
 
 The window composites in this order, into one shared main texture:
 
 1. **Scene camera** (order 0) renders 3D full-window and clears the target.
+   With `CameraPictureScale` it draws a smaller picture in textures of its own,
+   which is enlarged into the shared texture before the next camera draws.
 2. **Scene overlay** (`SCENE_OVERLAY_CAMERA_ORDER`): labels that follow the
    scene (billboards, name tags), in a second egui context that runs every frame
    and never captures the pointer.
@@ -100,6 +118,9 @@ Traps:
 - The cameras must share texture usages, MSAA and HDR format, because Bevy keys
   the texture on them. `sync_egui_host_framebuffer` follows the active scene
   camera. A private UI texture would keep the pixels of removed panels.
+- Only the scene camera has tonemapping. The others paint over finished colors
+  with `Tonemapping::None`: anything else is one more pass over every pixel of
+  the window for each camera.
 - egui draws nothing until the pipeline of a new MSAA/HDR format is compiled.
   With no scene camera, the workbench cameras therefore use the Graphics
   settings format (`lunco-luncosim-ui/src/interface_format.rs`).

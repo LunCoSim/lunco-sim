@@ -69,6 +69,7 @@ impl Plugin for UsdSceneRuntimePlugin {
         scene::install_scene_lifecycle(app);
         app.add_observer(scene::on_scene_transition_intent);
         app.add_observer(scene_runtime::execute_admitted_restart_scene);
+        app.add_observer(scene_runtime::rebuild_loading_scene);
         app.add_observer(scene::execute_admitted_runtime_reset);
         app.add_observer(scene::execute_admitted_clear_scene);
         app.add_observer(scene::on_scene_transition_completed);

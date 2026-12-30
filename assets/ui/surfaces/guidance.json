@@ -11,6 +11,7 @@
       "template": "ui/guidance_stack.html",
       "stylesheet": "ui/guidance.css",
       "interactive": true,
+      "interface": "full",
       "gate": "interactive_scene_view",
       "collections": [
         {

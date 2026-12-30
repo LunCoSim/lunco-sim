@@ -478,8 +478,9 @@ finishes. Open Twin manifests use the same worker boundary. Independent scans
 can overlap; their typed registry results commit in discovery order, and
 `TwinClosed` discards any pending result owned by that root.
 
-**The app requests declared network assets only after an explicit user action.**
-Opening a Twin never requests its declared assets automatically. A missing Twin
+**The app requests declared network assets only after an explicit user action,
+except entries with `auto = true`, an `https` address and a pinned `sha256`.**
+Those download when the Twin opens. Any other missing Twin
 dataset is presented at Twin open in a consent window with an explicit
 selection; the same request remains available in Settings ▸ Data & libraries,
 the Twin inspector, and the Files section's Twin assets rows. Those rows are a

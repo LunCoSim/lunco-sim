@@ -111,6 +111,10 @@ Re-reads the cert only at startup — restart the process after a renewal.
    another one.
 3. `?scene=<path>` opens a scene alone, without a server. A bundle built with
    `LC_CONNECT=none` always starts alone, with its demo scene.
+4. A new user begins with the [simple interface](../../architecture/11-workbench.md#the-simple-interface);
+   `LC_INTERFACE=full` offers every tool from the start. `LC_PICTURE=<file.webp>`
+   is the picture shown while the page opens its scene; a bundle that starts with
+   the demo scene has one.
 
 ### Native
 **File → Network → Connect to the global server** joins `sandbox.lunco.space`;

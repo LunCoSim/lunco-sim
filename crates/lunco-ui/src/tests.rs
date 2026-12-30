@@ -1794,6 +1794,7 @@ fn a_picture_shows_the_surfaces_that_its_take_asks_for() {
             twin_authored,
             perspective: perspective.as_ref(),
             gate: Some("closed"),
+            interface: None,
         };
         runtime_ui_visibility_allows(rules, None, Some(&gates))
     };
@@ -1817,6 +1818,7 @@ fn a_picture_shows_the_surfaces_that_its_take_asks_for() {
             twin_authored: true,
             perspective: None,
             gate: None,
+            interface: None,
         };
         runtime_ui_visibility_allows(rules, None, Some(&gates))
     };
@@ -1826,6 +1828,28 @@ fn a_picture_shows_the_surfaces_that_its_take_asks_for() {
         RuntimeUiAudience::Scene,
         RuntimeUiSurfaceOwner::System
     ));
+}
+
+#[test]
+fn a_surface_of_one_interface_is_hidden_in_the_other() {
+    use RuntimeUiInterface::{Full, Simple};
+    let shown = |surface, interface| {
+        let gates = RuntimeUiGates {
+            interface,
+            ..Default::default()
+        };
+        let rules = SurfaceRules {
+            owner: RuntimeUiSurfaceOwner::Workspace,
+            twin_authored: false,
+            perspective: None,
+            gate: None,
+            interface: surface,
+        };
+        runtime_ui_visibility_allows(rules, None, Some(&gates))
+    };
+    assert!(shown(None, Full) && shown(None, Simple));
+    assert!(shown(Some(Full), Full) && !shown(Some(Full), Simple));
+    assert!(shown(Some(Simple), Simple) && !shown(Some(Simple), Full));
 }
 
 #[test]
@@ -2175,6 +2199,7 @@ fn only_explicit_drag_handle_moves_its_draggable_surface_root() {
                 collections: Vec::new(),
                 visible_in_perspective: None,
                 gate: None,
+                interface: None,
                 setting: None,
                 setting_default: false,
                 interactive: true,
@@ -2288,6 +2313,7 @@ fn only_explicit_resize_handle_changes_resizable_surface_size() {
                 collections: Vec::new(),
                 visible_in_perspective: None,
                 gate: None,
+                interface: None,
                 setting: None,
                 setting_default: false,
                 interactive: true,
@@ -2479,6 +2505,82 @@ fn runtime_ui_input_rect_uses_computed_control_geometry() {
 }
 
 #[test]
+fn only_painted_parts_of_a_surface_cover_the_scene() {
+    use bevy::ecs::system::RunSystemOnce;
+    let surface = RuntimeUiSurface {
+        twin_authored: false,
+        owner: RuntimeUiSurfaceOwner::Workspace,
+        overlay: false,
+        layout_id: "painted".to_owned(),
+        title: None,
+        source: String::new(),
+        namespace: "painted".to_owned(),
+        workspace: None,
+        active_workspace_page: None,
+        template: Handle::default(),
+        stylesheet: Handle::default(),
+        bindings: HashMap::new(),
+        base_collections: Vec::new(),
+        collections: Vec::new(),
+        visible_in_perspective: None,
+        gate: None,
+        interface: None,
+        setting: None,
+        setting_default: false,
+        interactive: false,
+
+        modal: false,
+        dismiss_action: None,
+        draggable: false,
+        resizable: false,
+        resize_min_size: Vec2::new(320.0, 200.0),
+        mounted: true,
+        presentation_ready: true,
+        presentation_visible: true,
+        presentation_generation: 0,
+        placement: RuntimeUiPlacement::Viewport,
+        has_projected_exposure: true,
+        applied_revision: 0,
+        applied_placement: None,
+    };
+    let boxed = |size: f32, x: f32, color: Color, visibility: InheritedVisibility| {
+        (
+            ComputedNode {
+                size: Vec2::splat(size),
+                inverse_scale_factor: 1.0,
+                ..Default::default()
+            },
+            UiGlobalTransform::from_xy(x, 100.0),
+            BackgroundColor(color),
+            visibility,
+        )
+    };
+    let visible = InheritedVisibility::VISIBLE;
+    let mut world = World::new();
+    let root = world
+        .spawn((surface, boxed(200.0, 100.0, Color::NONE, visible)))
+        .id();
+    let panel = world
+        .spawn((boxed(20.0, 30.0, Color::BLACK, visible), ChildOf(root)))
+        .id();
+    // Inside a painted box, so it adds nothing.
+    world.spawn((boxed(10.0, 30.0, Color::WHITE, visible), ChildOf(panel)));
+    let hidden = InheritedVisibility::HIDDEN;
+    world.spawn((boxed(20.0, 90.0, Color::BLACK, hidden), ChildOf(root)));
+
+    let rects = world
+        .run_system_once(|painted: PaintedSurfaces| painted.rects())
+        .expect("painted surfaces");
+    assert_eq!(
+        rects,
+        [egui::Rect::from_min_max(
+            egui::pos2(20.0, 90.0),
+            egui::pos2(40.0, 110.0)
+        )]
+    );
+}
+
+#[test]
 fn viewport_surface_does_not_blanket_scene_input() {
     let mut app = App::new();
     app.init_resource::<ScenePickGate>();
@@ -2503,6 +2605,7 @@ fn viewport_surface_does_not_blanket_scene_input() {
                 collections: Vec::new(),
                 visible_in_perspective: None,
                 gate: None,
+                interface: None,
                 setting: None,
                 setting_default: false,
                 interactive: true,
@@ -2623,6 +2726,7 @@ fn non_recording_surface_does_not_wait_for_render_acknowledgement() {
                 collections: Vec::new(),
                 visible_in_perspective: None,
                 gate: None,
+                interface: None,
                 setting: None,
                 setting_default: false,
                 interactive: false,
@@ -2721,6 +2825,7 @@ fn presentation_generation_tracks_visibility_lifecycle_not_value_updates() {
         collections: Vec::new(),
         visible_in_perspective: None,
         gate: None,
+        interface: None,
         setting: None,
         setting_default: false,
         interactive: false,
@@ -2806,6 +2911,7 @@ fn mounted_surface_is_fully_despawned_when_exposure_or_user_visibility_turns_off
                     collections: Vec::new(),
                     visible_in_perspective: None,
                     gate: None,
+                    interface: None,
                     setting: None,
                     setting_default: false,
                     interactive: false,
@@ -2886,6 +2992,7 @@ fn retained_unmounted_surface_is_fully_despawned_when_exposure_turns_off() {
                 collections: Vec::new(),
                 visible_in_perspective: None,
                 gate: None,
+                interface: None,
                 setting: None,
                 setting_default: false,
                 interactive: false,

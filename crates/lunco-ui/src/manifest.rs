@@ -105,6 +105,17 @@ impl RuntimeUiPerspectiveFilter {
     }
 }
 
+/// How much of the interface the user sees.
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeUiInterface {
+    /// Every tool.
+    #[default]
+    Full,
+    /// The scene and the few controls that a new user needs.
+    Simple,
+}
+
 impl RuntimeUiSurfaceDefinition {
     /// Whether the scene at `scene_uri` must publish this surface.
     pub(crate) fn expected_in(&self, scene_uri: Option<&str>) -> bool {
@@ -190,6 +201,9 @@ pub struct RuntimeUiSurfaceDefinition {
     pub expected_in_scenes: Option<Vec<String>>,
     #[serde(default)]
     pub gate: Option<String>,
+    /// The interface this surface belongs to. Omission means both.
+    #[serde(default)]
+    pub interface: Option<RuntimeUiInterface>,
     /// Optional boolean Twin setting that controls whether this surface mounts.
     #[serde(default)]
     pub setting: Option<String>,
@@ -1299,6 +1313,7 @@ impl RuntimeUiManifest {
             if surface.owner == RuntimeUiSurfaceOwner::System
                 && (surface.workspace.is_some()
                     || surface.gate.is_some()
+                    || surface.interface.is_some()
                     || surface.visible_in_perspective.is_some()
                     || matches!(
                         surface.placement,
@@ -1307,7 +1322,7 @@ impl RuntimeUiManifest {
                     ))
             {
                 return Err(format!(
-                    "system runtime UI surface `{}` cannot have pages, a gate, a perspective or a dock placement",
+                    "system runtime UI surface `{}` cannot have pages, a gate, an interface, a perspective or a dock placement",
                     surface.id
                 ));
             }

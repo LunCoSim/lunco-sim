@@ -261,13 +261,8 @@ fn acquire_scene_progress_hold(
         lunco_core::SceneTransition::Restart { .. } => "Restarting scene",
         lunco_core::SceneTransition::RuntimeReset { .. } => "Resetting scene runtime",
     };
-    let key = SimulationProgressKey::scene_transition(event.id);
-    if !progress.acquire(key, reason) {
-        bevy::log::warn!(
-            "[simulation-progress] duplicate scene hold for transaction {}",
-            event.id.get()
-        );
-    }
+    // A load that builds its scene again starts twice and keeps its hold.
+    progress.acquire(SimulationProgressKey::scene_transition(event.id), reason);
 }
 
 fn release_completed_scene_progress_hold(

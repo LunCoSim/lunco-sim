@@ -1,8 +1,11 @@
 <template>
-  <!-- The title bar of the window (crates/lunco-workbench/src/menu_bar.rs). It covers the strip the dock leaves free. -->
+  <!-- The title bar of the window (crates/lunco-workbench/src/menu_bar.rs). It covers the strip the dock leaves free.
+       In the simple interface one button over the scene takes its place. -->
   <property name="title">—</property>
   <node id="bar-root">
-  <node id="bar" tag:ui_bar_part="bar" tag:ui_anchor="menu.bar" pickable="true true" tag:ui_window_drag="true">
+  <button id="bar-tools" tag:ui_show="simple" tag:ui_anchor="menu.tools" tag:ui_tooltip="Show the menus, tabs and panels"
+          on_press="runtime_ui_authored_action" tag:command="ShowSimpleInterface" tag:arg_simple="false"><text>All tools</text></button>
+  <node id="bar" tag:ui_show="!simple" tag:ui_bar_part="bar" tag:ui_anchor="menu.bar" pickable="true true" tag:ui_window_drag="true">
     <node id="bar-left" tag:ui_bar_part="left">
       <node tag:class="bar-inset" tag:ui_show="system_buttons"></node>
       <node id="bar-menus"></node>

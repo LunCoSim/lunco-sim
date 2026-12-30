@@ -167,7 +167,9 @@ fn enforce_ownership(
     }
     for (avatar, link, awaiting) in q_avatar.iter() {
         let Ok(gid) = q_gid.get(link.target) else {
-            commands.trigger(ReleaseControlSource { source: avatar });
+            commands.trigger(ReleaseControlSource {
+                source: Some(avatar),
+            });
             continue;
         };
         if registry.owns(session.0, gid.get()) {
@@ -175,7 +177,9 @@ fn enforce_ownership(
                 commands.entity(avatar).try_remove::<AwaitingHostGrant>();
             }
         } else if !awaiting {
-            commands.trigger(ReleaseControlSource { source: avatar });
+            commands.trigger(ReleaseControlSource {
+                source: Some(avatar),
+            });
         }
     }
 }
@@ -506,7 +510,7 @@ impl PossessionTargetQuery<'_, '_> {
 fn on_release_command(
     trigger: On<ReleaseControlSource>,
     mut commands: Commands,
-    q_avatar: Query<Option<&ControlLink>, (With<Embodiment>, With<LocalEmbodiment>)>,
+    q_avatar: Query<(Entity, Option<&ControlLink>), (With<Embodiment>, With<LocalEmbodiment>)>,
     guard: Res<lunco_core_session::SyncApplyGuard>,
     role: Res<lunco_core_session::NetworkRole>,
     local: Res<lunco_core_session::LocalSession>,
@@ -534,7 +538,11 @@ fn on_release_command(
     // A local release is meaningful only for the authoritative local avatar.
     // Validate this before freeing the session table so a stale entity cannot
     // release an otherwise valid possession.
-    let Ok(link) = q_avatar.get(cmd.source) else {
+    let avatar = match cmd.source {
+        Some(source) => q_avatar.get(source).ok(),
+        None => q_avatar.iter().next(),
+    };
+    let Some((avatar_ent, link)) = avatar else {
         warn!(target = ?cmd.source, "[release] refused: source is not the local embodiment");
         return;
     };
@@ -552,7 +560,6 @@ fn on_release_command(
             info!("[auth] session {} released {} vessel(s)", local.0, released);
         }
     }
-    let avatar_ent = cmd.source;
     commands
         .entity(avatar_ent)
         .remove::<(ControlLink, AwaitingHostGrant)>();
@@ -792,7 +799,9 @@ mod tests {
             .claim(lunco_command_contracts::SessionId::LOCAL, target_gid)
             .expect("the avatar owns the endpoint before release");
 
-        app.world_mut().trigger(ReleaseControlSource { source });
+        app.world_mut().trigger(ReleaseControlSource {
+            source: Some(source),
+        });
         app.world_mut().flush();
 
         assert!(app.world().get::<ControlLink>(source).is_none());

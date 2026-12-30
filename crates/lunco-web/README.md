@@ -7,10 +7,14 @@ can act in the scene:
 
 - **Browser side** — `web/lunco-boot.{js,css}` (static assets, copied into every
   `dist/<app>/` by `scripts/build_web.sh`). `lunco-boot.js` exports
-  `boot({ init, bundleUrl, wasmUrl, wasmSize, workerWasmUrl, title, start })`: it
-  shows the loading screen, streams the wasm download with its progress, forces
-  `Content-Type: application/wasm` for streaming compile and calls the bundle's
-  `init()`. A failure (no WebGL 2, a panic) takes the place of the progress with
+  `boot({ init, bundleUrl, wasmUrl, wasmSize, early, workerWasmUrl, picture,
+  title, start })`: it shows the loading screen, streams the wasm download with its
+  progress, forces `Content-Type: application/wasm` for streaming compile and calls
+  the bundle's `init()`. The files of `early` download alongside the wasm, because
+  the application asks for them first; the worker's wasm downloads once the scene
+  is on the screen. `picture` shows the scene behind the steps. The time left is
+  that of the download plus the time the last visit took from there to the scene.
+  A failure (no WebGL 2, a panic) takes the place of the progress with
   its reason, a button, and details to copy: `lunco-journal.js` keeps the recent
   console messages of the page and its threads, the frame rate, the memory and
   the graphics card. A page that loses its graphics starts again by itself,
@@ -34,10 +38,12 @@ can act in the scene:
 - **Rust side** — **`WebReadyPlugin`** (this crate). After Bevy paints its first
   egui frame it calls `window.__lc_app_ready()`: the application answers API
   requests, so `boot` runs `start` and then fades the loading screen out. Then
-  `picture_resolution` follows the frame rate: on a dense screen with slow frames
-  it draws fewer pixels, keeps that only if the frames become faster, and tries
-  the full resolution again after a minute, two, four. `PictureResolutionLimits`
-  holds its numbers.
+  `picture_resolution` follows the frame rate: it draws the 3D scene with 100, 85,
+  70, 60 or 50% of the screen's pixels per side and enlarges it, while the
+  interface keeps the resolution of the screen. A lower step stays only if the
+  frames become faster; a higher one that is slow is tried again after two
+  minutes, four, eight. A dense screen begins at 70%. `PictureResolutionLimits`
+  holds the numbers, and Bevy's `CameraPictureScale` does the drawing.
 
 ## Usage
 

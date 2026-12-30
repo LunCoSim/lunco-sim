@@ -27,6 +27,7 @@ pub(super) fn validate(surface: &RuntimeUiSurfaceDefinition) -> Result<(), Strin
         (surface.overlay, "overlay"),
         (surface.setting.is_some(), "setting"),
         (surface.gate.is_some(), "gate"),
+        (surface.interface.is_some(), "interface"),
         (
             surface.visible_in_perspective.is_some(),
             "visible_in_perspective",
