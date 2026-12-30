@@ -16,13 +16,14 @@ use lunco_core_runtime::{
     AsyncWorkAdmission, AsyncWorkKey, AsyncWorkKind, AsyncWorkPriority,
     async_work::ExternalWorkPermit,
 };
-use lunco_materials::{ParamValue, Rgba8MipMode, ShaderLook, TextureLayer, rgba8_mip_chain};
+use lunco_materials::{ParamValue, ShaderLook, TextureLayer};
 use lunco_render::data_texture::{
     DataTexturePatch, DataTextureTexels, DataTextureUpdates, Rgba8MipRegion,
 };
 use lunco_terrain_core::{
     HeightSource, Square, derive::bounded_normal_page_rows, pack_normal_rgba8,
 };
+use lunco_texture::{Rgba8MipMode, rgba8_mip_chain};
 
 use crate::{
     band::SurfaceBand,

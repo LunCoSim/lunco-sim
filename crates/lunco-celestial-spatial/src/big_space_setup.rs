@@ -376,8 +376,8 @@ pub fn setup_big_space_hierarchy(
     }
     // NO HARDCODED PLANET IMAGERY.
     //
-    // This used to `asset_server.load("lunco://textures/earth.png")` (and
-    // moon.png) unconditionally. Those files are CACHE ARTIFACTS — produced by
+    // This used to `asset_server.load("lunco://textures/earth.ktx2")` (and
+    // moon.ktx2) unconditionally. Those files are CACHE ARTIFACTS — produced by
     // the asset pipeline from a downloaded source, git-ignored, and absent on a
     // fresh checkout. A missing texture samples Bevy's white fallback, and the
     // Earth's `surface_color` was `[1,1,1]`, so the default experience was a

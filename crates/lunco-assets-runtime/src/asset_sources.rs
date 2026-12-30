@@ -465,7 +465,7 @@ fn unregister_twin_root(
 /// its reader is stateful (it shares [`TwinRoots`] with the resource).
 ///
 /// A cached texture needs no scheme of its own: the cache is already
-/// `lunco://`'s fallback, so `lunco://textures/earth.png` reaches the packaged
+/// `lunco://`'s fallback, so `lunco://textures/earth.ktx2` reaches the packaged
 /// or downloaded copy through the same logical address.
 ///
 /// A **downloaded scenario is just a Twin root** over its cache directory, so it

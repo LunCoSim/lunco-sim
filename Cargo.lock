@@ -3094,6 +3094,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "block_compression"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5ca8c67a97492f3c8263ce18d307053f8aa657e8ecbf191484676bb25ae5f4a"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
 name = "blocking"
 version = "1.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4281,7 +4290,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccc2776f0c61eca1ca32528f85548abd1a4be8fb53d1b21c013e4f18da1e7090"
 dependencies = [
  "data-encoding",
- "syn 1.0.109",
+ "syn 2.0.118",
 ]
 
 [[package]]
@@ -7855,6 +7864,7 @@ dependencies = [
  "lunco-settings",
  "lunco-storage",
  "lunco-terrain-core",
+ "lunco-texture",
  "rand 0.10.2",
  "rand_chacha 0.10.0",
  "resvg",
@@ -9280,6 +9290,7 @@ dependencies = [
  "bevy",
  "lunco-port-core",
  "lunco-render",
+ "lunco-texture",
  "thiserror 2.0.18",
  "wesl",
  "wgpu-types",
@@ -10952,6 +10963,7 @@ dependencies = [
  "lunco-telemetry-core",
  "lunco-terrain-bake",
  "lunco-terrain-core",
+ "lunco-texture",
  "lunco-usd-bevy-mesh",
  "lunco-usd-bevy-scene",
  "lunco-usd-bevy-stage",
@@ -10964,6 +10976,16 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wgpu-types",
+ "workspace-hack",
+]
+
+[[package]]
+name = "lunco-texture"
+version = "0.1.0-dev"
+dependencies = [
+ "block_compression",
+ "ktx2",
+ "thiserror 2.0.18",
  "workspace-hack",
 ]
 
@@ -19470,7 +19492,6 @@ dependencies = [
  "spade",
  "stable_deref_trait",
  "strict-num",
- "syn 1.0.109",
  "syn 2.0.118",
  "syn 3.0.8",
  "textwrap",

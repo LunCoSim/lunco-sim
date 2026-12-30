@@ -31,7 +31,6 @@ pub mod dyn_params;
 pub mod engine_params;
 /// Native asset-worker shader raster preparation and typed texture sources.
 pub mod image_loader;
-pub mod image_mips;
 pub mod look;
 pub mod medium;
 pub mod naming;
@@ -48,7 +47,6 @@ pub use engine_params::{AttrRead, EngineParam, EngineParams, EngineSource, engin
 pub use image_loader::{
     ColorMip, LinearMip, LuncoImagePlugin, NormalMip, PreparedShaderImage, ShaderTexture,
 };
-pub use image_mips::{Rgba8MipMode, rgba8_mip_chain, rgba16_mip_chain};
 pub use look::{
     ShaderLook, ShaderLookApplySet, ShaderLookBound, ShaderLookKey, ShaderLookReady,
     ShaderLookSourceInterface, TextureLayer,

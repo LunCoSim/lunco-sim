@@ -535,7 +535,7 @@
    "reason": "Downloaded textures, twin:// addresses and Twin search paths that only an open Twin resolves, and scenes that test a missing file.",
    "findings": {
     "assets/components/environment/catalogue_sky.usda": [
-     "lunco:/textures/stars.png"
+     "lunco:/textures/stars.ktx2"
     ],
     "assets/scenes/fixtures/twin_verification_suite/scenes/fails.usda": [
      "twin:/twin_verification_suite/fails.rhai"
@@ -544,10 +544,10 @@
      "twin:/twin_verification_suite/passes.rhai"
     ],
     "assets/scenes/luncosim/crater_cup_press.usda": [
-     "lunco:/textures/earth.png"
+     "lunco:/textures/earth.ktx2"
     ],
     "assets/scenes/luncosim/sandbox_scene.usda": [
-     "lunco:/textures/stars.png"
+     "lunco:/textures/stars.ktx2"
     ],
     "assets/scenes/tests/dynamic_reference_composition/initial_allow.usda": [
      "assets/scenes/tests/dynamic_reference_composition/missing.usda"
@@ -569,10 +569,10 @@
      "twin:/presentation_readiness/probe/required.png"
     ],
     "assets/scenes/tests/sandbox_ramp_placement.usda": [
-     "lunco:/textures/stars.png"
+     "lunco:/textures/stars.ktx2"
     ],
     "assets/scenes/tests/sandbox_smoke.usda": [
-     "lunco:/textures/stars.png"
+     "lunco:/textures/stars.ktx2"
     ],
     "assets/scenes/tests/scene_export/scenes/incomplete.usda": [
      "lunco:/scenes/tests/scene_export/no_such_part.usda",

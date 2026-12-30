@@ -19,7 +19,7 @@
 //!
 //! - downloaded now — the registry flips to `Installed` and the next frame binds
 //! - cached from an earlier run — installed at startup, bound on the first frame
-//! - shipped inside a package (`assets/textures/earth.png`) — likewise
+//! - shipped inside a package (`assets/textures/earth.ktx2`) — likewise
 //!   installed, because the registry probes the authored/package root as well
 //!   as the global cache
 //!
