@@ -212,7 +212,7 @@ pub fn check_twin_settings(
                 let suggestion = declared
                     .iter()
                     .filter(|d| namespace(d.key) == namespace(key))
-                    .map(|d| (edit_distance(d.key, key), d.key))
+                    .map(|d| (strsim::levenshtein(d.key, key), d.key))
                     .filter(|(distance, _)| *distance <= 2)
                     .min()
                     .map(|(_, known)| known.to_owned());
@@ -230,23 +230,6 @@ pub fn check_twin_settings(
 
 fn namespace(key: &str) -> &str {
     key.split('.').next().unwrap_or(key)
-}
-
-fn edit_distance(a: &str, b: &str) -> usize {
-    let b = b.chars().collect::<Vec<_>>();
-    let mut row = (0..=b.len()).collect::<Vec<_>>();
-    for (i, ca) in a.chars().enumerate() {
-        let mut previous = row[0];
-        row[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let current = row[j + 1];
-            row[j + 1] = (previous + usize::from(ca != *cb))
-                .min(row[j] + 1)
-                .min(current + 1);
-            previous = current;
-        }
-    }
-    row[b.len()]
 }
 
 #[cfg(test)]

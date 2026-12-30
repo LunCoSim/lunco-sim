@@ -14,6 +14,7 @@
 //! bounded history keeps recent authoring feedback visible while the source is
 //! edited.
 
+use bevy::clipboard::Clipboard;
 use bevy::prelude::*;
 use lunco_core::{Command, on_command, register_commands};
 use lunco_doc::{Diagnostic, DiagnosticSourceState, DocDiagnostics};
@@ -52,8 +53,12 @@ fn on_clear_diagnostics(_trigger: On<ClearModelicaDiagnostics>, mut log: ResMut<
 }
 
 #[on_command(CopyModelicaDiagnostics)]
-fn on_copy_diagnostics(_trigger: On<CopyModelicaDiagnostics>, log: Res<DiagnosticsLog>) {
-    crate::ui::model_share::copy_to_clipboard(&log.0.plain_text());
+fn on_copy_diagnostics(
+    _trigger: On<CopyModelicaDiagnostics>,
+    log: Res<DiagnosticsLog>,
+    mut clipboard: ResMut<Clipboard>,
+) {
+    crate::ui::model_share::copy_to_clipboard(&mut clipboard, log.0.plain_text());
 }
 
 // The checks run on the active document, so its editor is the one to move.

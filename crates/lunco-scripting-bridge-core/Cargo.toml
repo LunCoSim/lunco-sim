@@ -10,6 +10,7 @@ default = []
 workspace = ["dep:lunco-workspace", "dep:lunco-assets-core"]
 
 [dependencies]
+lunco-hash = { path = "../lunco-hash" }
 lunco-tools = { path = "../lunco-tools" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
 lunco-command-contracts = { path = "../lunco-command-contracts" }
@@ -23,7 +24,6 @@ lunco-port-core = { path = "../lunco-port-core" }
 lunco-core-session = { path = "../lunco-core-session" }
 lunco-exposure-core = { path = "../lunco-exposure-core" }
 lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
-lunco-time = { path = "../lunco-time" }
 lunco-workspace = { path = "../lunco-workspace", optional = true }
 lunco-assets-core = { path = "../lunco-assets-core", optional = true }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }

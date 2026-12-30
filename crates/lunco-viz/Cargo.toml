@@ -16,7 +16,6 @@ ui = [
     "dep:bevy",
     "dep:egui",
     "dep:lunco-workbench-core",
-    "dep:lunco-workbench-widgets",
     "dep:lunco-theme",
     "dep:lunco-canvas",
     "dep:lunco-core",
@@ -31,7 +30,6 @@ ui = [
     "dep:lunco-workbench-state",
     "dep:serde",
     "dep:serde_json",
-    "dep:smallvec",
 ]
 
 [dependencies]
@@ -42,7 +40,6 @@ lunco-command-contracts = { path = "../lunco-command-contracts", optional = true
 bevy = { workspace = true, optional = true }
 egui = { workspace = true, optional = true }
 lunco-workbench-core = { path = "../lunco-workbench-core", optional = true }
-lunco-workbench-widgets = { path = "../lunco-workbench-widgets", optional = true }
 lunco-theme = { path = "../lunco-theme", optional = true }
 # The signal DATA model (SignalRegistry / SignalRef / ScalarHistory). Render-free, and
 # re-exported from `signal.rs` so existing `lunco_viz::SignalRegistry` callers are
@@ -63,7 +60,6 @@ lunco-workbench-state = { path = "../lunco-workbench-state", optional = true }
 lunco-canvas = { path = "../lunco-canvas", optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
-smallvec = { workspace = true, optional = true }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]

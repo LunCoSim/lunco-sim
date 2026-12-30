@@ -61,8 +61,10 @@ pub fn heal_non_finite_nulls(value: &mut serde_json::Value) {
     }
 }
 
-/// Clamp or repair every split fraction before a dock is rendered.
-pub fn sanitize_dock_fractions(dock: &mut egui_dock::DockState<lunco_workbench_core::TabId>) {
+/// Clamp or repair every split fraction of a loaded layout.
+pub(crate) fn sanitize_dock_fractions(
+    dock: &mut egui_dock::DockState<lunco_workbench_core::TabId>,
+) {
     for (_surface, node) in dock.iter_all_nodes_mut() {
         if let egui_dock::Node::Horizontal(split) | egui_dock::Node::Vertical(split) = node {
             split.fraction = if split.fraction.is_finite() {

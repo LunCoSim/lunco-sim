@@ -265,49 +265,27 @@ fn save_on_page(key: &str, value: Option<&str>) -> StorageResult<()> {
     .map_err(|_| StorageError::Io(std::io::Error::other("localStorage write failed (quota?)")))
 }
 
-/// Lower-case hex encoding. `localStorage` only holds DOMStrings, so
-/// arbitrary bytes have to be stringified; hex is round-trip-safe and
-/// dependency-free (base64 would need a crate).
+/// `localStorage` only holds DOMStrings, so arbitrary bytes are stored as
+/// lower-case hex.
 fn to_hex(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        s.push(char::from_digit((b >> 4) as u32, 16).unwrap());
-        s.push(char::from_digit((b & 0x0f) as u32, 16).unwrap());
-    }
-    s
+    data_encoding::HEXLOWER.encode(bytes)
 }
 
 /// Inverse of [`to_hex`]. Treats odd length or non-hex digits as a
 /// corrupt record rather than a missing one.
 fn from_hex_bounded(s: &str, max_bytes: Option<usize>) -> StorageResult<Vec<u8>> {
-    let bytes = s.as_bytes();
-    if !bytes.len().is_multiple_of(2) {
-        return Err(StorageError::Io(std::io::Error::other(
-            "corrupt localStorage record (odd hex length)",
-        )));
-    }
-    let len = bytes.len() / 2;
-    if max_bytes.is_some_and(|limit| len > limit) {
+    if max_bytes.is_some_and(|limit| s.len() / 2 > limit) {
         return Err(StorageError::Io(std::io::Error::other(
             "localStorage source exceeds byte budget",
         )));
     }
-    let mut out = Vec::new();
-    out.try_reserve_exact(len)
-        .map_err(|error| StorageError::Io(std::io::Error::other(error)))?;
-    for pair in bytes.chunks_exact(2) {
-        let hi = (pair[0] as char).to_digit(16);
-        let lo = (pair[1] as char).to_digit(16);
-        match (hi, lo) {
-            (Some(h), Some(l)) => out.push(((h << 4) | l) as u8),
-            _ => {
-                return Err(StorageError::Io(std::io::Error::other(
-                    "corrupt localStorage record (non-hex digit)",
-                )));
-            }
-        }
-    }
-    Ok(out)
+    data_encoding::HEXLOWER_PERMISSIVE
+        .decode(s.as_bytes())
+        .map_err(|error| {
+            StorageError::Io(std::io::Error::other(format!(
+                "corrupt localStorage record ({error})"
+            )))
+        })
 }
 
 #[cfg(test)]

@@ -10,7 +10,6 @@ lunco-command-contracts = { path = "../lunco-command-contracts" }
 bevy = { workspace = true }
 lunco-core = { path = "../lunco-core" }
 lunco-hooks = { path = "../lunco-hooks" }
-serde = { workspace = true }
 # Checked civil-time conversion and formatting at the mission-time boundary.
 celestial-time = { workspace = true }
 chrono = { workspace = true }

@@ -752,19 +752,6 @@ impl WorkspaceState {
     }
 }
 
-/// Stable FNV-1a 64-bit fold used by the in-process workspace save gate.
-/// `DefaultHasher` output is not guaranteed stable across std versions.
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const PRIME: u64 = 0x0000_0100_0000_01b3;
-    let mut h = OFFSET;
-    for &b in bytes {
-        h ^= b as u64;
-        h = h.wrapping_mul(PRIME);
-    }
-    h
-}
-
 /// Resolve the Twin-local session file (the root must be non-empty):
 /// `<twin>/.lunco/workspace.json`.
 pub fn workspace_state_path(twin_root: &Path) -> PathBuf {
@@ -1051,7 +1038,7 @@ fn gate_value(world: &mut World) -> Option<u64> {
     let (persp, active, dock) = with_layout(world, |layout, world| {
         let persp = layout
             .active_perspective(world)
-            .map(|p| fnv1a64(p.as_bytes()))
+            .map(|p| lunco_hash::fnv1a64(p.as_bytes()))
             .unwrap_or(0);
         // Fold in the focused tab so switching tabs re-fires the gate and
         // re-saves the active index (the dock focus is the real signal;
@@ -1079,7 +1066,7 @@ fn gate_value(world: &mut World) -> Option<u64> {
         };
         (persp, active, dock)
     });
-    let twin = fnv1a64(twin_root.to_string_lossy().as_bytes());
+    let twin = lunco_hash::fnv1a64(twin_root.to_string_lossy().as_bytes());
     let runtime_surface_layouts = world.resource::<RuntimeSurfaceLayouts>().revision();
     let runtime_views = runtime_view_revision(world);
     let saved_runtime_views = world.resource::<SavedRuntimeViewSnapshots>().revision;
@@ -1928,8 +1915,8 @@ mod tests {
     /// or yesterday's state files become unfindable.
     #[test]
     fn fnv1a64_is_stable() {
-        assert_eq!(fnv1a64(b""), 0xcbf2_9ce4_8422_2325);
-        assert_eq!(fnv1a64(b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(lunco_hash::fnv1a64(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(lunco_hash::fnv1a64(b"a"), 0xaf63_dc4c_8601_ec8c);
     }
 
     #[test]

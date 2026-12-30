@@ -614,7 +614,7 @@ fn sha256(file: &std::fs::File) -> std::io::Result<String> {
     }
     let identity = hasher.finish();
     let digest = identity.hash().digest();
-    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(data_encoding::HEXLOWER.encode(digest))
 }
 
 /// Write every file of `commit`, exactly as committed.

@@ -12,7 +12,6 @@ description = "LunCoSim's interactive USD browser and preview UI"
 bevy = { workspace = true, features = ["bevy_asset"] }
 lunco-ui = { path = "../lunco-ui" }
 lunco-assets-core = { path = "../lunco-assets-core" }
-lunco-assets-path = { path = "../lunco-assets-path" }
 lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-core = { path = "../lunco-core" }
 lunco-core-session = { path = "../lunco-core-session" }
@@ -21,7 +20,6 @@ lunco-doc = { path = "../lunco-doc" }
 lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-status-core = { path = "../lunco-status-core" }
 lunco-storage = { path = "../lunco-storage" }
-lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
 lunco-usd-bevy-twin = { path = "../lunco-usd-bevy-twin" }
 lunco-usd-core = { path = "../lunco-usd-core" }
 lunco-usd-data = { path = "../lunco-usd-data" }

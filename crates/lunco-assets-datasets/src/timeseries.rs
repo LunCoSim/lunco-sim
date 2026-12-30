@@ -140,10 +140,7 @@ fn invalid(message: impl Into<String>) -> io::Error {
 /// SHA-256 of an artifact's bytes, in lowercase hexadecimal.
 pub fn artifact_sha256(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    data_encoding::HEXLOWER.encode(&Sha256::digest(bytes))
 }
 
 /// RFC 3339 text of a UTC POSIX time, with a fraction only when it has one.

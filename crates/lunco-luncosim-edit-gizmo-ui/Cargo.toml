@@ -6,7 +6,6 @@ license.workspace = true
 description = "Transform-gizmo presentation and transaction adapter for LunCoSim scene editing"
 
 [dependencies]
-avian3d = { workspace = true }
 bevy = { workspace = true, features = [
     "bevy_asset",
     "bevy_mesh",
@@ -23,10 +22,8 @@ big_space = { workspace = true }
 lunco-celestial-spatial-core = { path = "../lunco-celestial-spatial-core" }
 lunco-control-core = { path = "../lunco-control-core" }
 lunco-core = { path = "../lunco-core" }
-lunco-core-runtime = { path = "../lunco-core-runtime" }
 lunco-interaction-core = { path = "../lunco-interaction-core" }
 lunco-doc = { path = "../lunco-doc" }
-lunco-physics = { path = "../lunco-physics" }
 lunco-scene-authoring = { path = "../lunco-scene-authoring" }
 lunco-scene-command-contracts = { path = "../lunco-scene-command-contracts" }
 lunco-spatial = { path = "../lunco-spatial" }

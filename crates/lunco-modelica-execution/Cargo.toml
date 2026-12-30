@@ -19,7 +19,6 @@ path = "src/bin/modelica_tester.rs"
 
 [dependencies]
 rumoca-phase-parse.workspace = true
-lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 bevy.workspace = true
 crossbeam-channel.workspace = true
@@ -31,7 +30,6 @@ lunco-workspace = { path = "../lunco-workspace" }
 lunco-storage = { path = "../lunco-storage" }
 lunco-modelica-library = { path = "../lunco-modelica-library" }
 lunco-modelica-index = { path = "../lunco-modelica-index" }
-lunco-modelica-ast = { path = "../lunco-modelica-ast" }
 lunco-modelica-compiler = { path = "../lunco-modelica-compiler" }
 lunco-modelica-core = { path = "../lunco-modelica-core", default-features = false }
 lunco-modelica-document = { path = "../lunco-modelica-document" }
@@ -42,7 +40,6 @@ lunco-modelica-worker = { path = "../lunco-modelica-worker" }
 lunco-modelica-solver = { path = "../lunco-modelica-solver" }
 lunco-settings = { path = "../lunco-settings" }
 lunco-time = { path = "../lunco-time" }
-lunco-signal = { path = "../lunco-signal" }
 rumoca-compile.workspace = true
 serde.workspace = true
 serde_json.workspace = true

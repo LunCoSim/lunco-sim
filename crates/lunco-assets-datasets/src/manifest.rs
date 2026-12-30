@@ -266,10 +266,7 @@ impl CompositeSpec {
     pub fn digest(&self) -> String {
         use sha2::{Digest, Sha256};
         let text = toml::to_string(self).unwrap_or_default();
-        Sha256::digest(text.as_bytes())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        data_encoding::HEXLOWER.encode(&Sha256::digest(text.as_bytes()))
     }
 
     fn validate(&self, key: &str, entry: &AssetEntry) -> std::io::Result<()> {
@@ -533,11 +530,7 @@ pub fn installed_destination_present(entry: &AssetEntry, destination: &Path) -> 
         if hash_file_into(destination, &mut hasher).is_err() {
             return false;
         }
-        let actual: String = hasher
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let actual: String = data_encoding::HEXLOWER.encode(&hasher.finalize());
         return actual.eq_ignore_ascii_case(expected);
     }
     if !destination.is_dir() {
@@ -571,10 +564,7 @@ pub fn installed_destination_present(entry: &AssetEntry, destination: &Path) -> 
 pub fn source_pool_path(root: &Path, url: &str) -> std::io::Result<PathBuf> {
     use sha2::{Digest, Sha256};
 
-    let hash: String = Sha256::digest(url.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let hash: String = data_encoding::HEXLOWER.encode(&Sha256::digest(url.as_bytes()));
     let base = url
         .split(['?', '#'])
         .next()
@@ -710,12 +700,7 @@ pub fn bake_identity(
         false
     };
     hash_file_into(source, &mut hasher)?;
-    let source_sha256 = hasher
-        .clone()
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let source_sha256 = data_encoding::HEXLOWER.encode(&hasher.clone().finalize());
     // A detached PDS label defines the raster's geometry, scaling and missing
     // values. It is part of the source identity just like the image bytes.
     if is_pds && !attached_pds_label {
@@ -731,11 +716,7 @@ pub fn bake_identity(
     hasher.update(config_toml.as_bytes());
     hasher.update(PROCESS_PIPELINE_VERSION.to_le_bytes());
     Ok(BakeIdentity {
-        key: hasher
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
+        key: data_encoding::HEXLOWER.encode(&hasher.finalize()),
         source_sha256,
         detached_label: is_pds && !attached_pds_label,
     })
@@ -765,7 +746,7 @@ pub fn file_digest(path: &Path) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     hash_file_into(path, &mut hash)?;
-    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(data_encoding::HEXLOWER.encode(&hash.finalize()))
 }
 
 /// Write the receipt for a staging delivery before its atomic publication.
@@ -954,10 +935,7 @@ mod tests {
         let source = dir.path().join("source.bin");
         let bytes = vec![42u8; (1 << 20) + 19];
         lunco_storage::write_file_sync(&source, &bytes).unwrap();
-        let digest = sha2::Sha256::digest(&bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
+        let digest = data_encoding::HEXLOWER.encode(&sha2::Sha256::digest(&bytes));
         let mut entry: AssetEntry = toml::from_str(&format!(
             "name='source'\nurl='https://example.invalid/source.bin'\nsha256='{digest}'\n"
         ))

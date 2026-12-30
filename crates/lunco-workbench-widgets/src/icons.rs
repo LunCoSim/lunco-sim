@@ -614,12 +614,12 @@ mod tests {
             let focused = frame(Some(egui::Key::Tab));
             assert!(focused.platform_output.events.iter().any(|event| {
                 matches!(event, egui::output::OutputEvent::FocusGained(info)
-                    if info.typ == egui::Role::Button && info.label.as_deref() == Some(label))
+                    if info.role == egui::Role::Button && info.label.as_deref() == Some(label))
             }));
             let activated = frame(Some(egui::Key::Enter));
             assert!(activated.platform_output.events.iter().any(|event| {
                 matches!(event, egui::output::OutputEvent::Clicked(info)
-                    if info.typ == egui::Role::Button && info.label.as_deref() == Some(label))
+                    if info.role == egui::Role::Button && info.label.as_deref() == Some(label))
             }));
             assert!(activated.shapes.iter().any(|shape| {
                 matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == hint)

@@ -6,6 +6,7 @@ license.workspace = true
 description = "Twin — LunCoSim's top-level persistent artifact. Folder + twin.toml manifest. Headless, UI-free; the optional `bevy` feature exposes the DocumentKindRegistry as a Resource for ECS-side consumers."
 
 [dependencies]
+strsim = { workspace = true }
 lunco-assets-path = { path = "../lunco-assets-path" }
 lunco-doc = { path = "../lunco-doc" }
 lunco-storage = { path = "../lunco-storage" }

@@ -50,6 +50,8 @@ net-diag = ["networking"]
 transport-http = ["networking", "lunco-api-transport/transport-http"]
 
 [dependencies]
+percent-encoding = { workspace = true }
+data-encoding = { workspace = true }
 # CLI and browser admission use the same URL parser as the WebTransport dialer.
 url.workspace = true
 lunco-core-runtime = { path = "../lunco-core-runtime" }

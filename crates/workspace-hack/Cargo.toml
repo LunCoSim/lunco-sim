@@ -77,6 +77,7 @@ constant_time_eq = { version = "0.4", default-features = false, features = ["std
 crossbeam-channel = { version = "0.5" }
 crossbeam-queue = { version = "0.3" }
 crossbeam-utils = { version = "0.8" }
+data-encoding = { version = "2" }
 derive_more = { version = "2", features = ["add", "add_assign", "as_ref", "constructor", "debug", "deref", "deref_mut", "display", "from", "into", "is_variant", "mul", "mul_assign", "not", "sum", "try_unwrap", "unwrap"] }
 disqualified = { version = "1" }
 downcast-rs = { version = "2", default-features = false, features = ["std", "sync"] }
@@ -219,6 +220,7 @@ constant_time_eq = { version = "0.4", default-features = false, features = ["std
 crossbeam-channel = { version = "0.5" }
 crossbeam-queue = { version = "0.3" }
 crossbeam-utils = { version = "0.8" }
+data-encoding = { version = "2" }
 derive_more = { version = "2", features = ["add", "add_assign", "as_ref", "constructor", "debug", "deref", "deref_mut", "display", "from", "into", "is_variant", "mul", "mul_assign", "not", "sum", "try_unwrap", "unwrap"] }
 derive_more-impl = { version = "2", features = ["add", "add_assign", "as_ref", "constructor", "debug", "deref", "deref_mut", "display", "from", "into", "is_variant", "mul", "mul_assign", "not", "sum", "try_unwrap", "unwrap"] }
 disqualified = { version = "1" }
@@ -323,7 +325,6 @@ bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff
 block-buffer = { version = "0.12", default-features = false, features = ["zeroize"] }
 bumpalo = { version = "3", features = ["allocator-api2"] }
 codespan-reporting = { version = "0.13" }
-data-encoding = { version = "2" }
 digest = { version = "0.11", features = ["alloc", "mac", "oid", "zeroize"] }
 form_urlencoded = { version = "1" }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
@@ -342,8 +343,6 @@ regex = { version = "1" }
 rustix = { version = "1", features = ["event", "net", "pipe", "process", "shm", "system", "termios", "time"] }
 scopeguard = { version = "1" }
 tracing = { version = "0.1", default-features = false, features = ["log"] }
-ttf-parser = { version = "0.25", features = ["gvar-alloc", "no-std-float"] }
-unicode-properties = { version = "0.1", default-features = false, features = ["emoji", "general-category"] }
 ureq = { version = "3", features = ["platform-verifier"] }
 uuid = { version = "1", default-features = false, features = ["fast-rng", "macro-diagnostics"] }
 wayland-backend = { version = "0.3", default-features = false, features = ["client_system", "dlopen"] }
@@ -355,6 +354,8 @@ wgpu-hal = { version = "30", default-features = false, features = ["dx12", "frag
 winnow = { version = "1", default-features = false, features = ["simd"] }
 xkbcommon-dl = { version = "0.4", default-features = false, features = ["x11"] }
 zip = { version = "9" }
+zstd = { version = "0.14" }
+zstd-safe = { version = "8", default-features = false, features = ["arrays", "legacy", "std", "zdict_builder"] }
 zstd-sys = { version = "2", default-features = false, features = ["legacy", "std", "zdict_builder"] }
 
 [target."cfg(all(target_arch = \"x86_64\", target_os = \"linux\", target_env = \"gnu\", not(lunco_shipping)))".build-dependencies]
@@ -367,7 +368,6 @@ block-buffer = { version = "0.12", default-features = false, features = ["zeroiz
 bumpalo = { version = "3", features = ["allocator-api2"] }
 cc = { version = "1", default-features = false, features = ["parallel"] }
 codespan-reporting = { version = "0.13" }
-data-encoding = { version = "2" }
 digest = { version = "0.11", features = ["alloc", "mac", "oid", "zeroize"] }
 form_urlencoded = { version = "1" }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
@@ -387,8 +387,6 @@ rustix = { version = "1", features = ["event", "net", "pipe", "process", "shm", 
 scopeguard = { version = "1" }
 syn-dff4ba8e3ae991db = { package = "syn", version = "1", features = ["extra-traits", "visit"] }
 tracing = { version = "0.1", default-features = false, features = ["log"] }
-ttf-parser = { version = "0.25", features = ["gvar-alloc", "no-std-float"] }
-unicode-properties = { version = "0.1", default-features = false, features = ["emoji", "general-category"] }
 ureq = { version = "3", features = ["platform-verifier"] }
 uuid = { version = "1", default-features = false, features = ["fast-rng", "macro-diagnostics"] }
 wayland-backend = { version = "0.3", default-features = false, features = ["client_system", "dlopen"] }
@@ -400,6 +398,8 @@ wgpu-hal = { version = "30", default-features = false, features = ["dx12", "frag
 winnow = { version = "1", default-features = false, features = ["simd"] }
 xkbcommon-dl = { version = "0.4", default-features = false, features = ["x11"] }
 zip = { version = "9" }
+zstd = { version = "0.14" }
+zstd-safe = { version = "8", default-features = false, features = ["arrays", "legacy", "std", "zdict_builder"] }
 zstd-sys = { version = "2", default-features = false, features = ["legacy", "std", "zdict_builder"] }
 
 ### END HAKARI SECTION

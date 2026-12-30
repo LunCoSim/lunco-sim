@@ -37,7 +37,7 @@ web-sys = { workspace = true, features = [
     "CacheStorage",
     "Headers",
 ] }
-ruzstd = "0.7"
+ruzstd = "0.8"
 tar = { workspace = true }
 
 [dev-dependencies]
