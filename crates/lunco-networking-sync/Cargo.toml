@@ -9,7 +9,7 @@ description = "Transport-neutral networking synchronization and scenario distrib
 default = []
 
 [dependencies]
-lunco-assets-runtime = { path = "../lunco-assets-runtime" }
+data-encoding = { workspace = true }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
 lunco-id = { path = "../lunco-id" }
 lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }

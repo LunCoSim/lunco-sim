@@ -339,7 +339,7 @@ pub(crate) fn parse_template(text: &str) -> Result<Vec<TemplateNode>, String> {
                 stack: &[Option<usize>],
                 start: &quick_xml::events::BytesStart|
      -> Result<Option<usize>, String> {
-        let element = String::from_utf8_lossy(start.name().as_ref()).to_string();
+        let element = start.name().as_ref().to_owned();
         if element == "property" || element == "template" {
             return Ok(None);
         }
@@ -348,11 +348,11 @@ pub(crate) fn parse_template(text: &str) -> Result<Vec<TemplateNode>, String> {
         let mut show = None;
         for attribute in start.attributes() {
             let attribute = attribute.map_err(|error| error.to_string())?;
-            let value = String::from_utf8_lossy(&attribute.value).into_owned();
+            let value = attribute.value.into_owned();
             match attribute.key.as_ref() {
-                b"id" => id = Some(value),
-                b"tag:ui_show" => show = Some(value),
-                b"tag:class" => classes = value.split_whitespace().map(str::to_owned).collect(),
+                "id" => id = Some(value),
+                "tag:ui_show" => show = Some(value),
+                "tag:class" => classes = value.split_whitespace().map(str::to_owned).collect(),
                 _ => {}
             }
         }
@@ -378,7 +378,7 @@ pub(crate) fn parse_template(text: &str) -> Result<Vec<TemplateNode>, String> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(start)) => {
-                if start.name().as_ref() == b"property" {
+                if start.name().as_ref() == "property" {
                     in_property += 1;
                 }
                 let index = open(&mut nodes, &stack, &start)?;
@@ -397,13 +397,13 @@ pub(crate) fn parse_template(text: &str) -> Result<Vec<TemplateNode>, String> {
                 }
             }
             Ok(Event::End(end)) => {
-                if end.name().as_ref() == b"property" {
+                if end.name().as_ref() == "property" {
                     in_property = in_property.saturating_sub(1);
                 }
                 stack.pop();
             }
             Ok(Event::Text(text)) => {
-                if in_property == 0 && !String::from_utf8_lossy(text.as_ref()).trim().is_empty() {
+                if in_property == 0 && !text.trim().is_empty() {
                     let current = stack.iter().rev().find_map(|entry| *entry);
                     mark_text(&mut nodes, current);
                 }
@@ -651,8 +651,8 @@ pub(crate) fn template_properties(text: &str) -> Result<TemplateProperties, Stri
      -> Result<(), String> {
         for attribute in start.attributes() {
             let attribute = attribute.map_err(|error| error.to_string())?;
-            let value = String::from_utf8_lossy(&attribute.value);
-            if start.name().as_ref() == b"property" && attribute.key.as_ref() == b"name" {
+            let value = attribute.value;
+            if start.name().as_ref() == "property" && attribute.key.as_ref() == "name" {
                 if !out.declared.iter().any(|known| *known == value) {
                     out.declared.push(value.to_string());
                 }
@@ -666,18 +666,18 @@ pub(crate) fn template_properties(text: &str) -> Result<TemplateProperties, Stri
         match reader.read_event() {
             Ok(Event::Start(start)) => {
                 element(&start, &mut out, in_property)?;
-                if start.name().as_ref() == b"property" {
+                if start.name().as_ref() == "property" {
                     in_property += 1;
                 }
             }
             Ok(Event::Empty(start)) => element(&start, &mut out, in_property)?,
             Ok(Event::End(end)) => {
-                if end.name().as_ref() == b"property" {
+                if end.name().as_ref() == "property" {
                     in_property = in_property.saturating_sub(1);
                 }
             }
             Ok(Event::Text(text)) if in_property == 0 => {
-                scan(&String::from_utf8_lossy(text.as_ref()), &mut out.used);
+                scan(&text, &mut out.used);
             }
             Ok(Event::Eof) => return Ok(out),
             Ok(_) => {}

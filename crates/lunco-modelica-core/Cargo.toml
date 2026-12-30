@@ -34,8 +34,6 @@ bevy.workspace = true
 # Source-library artifacts and the optional worker callback seam live in
 # `lunco-modelica-library`, so compiler-only consumers do not inherit their
 # browser transport implementation.
-lunco-assets-core = { path = "../lunco-assets-core" }
-lunco-assets-path = { path = "../lunco-assets-path" }
 lunco-storage = { path = "../lunco-storage" }
 lunco-core = { path = "../lunco-core" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }

@@ -1225,8 +1225,7 @@ dependencies = [
 [[package]]
 name = "bevy_asset"
 version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b88b3767a2c3f5a017b2febca08a670819ea2acb46846e4d8cd02980aeb0ed3e"
+source = "git+https://github.com/LunCoSim/bevy?rev=c3ea5990cb26ee7795185036f26223ce634cd565#c3ea5990cb26ee7795185036f26223ce634cd565"
 dependencies = [
  "async-broadcast",
  "async-channel",
@@ -1255,7 +1254,6 @@ dependencies = [
  "futures-util",
  "js-sys",
  "notify-debouncer-full",
- "ron",
  "serde",
  "stackfuture",
  "thiserror 2.0.18",
@@ -1665,7 +1663,7 @@ dependencies = [
  "bevy_ui_render",
  "bevy_ui_widgets",
  "bevy_window",
- "smol_str 0.2.2",
+ "smol_str",
 ]
 
 [[package]]
@@ -1743,7 +1741,7 @@ dependencies = [
  "selectors",
  "serde",
  "smallvec",
- "smol_str 0.2.2",
+ "smol_str",
  "thiserror 2.0.18",
  "tracing",
  "variadics_please",
@@ -1780,7 +1778,7 @@ dependencies = [
  "rustc-hash 2.1.3",
  "selectors",
  "smallvec",
- "smol_str 0.2.2",
+ "smol_str",
  "thiserror 2.0.18",
  "tracing",
 ]
@@ -1952,7 +1950,7 @@ dependencies = [
  "image",
  "ktx2",
  "rectangle-pack",
- "ruzstd 0.8.3",
+ "ruzstd",
  "serde",
  "thiserror 2.0.18",
  "tracing",
@@ -1973,7 +1971,7 @@ dependencies = [
  "derive_more",
  "log",
  "serde",
- "smol_str 0.2.2",
+ "smol_str",
  "thiserror 2.0.18",
 ]
 
@@ -2350,7 +2348,7 @@ dependencies = [
  "petgraph",
  "serde",
  "smallvec",
- "smol_str 0.2.2",
+ "smol_str",
  "thiserror 2.0.18",
  "uuid",
  "variadics_please",
@@ -2688,7 +2686,7 @@ dependencies = [
  "parley",
  "serde",
  "smallvec",
- "smol_str 0.2.2",
+ "smol_str",
  "swash",
  "sys-locale",
  "thiserror 2.0.18",
@@ -2834,7 +2832,7 @@ dependencies = [
  "bevy_ui",
  "bevy_window",
  "parley",
- "smol_str 0.2.2",
+ "smol_str",
  "web-sys",
 ]
 
@@ -2902,8 +2900,7 @@ dependencies = [
 [[package]]
 name = "bevy_world_serialization"
 version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eef3a23ed3899c88467ce27a0420a1dadeb543981c2e1b9617f6ecf6e5fce1bf"
+source = "git+https://github.com/LunCoSim/bevy?rev=c3ea5990cb26ee7795185036f26223ce634cd565#c3ea5990cb26ee7795185036f26223ce634cd565"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -2915,7 +2912,6 @@ dependencies = [
  "bevy_transform",
  "bevy_utils",
  "derive_more",
- "ron",
  "serde",
  "thiserror 2.0.18",
  "uuid",
@@ -3112,16 +3108,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "borsh"
-version = "1.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f3f6da4992df95bbcd9af42a6c7dcb994498fc9048230405f3b36ff7cd3f145"
-dependencies = [
- "bytes",
- "cfg_aliases",
-]
-
-[[package]]
 name = "bstr"
 version = "1.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3185,31 +3171,11 @@ dependencies = [
 
 [[package]]
 name = "bzip2"
-version = "0.4.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bdb116a6ef3f6c3698828873ad02c3014b3c85cadb88496095628e3ef1e347f8"
-dependencies = [
- "bzip2-sys",
- "libc",
-]
-
-[[package]]
-name = "bzip2"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f3a53fac24f34a81bc9954b5d6cfce0c21e18ec6959f44f56e8e90e4bb7c346c"
 dependencies = [
  "libbz2-rs-sys",
-]
-
-[[package]]
-name = "bzip2-sys"
-version = "0.1.13+1.0.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "225bff33b2141874fe80d71e07d6eec4f85c5c216453dd96388240f96e1acc14"
-dependencies = [
- "cc",
- "pkg-config",
 ]
 
 [[package]]
@@ -3759,15 +3725,6 @@ dependencies = [
  "bitflags 1.3.2",
  "core-foundation 0.9.4",
  "libc",
-]
-
-[[package]]
-name = "core_maths"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77745e017f5edba1a9c1d854f6f3a52dac8a12dd5af5d2f54aecf61e43d80d30"
-dependencies = [
- "libm",
 ]
 
 [[package]]
@@ -5151,7 +5108,7 @@ dependencies = [
  "libc",
  "libloading 0.9.0",
  "quick-xml 0.42.0",
- "roxmltree 0.21.1",
+ "roxmltree",
  "serde",
  "strum",
  "tempfile",
@@ -5218,29 +5175,6 @@ checksum = "835ae9d781464a79026cde387f9cbc650c9a4909d7cf7e658b127e3c35d2f35d"
 dependencies = [
  "bytemuck",
  "serde",
-]
-
-[[package]]
-name = "fontconfig-parser"
-version = "0.5.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbc773e24e02d4ddd8395fd30dc147524273a83e54e0f312d986ea30de5f5646"
-dependencies = [
- "roxmltree 0.20.0",
-]
-
-[[package]]
-name = "fontdb"
-version = "0.23.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "457e789b3d1202543297a350643cf459f836cade38934e7a4cf6a39e7cde2905"
-dependencies = [
- "fontconfig-parser",
- "log",
- "memmap2",
- "slotmap",
- "tinyvec",
- "ttf-parser",
 ]
 
 [[package]]
@@ -7831,7 +7765,7 @@ dependencies = [
  "lunco-storage",
  "lunco-twin",
  "percent-encoding",
- "ruzstd 0.7.3",
+ "ruzstd",
  "tar",
  "tempfile",
  "thiserror 2.0.18",
@@ -7849,6 +7783,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "chrono",
+ "data-encoding",
  "lunco-assets-core",
  "lunco-assets-path",
  "lunco-command-contracts",
@@ -7869,7 +7804,8 @@ dependencies = [
 name = "lunco-assets-download"
 version = "0.1.0-dev"
 dependencies = [
- "bzip2 0.4.4",
+ "bzip2",
+ "data-encoding",
  "flate2",
  "lunco-assets-core",
  "lunco-assets-datasets",
@@ -7978,7 +7914,6 @@ dependencies = [
  "leafwing-input-manager",
  "lunco-avatar-camera-core",
  "lunco-camera-core",
- "lunco-celestial",
  "lunco-command-contracts",
  "lunco-control-core",
  "lunco-core",
@@ -7996,7 +7931,6 @@ dependencies = [
  "lunco-telemetry-core",
  "lunco-time",
  "lunco-usd-bevy-scene",
- "lunco-viewport-core",
  "workspace-hack",
 ]
 
@@ -8007,7 +7941,6 @@ dependencies = [
  "avian3d",
  "bevy",
  "big_space",
- "leafwing-input-manager",
  "lunco-avatar-camera-core",
  "lunco-avatar-policy",
  "lunco-camera-core",
@@ -8023,7 +7956,6 @@ dependencies = [
  "lunco-embodiment-core",
  "lunco-environment",
  "lunco-hooks",
- "lunco-input-core",
  "lunco-interaction-core",
  "lunco-physics",
  "lunco-port-core",
@@ -8092,7 +8024,6 @@ dependencies = [
  "lunco-embodiment-core",
  "lunco-exposure-core",
  "lunco-input-core",
- "lunco-theme",
  "lunco-ui",
  "lunco-viewport-core",
  "lunco-workbench-core",
@@ -8154,8 +8085,7 @@ dependencies = [
  "indexmap",
  "serde",
  "serde_json",
- "smallvec",
- "smol_str 0.3.6",
+ "smol_str",
  "workspace-hack",
 ]
 
@@ -8172,7 +8102,6 @@ dependencies = [
  "lunco-core",
  "lunco-core-runtime",
  "lunco-luncosim-core",
- "lunco-port-core",
  "lunco-render",
  "lunco-status-core",
  "lunco-storage",
@@ -8224,7 +8153,6 @@ dependencies = [
  "avian3d",
  "bevy",
  "big_space",
- "futures-lite",
  "libm",
  "lunco-api",
  "lunco-api-core",
@@ -8527,8 +8455,7 @@ dependencies = [
  "lunco-port-core",
  "lunco-storage",
  "lunco-time",
- "roxmltree 0.21.1",
- "serde",
+ "roxmltree",
  "tempfile",
  "workspace-hack",
  "zip 9.0.5",
@@ -8552,7 +8479,7 @@ dependencies = [
  "geotiff-core",
  "libm",
  "lunco-celestial-data",
- "quick-xml 0.39.4",
+ "quick-xml 0.42.0",
  "tiff",
  "workspace-hack",
 ]
@@ -8793,16 +8720,13 @@ dependencies = [
 name = "lunco-luncosim-edit-gizmo-ui"
 version = "0.1.0-dev"
 dependencies = [
- "avian3d",
  "bevy",
  "big_space",
  "lunco-celestial-spatial-core",
  "lunco-control-core",
  "lunco-core",
- "lunco-core-runtime",
  "lunco-doc",
  "lunco-interaction-core",
- "lunco-physics",
  "lunco-render",
  "lunco-scene-authoring",
  "lunco-scene-command-contracts",
@@ -8961,14 +8885,10 @@ dependencies = [
  "lunco-usd-sim-core",
  "lunco-usd-ui",
  "lunco-usd-viewport-core",
- "lunco-usd-viewport-runtime",
  "lunco-viewport-core",
  "lunco-workbench",
- "lunco-workbench-browser",
  "lunco-workbench-core",
  "lunco-workbench-help-ui",
- "lunco-workbench-perf-ui",
- "lunco-workbench-widgets",
  "lunco-workspace",
  "openusd",
  "serde",
@@ -9232,7 +9152,6 @@ dependencies = [
  "bevy_flair",
  "bevy_hui",
  "bevy_winit",
- "big_space",
  "image",
  "js-sys",
  "lunco-api",
@@ -9277,7 +9196,6 @@ dependencies = [
  "lunco-luncosim-exposures",
  "lunco-luncosim-presentation",
  "lunco-luncosim-runtime",
- "lunco-luncosim-services",
  "lunco-luncosim-simulation",
  "lunco-modelica-api",
  "lunco-modelica-core",
@@ -9296,7 +9214,6 @@ dependencies = [
  "lunco-render-api",
  "lunco-render-bevy",
  "lunco-render-recovery",
- "lunco-scene-camera",
  "lunco-scene-catalog",
  "lunco-scene-commands",
  "lunco-scene-selection",
@@ -9341,7 +9258,6 @@ dependencies = [
  "lunco-workbench-core",
  "lunco-workbench-file-ops",
  "lunco-workbench-guided-ui",
- "lunco-workbench-perf-ui",
  "lunco-workbench-state",
  "lunco-workbench-widgets",
  "lunco-workbench-window",
@@ -9426,7 +9342,6 @@ dependencies = [
  "lunco-twin",
  "lunco-twin-journal",
  "lunco-workspace",
- "rumoca-compile",
  "rumoca-tool-fmt",
  "serde",
  "uuid",
@@ -9440,6 +9355,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bincode 2.0.1",
+ "data-encoding",
  "log",
  "lunco-assets-core",
  "lunco-assets-datasets",
@@ -9460,7 +9376,7 @@ dependencies = [
  "rumoca-core",
  "rumoca-ir-ast",
  "rumoca-phase-parse",
- "ruzstd 0.7.3",
+ "ruzstd",
  "serde",
  "serde_json",
  "sha2 0.11.0",
@@ -9469,14 +9385,13 @@ dependencies = [
  "toml 1.1.2+spec-1.1.0",
  "web-time",
  "workspace-hack",
- "zstd 0.13.3",
+ "zstd",
 ]
 
 [[package]]
 name = "lunco-modelica-ast"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "lunco-assets-path",
  "lunco-hooks",
  "rumoca-compile",
@@ -9522,8 +9437,6 @@ dependencies = [
  "log",
  "lunco-api",
  "lunco-api-core",
- "lunco-assets-core",
- "lunco-assets-path",
  "lunco-assets-runtime",
  "lunco-command-contracts",
  "lunco-control-core",
@@ -9582,13 +9495,11 @@ dependencies = [
  "console_error_panic_hook",
  "crossbeam-channel",
  "js-sys",
- "lunco-assets-core",
  "lunco-core",
  "lunco-core-runtime",
  "lunco-doc",
  "lunco-experiments",
  "lunco-hooks",
- "lunco-modelica-ast",
  "lunco-modelica-compiler",
  "lunco-modelica-core",
  "lunco-modelica-document",
@@ -9600,7 +9511,6 @@ dependencies = [
  "lunco-modelica-telemetry",
  "lunco-modelica-worker",
  "lunco-settings",
- "lunco-signal",
  "lunco-storage",
  "lunco-time",
  "lunco-worker-transport",
@@ -9637,7 +9547,6 @@ dependencies = [
  "lunco-doc",
  "lunco-modelica-ast",
  "rumoca-compile",
- "rumoca-core",
  "rumoca-phase-parse",
  "serde",
  "serde_json",
@@ -9659,8 +9568,7 @@ dependencies = [
  "lunco-modelica-index",
  "lunco-settings",
  "rumoca-compile",
- "rumoca-core",
- "ruzstd 0.7.3",
+ "ruzstd",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -9675,7 +9583,6 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "crossbeam-channel",
- "lunco-core",
  "lunco-core-runtime",
  "lunco-core-session",
  "lunco-doc",
@@ -9688,7 +9595,6 @@ dependencies = [
  "lunco-modelica-solver",
  "lunco-workspace",
  "rumoca-compile",
- "rumoca-eval-solve",
  "rumoca-sim",
  "rumoca-solver",
  "web-time",
@@ -9713,7 +9619,6 @@ dependencies = [
  "lunco-signal",
  "lunco-storage",
  "lunco-workspace",
- "rumoca-compile",
  "rumoca-core",
  "rumoca-ir-dae",
  "serde",
@@ -9730,9 +9635,7 @@ dependencies = [
  "rumoca-core",
  "rumoca-eval-dae",
  "rumoca-ir-dae",
- "rumoca-ir-solve",
  "rumoca-sim",
- "rumoca-solver",
  "workspace-hack",
 ]
 
@@ -9758,7 +9661,6 @@ dependencies = [
  "lunco-twin",
  "lunco-workspace",
  "rumoca-compile",
- "rumoca-core",
  "web-time",
  "workspace-hack",
 ]
@@ -9781,7 +9683,6 @@ dependencies = [
 name = "lunco-modelica-ui"
 version = "0.1.0"
 dependencies = [
- "arboard",
  "bevy",
  "bevy_egui",
  "console_error_panic_hook",
@@ -9823,10 +9724,8 @@ dependencies = [
  "lunco-scripting-rhai-runtime",
  "lunco-scripting-ui",
  "lunco-settings",
- "lunco-signal",
  "lunco-status-core",
  "lunco-storage",
- "lunco-telemetry",
  "lunco-telemetry-core",
  "lunco-theme",
  "lunco-twin",
@@ -9843,7 +9742,6 @@ dependencies = [
  "lunco-workbench-guided-ui",
  "lunco-workbench-help-ui",
  "lunco-workbench-state",
- "lunco-workbench-widgets",
  "lunco-workbench-window",
  "lunco-workspace",
  "lunco-workspace-api",
@@ -9855,7 +9753,6 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
- "wasm-bindgen-futures",
  "web-sys",
  "web-time",
 ]
@@ -9894,7 +9791,6 @@ dependencies = [
  "lunco-modelica-compiler",
  "lunco-modelica-core",
  "lunco-modelica-document",
- "lunco-modelica-index",
  "lunco-modelica-runtime",
  "lunco-modelica-solver",
  "lunco-modelica-source-roots",
@@ -9902,7 +9798,6 @@ dependencies = [
  "lunco-signal",
  "lunco-storage",
  "lunco-telemetry-core",
- "lunco-time",
  "lunco-workspace",
  "rumoca-compile",
  "rumoca-core",
@@ -9917,7 +9812,7 @@ dependencies = [
  "tempfile",
  "web-time",
  "workspace-hack",
- "zstd 0.13.3",
+ "zstd",
 ]
 
 [[package]]
@@ -9927,6 +9822,7 @@ dependencies = [
  "aeronet_webtransport",
  "avian3d",
  "bevy",
+ "data-encoding",
  "getrandom 0.2.17",
  "getrandom 0.4.3",
  "interprocess",
@@ -9954,6 +9850,7 @@ dependencies = [
  "lunco-usd-compose",
  "lunco-wasm-thread",
  "lunco-workspace",
+ "percent-encoding",
  "rustls-pemfile",
  "serde",
  "tempfile",
@@ -10002,12 +9899,12 @@ dependencies = [
  "big_space",
  "bincode 2.0.1",
  "crossbeam-channel",
+ "data-encoding",
  "lunco-api",
  "lunco-api-codec",
  "lunco-api-core",
  "lunco-assets-core",
  "lunco-assets-path",
- "lunco-assets-runtime",
  "lunco-assets-transport",
  "lunco-camera-core",
  "lunco-celestial",
@@ -10114,7 +10011,7 @@ dependencies = [
  "lunco-storage",
  "tempfile",
  "workspace-hack",
- "zstd 0.13.3",
+ "zstd",
 ]
 
 [[package]]
@@ -10194,7 +10091,6 @@ dependencies = [
  "lunco-exposure-core",
  "lunco-hooks",
  "lunco-render",
- "lunco-settings",
  "lunco-status-core",
  "wgpu",
  "workspace-hack",
@@ -10368,7 +10264,6 @@ dependencies = [
  "lunco-doc-bevy",
  "lunco-physics",
  "lunco-scene-catalog",
- "lunco-usd-authoring",
  "lunco-usd-avian-contracts",
  "lunco-usd-avian-reader",
  "lunco-usd-bevy-scene",
@@ -10501,7 +10396,7 @@ dependencies = [
  "lunco-usd-sim-shader",
  "lunco-workspace",
  "openusd",
- "quick-xml 0.39.4",
+ "quick-xml 0.42.0",
  "rhai",
  "rumoca-phase-parse",
  "serde",
@@ -10550,10 +10445,10 @@ dependencies = [
  "lunco-core-runtime",
  "lunco-core-session",
  "lunco-exposure-core",
+ "lunco-hash",
  "lunco-hooks",
  "lunco-port-core",
  "lunco-telemetry-core",
- "lunco-time",
  "lunco-tools",
  "lunco-workspace",
  "serde",
@@ -10815,6 +10710,7 @@ dependencies = [
  "async-channel",
  "async-trait",
  "core-foundation 0.10.1",
+ "data-encoding",
  "dirs",
  "futures-lite",
  "js-sys",
@@ -10842,7 +10738,6 @@ dependencies = [
  "lunco-api-core",
  "lunco-assets-core",
  "lunco-assets-path",
- "lunco-assets-runtime",
  "lunco-command-contracts",
  "lunco-core",
  "lunco-core-runtime",
@@ -11099,7 +10994,6 @@ dependencies = [
  "lunco-core",
  "lunco-core-runtime",
  "lunco-hooks",
- "serde",
  "workspace-hack",
 ]
 
@@ -11145,7 +11039,8 @@ dependencies = [
  "serde",
  "serde_ignored",
  "serde_json",
- "smol_str 0.3.6",
+ "smol_str",
+ "strsim",
  "tempfile",
  "thiserror 2.0.18",
  "toml 1.1.2+spec-1.1.0",
@@ -11193,7 +11088,6 @@ dependencies = [
  "lunco-exposure-core",
  "lunco-hooks",
  "lunco-input-core",
- "lunco-interaction-core",
  "lunco-readiness",
  "lunco-render",
  "lunco-settings",
@@ -11288,7 +11182,6 @@ dependencies = [
  "avian3d",
  "bevy",
  "lunco-physics",
- "openusd",
  "openusd-schemas",
  "workspace-hack",
 ]
@@ -11341,7 +11234,6 @@ dependencies = [
 name = "lunco-usd-avian-lint"
 version = "0.1.0"
 dependencies = [
- "avian3d",
  "bevy",
  "lunco-celestial",
  "lunco-core-runtime",
@@ -11588,7 +11480,6 @@ dependencies = [
  "lunco-assets-core",
  "lunco-assets-datasets",
  "lunco-assets-path",
- "lunco-assets-runtime",
  "lunco-command-contracts",
  "lunco-core",
  "lunco-core-runtime",
@@ -11794,7 +11685,6 @@ name = "lunco-usd-document"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "lunco-assets-path",
  "lunco-doc",
  "lunco-geometry-core",
  "lunco-twin-journal",
@@ -11802,7 +11692,6 @@ dependencies = [
  "lunco-usd-compose",
  "lunco-usd-data",
  "openusd",
- "openusd-schemas",
  "serde",
  "serde_json",
  "workspace-hack",
@@ -11872,7 +11761,6 @@ dependencies = [
  "bevy",
  "big_space",
  "libm",
- "lunco-celestial-spatial-core",
  "lunco-core",
  "lunco-core-runtime",
  "lunco-core-session",
@@ -11894,7 +11782,6 @@ dependencies = [
  "lunco-usd-avian-joints",
  "lunco-usd-avian-reader",
  "lunco-usd-bevy-core",
- "lunco-usd-bevy-light",
  "lunco-usd-bevy-scene",
  "lunco-usd-bevy-stage",
  "lunco-usd-compose",
@@ -11931,7 +11818,6 @@ dependencies = [
  "lunco-celestial",
  "lunco-celestial-spatial-core",
  "lunco-core",
- "lunco-core-runtime",
  "lunco-environment",
  "lunco-hooks",
  "lunco-materials",
@@ -12052,9 +11938,7 @@ dependencies = [
  "lunco-hooks",
  "lunco-hooks-rhai",
  "lunco-modelica-ast",
- "lunco-modelica-core",
  "lunco-modelica-document",
- "lunco-modelica-index",
  "lunco-modelica-runtime",
  "lunco-modelica-source-roots",
  "lunco-port-core",
@@ -12129,7 +12013,6 @@ dependencies = [
  "bevy",
  "lunco-assets-core",
  "lunco-assets-datasets",
- "lunco-assets-path",
  "lunco-core",
  "lunco-doc",
  "lunco-doc-bevy",
@@ -12144,7 +12027,6 @@ dependencies = [
  "lunco-usd-bevy-stage",
  "lunco-usd-bevy-twin",
  "lunco-usd-compose",
- "lunco-usd-core",
  "lunco-usd-document",
  "openusd",
  "workspace-hack",
@@ -12156,7 +12038,6 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "lunco-assets-core",
- "lunco-assets-path",
  "lunco-command-contracts",
  "lunco-core",
  "lunco-core-runtime",
@@ -12166,7 +12047,6 @@ dependencies = [
  "lunco-status-core",
  "lunco-storage",
  "lunco-ui",
- "lunco-usd-bevy-scene",
  "lunco-usd-bevy-twin",
  "lunco-usd-commands",
  "lunco-usd-compose",
@@ -12290,10 +12170,8 @@ dependencies = [
  "lunco-viz-core",
  "lunco-workbench-core",
  "lunco-workbench-state",
- "lunco-workbench-widgets",
  "serde",
  "serde_json",
- "smallvec",
  "workspace-hack",
 ]
 
@@ -12526,12 +12404,10 @@ name = "lunco-workbench-perf-ui"
 version = "0.1.0-dev"
 dependencies = [
  "bevy",
- "bevy_egui",
  "lunco-core",
  "lunco-core-runtime",
  "lunco-exposure-core",
  "lunco-settings",
- "lunco-theme",
  "lunco-workbench-core",
  "serde",
  "workspace-hack",
@@ -12543,7 +12419,7 @@ version = "0.1.0-dev"
 dependencies = [
  "bevy",
  "lunco-doc",
- "lunco-settings",
+ "lunco-hash",
  "lunco-storage",
  "lunco-twin",
  "lunco-workbench-core",
@@ -12614,6 +12490,7 @@ name = "lunco-workspace"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "data-encoding",
  "ignore",
  "lunco-assets-core",
  "lunco-assets-path",
@@ -12660,7 +12537,7 @@ version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ecbdfe44b1bd960b68170b417450a628c43f7cf56bb3c5317e61cb230ee7f226"
 dependencies = [
- "twox-hash 2.1.2",
+ "twox-hash",
 ]
 
 [[package]]
@@ -15382,12 +15259,6 @@ dependencies = [
 
 [[package]]
 name = "roxmltree"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
-
-[[package]]
-name = "roxmltree"
 version = "0.21.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1964b10c76125c36f8afe190065a4bf9a87bf324842c05701330bba9f1cacbb"
@@ -16002,39 +15873,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
-name = "rustybuzz"
-version = "0.20.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd3c7c96f8a08ee34eff8857b11b49b07d71d1c3f4e88f8a88d4c9e9f90b1702"
-dependencies = [
- "bitflags 2.13.0",
- "bytemuck",
- "core_maths",
- "log",
- "smallvec",
- "ttf-parser",
- "unicode-bidi-mirroring",
- "unicode-ccc",
- "unicode-properties",
- "unicode-script",
-]
-
-[[package]]
-name = "ruzstd"
-version = "0.7.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fad02996bfc73da3e301efe90b1837be9ed8f4a462b6ed410aa35d00381de89f"
-dependencies = [
- "twox-hash 1.6.3",
-]
-
-[[package]]
 name = "ruzstd"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7c1c839d570d835527c9a5e4db7cb2198683a988cb9d7293fc8674e6bd58fc8"
 dependencies = [
- "twox-hash 2.1.2",
+ "twox-hash",
 ]
 
 [[package]]
@@ -16629,16 +16473,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
 dependencies = [
  "serde",
-]
-
-[[package]]
-name = "smol_str"
-version = "0.3.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4aaa7368fcf4852a4c2dd92df0cace6a71f2091ca0a23391ce7f3a31833f1523"
-dependencies = [
- "borsh",
- "serde_core",
 ]
 
 [[package]]
@@ -17353,9 +17187,7 @@ dependencies = [
  "bytes",
  "libc",
  "mio",
- "parking_lot",
  "pin-project-lite",
- "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",
@@ -17778,9 +17610,6 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
-dependencies = [
- "core_maths",
-]
 
 [[package]]
 name = "tungstenite"
@@ -17814,16 +17643,6 @@ dependencies = [
  "rustls-pki-types",
  "sha1 0.11.0",
  "thiserror 2.0.18",
-]
-
-[[package]]
-name = "twox-hash"
-version = "1.6.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97fee6b57c6a41524a810daee9286c02d7752c4253064d0b05472833a438f675"
-dependencies = [
- "cfg-if",
- "static_assertions",
 ]
 
 [[package]]
@@ -17889,24 +17708,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dbc4bc3a9f746d862c45cb89d705aa10f187bb96c76001afab07a0d35ce60142"
 
 [[package]]
-name = "unicode-bidi"
-version = "0.3.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
-
-[[package]]
-name = "unicode-bidi-mirroring"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5dfa6e8c60bb66d49db113e0125ee8711b7647b5579dc7f5f19c42357ed039fe"
-
-[[package]]
-name = "unicode-ccc"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce61d488bcdc9bc8b5d1772c404828b17fc481c0a582b5581e95fb233aef503e"
-
-[[package]]
 name = "unicode-general-category"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -17931,22 +17732,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7df058c713841ad818f1dc5d3fd88063241cc61f49f5fbea4b951e8cf5a8d71d"
 
 [[package]]
-name = "unicode-script"
-version = "0.5.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "383ad40bb927465ec0ce7720e033cb4ca06912855fc35db31b5755d0de75b1ee"
-
-[[package]]
 name = "unicode-segmentation"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
-
-[[package]]
-name = "unicode-vo"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1d386ff53b415b7fe27b50bb44679e2cc4660272694b7b6f3326d8480823a94"
 
 [[package]]
 name = "unicode-width"
@@ -18062,22 +17851,16 @@ dependencies = [
  "base64 0.22.1",
  "data-url",
  "flate2",
- "fontdb",
  "imagesize",
  "kurbo",
  "log",
  "pico-args",
- "roxmltree 0.21.1",
- "rustybuzz",
+ "roxmltree",
  "simplecss",
  "siphasher",
  "strict-num",
  "svgtypes",
  "tiny-skia-path 0.12.0",
- "ttf-parser",
- "unicode-bidi",
- "unicode-script",
- "unicode-vo",
  "xmlwriter",
 ]
 
@@ -19474,7 +19257,7 @@ dependencies = [
  "rustix 0.38.44",
  "sctk-adwaita",
  "smithay-client-toolkit 0.19.2",
- "smol_str 0.2.2",
+ "smol_str",
  "tracing",
  "unicode-segmentation",
  "wasm-bindgen",
@@ -19663,6 +19446,7 @@ dependencies = [
  "phf_shared 0.13.1",
  "potential_utf",
  "proc-macro2",
+ "quick-xml 0.42.0",
  "quote",
  "rand 0.10.2",
  "raw-window-handle",
@@ -19683,7 +19467,7 @@ dependencies = [
  "slab",
  "slotmap",
  "smallvec",
- "smol_str 0.2.2",
+ "smol_str",
  "spade",
  "stable_deref_trait",
  "strict-num",
@@ -19699,9 +19483,7 @@ dependencies = [
  "toml_writer",
  "tracing",
  "tracing-core",
- "ttf-parser",
- "twox-hash 2.1.2",
- "unicode-properties",
+ "twox-hash",
  "ureq",
  "url",
  "uuid",
@@ -19724,6 +19506,8 @@ dependencies = [
  "zerotrie",
  "zerovec",
  "zip 9.0.5",
+ "zstd",
+ "zstd-safe",
  "zstd-sys",
 ]
 
@@ -20225,7 +20009,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e04976da629d3b04204ba8105b396a193af8ad2583b2c79bfb3ab8af580a11e"
 dependencies = [
  "aes",
- "bzip2 0.6.1",
+ "bzip2",
  "constant_time_eq 0.6.1",
  "crc32fast",
  "deflate64",
@@ -20243,7 +20027,7 @@ dependencies = [
  "typed-path",
  "zeroize",
  "zopfli",
- "zstd 0.14.3",
+ "zstd",
 ]
 
 [[package]]
@@ -20272,29 +20056,11 @@ dependencies = [
 
 [[package]]
 name = "zstd"
-version = "0.13.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e91ee311a569c327171651566e07972200e76fcfe2242a4fa446149a3881c08a"
-dependencies = [
- "zstd-safe 7.2.4",
-]
-
-[[package]]
-name = "zstd"
 version = "0.14.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db3ae9bf90af6e40197bef767eeefc46ad6397420fe873830bd85e5fbbfb3c70"
 dependencies = [
- "zstd-safe 8.2.0",
-]
-
-[[package]]
-name = "zstd-safe"
-version = "7.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f49c4d5f0abb602a93fb8736af2a4f4dd9512e36f7f570d66e65ff867ed3b9d"
-dependencies = [
- "zstd-sys",
+ "zstd-safe",
 ]
 
 [[package]]

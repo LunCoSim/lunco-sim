@@ -297,16 +297,16 @@ fn parse_gdal_metadata(xml: &str) -> Option<Vec<(String, String)>> {
     let mut current: Option<(String, String)> = None;
     loop {
         match reader.read_event().ok()? {
-            Event::Start(start) if start.name().as_ref() == b"Item" => {
+            Event::Start(start) if start.name().as_ref() == "Item" => {
                 let mut name = None;
                 let mut qualified = false;
                 for attribute in start.attributes() {
                     let attribute = attribute.ok()?;
                     let value = attribute
-                        .decode_and_unescape_value(reader.decoder())
+                        .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                         .ok()?
                         .into_owned();
-                    if attribute.key.as_ref() == b"name" {
+                    if attribute.key.as_ref() == "name" {
                         name = Some(value);
                     } else {
                         qualified = true;
@@ -318,17 +318,16 @@ fn parse_gdal_metadata(xml: &str) -> Option<Vec<(String, String)>> {
             }
             Event::Text(text) => {
                 if let Some((_, value)) = current.as_mut() {
-                    value.push_str(&text.decode().ok()?);
+                    value.push_str(&text);
                 }
             }
             Event::GeneralRef(reference) => {
                 if let Some((_, value)) = current.as_mut() {
-                    let name = reference.decode().ok()?;
-                    let resolved = quick_xml::escape::resolve_xml_entity(&name)?;
+                    let resolved = quick_xml::escape::resolve_xml_entity(&reference)?;
                     value.push_str(resolved);
                 }
             }
-            Event::End(end) if end.name().as_ref() == b"Item" => {
+            Event::End(end) if end.name().as_ref() == "Item" => {
                 items.extend(current.take());
             }
             Event::Eof => return Some(items),

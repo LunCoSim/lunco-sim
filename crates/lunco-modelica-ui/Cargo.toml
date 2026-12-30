@@ -26,9 +26,8 @@ ui = [
     "dep:lunco-modelica-assets",
     # Workbench API queries are UI-only, and NOT on `lunco-api` (a server build enables that).
     "lunco-workbench/api",
-    "dep:bevy_egui", "dep:lunco-theme", "dep:lunco-workbench", "dep:lunco-workbench-state", "dep:lunco-workbench-window", "dep:lunco-workbench-browser", "dep:lunco-workbench-datasets-ui", "dep:lunco-workbench-core", "dep:lunco-workbench-guided-ui", "dep:lunco-workbench-file-dialog", "dep:lunco-workbench-file-ops", "dep:lunco-workbench-widgets", "dep:lunco-workbench-help-ui", "dep:lunco-status-core", "dep:lunco-ui", "dep:lunco-exposure-core", "dep:lunco-scripting-ui",
+    "dep:bevy_egui", "dep:lunco-theme", "dep:lunco-workbench", "dep:lunco-workbench-state", "dep:lunco-workbench-window", "dep:lunco-workbench-browser", "dep:lunco-workbench-datasets-ui", "dep:lunco-workbench-core", "dep:lunco-workbench-guided-ui", "dep:lunco-workbench-file-dialog", "dep:lunco-workbench-file-ops", "dep:lunco-workbench-help-ui", "dep:lunco-status-core", "dep:lunco-ui", "dep:lunco-exposure-core", "dep:lunco-scripting-ui",
     "dep:lunco-viz", "dep:lunco-canvas",
-    "dep:arboard",
     "dep:lunco-modelica-icon-ui",
     "dep:htmd", "dep:pulldown-cmark",
     "dep:lunco-modelica-library",
@@ -132,8 +131,6 @@ lunco-doc = { path = "../lunco-doc" }
 lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-twin-journal = { path = "../lunco-twin-journal" }
 lunco-settings = { path = "../lunco-settings" }
-lunco-signal = { path = "../lunco-signal" }
-lunco-telemetry = { path = "../lunco-telemetry" }
 lunco-workbench = { path = "../lunco-workbench", optional = true }
 lunco-workbench-state = { path = "../lunco-workbench-state", optional = true }
 lunco-workbench-window = { path = "../lunco-workbench-window", optional = true }
@@ -143,7 +140,6 @@ lunco-workbench-datasets-ui = { path = "../lunco-workbench-datasets-ui", optiona
 lunco-workbench-core = { path = "../lunco-workbench-core", optional = true }
 lunco-workbench-guided-ui = { path = "../lunco-workbench-guided-ui", optional = true }
 lunco-workbench-file-dialog = { path = "../lunco-workbench-file-dialog", optional = true }
-lunco-workbench-widgets = { path = "../lunco-workbench-widgets", optional = true }
 lunco-workbench-help-ui = { path = "../lunco-workbench-help-ui", optional = true }
 lunco-status-core = { path = "../lunco-status-core", optional = true }
 lunco-web = { workspace = true }
@@ -215,14 +211,11 @@ log = { version = "0.4", features = ["max_level_debug", "release_max_level_info"
 # Enable with `cargo run --features tracy --bin lunica` when profiling.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 mimalloc = { version = "0.1", optional = true }
-# Copies share links and diagnostics to the OS clipboard.
-arboard = { version = "3", optional = true }
 
 # Web-specific: wasm32-unknown-unknown needs JS interop for console output,
 # panic hooks, and RNG (std::time is unavailable).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
-wasm-bindgen-futures = { workspace = true }
 # bevy_math → rand pulls getrandom 0.3, which on wasm needs an explicit backend.
 # This package links Bevy on wasm, so the browser-crypto (`wasm_js`) feature
 # must be enabled here; build_web.sh sets the matching
@@ -253,9 +246,6 @@ web-sys = { workspace = true, features = [
     # `?example=…` URL parameter parsing in lunica.rs.
     "Location",
     "UrlSearchParams",
-    # Copies share links and diagnostics to the browser's clipboard.
-    "Navigator",
-    "Clipboard",
 ] }
 console_error_panic_hook = { workspace = true }
 

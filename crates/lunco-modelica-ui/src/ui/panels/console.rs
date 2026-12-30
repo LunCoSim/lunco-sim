@@ -4,6 +4,7 @@
 //! `modelica_console` namespace from the application's [`LogBuffer`] while the
 //! panel is visible.
 
+use bevy::clipboard::Clipboard;
 use bevy::prelude::*;
 use lunco_core::{Command, on_command, register_commands};
 use lunco_exposure_core::{EngineExposures, ExposureValue};
@@ -27,8 +28,12 @@ fn on_clear_console(_trigger: On<ClearConsole>, mut log: ResMut<LogBuffer>) {
 }
 
 #[on_command(CopyConsole)]
-fn on_copy_console(_trigger: On<CopyConsole>, log: Res<LogBuffer>) {
-    crate::ui::model_share::copy_to_clipboard(&log.plain_text());
+fn on_copy_console(
+    _trigger: On<CopyConsole>,
+    log: Res<LogBuffer>,
+    mut clipboard: ResMut<Clipboard>,
+) {
+    crate::ui::model_share::copy_to_clipboard(&mut clipboard, log.plain_text());
 }
 
 register_commands!(on_clear_console, on_copy_console);

@@ -298,15 +298,6 @@ pub(super) fn render_layout(
         style.tab.inactive_with_kb_focus.text_color = palette.text;
         style.tab.inactive_with_kb_focus.outline_color = egui::Color32::TRANSPARENT;
         style.tab.inactive_with_kb_focus.corner_radius = active_corner_radius.into();
-        // TODO(egui_dock 0.18 bug — remove when fixed/updated upstream):
-        // egui_dock writes a NaN split fraction into the tree from inside its
-        // own `show()` every frame a pane is squeezed to zero width — see
-        // `sanitize_dock_fractions` for the exact `0.0/0.0` site. So we must
-        // re-assert the invariant every frame, right before layout, or egui
-        // asserts ("rect is nan"). Drop this call once egui_dock guards its
-        // `delta / range`; the load-time sanitize stays regardless.
-        sanitize_dock_fractions(dock);
-
         // Guard against degenerate viewport rects. On Windows + Intel
         // Vulkan the swapchain can present a zero/non-finite size for
         // the first frames after the window is mapped; egui_dock 0.18

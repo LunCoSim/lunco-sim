@@ -14,6 +14,7 @@ name = "modelica_library_indexer"
 path = "src/bin/modelica_library_indexer.rs"
 
 [dependencies]
+data-encoding = { workspace = true }
 # The Bevy derive macros resolve `bevy` from the plain dependency table.
 bevy = { workspace = true }
 lunco-assets-core = { path = "../lunco-assets-core" }
@@ -45,7 +46,7 @@ rumoca-core = { workspace = true }
 rumoca-phase-parse = { workspace = true }
 rumoca-ir-ast = { workspace = true }
 bincode = { workspace = true }
-ruzstd = "0.7"
+ruzstd = "0.8"
 web-time = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

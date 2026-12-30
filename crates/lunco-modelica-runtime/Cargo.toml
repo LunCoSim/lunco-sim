@@ -21,7 +21,6 @@ lunco-signal = { path = "../lunco-signal" }
 lunco-storage = { path = "../lunco-storage" }
 serde = { workspace = true, features = ["rc"] }
 rumoca-core = { workspace = true }
-rumoca-compile = { workspace = true }
 web-time.workspace = true
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 

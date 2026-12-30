@@ -1410,8 +1410,8 @@ end Facts;
         }
         assert_eq!(&encoded[..4], &[0x28, 0xB5, 0x2F, 0xFD]);
 
-        let mut decoder =
-            ruzstd::StreamingDecoder::new(encoded.as_slice()).expect("create zstd decoder");
+        let mut decoder = ruzstd::decoding::StreamingDecoder::new(encoded.as_slice())
+            .expect("create zstd decoder");
         let mut decoded = Vec::new();
         decoder
             .read_to_end(&mut decoded)

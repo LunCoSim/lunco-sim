@@ -20,7 +20,6 @@ lunco-control-core = { path = "../lunco-control-core" }
 lunco-core-session = { path = "../lunco-core-session" }
 lunco-exposure-core = { path = "../lunco-exposure-core" }
 lunco-ui = { path = "../lunco-ui" }
-lunco-theme = { path = "../lunco-theme" }
 lunco-workbench-core = { path = "../lunco-workbench-core" }
 lunco-viewport-core = { path = "../lunco-viewport-core" }
 lunco-workspace = { path = "../lunco-workspace" }

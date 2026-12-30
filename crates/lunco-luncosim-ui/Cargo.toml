@@ -12,7 +12,6 @@ default = []
 # The transport-free API contracts and offscreen recording surface.
 api-transport = [
     "dep:lunco-api-transport",
-    "dep:lunco-scene-camera",
     "lunco-luncosim-runtime/api-transport",
     "lunco-modelica-ui/api",
 ]
@@ -77,7 +76,6 @@ bevy = { workspace = true, features = [
     "png",
     "webgl2",
 ] }
-big_space = { workspace = true }
 bevy_egui = { workspace = true, features = ["render"] }
 bevy_winit = { version = "0.20" }
 winit = { version = "0.30.13" }
@@ -124,7 +122,6 @@ lunco-luncosim-edit-inspector-ui = { path = "../lunco-luncosim-edit-inspector-ui
 lunco-luncosim-core = { path = "../lunco-luncosim-core", default-features = false }
 lunco-luncosim-simulation = { path = "../lunco-luncosim-simulation", default-features = false }
 lunco-luncosim-runtime = { path = "../lunco-luncosim-runtime", default-features = false, features = ["shader-processing"] }
-lunco-luncosim-services = { path = "../lunco-luncosim-services", default-features = false }
 lunco-usd-prim-tree-ui = { path = "../lunco-usd-prim-tree-ui" }
 lunco-modelica-api = { path = "../lunco-modelica-api", default-features = false }
 lunco-modelica-core = { path = "../lunco-modelica-core", default-features = false }
@@ -142,7 +139,6 @@ lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-render-bevy = { path = "../lunco-render-bevy" }
 lunco-render-recovery = { path = "../lunco-render-recovery" }
 lunco-scene-commands = { path = "../lunco-scene-commands" }
-lunco-scene-camera = { path = "../lunco-scene-camera", optional = true }
 lunco-scene-selection = { path = "../lunco-scene-selection" }
 lunco-scene-catalog = { path = "../lunco-scene-catalog" }
 lunco-scripting = { path = "../lunco-scripting", default-features = false, features = ["rhai"] }
@@ -177,7 +173,6 @@ lunco-luncosim-presentation = { path = "../lunco-luncosim-presentation" }
 lunco-web = { workspace = true }
 lunco-workbench = { path = "../lunco-workbench", features = ["api"] }
 lunco-workbench-file-ops = { path = "../lunco-workbench-file-ops" }
-lunco-workbench-perf-ui = { path = "../lunco-workbench-perf-ui" }
 bevy_hui = { workspace = true }
 bevy_flair = { workspace = true }
 lunco-workbench-state = { path = "../lunco-workbench-state" }

@@ -56,7 +56,6 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
 
-    use std::fmt::Write as _;
     use std::fs::{self, File};
     use std::io::{BufWriter, Read};
     use std::path::{Path, PathBuf};
@@ -420,15 +419,7 @@ mod native {
             }
             hasher.update(&buf[..n]);
         }
-        hex_lower(&hasher.finalize())
-    }
-
-    fn hex_lower(bytes: &[u8]) -> String {
-        let mut s = String::with_capacity(bytes.len() * 2);
-        for b in bytes {
-            write!(&mut s, "{b:02x}").unwrap();
-        }
-        s
+        data_encoding::HEXLOWER.encode(&hasher.finalize())
     }
 }
 

@@ -88,7 +88,6 @@ mod twin_settings;
 mod ui_refresh;
 mod viewport;
 
-use lunco_workbench_layout::sanitize_dock_fractions;
 pub(crate) use lunco_workbench_layout::{WorkbenchLayout, WorkbenchLayoutStateProvider};
 use render::render_workbench;
 pub(crate) use render::{
