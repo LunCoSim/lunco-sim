@@ -1151,7 +1151,7 @@ fn validate_rhai(reference: &str, text: &str) -> ValidationReport {
 /// result keeps every call as written; nothing is optimized away. rhai's
 /// Display of an error includes "line N, position M".
 pub(crate) fn compile_rhai(text: &str) -> Result<rhai::AST, String> {
-    let mut engine = rhai::Engine::new();
+    let mut engine = lunco_hooks_rhai::new_engine();
     engine.set_optimization_level(rhai::OptimizationLevel::None);
     lunco_hooks_rhai::rhai_limits::apply(&mut engine);
     engine

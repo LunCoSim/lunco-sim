@@ -1395,17 +1395,15 @@ fn compile_prelude_set(engine: &Engine, files: Vec<(String, String)>) -> Result<
 /// caps. The prepared one-shot engine applies its lower operation ceiling after
 /// authored prelude installation.
 ///
-/// `sources` backs `import`. Passing it is not optional in practice: a bare
-/// `Engine::new()` ships rhai's `FileModuleResolver`, which reads arbitrary files
-/// relative to the process working directory — a sandbox escape in a system that
-/// otherwise routes every asset through a scoped source. Installing ours closes it.
+/// `sources` backs `import`, so a script reads other scripts through the scoped
+/// asset sources only.
 ///
 fn build_world_engine_base(
     tools: &lunco_tools::ToolRegistry,
     sources: lunco_assets_runtime::script_source::ScriptSources,
     prepared_modules: lunco_scripting_rhai_core::module_resolver::PreparedModuleAsts,
 ) -> Engine {
-    let mut engine = Engine::new();
+    let mut engine = lunco_hooks_rhai::new_engine();
     engine.on_print(route_world_rhai_print);
     crate::http::register(&mut engine);
     crate::twin_files::register(&mut engine);
@@ -1418,7 +1416,6 @@ fn build_world_engine_base(
 
     engine.register_fn(TASK_INVOKER_FN, invoke_task);
 
-    // Replace rhai's default file-reading resolver before anything can import.
     // Keep normal asset imports and add registry-backed tool imports as two
     // regular Rhai resolvers. Tool imports come first so a successful registry
     // import is not logged as a missing asset before the second resolver sees it.

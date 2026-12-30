@@ -162,10 +162,25 @@ fn clear_admission(mut progress: Option<ResMut<lunco_core_runtime::SimulationPro
     }
 }
 
+/// Flags of a globe tile collider.
+///
+/// Edge normals keep a wheel from catching on the seam between two triangles.
+/// They take about 40 % of a tile's memory, and only a contact reads them. The
+/// selection splits every tile near a surface demand down to `max_lod`, so a
+/// coarser tile serves rays and is replaced before a body can reach it.
+fn tile_flags(level: u32, max_lod: u32) -> TrimeshFlags {
+    if level == max_lod {
+        TrimeshFlags::FIX_INTERNAL_EDGES
+    } else {
+        TrimeshFlags::MERGE_DUPLICATE_VERTICES
+    }
+}
+
 fn cook_geometry(
     geometry: GlobeSurfaceGeometry,
     center: DVec3,
     rotation: DQuat,
+    flags: TrimeshFlags,
 ) -> Result<Option<PreparedSurface>, String> {
     // An empty clipped tile is owned by the DEM/collar, not a missing cook.
     if geometry.indices.is_empty() {
@@ -182,12 +197,8 @@ fn cook_geometry(
         .chunks_exact(3)
         .map(|t| [t[0], t[1], t[2]])
         .collect();
-    let collider = Collider::try_trimesh_with_config(
-        geometry.positions,
-        triangles,
-        TrimeshFlags::FIX_INTERNAL_EDGES,
-    )
-    .map_err(|e| format!("native planetary surface cook failed: {e}"))?;
+    let collider = Collider::try_trimesh_with_config(geometry.positions, triangles, flags)
+        .map_err(|e| format!("native planetary surface cook failed: {e}"))?;
     if !lunco_physics::avian_backend_collider_shape_is_valid(&collider) {
         return Err("planetary surface cannot be admitted by the native backend".into());
     }
@@ -560,6 +571,7 @@ fn prepare_globe_collision(
                 SurfaceKey::Tile { face, level, i, j } => {
                     let (u, v) = tile_center_uv(face, level, i, j);
                     let center = cube_to_sphere(face, u, v) * radius;
+                    let flags = tile_flags(level, max_lod);
                     AsyncComputeTaskPool::get().spawn(async move {
                         cook_geometry(
                             create_quadsphere_tile_geometry(
@@ -567,6 +579,7 @@ fn prepare_globe_collision(
                             ),
                             center,
                             DQuat::IDENTITY,
+                            flags,
                         )
                     })
                 }
@@ -579,8 +592,14 @@ fn prepare_globe_collision(
                         handoff.dir,
                         -handoff.north,
                     ));
-                    AsyncComputeTaskPool::get()
-                        .spawn(async move { cook_geometry((*geometry).clone(), center, rotation) })
+                    AsyncComputeTaskPool::get().spawn(async move {
+                        cook_geometry(
+                            (*geometry).clone(),
+                            center,
+                            rotation,
+                            TrimeshFlags::FIX_INTERNAL_EDGES,
+                        )
+                    })
                 }
             };
             cover.pending.insert(key, task);
