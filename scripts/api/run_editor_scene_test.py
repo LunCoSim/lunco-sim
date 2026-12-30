@@ -127,7 +127,7 @@ def run(port: int, timeout: float, scene: str, log_path: Path, scenario: str | N
             pid = session.process.pid
             print(f"OWNED pid={pid} port={port} cwd={ROOT}", flush=True)
             # A scene may test how a failed program is handled.
-            wait_for_ready(port, timeout, allow_failed_programs=True)
+            wait_for_ready(port, timeout, allow_failed_programs=True, process=session.process)
             wait_for_scene(session, scene, min(timeout, 45.0))
             # Wait for the scene-time selection boundary before issuing this
             # test's transport command while asynchronous scene preparation is

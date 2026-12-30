@@ -44,17 +44,17 @@ pub mod band;
 pub mod collider_ring;
 mod collision;
 pub mod derived_layers;
-pub mod far_horizon;
 mod draw_collision;
+pub mod far_horizon;
 pub mod georef;
 pub mod imagery;
 mod imagery_prim;
-pub mod raster_layers;
 mod occlusion;
 pub mod oracle;
 pub mod overlay;
 pub mod plugin;
 pub mod query;
+pub mod raster_layers;
 mod regolith_detail;
 mod relief_pages;
 mod solar_visibility;
@@ -77,8 +77,8 @@ pub use collider_ring::{
     resolve_collider_settings,
 };
 pub use derived_layers::{TerrainAuthoredMaps, TerrainDerivedMaps, TerrainDerivedStatus};
-pub use far_horizon::FarHorizonProfile;
 pub use draw_collision::{DrawTerrainQuery, DrawTerrainSweep};
+pub use far_horizon::FarHorizonProfile;
 pub use georef::{DEFAULT_ANCHOR_BODY, FlatSiteSurface, TerrainGeoref};
 /// The base raster [`SurfaceOracle`] composes over.
 ///
@@ -115,7 +115,8 @@ pub use terrain::{
     BrushTerrain, DemBaseGrid, DemTerrainRequest, DemTerrainSource, DemTerrainSurface,
     DocBackedTerrain, FlattenTerrain, PlaceCrater, PlaceRock, RegenerateTerrainLayers,
     RegionalDemRequest, RemoveTerrainLayer, SpawnDemTerrain, TERRAIN_BUILD_FAULT_KIND,
-    TerrainGenPhase, TerrainGenStatus, TerrainVisualSource, resolve_dem_request_parameters,
+    TerrainGenPhase, TerrainGenStatus, TerrainVisualSource, WholeMapCollider,
+    resolve_dem_request_parameters,
 };
 pub use terrain_layers::{
     EDITS_LAYER_ID, EditKind, EditsLayer, LayerAttrSource, LayerEntry, LayerId, LayerScatterCx,

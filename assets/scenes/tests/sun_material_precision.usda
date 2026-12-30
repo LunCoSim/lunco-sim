@@ -3,15 +3,16 @@
     defaultPrim = "World"
     upAxis = "Y"
     metersPerUnit = 1.0
-    documentation = "GPU native-light versus terrain horizon sign and zero-angle sky material gate."
+    doc = "GPU native-light versus terrain horizon sign and zero-angle sky material gate."
 )
 
 def Xform "World" (
-    prepend apiSchemas = ["LunCoEpochAPI"]
+    prepend apiSchemas = ["LunCoEpochAPI", "LunCoAtmosphereAPI"]
     kind = "assembly"
 )
 {
     double lunco:time:epochJd = 2461302.91528
+    bool lunco:atmosphere:enabled = false
     def Scope "Test" (
         prepend apiSchemas = ["LunCoProgramAPI"]
     )

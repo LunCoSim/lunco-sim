@@ -3212,7 +3212,7 @@ fn publish_runtime_overlay_exposures(
                 format!("{} — {}", status.phase.label(), status.site)
             };
             terrain.property("title", title);
-            terrain.property("caption", status.phase.caption());
+            terrain.property("caption", status.caption());
             terrain.property(
                 "progress_width",
                 status.fraction.map_or_else(

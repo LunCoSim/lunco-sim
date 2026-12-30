@@ -11,8 +11,9 @@
 // the camera closer. Its +Z side, where FollowTarget opens, is free.
 //
 // follow_camera_default_near runs the same steps with a camera that authors no
-// clipping range. USD's 1 m near distance needs a clear sphere of 1.2 m, wider
-// than the gap to the Wall, so that view cannot show the Rover. The camera must
+// clipping range; an avatar camera then sees from 0.1 m. follow_camera_large_near
+// authors 1 m, which needs a clear sphere of 1.2 m, wider than the gap to the
+// Wall, so that view cannot show the Rover (`fits_at_wall = 0`). The camera must
 // still settle outside both and go on to the next view.
 //
 // A step ends when the camera holds still, so a camera that jumps between two

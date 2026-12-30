@@ -104,12 +104,17 @@ def _scene_is_settled(response: dict[str, Any]) -> bool:
 
 
 def wait_for_ready(
-    port: int, timeout_s: float = READY_TIMEOUT_S, *, allow_failed_programs: bool = False
+    port: int,
+    timeout_s: float = READY_TIMEOUT_S,
+    *,
+    allow_failed_programs: bool = False,
+    process: subprocess.Popen[bytes] | None = None,
 ) -> dict[str, Any]:
     """Wait until `/api/ready` reports a fully usable world.
 
     `allow_failed_programs` also accepts a scene that finished loading with
     failed programs in it, for a caller that judges the failure itself.
+    `process` ends the wait as soon as that process is gone.
     """
     is_ready = _scene_is_settled if allow_failed_programs else _readiness_is_clear
     deadline = time.monotonic() + timeout_s
@@ -121,6 +126,10 @@ def wait_for_ready(
                 return last_response
         except RuntimeError:
             pass
+        if process is not None and process.poll() is not None:
+            raise RuntimeError(
+                f"runtime on port {port} exited with code {process.returncode} before it was ready"
+            )
         time.sleep(POLL_INTERVAL_S)
     raise RuntimeError(
         f"runtime on port {port} did not become ready within {timeout_s:g}s; "
@@ -319,7 +328,7 @@ class ProductionSession:
         try:
             verify_owned_process(self.process.pid)
             if self.require_readiness:
-                wait_for_ready(self.port)
+                wait_for_ready(self.port, process=self.process)
         except Exception as error:
             self._force_reap()
             if self._log is not None:

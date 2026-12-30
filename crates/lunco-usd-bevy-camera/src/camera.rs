@@ -52,6 +52,11 @@ const DEFAULT_HORIZONTAL_APERTURE_MM: f32 = 20.955;
 /// introducing an importer-only camera profile.
 const DEFAULT_NEAR: f32 = 1.0;
 const DEFAULT_FAR: f32 = 1.0e6;
+/// The largest near distance, in metres, that an avatar camera has when its
+/// `clippingRange` is not authored. The camera's collision envelope follows its
+/// near plane, so USD's fallback of one unit would keep a camera that the user
+/// moves a metre away from every wall.
+const AVATAR_DEFAULT_NEAR_M: f64 = 0.1;
 
 /// An instrument camera. Like other scene cameras it can be explicitly
 /// selected for the main viewport or observed through an independent feed.
@@ -171,7 +176,9 @@ pub fn read_camera_lens(
 ) -> Result<Option<lunco_render::CameraLens>, String> {
     let real = |name: &str| match reader.real_f32(path, name) {
         Some(value) if value.is_finite() && value >= 0.0 => Ok(value),
-        Some(value) => Err(format!("{name} = {value}; expected a finite value of 0 or more")),
+        Some(value) => Err(format!(
+            "{name} = {value}; expected a finite value of 0 or more"
+        )),
         None if reader.has_authored_attribute(path, name) => {
             Err(format!("authored {name} has an unsupported value type"))
         }
@@ -221,7 +228,24 @@ pub fn instantiate_camera_prim(
         return CameraProjectionOutcome::NotCamera;
     }
 
-    let Some((projection, h_fov, source_clipping)) = read_projection(reader, sdf_path) else {
+    let is_avatar = if reader.has_api_schema(sdf_path, "LunCoAvatarAPI") {
+        match read_camera_bool(reader, sdf_path, "lunco:avatar", false) {
+            Some(value) => value,
+            None => {
+                reject_camera(
+                    commands,
+                    entity,
+                    sdf_path,
+                    "authored lunco:avatar has an unsupported value",
+                );
+                return CameraProjectionOutcome::Rejected;
+            }
+        }
+    } else {
+        false
+    };
+    let Some((projection, h_fov, source_clipping)) = read_projection(reader, sdf_path, is_avatar)
+    else {
         // The prim remains a USD camera identity, but it must not enter a
         // render role with an invalid Bevy projection. The failed marker makes
         // the terminal state visible to scene/UI diagnostics; no heuristic
@@ -267,22 +291,6 @@ pub fn instantiate_camera_prim(
     // Camera purpose and pose are authored semantics, never hierarchy guesses.
     // An avatar is a viewport camera with an interactive pose. Every other
     // participating camera must apply LunCoCameraAPI and state both roles.
-    let is_avatar = if reader.has_api_schema(sdf_path, "LunCoAvatarAPI") {
-        match read_camera_bool(reader, sdf_path, "lunco:avatar", false) {
-            Some(value) => value,
-            None => {
-                reject_camera(
-                    commands,
-                    entity,
-                    sdf_path,
-                    "authored lunco:avatar has an unsupported value",
-                );
-                return CameraProjectionOutcome::Rejected;
-            }
-        }
-    } else {
-        false
-    };
     let has_camera_api = reader.has_api_schema(sdf_path, "LunCoCameraAPI");
     if is_avatar && !has_camera_api {
         error!(
@@ -609,6 +617,7 @@ fn read_camera_look_at(
 fn read_projection(
     reader: &dyn lunco_usd_bevy_stage::read::UsdReadObject,
     path: &SdfPath,
+    is_avatar: bool,
 ) -> Option<(Projection, Option<f32>, Option<AdaptiveNearPlane>)> {
     // `clippingRange` is a `float2` (accept `double2` authoring too).
     let meters_per_unit = StageMetrics::from_reader(reader).ok()?.meters_per_unit;
@@ -637,9 +646,14 @@ fn read_projection(
     // USD stores this range in world units. Bevy's projection consumes the
     // canonical metre frame, so the resolved USD range (including a schema
     // fallback) is scaled from the stage's declared units.
-    let [near, far] = clipping
+    // `attr_value` answers with that fallback too, so ask for the opinion itself.
+    let authored = reader.has_authored_attribute(path, tokens::CLIPPING_RANGE);
+    let [mut near, far] = clipping
         .unwrap_or([f64::from(DEFAULT_NEAR), f64::from(DEFAULT_FAR)])
         .map(|value| value * meters_per_unit);
+    if !authored && is_avatar {
+        near = near.min(AVATAR_DEFAULT_NEAR_M);
+    }
     if !(near.is_finite() && far.is_finite() && near > 0.0 && far > near) {
         error!(
             "[usd-bevy] {} has invalid camera clippingRange ({near}, {far}); expected finite 0 < near < far",
@@ -959,7 +973,8 @@ mod tests {
         let stage = lunco_usd_bevy_stage::canonical::CanonicalStage::from_recipe(&recipe)
             .expect("build camera");
         let path = SdfPath::new("/Camera").unwrap();
-        let (projection, _, _) = read_projection(&stage.view(), &path).expect("valid camera");
+        let (projection, _, _) =
+            read_projection(&stage.view(), &path, false).expect("valid camera");
         let Projection::Perspective(perspective) = projection else {
             panic!("camera defaults to perspective");
         };
@@ -976,12 +991,44 @@ mod tests {
         let stage = lunco_usd_bevy_stage::canonical::CanonicalStage::from_recipe(&recipe)
             .expect("build camera");
         let path = SdfPath::new("/Camera").unwrap();
-        let (projection, _, _) = read_projection(&stage.view(), &path).expect("valid camera");
+        let (projection, _, _) =
+            read_projection(&stage.view(), &path, false).expect("valid camera");
         let Projection::Perspective(perspective) = projection else {
             panic!("camera defaults to perspective");
         };
         assert!((perspective.near - 0.01).abs() < 1e-6);
         assert!((perspective.far - 10_000.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn an_avatar_without_a_clipping_range_can_stand_beside_a_wall() {
+        for (attribute, avatar_near, camera_near) in [
+            ("", 0.1, 1.0),
+            ("float2 clippingRange = None", 0.1, 1.0),
+            ("float2 clippingRange = (1, 1000)", 1.0, 1.0),
+        ] {
+            let recipe = lunco_usd_compose::recipe::StageRecipe::from_source(
+                "camera.usda",
+                &format!(
+                    "#usda 1.0\n(metersPerUnit = 1)\ndef Camera \"Camera\"\n{{\n    {attribute}\n}}\n"
+                ),
+            );
+            let stage = lunco_usd_bevy_stage::canonical::CanonicalStage::from_recipe(&recipe)
+                .expect("build camera");
+            let path = SdfPath::new("/Camera").unwrap();
+            for (is_avatar, expected) in [(true, avatar_near), (false, camera_near)] {
+                let (projection, _, _) =
+                    read_projection(&stage.view(), &path, is_avatar).expect("valid camera");
+                let Projection::Perspective(perspective) = projection else {
+                    panic!("camera defaults to perspective");
+                };
+                assert!(
+                    (perspective.near - expected).abs() < 1e-6,
+                    "avatar {is_avatar}, authored {attribute:?}: near {}",
+                    perspective.near
+                );
+            }
+        }
     }
 
     fn project_valid_camera(
@@ -1084,7 +1131,7 @@ mod tests {
         let stage = lunco_usd_bevy_stage::canonical::CanonicalStage::from_recipe(&recipe)
             .expect("build camera");
         let path = SdfPath::new("/Camera").unwrap();
-        assert!(read_projection(&stage.view(), &path).is_none());
+        assert!(read_projection(&stage.view(), &path, false).is_none());
     }
 
     #[test]
@@ -1096,7 +1143,7 @@ mod tests {
         let stage = lunco_usd_bevy_stage::canonical::CanonicalStage::from_recipe(&recipe)
             .expect("build camera");
         let path = SdfPath::new("/Camera").unwrap();
-        assert!(read_projection(&stage.view(), &path).is_none());
+        assert!(read_projection(&stage.view(), &path, false).is_none());
     }
 
     #[test]
@@ -1133,7 +1180,11 @@ mod tests {
         // The schema's fallback fStop is 0: depth of field is off.
         assert_eq!(lens_of("metersPerUnit = 1", "", false), Ok(None));
         assert_eq!(
-            lens_of("metersPerUnit = 1", "    float fStop = 0\n    float focusDistance = 5", false),
+            lens_of(
+                "metersPerUnit = 1",
+                "    float fStop = 0\n    float focusDistance = 5",
+                false
+            ),
             Ok(None)
         );
 
@@ -1173,12 +1224,14 @@ mod tests {
             .unwrap()
             .expect("a lens with an opening");
         assert_eq!(lens.focus_distance, 0.0);
-        assert!(!lens.has_depth_of_field(), "a pinhole until the focus is solved");
+        assert!(
+            !lens.has_depth_of_field(),
+            "a pinhole until the focus is solved"
+        );
 
         let error = lens_of("metersPerUnit = 1", "    float fStop = -2", false).unwrap_err();
         assert!(error.contains("fStop"), "{error}");
-        let error =
-            lens_of("metersPerUnit = 1", "    string fStop = \"wide\"", false).unwrap_err();
+        let error = lens_of("metersPerUnit = 1", "    string fStop = \"wide\"", false).unwrap_err();
         assert!(error.contains("fStop"), "{error}");
     }
 
@@ -1227,7 +1280,7 @@ mod tests {
             let stage = lunco_usd_bevy_stage::canonical::CanonicalStage::from_recipe(&recipe)
                 .expect("build camera");
             let path = SdfPath::new("/Camera").unwrap();
-            assert!(read_projection(&stage.view(), &path).is_none());
+            assert!(read_projection(&stage.view(), &path, false).is_none());
         }
     }
 

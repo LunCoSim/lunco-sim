@@ -3,15 +3,16 @@
     defaultPrim = "RegolithDetailEdges"
     upAxis = "Y"
     metersPerUnit = 1.0
-    documentation = "GPU continuity of the ground detail across the edges of its six-sided cells; green is success."
+    doc = "GPU continuity of the ground detail across the edges of its six-sided cells; green is success."
 )
 
 def Xform "RegolithDetailEdges" (
-    prepend apiSchemas = ["LunCoEpochAPI"]
+    prepend apiSchemas = ["LunCoEpochAPI", "LunCoAtmosphereAPI"]
     kind = "assembly"
 )
 {
     double lunco:time:epochJd = 2461302.91528
+    bool lunco:atmosphere:enabled = false
     def Scope "Test" (
         prepend apiSchemas = ["LunCoProgramAPI"]
     )
