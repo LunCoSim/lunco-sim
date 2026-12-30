@@ -111,8 +111,8 @@ mod tests {
         let craters = population(4096.0, [14.0, 120.0], 0.5, 7);
         let wider = |d: f64| craters.iter().filter(|c| 2.0 * c.radius > d).count() as f64;
         let area = 8192.0 * 8192.0;
-        for diameter in [28.0, 40.0, 60.0] {
-            let expected = 0.5 * EQUILIBRIUM * area * (diameter as f64).powi(-2)
+        for diameter in [28.0_f64, 40.0, 60.0] {
+            let expected = 0.5 * EQUILIBRIUM * area * diameter.powi(-2)
                 - 0.5 * EQUILIBRIUM * area / (240.0 * 240.0);
             let got = wider(diameter);
             assert!(
