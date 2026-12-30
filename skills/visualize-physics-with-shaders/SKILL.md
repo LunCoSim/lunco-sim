@@ -50,7 +50,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 ```
 
 An opaque surface that the path tracer must draw declares `//!@capability lunco.surface.v1` and gives
-`surface_at` (`assets/shaders/surface.wesl`, example `solar_panel.wesl`); see
+`surface_at` (`assets/shaders/surface.wesl`, examples `worn_finish.wesl`, `solar_cells.wesl`); see
 [surfaces given as functions](../../docs/architecture/50-usd-driven-visuals.md#surfaces-given-as-functions).
 
 **2. Declare it on the Shader prim too**, with its resting value. Without this line the wire is dead.

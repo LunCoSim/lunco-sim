@@ -79,6 +79,9 @@ rg -n "^ *(model|function|block|connector) " assets/models/LunCo   # Modelica cl
 | `terrain/` | `lunar_basin.usda`, `rocker_bogie_articulation_course.usda`, `soils/lunar_regolith.usda` (wheel-soil contact) |
 | `thermal/` | `motor_thermal.usda` (heat loads, masses and sinks for a rover), `limited_cooling_sink.usda` |
 
+Finishes that parts share, such as worn paint, solar cells, foil and woven tires, are in the
+[material palette](../assets/materials/README.md).
+
 The airless landing effects are drawn by the shaders `assets/shaders/vacuum_exhaust.wesl`
 and `assets/shaders/vacuum_dust.wesl`. The Earth's sky and haze need no part: a scene
 whose site is on the Earth [has them](architecture/50-usd-driven-visuals.md#the-sky-of-a-body-with-air).

@@ -28,7 +28,8 @@ const AVERAGE_FRAMES = 120;
 const SCATTERED_AVERAGE_FRAMES = 300;
 const MAX_PHASE_FRAMES = 1800;
 
-// `same_as` names an earlier step. `edit` changes an input of a plate and keeps it.
+// `same_as` names an earlier step. `closed_by_raster` names one that only the rasterizer matches: it
+// closes holes finer than a pixel, and rays still find the dark behind them. `edit` changes an input of a plate and keeps it.
 const PLATES = [
     #{ name: "grey", show: ["/Reference", "/Lamp"], middle: true },
     #{ name: "function", show: ["/Function", "/Lamp"], same_as: "grey" },
@@ -38,6 +39,11 @@ const PLATES = [
     #{ name: "mean of the cells", show: ["/PanelReference", "/Lamp"], middle: true, darker_than: "grey" },
     #{ name: "solar cells", show: ["/Panel", "/Lamp"], same_as: "mean of the cells" },
     #{ name: "glow", show: ["/Glow"], same_as: "grey" },
+    #{ name: "worn finish without wear", show: ["/WornPlate", "/Lamp"], same_as: "mean of the cells" },
+    #{ name: "metric solar cells", show: ["/MetricPanel", "/Lamp"], same_as: "mean of the cells" },
+    #{ name: "mean of closed wire", show: ["/WireReference", "/Lamp"], middle: true, darker_than: "grey" },
+    #{ name: "wire finer than a pixel", show: ["/FineWirePlate", "/Lamp"], closed_by_raster: "mean of closed wire" },
+    #{ name: "hole between wires", show: ["/CoarseWirePlate", "/Lamp"], dark: true },
 ];
 const RAYS = [
     #{ name: "glow", show: ["/Glow"], middle: true },
@@ -78,6 +84,11 @@ fn judge(step, luma) {
     if "same_as" in step {
         let other = this.lumas[step.same_as];
         this.checks.push(t_true(abs(luma - other) <= TOLERANCE * other, label + ", as " + step.same_as + " " + other));
+    }
+    if "closed_by_raster" in step {
+        let other = this.lumas[step.closed_by_raster];
+        let ok = if this.backend == "raster" { abs(luma - other) <= TOLERANCE * other } else { luma > DARK && luma < 0.95 * other };
+        this.checks.push(t_true(ok, label + ", holes against " + step.closed_by_raster + " " + other));
     }
     if "darker_than" in step {
         let other = this.lumas[step.darker_than];

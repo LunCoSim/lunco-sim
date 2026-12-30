@@ -6,99 +6,12 @@
 )
 
 def Xform "EntryGlow" (
-    doc = "Glowing air round a vehicle that enters an atmosphere: a layer on the side that meets the stream, a wake, and the hot hull. Place it at the middle of the vehicle, long axis on Y, and connect the inputs of Air: density, the velocity through the air and the vehicle's attitude, both in world axes. Without air or speed it gives no light. The variant sets the size of the vehicle; another size needs radius_m, length_m, rim_m and bound_m of the Shader, the radius of Bound (equal to bound_m, never scaled) and the two radii of Air."
+    doc = "Glowing air round a vehicle that enters an atmosphere: a layer on the side that meets the stream, a wake, and the hot hull. Place it at the middle of the vehicle, long axis on Y, and connect the inputs of Air: density, the velocity through the air and the vehicle's attitude, both in world axes. Without air or speed it gives no light. The variant sets the size of the vehicle; another size needs radius_m, length_m, rim_m and bound_m of the Shader, the radius of Bound (equal to bound_m, never scaled) and the two radii of Air. A nose on +Y that draws in to a point has its length in nose_m of the Shader."
     kind = "component"
-    variants = {
-        string body = "capsule"
-    }
+    variants = { string "body" = "capsule" }
     prepend variantSets = "body"
 )
 {
-    def Scope "Air" (
-        prepend apiSchemas = ["LunCoProgramAPI"]
-    )
-    {
-        uniform token info:implementationSource = "sourceAsset"
-        uniform asset info:sourceAsset = @lunco://models/LunCo/Effects/EntryShockLayer.mo@
-        custom double inputs:density = 0.0
-        custom double inputs:velocity_x = 0.0
-        custom double inputs:velocity_y = 0.0
-        custom double inputs:velocity_z = 0.0
-        custom double inputs:quat_w = 1.0
-        custom double inputs:quat_x = 0.0
-        custom double inputs:quat_y = 0.0
-        custom double inputs:quat_z = 0.0
-        custom double outputs:airspeed = 0.0
-        custom double outputs:heating_w_m2 = 0.0
-        custom double outputs:layer_luminance_cd_m2 = 0.0
-        custom double outputs:layer_m = 0.0
-        custom double outputs:wake_m = 0.0
-        custom double outputs:stream_x = 0.0
-        custom double outputs:stream_y = 0.0
-        custom double outputs:stream_z = 0.0
-        custom double outputs:flow_phase_sin = 0.0
-        custom double outputs:flow_phase_cos = 0.0
-    }
-    def Scope "Shield" (
-        prepend apiSchemas = ["LunCoProgramAPI"]
-    )
-    {
-        uniform token info:implementationSource = "sourceAsset"
-        uniform asset info:sourceAsset = @lunco://models/LunCo/Effects/HeatShieldTile.mo@
-        custom double inputs:pace = 1.0
-        double inputs:heating_w_m2.connect = </EntryGlow/Air.outputs:heating_w_m2>
-        custom double outputs:surface_k = 0.0
-        custom double outputs:steel_k = 0.0
-        custom double outputs:absorbed_w_m2 = 0.0
-    }
-    def Scope "Looks"
-    {
-        def Material "Gas"
-        {
-            token outputs:volume.connect = </EntryGlow/Looks/Gas/Shader.outputs:volume>
-            def Shader "Shader"
-            {
-                uniform token info:implementationSource = "sourceAsset"
-                uniform asset info:wesl:sourceAsset = @lunco://shaders/entry_glow.wesl@
-                float inputs:layer_luminance_cd_m2 = 0.0
-                float inputs:layer_m = 0.0
-                float inputs:wake_m = 0.0
-                float inputs:stream_x = 0.0
-                float inputs:stream_y = 0.0
-                float inputs:stream_z = 0.0
-                float inputs:flow_phase_sin = 0.0
-                float inputs:flow_phase_cos = 1.0
-                float inputs:surface_k = 0.0
-                float inputs:emissivity = 0.88
-                token outputs:volume
-            }
-        }
-    }
-    def Sphere "Bound" (
-        prepend apiSchemas = ["MaterialBindingAPI", "LunCoSurfaceAPI"]
-    )
-    {
-        uniform token purpose = "render"
-        rel material:binding = </EntryGlow/Looks/Gas>
-        custom double inputs:layer_luminance_cd_m2
-        double inputs:layer_luminance_cd_m2.connect = </EntryGlow/Air.outputs:layer_luminance_cd_m2>
-        custom double inputs:layer_m
-        double inputs:layer_m.connect = </EntryGlow/Air.outputs:layer_m>
-        custom double inputs:wake_m
-        double inputs:wake_m.connect = </EntryGlow/Air.outputs:wake_m>
-        custom double inputs:stream_x
-        double inputs:stream_x.connect = </EntryGlow/Air.outputs:stream_x>
-        custom double inputs:stream_y
-        double inputs:stream_y.connect = </EntryGlow/Air.outputs:stream_y>
-        custom double inputs:stream_z
-        double inputs:stream_z.connect = </EntryGlow/Air.outputs:stream_z>
-        custom double inputs:flow_phase_sin
-        double inputs:flow_phase_sin.connect = </EntryGlow/Air.outputs:flow_phase_sin>
-        custom double inputs:flow_phase_cos
-        double inputs:flow_phase_cos.connect = </EntryGlow/Air.outputs:flow_phase_cos>
-        custom double inputs:surface_k
-        double inputs:surface_k.connect = </EntryGlow/Shield.outputs:surface_k>
-    }
     variantSet "body" = {
         "capsule" {
             over "Air"
@@ -113,8 +26,8 @@ def Xform "EntryGlow" (
                     over "Shader"
                     {
                         float inputs:radius_m = 2.5
-                        float inputs:length_m = 3.3
-                        float inputs:rim_m = 0.3
+                        float inputs:length_m = 3.299999952316284
+                        float inputs:rim_m = 0.30000001192092896
                         float inputs:bound_m = 40.0
                     }
                 }
@@ -148,5 +61,93 @@ def Xform "EntryGlow" (
                 double radius = 80.0
             }
         }
+    }
+    def Scope "Air" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Effects/EntryShockLayer.mo@
+        custom double inputs:density = 0.0
+        custom double inputs:velocity_x = 0.0
+        custom double inputs:velocity_y = 0.0
+        custom double inputs:velocity_z = 0.0
+        custom double inputs:quat_w = 1.0
+        custom double inputs:quat_x = 0.0
+        custom double inputs:quat_y = 0.0
+        custom double inputs:quat_z = 0.0
+        custom double outputs:airspeed = 0.0
+        custom double outputs:heating_w_m2 = 0.0
+        custom double outputs:layer_luminance_cd_m2 = 0.0
+        custom double outputs:layer_m = 0.0
+        custom double outputs:wake_m = 0.0
+        custom double outputs:stream_x = 0.0
+        custom double outputs:stream_y = 0.0
+        custom double outputs:stream_z = 0.0
+        custom double outputs:flow_phase_sin = 0.0
+        custom double outputs:flow_phase_cos = 0.0
+    }
+    def Scope "Shield" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Effects/HeatShieldTile.mo@
+        custom double inputs:pace = 1.0
+        custom double outputs:surface_k = 0.0
+        custom double outputs:steel_k = 0.0
+        custom double outputs:absorbed_w_m2 = 0.0
+        double inputs:heating_w_m2
+        double inputs:heating_w_m2.connect = </EntryGlow/Air.outputs:heating_w_m2>
+    }
+    def Scope "Looks"
+    {
+        def Material "Gas"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </EntryGlow/Looks/Gas/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/entry_glow.wesl@
+                float inputs:layer_luminance_cd_m2 = 0.0
+                float inputs:layer_m = 0.0
+                float inputs:wake_m = 0.0
+                float inputs:stream_x = 0.0
+                float inputs:stream_y = 0.0
+                float inputs:stream_z = 0.0
+                float inputs:flow_phase_sin = 0.0
+                float inputs:flow_phase_cos = 1.0
+                float inputs:surface_k = 0.0
+                float inputs:emissivity = 0.8799999952316284
+                token outputs:volume
+                custom float inputs:nose_m = 0.0
+            }
+        }
+    }
+    def Sphere "Bound" (
+        prepend apiSchemas = ["MaterialBindingAPI", "LunCoSurfaceAPI"]
+    )
+    {
+        uniform token purpose = "render"
+        rel material:binding = </EntryGlow/Looks/Gas>
+        custom double inputs:layer_luminance_cd_m2
+        double inputs:layer_luminance_cd_m2.connect = </EntryGlow/Air.outputs:layer_luminance_cd_m2>
+        custom double inputs:layer_m
+        double inputs:layer_m.connect = </EntryGlow/Air.outputs:layer_m>
+        custom double inputs:wake_m
+        double inputs:wake_m.connect = </EntryGlow/Air.outputs:wake_m>
+        custom double inputs:stream_x
+        double inputs:stream_x.connect = </EntryGlow/Air.outputs:stream_x>
+        custom double inputs:stream_y
+        double inputs:stream_y.connect = </EntryGlow/Air.outputs:stream_y>
+        custom double inputs:stream_z
+        double inputs:stream_z.connect = </EntryGlow/Air.outputs:stream_z>
+        custom double inputs:flow_phase_sin
+        double inputs:flow_phase_sin.connect = </EntryGlow/Air.outputs:flow_phase_sin>
+        custom double inputs:flow_phase_cos
+        double inputs:flow_phase_cos.connect = </EntryGlow/Air.outputs:flow_phase_cos>
+        custom double inputs:surface_k
+        double inputs:surface_k.connect = </EntryGlow/Shield.outputs:surface_k>
     }
 }
