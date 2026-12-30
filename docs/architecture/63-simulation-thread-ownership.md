@@ -101,6 +101,9 @@ drains the feed in `First`, mirrors snapshots on fixed steps and reports in
 
 ### Transport
 
+- The window applies the ordered messages of one simulation update together, once all
+  have arrived. A frame never sees half of an update, such as an open Twin whose
+  documents have already closed.
 - Ordered messages use an unbounded `crossbeam_channel`. A closed channel is
   reported once and never blocks the simulation.
 - Snapshots and status use bounded `ArrayQueue` rings. The writer
