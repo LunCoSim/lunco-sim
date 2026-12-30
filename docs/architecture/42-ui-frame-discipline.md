@@ -66,9 +66,10 @@ Do not add another full scan, and do not replace BigSpace's propagation with one
   budget.
 - **Headless hosts** do not install `TerrainSurfaceVisualizationPlugin`. An offscreen host
   that draws opts in.
-- **BigSpace propagation** is admitted only when cells, grids, transforms or hierarchy
-  change. Compare a derived `Transform` before you write it, or a steady body reopens the
-  walk. Descendant `GlobalTransform` writes are outputs and must not reopen it.
+- **BigSpace propagation** costs what moved: it starts from the changed entities and uses
+  other threads only when there is enough work. The application adds no condition of its
+  own, except for the origin computation. Compare a derived `Transform` before you write
+  it, or a steady body counts as a move.
 - **Clustered lights**: a camera uses `ClusterConfig::Single` while no clusterable object
   exists, and Bevy's normal grid returns when one appears. An authored config wins.
 - **Avian's collider-tree optimizer** joins its worker inside `PhysicsSchedule`, so a

@@ -561,13 +561,13 @@ cost no propagation. Both Worlds run it in `FixedLast`. `EasedRecenterPlugin`
 splits an eased entity before BigSpace does and moves its endpoints into the new
 cell with the sample.
 
-The application admits BigSpace's propagation sets from spatial input changes
-instead of running the full hierarchy pass on every stable frame.
-`LocalFloatingOrigin::is_local_origin_unchanged` describes the result of its last
+BigSpace's propagation systems start from the entities that changed and handle
+small amounts of work on the calling thread, so the application runs them without
+its own condition. It gates only the origin computation, on origin and hierarchy
+changes. `LocalFloatingOrigin::is_local_origin_unchanged` describes the result of its last
 computation, not a persistent dirty state. After an origin change the
 origin-computation set must run once more on the next stable update to report the
-settled relationship; the application records whether that follow-up is pending. A
-retained `false` flag must not keep high-precision propagation running. Test the
+settled relationship; the application records whether that follow-up is pending. Test the
 shift, settle and stable-frame sequence at the application schedule boundary.
 
 ## Diagnosing jitter or a wrong pose
