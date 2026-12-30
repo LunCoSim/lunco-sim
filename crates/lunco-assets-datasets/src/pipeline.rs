@@ -19,7 +19,8 @@ pub struct PipelineConfig {
     pub files: BTreeMap<String, String>,
     /// Optional pure Rhai plan customization; uses the common hook interpreter.
     pub planner: Option<PipelineCallable>,
-    /// Steps execute in declaration order, reading only earlier results or inputs.
+    /// Steps execute in declaration order, reading only earlier results or inputs. Empty when
+    /// the recipe only publishes downloaded files in one directory.
     pub steps: Vec<PipelineStep>,
     /// The exact files that constitute the delivered product.
     pub artifacts: Vec<PipelineArtifact>,
@@ -51,11 +52,11 @@ pub struct PipelineStep {
     pub parameters: BTreeMap<String, toml::Value>,
 }
 
-/// A validated file copied from a step output into the published directory.
+/// A validated file copied from a step output, or from a download, into the published directory.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PipelineArtifact {
-    /// Producing step id.
+    /// Producing step id, `source`, or a named raw input that is published as it is.
     pub from: String,
     /// Optional file inside a directory-valued step output.
     pub source: Option<String>,
@@ -152,8 +153,8 @@ impl PipelineStep {
 impl PipelineConfig {
     /// Validate topology and ownership before downloading or running any code.
     pub fn validate(&self) -> std::io::Result<()> {
-        if self.steps.is_empty() || self.artifacts.is_empty() {
-            return Err(invalid("pipeline requires steps and declared artifacts"));
+        if self.artifacts.is_empty() {
+            return Err(invalid("pipeline requires declared artifacts"));
         }
         let mut available = BTreeSet::from(["source".to_owned()]);
         let mut destinations = BTreeSet::new();
@@ -171,6 +172,8 @@ impl PipelineConfig {
                 }
             }
         }
+        // An artifact may be a downloaded file as it is, but not a code input.
+        let inputs = available.clone();
         for (id, path) in &self.files {
             let valid_path = lunco_assets_core::parse_lunco_uri(path)
                 .map(relative)
@@ -229,7 +232,7 @@ impl PipelineConfig {
         let mut artifacts: Vec<PathBuf> = Vec::new();
         for artifact in &self.artifacts {
             let path = PathBuf::from(&artifact.path);
-            if !steps.contains(&artifact.from)
+            if !(steps.contains(&artifact.from) || inputs.contains(&artifact.from))
                 || !relative(&artifact.path)
                 || artifact
                     .source

@@ -63,7 +63,11 @@ import "twin://griffin/tools/masses" as masses;
   dependency of a dependency is not reachable by name until this Twin declares
   it too.
 - **A dependency brings files only.** Its settings, UI, tools, native plugins
-  and default scene do not start with the Twin that uses it. The datasets in
+  and default scene do not start with the Twin that uses it. A script runs when
+  a scene in use names it, as in the dependency's own scenes: a Twin can put a
+  whole scene of another Twin under a layer of its own
+  (`subLayers = [@twin://griffin/scenes/landing.usda@]`) and change its
+  parameters. The datasets in
   its `Assets.toml` are listed and downloaded into its own folder, as when it
   is open.
 - **It is read-only here.** `SaveDocument`, Save-As and `WriteUsdLayer` refuse

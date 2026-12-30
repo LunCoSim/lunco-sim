@@ -97,9 +97,10 @@ The catalog policy inherits the enclosing process's scalar settings and applies
 step overrides before converting to explicit native operation arguments. A DEM and orthophoto therefore share crop coordinates while choosing
 different output resolutions. Step inputs name `source`, a declared source/code input, or another step.
 The catalog policy chooses stable topological order and rejects cycles or missing inputs. Scratch outputs must be distinct and cannot overlap.
-Each artifact names its producing step, an optional file inside its directory,
+Each artifact names its producing step or a downloaded source, an optional file inside its directory,
 the final relative path, format (`dem`, `image`, `timeseries`, `file`) and optional dimensions.
 The artifact table is the final consumer contract; a planner cannot replace it.
+With `steps = []` a recipe only publishes downloaded files in one directory: use it for a prepared map whose files have several addresses.
 
 ### Merging height maps
 

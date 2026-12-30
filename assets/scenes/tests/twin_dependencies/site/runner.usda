@@ -11,6 +11,13 @@ def Xform "World"
         prepend references = @twin://lander/lander.usda@
     )
     {
+        def Scope "Crew" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @twin://lander/tools/crew.rhai@
+        }
     }
 
     def Xform "Engine" (
