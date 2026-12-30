@@ -33,6 +33,7 @@ fn task(me, ctx) {
             ui_see(BAR, "the menus show, without the way out of the simple interface",
                 |view| shows_a(view, "menu", "File") && !shows(view, "All tools")),
             ui_see("visitor", "the first steps are hidden", |view| is_empty(view)),
+            ui_see("guided_hud", "the instructions show over the scene", |view| shows(view, "Pad camera")),
         ]),
         ui_step("the simple interface", [
             ui_do("ShowSimpleInterface", #{simple: true}),
@@ -42,6 +43,7 @@ fn task(me, ctx) {
             ui_see("twin-navigation", "the navigation panel is hidden", |view| is_empty(view)),
             ui_see("camera-status", "the camera status is hidden", |view| is_empty(view)),
             ui_see("tutorial_guidance", "the instructions are hidden", |view| is_empty(view)),
+            ui_see("guided_hud", "the instructions over the scene are hidden", |view| is_empty(view)),
         ]),
         ui_step("driving", [
             ui_press_label("visitor", "Drive a rover"),
