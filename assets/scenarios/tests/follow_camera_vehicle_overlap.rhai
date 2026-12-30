@@ -10,6 +10,11 @@
 // Block stands clear of it on the +X side: the control, which must still bring
 // the camera closer. Its +Z side, where FollowTarget opens, is free.
 //
+// follow_camera_default_near runs the same steps with a camera that authors no
+// clipping range. USD's 1 m near distance needs a clear sphere of 1.2 m, wider
+// than the gap to the Wall, so that view cannot show the Rover. The camera must
+// still settle outside both and go on to the next view.
+//
 // A step ends when the camera holds still, so a camera that jumps between two
 // distances times out.
 const TEST_KIND = "editor";
@@ -52,6 +57,7 @@ fn on_start(me, ctx) {
     this.phase = "follow";
     this.last = ();
     this.done = false;
+    this.fits_at_wall = param(me, "fits_at_wall", 1.0) > 0.5;
 }
 
 fn finish(failure) {
@@ -103,6 +109,7 @@ fn check_step(step, eye, center, screen) {
         step.name + ": the camera stays outside the vehicle throughout, " + this.closest + " m"));
     let faults = query("RuntimeDiagnostics").findings.filter(|f| f.producer == "camera-follow" && f.severity == "error");
     this.checks.push(t_true(faults.is_empty(), step.name + ": the follow camera reports no fault, " + faults));
+    if step.expect == "near side" && !this.fits_at_wall { return; }
     this.checks.push(t_true(screen != (), step.name + ": the vehicle stays in view"));
 }
 
