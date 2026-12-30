@@ -592,6 +592,51 @@ color_space = "linear"
     }
 
     #[test]
+    fn downloads_are_published_unchanged_but_code_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.png");
+        image::GrayImage::from_raw(2, 2, vec![1, 2, 3, 4])
+            .unwrap()
+            .save(&source)
+            .unwrap();
+        let mut cfg: ProcessConfig = toml::from_str(
+            r#"
+kind = "pipeline"
+output = "ground"
+[pipeline]
+steps = []
+artifacts = [{from="source", path="textures/image.png", kind="image", dimensions=[2,2]}]
+"#,
+        )
+        .unwrap();
+        let run = |cfg: &ProcessConfig| {
+            process_asset(
+                &source,
+                cfg,
+                dir.path(),
+                Some(dir.path()),
+                &ProcessControl::unrestricted(),
+            )
+        };
+        run(&cfg).unwrap();
+        assert_eq!(
+            std::fs::read(dir.path().join("ground/textures/image.png")).unwrap(),
+            std::fs::read(&source).unwrap()
+        );
+        std::fs::write(
+            dir.path().join("plan.rhai"),
+            "fn plan(facts) { facts.plan }",
+        )
+        .unwrap();
+        let plan = cfg.pipeline.as_mut().unwrap();
+        plan.files.insert("planner".into(), "plan.rhai".into());
+        plan.artifacts[0].from = "planner".into();
+        assert!(plan.validate().is_err());
+        plan.artifacts.clear();
+        assert!(plan.validate().is_err());
+    }
+
+    #[test]
     fn recipe_transaction_customization_integrity_and_failed_replacement() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("source.png");
