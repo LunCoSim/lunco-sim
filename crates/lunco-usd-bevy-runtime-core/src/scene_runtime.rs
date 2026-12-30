@@ -33,10 +33,18 @@ use lunco_workspace::{TwinClosed, WorkspaceResource};
 #[derive(Resource, Default)]
 pub(crate) struct PendingSceneRestart(Option<PendingSceneRestartWork>);
 
+impl PendingSceneRestart {
+    /// Whether the sources of this transaction are being read again.
+    pub(crate) fn prepares(&self, id: lunco_core::SceneTransitionId) -> bool {
+        self.0.as_ref().is_some_and(|work| work.id == id)
+    }
+}
+
 struct PendingSceneRestartWork {
     id: lunco_core::SceneTransitionId,
     transition: lunco_core::SceneTransition,
-    previous_generation: u64,
+    /// The last committed scene; none while the first scene still loads.
+    previous_generation: Option<u64>,
     root: Entity,
     stage: Handle<UsdStageAsset>,
     asset_path: AssetPath<'static>,
@@ -950,13 +958,107 @@ pub(crate) fn execute_admitted_restart_scene(
     pending.0 = Some(PendingSceneRestartWork {
         id,
         transition,
-        previous_generation,
+        previous_generation: Some(previous_generation),
         root,
         stage,
         asset_path,
         label,
         root_prim,
         document,
+    });
+}
+
+/// Read the sources of the loading scene again, because files that it had to
+/// leave out are now installed. The load keeps its transaction: the scene is
+/// built again before it commits, so nothing runs on the incomplete one.
+pub(crate) fn rebuild_loading_scene(
+    trigger: On<crate::scene::SceneSourcesArrived>,
+    asset_server: Res<AssetServer>,
+    admission: Res<lunco_core_runtime::AsyncWorkAdmission>,
+    registry: Option<Res<DocumentRegistry<UsdDocument>>>,
+    backed: Option<Res<lunco_usd_bevy_twin::DocBackedTwinScenes>>,
+    twins: Option<Res<lunco_assets_core::TwinRoots>>,
+    coordinator: Res<lunco_core::SceneTransitionCoordinator>,
+    in_flight: Option<Res<SceneLoadInFlight>>,
+    mut pending: ResMut<PendingSceneRestart>,
+    q_usd: Query<&UsdPrimPath, With<UsdSceneRoot>>,
+    mount_state: Option<Res<lunco_core::SceneMountState>>,
+    mut commands: Commands,
+) {
+    let id = trigger.event().id;
+    let Some(load) = in_flight.filter(|load| load.transition_id == id) else {
+        return;
+    };
+    let Some(transition) = coordinator
+        .active()
+        .filter(|_| coordinator.active_id() == Some(id))
+        .cloned()
+    else {
+        return;
+    };
+    let prepared = (|| {
+        let root = mount_state
+            .as_deref()
+            .and_then(lunco_core::SceneMountState::active_root)
+            .ok_or("the loading scene has no mounted root")?;
+        let prim = q_usd
+            .get(root)
+            .map_err(|_| "the loading scene has no USD root".to_owned())?;
+        let asset_path = asset_server
+            .get_path(load.stage_id)
+            .map(|path| path.into_owned())
+            .ok_or("the loading scene has no reloadable source")?;
+        let document = prepare_restart_document_refresh(
+            Some(&asset_path.to_string()),
+            false,
+            id.get(),
+            id,
+            registry.as_deref(),
+            backed.as_deref(),
+            twins.as_deref(),
+            &asset_server,
+            &admission,
+        )?;
+        Ok::<_, String>(PendingSceneRestartWork {
+            id,
+            transition,
+            previous_generation: coordinator.completed_generation(),
+            root,
+            stage: prim.stage_handle.clone(),
+            asset_path,
+            label: load.path.clone(),
+            root_prim: prim.path.clone(),
+            document,
+        })
+    })();
+    match prepared {
+        Ok(work) => {
+            info!(
+                "[load-scene] files of the scene have arrived; building it again: {}",
+                trigger.event().names
+            );
+            pending.0 = Some(work);
+        }
+        Err(error) => fail_loading_scene(&mut commands, id, error),
+    }
+}
+
+/// End a load whose sources could not be read again, through the same terminal
+/// outcome as a stage that failed to load.
+fn fail_loading_scene(commands: &mut Commands, id: lunco_core::SceneTransitionId, error: String) {
+    commands.queue(move |world: &mut World| {
+        let Some(stage_id) = world
+            .get_resource::<SceneLoadInFlight>()
+            .filter(|load| load.transition_id == id)
+            .map(|load| load.stage_id)
+        else {
+            return;
+        };
+        world.write_message(SceneStageAssetOutcome::Failed {
+            transition_id: id,
+            stage_id,
+            error,
+        });
     });
 }
 
@@ -1282,7 +1384,7 @@ pub(crate) fn drain_pending_scene_restart(
     };
     if coordinator.active_id() != Some(work.id)
         || coordinator.active() != Some(&work.transition)
-        || coordinator.completed_generation() != Some(work.previous_generation)
+        || coordinator.completed_generation() != work.previous_generation
         || mount_state
             .as_deref()
             .and_then(lunco_core::SceneMountState::active_root)
@@ -1545,6 +1647,14 @@ fn reject_active_restart(
     commands: &mut Commands,
 ) {
     let error = error.into();
+    // A load has no committed scene to keep, so it ends as a failed load.
+    if matches!(
+        coordinator.active(),
+        Some(lunco_core::SceneTransition::Load { .. })
+    ) {
+        fail_loading_scene(commands, id, error);
+        return;
+    }
     if coordinator.fail(id) {
         warn!("[restart-scene] source reload stopped before teardown: {error}");
         lunco_core::trigger_runtime_error(commands, "scene-reload-preparation-failed", error);

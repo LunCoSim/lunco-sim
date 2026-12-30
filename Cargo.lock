@@ -11511,6 +11511,7 @@ dependencies = [
  "openusd",
  "openusd-schemas",
  "serde",
+ "serde_json",
  "tempfile",
  "workspace-hack",
 ]

@@ -601,6 +601,13 @@ required declaration has a verified artifact available, independently of an
 optional rebuild in progress. Teardown releases the exact scene hold and
 clears requirements; byte/worker completion never controls transport Play/Pause.
 
+A USD layer that a dataset delivers can be missing when the scene is composed.
+The load then waits for it like for other required data, and the loading notice
+names the file and the received size. When the layer is installed, the load reads
+its sources again and builds the scene a second time before it commits, so no
+script or physics step sees the incomplete scene. A layer that arrives but still
+cannot be read is tried once; the `usd.scene_composition` policy then decides.
+
 Installation publishes a dataset ID and its exact owning scope after verifying
 the committed artifact. The registry resolves that lease to the live asset
 reader address and refreshes existing typed handles for the root, declared
