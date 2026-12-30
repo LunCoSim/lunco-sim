@@ -40,6 +40,15 @@ Use exactly one dated installer from the right release page (below the table):
 `LUNCOSIM_CACHE` and `LUNCOSIM_CONFIG` override them. An install, update or removal of the application must not
 touch either. For a clean test, point both at empty folders instead of deleting the user's.
 
+## Size of the engine
+
+- The release profile in the root `Cargo.toml` compiles for speed. Packages that run rarely or never per frame have
+  `opt-level = "s"` there. Never add physics, rendering, ECS or solver packages to that list.
+- Before you add a dependency, look at what its features bring in:
+  `cargo tree -p lunco-luncosim -e features -i <package>`. `cargo tree -d` lists libraries present in two versions.
+- To see what a library costs, build with `--config profile.release.strip=false` and sum its symbols
+  (`nm -S --size-sort -C`). The linker already drops unused code, so a long dependency list alone says little.
+
 ## Accept a package
 
 1. Install the package and start it the way a user does: the shortcut, `LunCoSim.app` or the AppImage.
