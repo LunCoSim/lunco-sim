@@ -136,8 +136,10 @@ plus the ticks of the longest recent stretch without a new one. Stretches over
 0.1 s are stalls and are capped. The clock never passes the ticks that have
 arrived; with none waiting it eases onto the latest tick and waits (an
 underrun). After a window stall, a backlog longer than 0.1 s plus that margin is
-dropped. `bevy_transform_interpolation` eases each mirrored body between the
-endpoints of a step. A body that moved less than 0.1 mm and turned less than
+dropped. `bevy_transform_interpolation` captures the endpoints of a step and
+`ease_mirrored_bodies` eases each mirrored body between them. Both Worlds ease on
+the calling thread (`ease_on_calling_thread`), because waking the task pool costs
+more than visiting every body. A body that moved less than 0.1 mm and turned less than
 0.00005 rad keeps its presented pose (`rest_unmoved_bodies`): easing rewrites
 `Transform`, which recomputes the positions, visibility and shadows of all parts.
 

@@ -18,6 +18,7 @@ pub mod build_identity;
 /// The shape every locally- or remotely-originated mutation flows
 /// through.
 pub mod commands;
+pub mod component_changes;
 pub mod cycles;
 pub mod derived;
 pub mod faults;
@@ -54,6 +55,7 @@ pub use commands::{
     HandledCommands, LocalCommandRoute, OwnedCommand, PendingApiRequest, SpawnEntity, WorldOwner,
     observe_command_occurrence, observe_command_route,
 };
+pub use component_changes::{ComponentChanges, ComponentChangesAppExt};
 pub use cycles::{
     RuntimeClock, RuntimeCycle, RuntimeCycleSet, RuntimeExecutionContext,
     RuntimeExecutionContextError, RuntimePhase, RuntimeProducerStamp, RuntimeRoute, RuntimeScope,
@@ -145,6 +147,7 @@ use bevy::prelude::*;
     serde::Serialize,
     serde::Deserialize,
 )]
+#[component(immutable)]
 #[reflect(Component)]
 pub struct GlobalEntityId(u64);
 

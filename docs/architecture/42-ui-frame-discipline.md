@@ -48,6 +48,12 @@ the candidate archetypes. Combine sources that feed one decision into one `Or` q
 large population still costs too much, publish a revision or dirty set from the writers.
 Do not add another full scan, and do not replace BigSpace's propagation with one.
 
+An immutable component needs no scan: it changes only when it is inserted or removed.
+`track_component_changes::<C>()` (`lunco-core`) installs `ComponentChanges<C>`, a resource
+that observers mark on those edges. Read it with `is_changed()` or `resource_changed` when
+the question is only whether anything changed. `ChildOf`, `UsdPrimPath` and
+`GlobalEntityId` are immutable.
+
 ### Rules for owners
 
 - **Startup and Twin discovery run on workers**: dataset manifests, recent files, asset

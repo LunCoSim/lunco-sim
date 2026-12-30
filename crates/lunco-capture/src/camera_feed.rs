@@ -4,7 +4,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureFormat, TextureUsages};
 use lunco_command_contracts::{Ack, OpId, Reject};
 use lunco_core::{
-    AppSceneExt, Command, GlobalEntityId, SceneOwned, SceneResource, on_command, register_commands,
+    AppSceneExt, Command, ComponentChanges, ComponentChangesAppExt, GlobalEntityId, SceneOwned,
+    SceneResource, on_command, register_commands,
 };
 use lunco_render::camera_image::CameraImageEffects;
 use std::collections::BTreeMap;
@@ -232,7 +233,8 @@ impl Plugin for CameraFeedPlugin {
     fn build(&self, app: &mut App) {
         register_all_commands(app);
         app.register_type::<CameraImageEffects>();
-        app.init_scene_resource::<CameraFeeds>()
+        app.track_component_changes::<GlobalEntityId>()
+            .init_scene_resource::<CameraFeeds>()
             .add_systems(Update, retire_missing_sources);
     }
 }
@@ -573,13 +575,11 @@ fn retire_missing_sources(
     mut feeds: ResMut<CameraFeeds>,
     entities: Query<(&Projection, &GlobalEntityId)>,
     mut removed_projections: RemovedComponents<Projection>,
-    mut removed_ids: RemovedComponents<GlobalEntityId>,
-    changed_ids: Query<(), Changed<GlobalEntityId>>,
+    ids: Res<ComponentChanges<GlobalEntityId>>,
     mut commands: Commands,
 ) {
     let removed_projection = removed_projections.read().count() > 0;
-    let removed_id = removed_ids.read().count() > 0;
-    if !removed_projection && !removed_id && changed_ids.is_empty() {
+    if !removed_projection && !ids.is_changed() {
         return;
     }
     let mut retired = false;

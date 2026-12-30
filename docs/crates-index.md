@@ -44,7 +44,7 @@ responsibility or adds, renames or removes a crate.
 
 | Crate | Responsibility |
 | :--- | :--- |
-| **`lunco-core`** | Stable ECS contracts: identity and provenance, markers, `RuntimeCycleSet` labels, `BuildIdentity`, runtime faults, and scene teardown (`AppSceneExt::init_scene_resource`, `SceneResource`, `SceneOwned`, `run_scene_teardown_with_entities`). No BigSpace, celestial, port or pacing semantics. |
+| **`lunco-core`** | Stable ECS contracts: identity and provenance, markers, `RuntimeCycleSet` labels, `BuildIdentity`, runtime faults, `ComponentChanges` (one change signal for all readers of an immutable component), and scene teardown (`AppSceneExt::init_scene_resource`, `SceneResource`, `SceneOwned`, `run_scene_teardown_with_entities`). No BigSpace, celestial, port or pacing semantics. |
 | **`lunco-core-runtime`** | The Bevy mechanisms behind those contracts: `SimTick`, `TickClock`, `SimulationCompletions`, `PresentationSettle`, the `work_signal` wake-up, `AsyncWorkAdmission`, pacing and barriers, subsystem toggles, and `EngineHealthPlugin`. |
 | **`lunco-runtime-context`** | Owner, cycle, route, clock and phase values shared by the ECS cycle labels and the hook ABI. No Bevy ECS. |
 | **`lunco-command-contracts`** | Pure mutation, session, `Ack` and rejection envelopes. `Ack.data` is a `HookValue`. No ECS. |

@@ -8,8 +8,10 @@
 mod frame_schedules;
 mod physics_presentation;
 mod resting_bodies;
+mod serial_easing;
 pub use frame_schedules::install_frame_schedule_executors;
 pub use resting_bodies::rest_unmoved_bodies;
+pub use serial_easing::ease_on_calling_thread;
 mod wheel_support;
 
 use avian3d::prelude::PhysicsPlugins;
@@ -105,17 +107,6 @@ mod physics_configuration_tests {
             .add_plugins(luncosim_physics_plugins());
 
         let body = app.world_mut().spawn(RigidBody::Dynamic).id();
-
-        assert!(
-            app.world()
-                .get::<bevy_transform_interpolation::NonlinearTranslationEasing>(body)
-                .is_some()
-        );
-        assert!(
-            app.world()
-                .get::<bevy_transform_interpolation::NonlinearRotationEasing>(body)
-                .is_some()
-        );
 
         assert!(
             app.world().get::<TranslationInterpolation>(body).is_some(),
