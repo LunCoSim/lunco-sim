@@ -1085,24 +1085,26 @@ strip = "none"
 # - asset, world_serialization: the RON reader is a feature, left out here: LunCoSim has no `.meta` or `.scn.ron` files
 # - reflect_derive: one compiled copy of the methods of a reflected type
 # - render, tasks, winit: a browser page with threads, and one whose tab is hidden
-bevy_a11y = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_asset = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_world_serialization = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_reflect_derive = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_tasks = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_ui_widgets = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
-bevy_winit = { git = "https://github.com/LunCoSim/bevy", rev = "c3ea5990cb26ee7795185036f26223ce634cd565" }
+# - camera, core_pipeline, render: a smaller scene picture enlarged into the window, and shared main textures written once
+bevy_a11y = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_asset = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_world_serialization = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_core_pipeline = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_reflect_derive = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_tasks = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_ui_widgets = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_winit = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
 # egui 0.37, whose handles of dropped files may cross threads in a browser.
 bevy_egui = { git = "https://github.com/LunCoSim/bevy_egui", rev = "6e4db5e74b54a3622a1470e2bc36616679839e1e" }
 # `TaffyTree` resolves `calc()` lengths through a caller-supplied function.

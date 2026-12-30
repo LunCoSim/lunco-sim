@@ -85,8 +85,8 @@ Status rules:
 ### The simple interface
 
 A new user can begin with the scene alone. `SimpleInterface`
-(`lunco-workbench`) takes away the title bar, the tabs and the status bar and
-starts the View task; the button **All tools** brings them back, and **View →
+(`lunco-workbench`) takes away the title bar, the tabs, the status bar and
+the floating panels and starts the View task; the button **All tools** brings them back, and **View →
 Simple interface** takes them away again. `ShowSimpleInterface { simple }` is the
 user's choice, which later sessions keep. `OfferSimpleInterface` begins with it
 unless the user has chosen; the web page sends it when its `scenes.json` says
@@ -118,6 +118,9 @@ Traps:
 - The cameras must share texture usages, MSAA and HDR format, because Bevy keys
   the texture on them. `sync_egui_host_framebuffer` follows the active scene
   camera. A private UI texture would keep the pixels of removed panels.
+- Only the scene camera has tonemapping. The others paint over finished colors
+  with `Tonemapping::None`: anything else is one more pass over every pixel of
+  the window for each camera.
 - egui draws nothing until the pipeline of a new MSAA/HDR format is compiled.
   With no scene camera, the workbench cameras therefore use the Graphics
   settings format (`lunco-luncosim-ui/src/interface_format.rs`).

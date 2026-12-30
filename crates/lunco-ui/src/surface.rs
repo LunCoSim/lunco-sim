@@ -597,6 +597,8 @@ pub(crate) fn bind_runtime_ui_to_camera(
                             clear_color: bevy::camera::ClearColorConfig::None,
                             ..default()
                         },
+                        // It paints over a picture whose colors are finished.
+                        bevy::core_pipeline::tonemapping::Tonemapping::None,
                         bevy::camera::visibility::RenderLayers::none(),
                         UiPickingCamera,
                         layer,

@@ -29,6 +29,10 @@
 //! texture; egui paints on the cleared scene pixels. The host therefore follows
 //! the active scene camera's usages, MSAA and HDR format, and the sync is change-driven
 //! across camera replacement, settings changes, resize, and scene teardown.
+//! A scene camera with a `CameraPictureScale` draws into a smaller texture of its
+//! own; its enlarged picture lands in the shared one. The other cameras only paint
+//! over finished colors, so they have no tonemapping: it would be one more pass
+//! over every pixel of the window for each of them.
 //! A private host texture with `ClearColorConfig::None` is an accumulation
 //! buffer: panels removed by a perspective switch remain baked into it.
 //!
@@ -81,6 +85,7 @@ use bevy::prelude::*;
 use crate::{Panel, PanelCtx, PanelId, PanelScrollPolicy, PanelSlot};
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{CameraMainTextureUsages, ClearColorConfig, Hdr, RenderTarget};
+use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy_egui::{EguiGlobalSettings, PrimaryEguiContext, egui};
 use lunco_control_core::{IntentState, LocalIntentSurface};
 #[cfg(test)]
@@ -450,6 +455,8 @@ fn ensure_egui_host(
             // `egui_host_camera` keeps the UI pass on the scene camera's shared
             // main texture; `sync_egui_host_framebuffer` maintains the texture key.
             egui_host_camera(),
+            // The scene's colors are finished when the chrome is painted over them.
+            Tonemapping::None,
             //
             // Render NO world layers. This camera exists ONLY to paint egui chrome
             // (a render pass that ignores `RenderLayers`); it must not also run the
@@ -469,6 +476,7 @@ fn ensure_egui_host(
         commands.spawn((
             Camera2d,
             scene_overlay_camera(),
+            Tonemapping::None,
             // Like the chrome host, this camera paints egui only.
             RenderLayers::none(),
             SceneOverlayEguiContext,
