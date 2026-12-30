@@ -291,6 +291,9 @@ extraction moves the texel vector and retains the descriptor/handle in the main
 asset store. Shader and terrain-source readers require that metadata, not CPU
 texels. Native source reloads supply a new complete vector. No resident-base
 snapshot or mip worker is dispatched by the render binder.
+A World without a renderer (a headless host, or the simulation beside a window)
+checks the image and keeps its descriptor and sampler, but builds no chain and
+holds no texels.
 
 Albedo, Mineral and ContinuationAlbedo filter in linear light; Surface and
 ContinuationSurface average scalar channels; Normal averages and renormalizes

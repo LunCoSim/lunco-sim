@@ -31,7 +31,7 @@ use lunco_modelica_runtime::source_asset::read_text_sync;
 use lunco_modelica_runtime::{LoadSourceRootPayload, ModelicaChannels, ModelicaCommand};
 use rumoca_compile::parsing::ast::StoredDefinition;
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use web_time::Instant;
 
 /// Per-source-root state. Mirrors the `LibraryLoadState` shape, but
@@ -1293,7 +1293,8 @@ pub struct LoadTwinModelicaSourceRoot {
     pub twin_id: u64,
     /// Index in the selected Twin's ordered Modelica root list.
     pub source_index: u32,
-    /// Twin-relative directory or an explicitly declared absolute external path.
+    /// Twin-relative directory, or an external path that the manifest declares:
+    /// an absolute one, or `twin://<dependency>/<directory>` of a used Twin.
     pub path: String,
 }
 
@@ -1331,7 +1332,8 @@ fn on_load_twin_modelica_source_root(
     let source_root_id = format!("twin:{source}:modelica:{}", request.source_index);
 
     let authored_path = PathBuf::from(&request.path);
-    let root_dir = if authored_path.is_absolute() {
+    let used_twin = lunco_assets_core::twin_source::parse_twin_uri(&request.path);
+    if used_twin.is_some() || authored_path.is_absolute() {
         let declared = twin
             .manifest
             .as_ref()
@@ -1344,10 +1346,36 @@ fn on_load_twin_modelica_source_root(
             });
         if !declared {
             return Err(format!(
-                "absolute Modelica source root `{}` is not declared in `[modelica].externals`",
-                authored_path.display()
+                "Modelica source root `{}` is outside the Twin and is not declared in \
+                 `[modelica].externals`",
+                request.path
             ));
         }
+    }
+    let root_dir = if let Some((name, directory)) = used_twin {
+        let directory = Path::new(directory);
+        if !lunco_twin::is_safe_relative_path(directory) {
+            return Err(format!(
+                "Modelica source path `{}` must stay within the Twin `{name}`",
+                request.path
+            ));
+        }
+        let separator = lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR;
+        let used = roots
+            .authority_for_address(&format!("{authority}{separator}{name}"))
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| {
+                format!(
+                    "Modelica source root `{}`: `{name}` must be a usable entry in \
+                     [[dependencies]]",
+                    request.path
+                )
+            })?;
+        roots
+            .resolve_directory(&used, directory)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("Modelica directory `{}` is unavailable", request.path))?
+    } else if authored_path.is_absolute() {
         #[cfg(target_arch = "wasm32")]
         return Err("absolute Modelica source roots are unavailable in the browser".into());
         #[cfg(not(target_arch = "wasm32"))]

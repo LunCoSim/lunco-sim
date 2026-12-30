@@ -19,6 +19,8 @@ fn on_start(me, ctx) {
     this.operation = ();
     this.write = cmd("WriteUsdLayer", #{ path: "twin://uuid-2f6c1c0e6d0e4a539f0a7f3f4c1e9b21/lander.usda",
         text: "#usda 1.0\n(\n    defaultPrim = \"Lander\"\n)\n\ndef Xform \"Lander\"\n{\n}\n" });
+    this.refused = ["twin://motor/models", "twin://lander/tools"]
+        .map(|path| cmd("LoadTwinModelicaSourceRoot", #{ source_index: 9, path: path }));
     this.done = false;
     this.crew = ();
     emit("CREW_CALL", ());
@@ -63,7 +65,11 @@ fn on_tick(me, ctx) {
         t_true(composed("/World/Engine/Motor") && !composed("/World/Engine/Thruster"),
             "`engine` in this Twin is the motor"),
         t_true(tank != () && tank.propellant > 299.0 && tank.propellant <= 300.0,
-            "a model of another Twin runs: " + tank),
+            "a model of another Twin runs with the class beside it: " + tank),
+        t_true(this.refused[0].ok != true && ("" + this.refused[0].error).contains("`motor` must be a usable entry"),
+            "Modelica files of an undeclared Twin are refused: " + this.refused[0]),
+        t_true(this.refused[1].ok != true && ("" + this.refused[1].error).contains("not declared in `[modelica].externals`"),
+            "a Modelica folder that the manifest does not list is refused: " + this.refused[1]),
         t_true(lander::landed_mass_kg() == 500, "a script imports a tool of another Twin"),
         t_true(this.crew == 450, "a script of another Twin runs in this scene: " + this.crew),
         t_true(findings.len() == 3

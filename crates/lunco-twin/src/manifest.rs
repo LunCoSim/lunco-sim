@@ -496,8 +496,9 @@ pub struct ModelicaExternal {
     /// Human-readable library name used in diagnostics and source-root ids.
     pub name: String,
 
-    /// Absolute path, Twin-relative path, or a supported bundled-library
-    /// identifier such as `@bundled:source-bundle`.
+    /// Absolute path, Twin-relative path, `twin://<dependency>/<directory>` of
+    /// a used Twin, or a supported bundled-library identifier such as
+    /// `@bundled:source-bundle`.
     pub path: PathBuf,
 }
 

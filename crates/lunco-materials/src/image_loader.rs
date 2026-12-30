@@ -163,10 +163,12 @@ impl Plugin for LuncoImagePlugin {
             .init_asset::<PreparedShaderImage<NormalMip>>();
     }
     fn finish(&self, app: &mut App) {
+        // The renderer publishes the formats of its device; a World that draws
+        // nothing (a headless host, the simulation beside a window) has none.
         let formats = app
             .world()
             .get_resource::<CompressedImageFormatSupport>()
-            .map_or(CompressedImageFormats::NONE, |support| support.0);
+            .map(|support| support.0);
         app.register_asset_loader(PreparedImageLoader::<ColorMip>::new(formats))
             .register_asset_loader(PreparedImageLoader::<LinearMip>::new(formats))
             .register_asset_loader(PreparedImageLoader::<NormalMip>::new(formats));
@@ -175,12 +177,16 @@ impl Plugin for LuncoImagePlugin {
 #[derive(TypePath)]
 struct PreparedImageLoader<M: ImageMipRole> {
     decoder: ImageLoader,
+    /// Whether this World draws. Without a renderer an image keeps its checked
+    /// descriptor and sampler, but no pixels.
+    drawn: bool,
     role: PhantomData<M>,
 }
 impl<M: ImageMipRole> PreparedImageLoader<M> {
-    fn new(formats: CompressedImageFormats) -> Self {
+    fn new(formats: Option<CompressedImageFormats>) -> Self {
         Self {
-            decoder: ImageLoader::new(formats),
+            decoder: ImageLoader::new(formats.unwrap_or(CompressedImageFormats::NONE)),
+            drawn: formats.is_some(),
             role: PhantomData,
         }
     }
@@ -203,13 +209,19 @@ impl<M: ImageMipRole> AssetLoader for PreparedImageLoader<M> {
         context: &mut LoadContext<'_>,
     ) -> Result<Self::Asset, Self::Error> {
         let image = self.decoder.load(reader, settings, context).await?;
+        let drawn = self.drawn;
         // Await owned CPU work without occupying an I/O worker or borrowing ECS.
         let image = bevy::tasks::AsyncComputeTaskPool::get()
             .spawn(async move {
                 let _span =
                     bevy::log::info_span!("lunco_shader_raster_prepare", mode = ?M::MODE).entered();
                 let mut image = image;
-                prepare_image(&mut image, M::MODE)?;
+                if drawn {
+                    prepare_image(&mut image, M::MODE)?;
+                } else {
+                    check_base(&image, M::MODE)?;
+                    image.data = None;
+                }
                 Ok::<_, ImagePreparationError>(image)
             })
             .await?;
@@ -224,9 +236,10 @@ impl<M: ImageMipRole> AssetLoader for PreparedImageLoader<M> {
         })
     }
 }
-fn prepare_image(image: &mut Image, mode: Rgba8MipMode) -> Result<(), ImagePreparationError> {
+/// Whether `image` is a base level that needs a mip chain for `mode`. Native
+/// compressed chains, arrays and other formats retain their layout.
+fn check_base(image: &Image, mode: Rgba8MipMode) -> Result<bool, ImagePreparationError> {
     let descriptor = &image.texture_descriptor;
-    // Native compressed chains, arrays and other formats retain their layout.
     if descriptor.mip_level_count > 1
         || descriptor.dimension != TextureDimension::D2
         || descriptor.size.depth_or_array_layers != 1
@@ -235,7 +248,7 @@ fn prepare_image(image: &mut Image, mode: Rgba8MipMode) -> Result<(), ImagePrepa
             TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb | TextureFormat::Rgba16Unorm
         )
     {
-        return Ok(());
+        return Ok(false);
     }
     let format = descriptor.format;
     let expected = match mode {
@@ -245,6 +258,15 @@ fn prepare_image(image: &mut Image, mode: Rgba8MipMode) -> Result<(), ImagePrepa
     if format != TextureFormat::Rgba16Unorm && format != expected {
         return Err(ImagePreparationError::InvalidBase);
     }
+    Ok(true)
+}
+
+fn prepare_image(image: &mut Image, mode: Rgba8MipMode) -> Result<(), ImagePreparationError> {
+    if !check_base(image, mode)? {
+        return Ok(());
+    }
+    let descriptor = &image.texture_descriptor;
+    let format = descriptor.format;
     let width = descriptor.size.width as usize;
     let height = descriptor.size.height as usize;
     let base = image
@@ -356,6 +378,8 @@ mod tests {
             bevy::image::ImagePlugin::default(),
         ));
         app.register_asset_loader(ImageLoader::new(CompressedImageFormats::NONE));
+        // The formats a renderer publishes make this World one that draws.
+        app.insert_resource(CompressedImageFormatSupport(CompressedImageFormats::NONE));
         app.add_plugins(LuncoImagePlugin);
         app.finish();
         app.cleanup();
@@ -494,6 +518,57 @@ mod tests {
     }
     fn images_native_ready(world: &World, handle: &Handle<Image>) -> bool {
         world.resource::<Assets<Image>>().get(handle).is_some()
+    }
+
+    #[test]
+    fn a_world_without_a_renderer_keeps_checked_images_without_pixels() {
+        let dir = Dir::default();
+        dir.insert_asset(Path::new("raster.png"), DARK);
+        dir.insert_asset(Path::new("invalid.png"), b"invalid PNG".as_slice());
+        let source = dir.clone();
+        let mut app = App::new();
+        app.register_asset_source(
+            AssetSourceId::Default,
+            AssetSourceBuilder::new(move || {
+                Box::new(MemoryAssetReader {
+                    root: source.clone(),
+                })
+            }),
+        );
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::image::ImagePlugin::default(),
+            LuncoImagePlugin,
+        ));
+        app.finish();
+        app.cleanup();
+        let server = app.world().resource::<AssetServer>().clone();
+        let load = |path: &'static str| {
+            ShaderTexture::load_raster(&server, path.into(), TextureLayer::Albedo, 8).unwrap()
+        };
+        let (color, invalid) = (load("raster.png"), load("invalid.png"));
+        update_until(&mut app, |world| {
+            let ShaderTexture::Color(source) = &color else {
+                unreachable!()
+            };
+            let Some(prepared) = world
+                .resource::<Assets<PreparedShaderImage<ColorMip>>>()
+                .get(source)
+            else {
+                return false;
+            };
+            let image = world
+                .resource::<Assets<Image>>()
+                .get(&prepared.image)
+                .expect("child published before source readiness");
+            assert!(image.data.is_none());
+            assert_eq!(image.texture_descriptor.size.width, 2);
+            assert!(matches!(image.sampler, ImageSampler::Descriptor(_)));
+            server
+                .get_load_state(invalid.id())
+                .is_some_and(|state| state.is_failed())
+        });
     }
 
     #[derive(Asset, TypePath)]

@@ -69,7 +69,10 @@ import "twin://griffin/tools/masses" as masses;
   (`subLayers = [@twin://griffin/scenes/landing.usda@]`) and change its
   parameters. The datasets in
   its `Assets.toml` are listed and downloaded into its own folder, as when it
-  is open.
+  is open. A model of its own that uses classes from its other `.mo` files
+  needs their folder in `[modelica].externals`
+  (`path = "twin://griffin/models"`): all classes that a Twin loads share one
+  set of names, so the Twin chooses which folders to add.
 - **It is read-only here.** `SaveDocument`, Save-As and `WriteUsdLayer` refuse
   its files; open the Twin itself to edit them. A dependency stored inside
   this Twin's folder is part of it and stays editable.
@@ -278,7 +281,7 @@ paths = ["."]
 # External libraries (optional).
 externals = [
     { name = "BundledModelicaLibraries", path = "@bundled:source-bundle" },
-    { name = "MyPkg", path = "../shared_library/" },  # sibling folder
+    { name = "Griffin", path = "twin://griffin/models" }, # a Twin in [[dependencies]]
     { name = "Partners", path = "/opt/partner-lib/" }, # absolute
 ]
 
@@ -300,7 +303,8 @@ scenes = ["scenes/*.usda", "scenes/tests/*.usda"]
   lost when the manifest is saved.
 - Invalid TOML, or a bad value of a known field, stops the Twin from opening.
 - A bad `[documents]` entry does not stop it; see [declared documents](#declared-documents).
-- An absolute Modelica path outside the Twin must be listed in `[modelica].externals`.
+- A Modelica folder outside the Twin must be listed in `[modelica].externals`: by an
+  absolute path, or by `twin://<dependency>/<folder>` for a folder of a used Twin.
 
 Opening a scene explicitly selects it for the current Twin session. The
 selection is delivered to the lifecycle policy as `scene_override`; it does
