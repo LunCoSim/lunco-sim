@@ -866,11 +866,6 @@ if [ "$VELOPACK" -eq 1 ]; then
     if [ "$PLATFORM" = "windows" ] && [ "$WITH_MSI" -eq 1 ]; then
         VPK_ARGS+=(--msi --instLocation Either --msiVersion "$MSI_VERSION")
     fi
-    if [ "$PLATFORM" = "linux" ]; then
-        # The AppImage and the update package that holds it are smaller than with
-        # Velopack's default, gzip. The AppImage launcher reads both.
-        VPK_ARGS+=(--compression zstd)
-    fi
     if [ -n "$PACKAGE_ICON" ]; then
         VPK_ARGS+=(--icon "$PACKAGE_ICON")
     fi

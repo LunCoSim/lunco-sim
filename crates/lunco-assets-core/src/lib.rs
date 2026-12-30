@@ -1008,7 +1008,7 @@ mod tests {
     #[test]
     fn the_cache_of_a_downloaded_twin_lies_beside_its_files() {
         let commit = "0123456789abcdef0123456789abcdef01234567";
-        let root = lunco_twin::downloads::commit_folder(Path::new("/cache"), commit).join("moon");
+        let root = lunco_twin::downloads::source_folder(Path::new("/cache"), commit).join("moon");
         let cache = twin_cache_dir(&root);
         assert!(!cache.starts_with(&root), "{cache:?}");
         assert_eq!(twin_root_of_cache(&cache), Some(root));

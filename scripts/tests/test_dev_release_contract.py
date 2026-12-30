@@ -50,9 +50,6 @@ class DevReleaseContractTests(unittest.TestCase):
                 if platform == "windows":
                     self.assertEqual(args[args.index("--instLocation") + 1], "Either")
                     self.assertEqual(args[args.index("--msiVersion") + 1], "1.6.1")
-                self.assertEqual("--compression" in args, platform == "linux")
-                if platform == "linux":
-                    self.assertEqual(args[args.index("--compression") + 1], "zstd")
                 self.assertEqual("--icon" in args, bool(icon))
                 if icon:
                     self.assertEqual(args[args.index("--icon") + 1], icon)
