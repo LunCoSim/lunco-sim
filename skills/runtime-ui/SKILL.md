@@ -173,6 +173,9 @@ An undeclared manifest is not read; `ValidateTwin` warns `twin-document-undeclar
   restyle, such as a permission prompt. A Twin may replace shared `workspace`
   surfaces by id.
 - `"overlay": true` draws above dock panels. It does not change the lifetime.
+- `"mode": "replace"` beside `surfaces` in a Twin's manifest makes its surfaces the
+  whole interface. `"keep"` lists built-in surfaces that stay. See
+  [interface packages](../../docs/architecture/runtime-authored-ui.md#modes).
 - Ids and callback names are unique in a manifest. Unknown fields reject.
 - `map` translates exact text, such as `true` or a body id. It has no expressions.
 - Only a binding with `"css": true` becomes `--ui-<name>`. Never use it for labels or

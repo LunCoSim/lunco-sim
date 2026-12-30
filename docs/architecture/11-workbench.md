@@ -93,6 +93,9 @@ unless the user has chosen; the web page sends it when its `scenes.json` says
 `"interface": "simple"`. The status bar still appears when the network session is
 broken.
 
+A Twin with [an interface of its own](runtime-authored-ui.md#modes) gets the whole
+window in the same way.
+
 A surface declares `"interface": "simple"` or `"full"` to belong to one of the two.
 The `visitor` surface is the simple one's: `twin_navigation.rhai` publishes its one
 button (drive the selected vehicle or the nearest free rover, or leave it) and a

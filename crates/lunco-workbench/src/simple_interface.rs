@@ -5,8 +5,8 @@ use bevy::prelude::*;
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{Command, on_command};
 use lunco_settings::{AppSettingsExt, SettingsSection};
-use lunco_workbench_core::VIEW_PERSPECTIVE_ID;
 use lunco_workbench_core::commands::ActivatePerspective;
+use lunco_workbench_core::{TwinInterface, VIEW_PERSPECTIVE_ID};
 use serde::{Deserialize, Serialize};
 
 /// Whether the user sees the simple interface. Stored under the
@@ -45,12 +45,13 @@ pub struct OfferSimpleInterface {}
 
 pub(crate) fn install(app: &mut App) {
     app.register_settings_section::<SimpleInterface>()
-        .add_systems(
-            Update,
-            show_scene_view.run_if(resource_changed::<SimpleInterface>),
-        );
+        .add_systems(Update, show_scene_view.run_if(interface_changed));
     __register_on_show_simple_interface(app);
     __register_on_offer_simple_interface(app);
+}
+
+fn interface_changed(simple: Res<SimpleInterface>, twin: Res<TwinInterface>) -> bool {
+    simple.is_changed() || twin.is_changed()
 }
 
 #[on_command(ShowSimpleInterface)]
@@ -79,18 +80,26 @@ fn on_offer_simple_interface(
     Ok(Ack::new(OpId::new()))
 }
 
-/// The simple interface has no tabs, so it begins at the scene.
+/// Whether the workbench leaves the whole window to the scene: in the simple
+/// interface, and in a Twin that brings an interface of its own.
+pub(crate) fn scene_has_window(world: &World) -> bool {
+    world.resource::<SimpleInterface>().shown() || world.resource::<TwinInterface>().0
+}
+
+/// Without tabs the interface begins at the scene.
 fn show_scene_view(
     interface: Res<SimpleInterface>,
+    twin: Res<TwinInterface>,
     mut shown: Local<bool>,
     mut commands: Commands,
 ) {
-    if interface.shown() && !*shown {
+    let scene_only = interface.shown() || twin.0;
+    if scene_only && !*shown {
         commands.trigger(ActivatePerspective {
             id: VIEW_PERSPECTIVE_ID.to_owned(),
         });
     }
-    *shown = interface.shown();
+    *shown = scene_only;
 }
 
 #[cfg(test)]
