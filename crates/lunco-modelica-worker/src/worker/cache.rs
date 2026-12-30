@@ -989,6 +989,7 @@ mod tests {
                     columns: vec![2],
                     smoothness: 1,
                     extrapolation: 1,
+                    axis: rumoca_core::TableAxis::Abscissa,
                 }]),
             );
         let key = CompiledArtifactDiskKey {

@@ -110,9 +110,18 @@ perform the one intentional lowering when a value crosses a wire/report
 boundary. The bridge recursively lowers these native types to JSON and rejects
 unknown custom values instead of converting them to `null` or a display string.
 
-Rhai's standard scalar math package already calls Rust `f64` methods (`sin`,
-`cos`, `exp`, `sqrt`, `atan(x, y)`, and related functions), so LunCoSim does not
-register duplicate scalar names. Domain-specific checked operations belong in
+Scalar functions keep Rhai's names (`sin`, `cos`, `exp`, `ln`, `sqrt`,
+`atan(x, y)`, `hypot(x, y)`, and related functions).
+`lunco_hooks_rhai::register_value_functions` replaces those that would call the
+C library of the computer with ones that give the same bits on every computer,
+and adds `pow(x, y)`.
+
+**The operators `**` and `**=` are deprecated; write `pow(x, y)`.** Rhai
+calculates them itself with the C library and does not look for a registered
+function, so their last digit depends on the computer. They still work;
+`--validate` reports each use as a warning. `pow` takes integers and decimal
+numbers. With two integers the result is an integer; a negative exponent or a
+result that does not fit is a script error. Domain-specific checked operations belong in
 the shared Rust math surface; sequencing, frame policy, and requirement
 decisions remain authored Rhai.
 

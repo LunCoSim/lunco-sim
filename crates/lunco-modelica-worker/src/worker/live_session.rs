@@ -225,7 +225,8 @@ impl SessionHandle {
                 "live transaction receipt does not match its ordered command",
             ));
         }
-        let _span = bevy::log::info_span!("modelica_ordered_step_receipt", entity = ?self.entity).entered();
+        let _span =
+            bevy::log::info_span!("modelica_ordered_step_receipt", entity = ?self.entity).entered();
         let receipt =
             pending.receipt.map_err(owner_error)?.recv().map_err(|_| {
                 owner_error("live session owner disconnected during a transaction")

@@ -795,16 +795,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "atomic-wait"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a55b94919229f2c42292fd71ffa4b75e83193bffdd77b1e858cd55fd2d0b0ea8"
-dependencies = [
- "libc",
- "windows-sys 0.42.0",
-]
-
-[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2535,7 +2525,7 @@ dependencies = [
  "bevy_reflect",
  "derive_more",
  "rand 0.10.2",
- "rand_distr 0.6.0",
+ "rand_distr",
  "serde",
  "thiserror 2.0.18",
 ]
@@ -3311,7 +3301,7 @@ dependencies = [
  "celestial-time",
  "libm",
  "thiserror 2.0.18",
- "wide 1.7.1",
+ "wide",
 ]
 
 [[package]]
@@ -4076,19 +4066,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
 
 [[package]]
-name = "crossbeam"
-version = "0.8.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1137cd7e7fc0fb5d3c5a8678be38ec56e819125d8d7907411fe24ccb943faca8"
-dependencies = [
- "crossbeam-channel",
- "crossbeam-deque",
- "crossbeam-epoch",
- "crossbeam-queue",
- "crossbeam-utils",
-]
-
-[[package]]
 name = "crossbeam-channel"
 version = "0.5.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4348,7 +4325,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccc2776f0c61eca1ca32528f85548abd1a4be8fb53d1b21c013e4f18da1e7090"
 dependencies = [
  "data-encoding",
- "syn 2.0.118",
+ "syn 1.0.109",
 ]
 
 [[package]]
@@ -4356,12 +4333,6 @@ name = "data-url"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
-
-[[package]]
-name = "defer"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "930c7171c8df9fb1782bdf9b918ed9ed2d33d1d22300abb754f9085bc48bf8e8"
 
 [[package]]
 name = "deflate64"
@@ -4520,23 +4491,6 @@ name = "difflib"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6184e33543162437515c2e2b48714794e37845ec9851711914eec9d308f6ebe8"
-
-[[package]]
-name = "diffsol"
-version = "0.13.2"
-source = "git+https://github.com/CogniPilot/diffsol?rev=80ffcb582680128916e8e2deedb3ac8eacfe5e61#80ffcb582680128916e8e2deedb3ac8eacfe5e61"
-dependencies = [
- "faer",
- "faer-traits",
- "log",
- "nalgebra",
- "nalgebra-sparse",
- "num-traits",
- "petgraph",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
-]
 
 [[package]]
 name = "digest"
@@ -4729,22 +4683,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5fdab65db9274e0168143841eb8f864a0a21f8b1b8d2ba6812bbe6024346e99e"
 
 [[package]]
-name = "dyn-stack"
-version = "0.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c4713e43e2886ba72b8271aa66c93d722116acf7a75555cce11dcde84388fe8"
-dependencies = [
- "bytemuck",
- "dyn-stack-macros",
-]
-
-[[package]]
-name = "dyn-stack-macros"
-version = "0.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1d926b4d407d372f141f93bb444696142c29d32962ccbd3531117cf3aa0bfa9"
-
-[[package]]
 name = "ecolor"
 version = "0.36.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4882,18 +4820,6 @@ name = "endian-type"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c34f04666d835ff5d62e058c3995147c06f42fe86ff053337632bca83e42702d"
-
-[[package]]
-name = "enum-as-inner"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a1e6a265c649f3f5979b601d26f1d05ada116434c87741c9493cb56218f76cbc"
-dependencies = [
- "heck",
- "proc-macro2",
- "quote",
- "syn 2.0.118",
-]
 
 [[package]]
 name = "enum_dispatch"
@@ -5047,61 +4973,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cfc1cc505827f4c23eedc297975a0fd038268d41293f389dd8ff3b574aefab19"
 
 [[package]]
-name = "equator"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c35da53b5a021d2484a7cc49b2ac7f2d840f8236a286f84202369bd338d761ea"
-dependencies = [
- "equator-macro 0.2.1",
-]
-
-[[package]]
-name = "equator"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4711b213838dfee0117e3be6ac926007d7f433d7bbe33595975d4190cb07e6fc"
-dependencies = [
- "equator-macro 0.4.2",
-]
-
-[[package]]
-name = "equator"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02da895aab06bbebefb6b2595f6d637b18c9ff629b4cd840965bb3164e4194b0"
-dependencies = [
- "equator-macro 0.6.0",
-]
-
-[[package]]
-name = "equator-macro"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3bf679796c0322556351f287a51b49e48f7c4986e727b5dd78c972d30e2e16cc"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.118",
-]
-
-[[package]]
-name = "equator-macro"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44f23cf4b44bfce11a86ace86f8a73ffdec849c9fd00a386a53d278bd9e81fb3"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.118",
-]
-
-[[package]]
-name = "equator-macro"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b14b339eb76d07f052cdbad76ca7c1310e56173a138095d3bf42a23c06ef5d8"
-
-[[package]]
 name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5162,49 +5033,6 @@ checksum = "8be9f3dfaaffdae2972880079a491a1a8bb7cbed0b8dd7a347f668b4150a3b93"
 dependencies = [
  "event-listener",
  "pin-project-lite",
-]
-
-[[package]]
-name = "faer"
-version = "0.24.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ab6df3dd147fe8d702a288b95bcd8fcc499ab572fc80da6828f60cd4d524d67"
-dependencies = [
- "bytemuck",
- "dyn-stack",
- "equator 0.6.0",
- "faer-traits",
- "gemm",
- "generativity",
- "libm",
- "nano-gemm",
- "npyz",
- "num-complex",
- "num-traits",
- "private-gemm-x86",
- "pulp",
- "rand 0.9.4",
- "rand_distr 0.5.1",
- "rayon",
- "reborrow",
- "spindle",
-]
-
-[[package]]
-name = "faer-traits"
-version = "0.24.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b87d23ed7ab1f26c0cba0e5b9e061a796fbb7dc170fa8bee6970055a1308bb0f"
-dependencies = [
- "bytemuck",
- "dyn-stack",
- "generativity",
- "libm",
- "num-complex",
- "num-traits",
- "pulp",
- "qd",
- "reborrow",
 ]
 
 [[package]]
@@ -5609,125 +5437,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gemm"
-version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa0673db364b12263d103b68337a68fbecc541d6f6b61ba72fe438654709eacb"
-dependencies = [
- "dyn-stack",
- "gemm-c32",
- "gemm-c64",
- "gemm-common",
- "gemm-f16",
- "gemm-f32",
- "gemm-f64",
- "num-complex",
- "num-traits",
- "paste",
- "raw-cpuid",
- "seq-macro",
-]
-
-[[package]]
-name = "gemm-c32"
-version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "086936dbdcb99e37aad81d320f98f670e53c1e55a98bee70573e83f95beb128c"
-dependencies = [
- "dyn-stack",
- "gemm-common",
- "num-complex",
- "num-traits",
- "paste",
- "raw-cpuid",
- "seq-macro",
-]
-
-[[package]]
-name = "gemm-c64"
-version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20c8aeeeec425959bda4d9827664029ba1501a90a0d1e6228e48bef741db3a3f"
-dependencies = [
- "dyn-stack",
- "gemm-common",
- "num-complex",
- "num-traits",
- "paste",
- "raw-cpuid",
- "seq-macro",
-]
-
-[[package]]
-name = "gemm-common"
-version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88027625910cc9b1085aaaa1c4bc46bb3a36aad323452b33c25b5e4e7c8e2a3e"
-dependencies = [
- "bytemuck",
- "dyn-stack",
- "half",
- "libm",
- "num-complex",
- "num-traits",
- "once_cell",
- "paste",
- "pulp",
- "raw-cpuid",
- "rayon",
- "seq-macro",
- "sysctl",
-]
-
-[[package]]
-name = "gemm-f16"
-version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e3df7a55202e6cd6739d82ae3399c8e0c7e1402859b30e4cb780e61525d9486e"
-dependencies = [
- "dyn-stack",
- "gemm-common",
- "gemm-f32",
- "half",
- "num-complex",
- "num-traits",
- "paste",
- "raw-cpuid",
- "rayon",
- "seq-macro",
-]
-
-[[package]]
-name = "gemm-f32"
-version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02e0b8c9da1fbec6e3e3ab2ce6bc259ef18eb5f6f0d3e4edf54b75f9fd41a81c"
-dependencies = [
- "dyn-stack",
- "gemm-common",
- "num-complex",
- "num-traits",
- "paste",
- "raw-cpuid",
- "seq-macro",
-]
-
-[[package]]
-name = "gemm-f64"
-version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "056131e8f2a521bfab322f804ccd652520c79700d81209e9d9275bbdecaadc6a"
-dependencies = [
- "dyn-stack",
- "gemm-common",
- "num-complex",
- "num-traits",
- "paste",
- "raw-cpuid",
- "seq-macro",
-]
-
-[[package]]
 name = "gen-command-docs"
 version = "0.0.0"
 dependencies = [
@@ -5737,12 +5446,6 @@ dependencies = [
  "syn 2.0.118",
  "workspace-hack",
 ]
-
-[[package]]
-name = "generativity"
-version = "1.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2c81fb5260e37854d09d5c87183309fd8c555b75289427884b25660bc87a85e"
 
 [[package]]
 name = "generator"
@@ -5894,114 +5597,6 @@ dependencies = [
 
 [[package]]
 name = "glam"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "333928d5eb103c5d4050533cec0384302db6be8ef7d3cebd30ec6a35350353da"
-
-[[package]]
-name = "glam"
-version = "0.15.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3abb554f8ee44336b72d522e0a7fe86a29e09f839a36022fa869a7dfe941a54b"
-
-[[package]]
-name = "glam"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4126c0479ccf7e8664c36a2d719f5f2c140fbb4f9090008098d2c291fa5b3f16"
-
-[[package]]
-name = "glam"
-version = "0.17.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e01732b97afd8508eee3333a541b9f7610f454bb818669e66e90f5f57c93a776"
-
-[[package]]
-name = "glam"
-version = "0.18.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "525a3e490ba77b8e326fb67d4b44b4bd2f920f44d4cc73ccec50adc68e3bee34"
-
-[[package]]
-name = "glam"
-version = "0.19.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b8509e6791516e81c1a630d0bd7fbac36d2fa8712a9da8662e716b52d5051ca"
-
-[[package]]
-name = "glam"
-version = "0.20.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f43e957e744be03f5801a55472f593d43fabdebf25a4585db250f04d86b1675f"
-
-[[package]]
-name = "glam"
-version = "0.21.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "518faa5064866338b013ff9b2350dc318e14cc4fcd6cb8206d7e7c9886c98815"
-
-[[package]]
-name = "glam"
-version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12f597d56c1bd55a811a1be189459e8fad2bbc272616375602443bdfb37fa774"
-
-[[package]]
-name = "glam"
-version = "0.23.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e4afd9ad95555081e109fe1d21f2a30c691b5f0919c67dfa690a2e1eb6bd51c"
-
-[[package]]
-name = "glam"
-version = "0.24.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5418c17512bdf42730f9032c74e1ae39afc408745ebb2acf72fbc4691c17945"
-
-[[package]]
-name = "glam"
-version = "0.25.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "151665d9be52f9bb40fc7966565d39666f2d1e69233571b71b87791c7e0528b3"
-
-[[package]]
-name = "glam"
-version = "0.27.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e05e7e6723e3455f4818c7b26e855439f7546cf617ef669d1adedb8669e5cb9"
-
-[[package]]
-name = "glam"
-version = "0.28.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "779ae4bf7e8421cf91c0b3b64e7e8b40b862fba4d393f59150042de7c4965a94"
-
-[[package]]
-name = "glam"
-version = "0.29.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8babf46d4c1c9d92deac9f7be466f76dfc4482b6452fc5024b5e8daf6ffeb3ee"
-
-[[package]]
-name = "glam"
-version = "0.30.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19fc433e8437a212d1b6f1e68c7824af3aed907da60afa994e7f542d18d12aa9"
-
-[[package]]
-name = "glam"
-version = "0.31.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "556f6b2ea90b8d15a74e0e7bb41671c9bdf38cd9f78c284d750b9ce58a2b5be7"
-
-[[package]]
-name = "glam"
-version = "0.32.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f70749695b063ecbf6b62949ccccde2e733ec3ecbbd71d467dca4e5c6c97cca0"
-
-[[package]]
-name = "glam"
 version = "0.33.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37bfe73dc8ec21f54d181e5a60554327ec3f1c600c455a75ccbfc65d2106a6c4"
@@ -6046,7 +5641,7 @@ dependencies = [
  "glam 0.33.12",
  "num-traits",
  "serde",
- "simba 0.10.2",
+ "simba",
 ]
 
 [[package]]
@@ -6766,17 +6361,6 @@ dependencies = [
  "js-sys",
  "wasm-bindgen",
  "web-sys",
-]
-
-[[package]]
-name = "interpol"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb58032ba748f4010d15912a1855a8a0b1ba9eaad3395b0c171c09b3b356ae50"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 1.0.109",
 ]
 
 [[package]]
@@ -9917,6 +9501,7 @@ dependencies = [
  "lunco-modelica-document",
  "lunco-modelica-library",
  "lunco-storage",
+ "rayon",
  "rumoca-compile",
  "rumoca-core",
  "rumoca-eval-dae",
@@ -10147,7 +9732,6 @@ dependencies = [
  "rumoca-ir-solve",
  "rumoca-sim",
  "rumoca-solver",
- "rumoca-solver-rk45",
  "workspace-hack",
 ]
 
@@ -12727,7 +12311,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-encoder",
- "wasmparser",
+ "wasmparser 0.241.2",
  "web-sys",
  "web-time",
 ]
@@ -13165,16 +12749,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "matrixmultiply"
-version = "0.3.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a06de3016e9fae57a36fd14dba131fccf49f74b40b7fbdb472f96e361ec71a08"
-dependencies = [
- "autocfg",
- "rawpointer",
-]
-
-[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13347,6 +12921,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "multi-stash"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "685a9ac4b61f4e728e1d2c6a7844609c16527aeb5e6c865915c08e619c16410f"
+
+[[package]]
 name = "multibase"
 version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13449,133 +13029,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nalgebra"
-version = "0.34.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df76ea0ff5c7e6b88689085804d6132ded0ddb9de5ca5b8aeb9eeadc0508a70a"
-dependencies = [
- "approx 0.5.1",
- "glam 0.14.0",
- "glam 0.15.2",
- "glam 0.16.0",
- "glam 0.17.3",
- "glam 0.18.0",
- "glam 0.19.0",
- "glam 0.20.5",
- "glam 0.21.3",
- "glam 0.22.0",
- "glam 0.23.0",
- "glam 0.24.2",
- "glam 0.25.0",
- "glam 0.27.0",
- "glam 0.28.0",
- "glam 0.29.3",
- "glam 0.30.10",
- "glam 0.31.1",
- "glam 0.32.1",
- "matrixmultiply",
- "nalgebra-macros",
- "num-complex",
- "num-rational",
- "num-traits",
- "simba 0.9.1",
- "typenum",
-]
-
-[[package]]
-name = "nalgebra-macros"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "973e7178a678cfd059ccec50887658d482ce16b0aa9da3888ddeab5cd5eb4889"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.118",
-]
-
-[[package]]
-name = "nalgebra-sparse"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df054d7815152d4e66955fc59a1f97f4036e5103134a381b6b54ec55babfa6b7"
-dependencies = [
- "nalgebra",
- "num-traits",
- "pest",
- "pest_derive",
-]
-
-[[package]]
-name = "nano-gemm"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e04345dc84b498ff89fe0d38543d1f170da9e43a2c2bcee73a0f9069f72d081"
-dependencies = [
- "equator 0.2.2",
- "nano-gemm-c32",
- "nano-gemm-c64",
- "nano-gemm-codegen",
- "nano-gemm-core",
- "nano-gemm-f32",
- "nano-gemm-f64",
- "num-complex",
-]
-
-[[package]]
-name = "nano-gemm-c32"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0775b1e2520e64deee8fc78b7732e3091fb7585017c0b0f9f4b451757bbbc562"
-dependencies = [
- "nano-gemm-codegen",
- "nano-gemm-core",
- "num-complex",
-]
-
-[[package]]
-name = "nano-gemm-c64"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9af49a20d58816e6b5ee65f64142e50edb5eba152678d4bb7377fcbf63f8437a"
-dependencies = [
- "nano-gemm-codegen",
- "nano-gemm-core",
- "num-complex",
-]
-
-[[package]]
-name = "nano-gemm-codegen"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6cc8d495c791627779477a2cf5df60049f5b165342610eb0d76bee5ff5c5d74c"
-
-[[package]]
-name = "nano-gemm-core"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d998dfa644de87a0f8660e5ea511d7cb5c33b5a2d9847b7af57a2565105089f0"
-
-[[package]]
-name = "nano-gemm-f32"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "879d962e79bc8952e4ad21ca4845a21132540ed3f5e01184b2ff7f720e666523"
-dependencies = [
- "nano-gemm-codegen",
- "nano-gemm-core",
-]
-
-[[package]]
-name = "nano-gemm-f64"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b9a513473dce7dc00c7e7c318481ca4494034e76997218d8dad51bd9f007a815"
-dependencies = [
- "nano-gemm-codegen",
- "nano-gemm-core",
-]
-
-[[package]]
 name = "nanorand"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13652,9 +13105,10 @@ dependencies = [
 [[package]]
 name = "no-std-compat"
 version = "0.4.1"
-source = "git+https://gitlab.com/jD91mZM2/no-std-compat.git#47a5dfb6b48e8f8bf2fc4f6109c9b75f5c3c0b10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b93853da6d84c2e3c7d730d6473e8817692dd89be387eb01b94d7f108ecb5b8c"
 dependencies = [
- "spin 0.7.2",
+ "spin 0.5.2",
 ]
 
 [[package]]
@@ -13753,17 +13207,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "npyz"
-version = "0.8.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f0e759e014e630f90af745101b614f761306ddc541681e546649068e25ec1b9"
-dependencies = [
- "byteorder",
- "num-bigint",
- "py_literal",
-]
-
-[[package]]
 name = "ntapi"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13797,9 +13240,7 @@ version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495"
 dependencies = [
- "bytemuck",
  "num-traits",
- "rand 0.8.6",
 ]
 
 [[package]]
@@ -14594,7 +14035,7 @@ dependencies = [
  "ordered-float",
  "serde",
  "serde_arrays",
- "simba 0.10.2",
+ "simba",
  "slab",
  "smallvec",
  "spade",
@@ -14622,7 +14063,7 @@ dependencies = [
  "ordered-float",
  "serde",
  "serde_arrays",
- "simba 0.10.2",
+ "simba",
  "slab",
  "smallvec",
  "spade",
@@ -14653,7 +14094,7 @@ dependencies = [
  "rstar",
  "serde",
  "serde_arrays",
- "simba 0.10.2",
+ "simba",
  "slab",
  "smallvec",
  "spade",
@@ -14685,7 +14126,7 @@ dependencies = [
  "rstar",
  "serde",
  "serde_arrays",
- "simba 0.10.2",
+ "simba",
  "slab",
  "smallvec",
  "spade",
@@ -14767,48 +14208,6 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
-
-[[package]]
-name = "pest"
-version = "2.8.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47627dd7305c6a2d6c8c6bcd24c5a4c17dbbf425f4f9c5313e724b38fc9782e9"
-dependencies = [
- "memchr",
- "ucd-trie",
-]
-
-[[package]]
-name = "pest_derive"
-version = "2.8.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b4254325ecad416ab689e27ba51da03ba01a9632bc6e108f5fe7c3c4ad29d58"
-dependencies = [
- "pest",
- "pest_generator",
-]
-
-[[package]]
-name = "pest_generator"
-version = "2.8.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c4c0e91ead7a8f7acecbca6f003fc2e8282b1dbe2dd9c9d2f16aba42995e0a7"
-dependencies = [
- "pest",
- "pest_meta",
- "proc-macro2",
- "quote",
- "syn 2.0.118",
-]
-
-[[package]]
-name = "pest_meta"
-version = "2.8.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9744bc48116fee06334924bb5f2bad41eed5e89bd26e29b0b799f9a3f82c210"
-dependencies = [
- "pest",
-]
 
 [[package]]
 name = "petgraph"
@@ -15186,22 +14585,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "private-gemm-x86"
-version = "0.1.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0af8c3e5087969c323f667ccb4b789fa0954f5aa650550e38e81cf9108be21b5"
-dependencies = [
- "crossbeam",
- "defer",
- "interpol",
- "num_cpus",
- "raw-cpuid",
- "rayon",
- "spindle",
- "sysctl",
-]
-
-[[package]]
 name = "proc-macro-crate"
 version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -15285,46 +14668,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "pulp"
-version = "0.22.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "046aa45b989642ec2e4717c8e72d677b13edd831a4d3b6cf37d9a3e54912496a"
-dependencies = [
- "bytemuck",
- "cfg-if",
- "libm",
- "num-complex",
- "paste",
- "pulp-wasm-simd-flag",
- "raw-cpuid",
- "reborrow",
- "version_check",
-]
-
-[[package]]
-name = "pulp-wasm-simd-flag"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d8f70e07b9c3962945a74e59ca1c511bba65b6419468acc217c457d93f3c740"
-
-[[package]]
 name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
-
-[[package]]
-name = "py_literal"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "102df7a3d46db9d3891f178dcc826dc270a6746277a9ae6436f8d29fd490a8e1"
-dependencies = [
- "num-bigint",
- "num-complex",
- "num-traits",
- "pest",
- "pest_derive",
-]
 
 [[package]]
 name = "pyo3"
@@ -15387,18 +14734,6 @@ dependencies = [
  "pyo3-build-config",
  "quote",
  "syn 2.0.118",
-]
-
-[[package]]
-name = "qd"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15f1304a5aecdcfe9ee72fbba90aa37b3aa067a69d14cb7f3d9deada0be7c07c"
-dependencies = [
- "bytemuck",
- "libm",
- "num-traits",
- "pulp",
 ]
 
 [[package]]
@@ -15628,16 +14963,6 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "rand_distr"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a8615d50dcf34fa31f7ab52692afec947c4dd0ab803cc87cb3b0b4570ff7463"
-dependencies = [
- "num-traits",
- "rand 0.9.4",
-]
-
-[[package]]
-name = "rand_distr"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4d431c2703ccf129de4d45253c03f49ebb22b97d6ad79ee3ecfc7e3f4862c1d8"
@@ -15717,12 +15042,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rawpointer"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60a357793950651c4ed0f3f52338f53b2f809f32d83a07f72909fa13e4c6c1e3"
-
-[[package]]
 name = "rayon"
 version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -15790,12 +15109,6 @@ dependencies = [
  "font-types 0.12.7",
  "once_cell",
 ]
-
-[[package]]
-name = "reborrow"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03251193000f4bd3b042892be858ee50e8b3719f2b08e5833ac4353724632430"
 
 [[package]]
 name = "rectangle-pack"
@@ -15971,11 +15284,11 @@ dependencies = [
 [[package]]
 name = "rhai"
 version = "1.25.1"
-source = "git+https://github.com/LunCoSim/rhai?rev=1746fa4994dd29b25f06894be8706efe71eff68d#1746fa4994dd29b25f06894be8706efe71eff68d"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd4dd0f8c36625202a4ba553c416c19b719947cd2a31d1bda06126e4a5727daf"
 dependencies = [
  "ahash",
  "bitflags 2.13.0",
- "libm",
  "no-std-compat",
  "num-traits",
  "once_cell",
@@ -15991,7 +15304,8 @@ dependencies = [
 [[package]]
 name = "rhai_codegen"
 version = "3.2.0"
-source = "git+https://github.com/LunCoSim/rhai?rev=1746fa4994dd29b25f06894be8706efe71eff68d#1746fa4994dd29b25f06894be8706efe71eff68d"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3cd3a7535e50bf36857e7be7bec276d334e8c2dfa469c2201226fd01638ea5ca"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -16093,7 +15407,7 @@ dependencies = [
 [[package]]
 name = "rumoca-compile"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "anyhow",
  "bincode 1.3.3",
@@ -16124,11 +15438,13 @@ dependencies = [
 [[package]]
 name = "rumoca-core"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "indexmap",
  "libm",
  "miette",
+ "num-rational",
+ "num-traits",
  "rustc-hash 2.1.3",
  "serde",
 ]
@@ -16136,7 +15452,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-ast"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-ast",
@@ -16146,7 +15462,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-dae"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-dae",
@@ -16158,7 +15474,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-flat"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -16171,7 +15487,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-galec"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-galec",
@@ -16181,10 +15497,9 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-solve"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "indexmap",
- "nalgebra",
  "rumoca-core",
  "rumoca-ir-solve",
  "serde",
@@ -16194,7 +15509,7 @@ dependencies = [
 [[package]]
 name = "rumoca-exec-cranelift"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -16212,23 +15527,23 @@ dependencies = [
 [[package]]
 name = "rumoca-exec-wasm"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "js-sys",
- "libm",
  "miniz_oxide",
  "rumoca-core",
  "rumoca-eval-solve",
  "rumoca-ir-solve",
  "wasm-bindgen",
  "wasm-encoder",
- "wasmparser",
+ "wasmi",
+ "wasmparser 0.241.2",
 ]
 
 [[package]]
 name = "rumoca-ir-ast"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -16239,7 +15554,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-dae"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "rumoca-core",
  "rustc-hash 2.1.3",
@@ -16250,7 +15565,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-flat"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -16262,7 +15577,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-galec"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "rumoca-core",
  "rustc-hash 2.1.3",
@@ -16273,7 +15588,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-solve"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "bincode 1.3.3",
  "blake3",
@@ -16289,15 +15604,20 @@ dependencies = [
 [[package]]
 name = "rumoca-mat"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "flate2",
 ]
 
 [[package]]
+name = "rumoca-pass-schedule"
+version = "0.11.1"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
+
+[[package]]
 name = "rumoca-pass-workspace"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "rumoca-ir-solve",
 ]
@@ -16305,7 +15625,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-autodiff"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-ast",
@@ -16315,7 +15635,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-codegen"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "indexmap",
  "miette",
@@ -16329,6 +15649,7 @@ dependencies = [
  "rumoca-ir-flat",
  "rumoca-ir-galec",
  "rumoca-ir-solve",
+ "rumoca-pass-schedule",
  "rumoca-pass-workspace",
  "rumoca-phase-solve",
  "self_cell",
@@ -16340,7 +15661,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-dae"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "miette",
  "rumoca-core",
@@ -16354,7 +15675,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-flatten"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "indexmap",
  "miette",
@@ -16370,7 +15691,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-instantiate"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "indexmap",
  "miette",
@@ -16385,7 +15706,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-parse"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "anyhow",
  "indexmap",
@@ -16400,7 +15721,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-resolve"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "indexmap",
  "miette",
@@ -16412,7 +15733,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-solve"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "indexmap",
  "rayon",
@@ -16432,7 +15753,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-structural"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -16445,7 +15766,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-typecheck"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "rumoca-core",
  "rumoca-eval-ast",
@@ -16458,7 +15779,7 @@ dependencies = [
 [[package]]
 name = "rumoca-sim"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "indexmap",
  "libc",
@@ -16471,9 +15792,6 @@ dependencies = [
  "rumoca-phase-solve",
  "rumoca-phase-structural",
  "rumoca-solver",
- "rumoca-solver-diffsol",
- "rumoca-solver-rk45",
- "rumoca-solver-velimplicit",
  "self_cell",
  "serde",
  "serde_json",
@@ -16485,12 +15803,10 @@ dependencies = [
 [[package]]
 name = "rumoca-solver"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
- "faer",
  "indexmap",
  "instant",
- "nalgebra",
  "rumoca-core",
  "rumoca-eval-solve",
  "rumoca-exec-wasm",
@@ -16503,40 +15819,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "rumoca-solver-diffsol"
-version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
-dependencies = [
- "diffsol",
- "rumoca-solver",
- "self_cell",
-]
-
-[[package]]
-name = "rumoca-solver-rk45"
-version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
-dependencies = [
- "rumoca-solver",
-]
-
-[[package]]
-name = "rumoca-solver-velimplicit"
-version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
-dependencies = [
- "rumoca-solver",
-]
-
-[[package]]
 name = "rumoca-tool-build-info"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 
 [[package]]
 name = "rumoca-tool-fmt"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "rumoca-compile",
  "rumoca-core",
@@ -16547,7 +15837,7 @@ dependencies = [
 [[package]]
 name = "rumoca-tool-lint"
 version = "0.11.1"
-source = "git+https://github.com/LunCoSim/rumoca?rev=6e2b83074f0031749daa790de36287507531875f#6e2b83074f0031749daa790de36287507531875f"
+source = "git+https://github.com/CogniPilot/rumoca?rev=19543773b2ea8dab6fc63d4404c8e2d2868037e0#19543773b2ea8dab6fc63d4404c8e2d2868037e0"
 dependencies = [
  "rumoca-compile",
  "rumoca-core",
@@ -16753,15 +16043,6 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "safe_arch"
-version = "0.7.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96b02de82ddbe1b636e6170c21be622223aea188ef2e139be0a5b219ec215323"
-dependencies = [
- "bytemuck",
-]
-
-[[package]]
-name = "safe_arch"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "42c6efa15875e6ecb39ca61fb0b0c1a40b84fac5a5ffe71eef7d1000c8eb3f5f"
@@ -16914,12 +16195,6 @@ name = "send_wrapper"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd0b0ec5f1c1ca621c432a25813d8d60c88abe6d3e08a3eb9cf37d97a0fe3d73"
-
-[[package]]
-name = "seq-macro"
-version = "0.3.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1bc711410fbe7399f390ca1c3b60ad0f53f80e95c5eb935e52268a0e2cd49acc"
 
 [[package]]
 name = "serde"
@@ -17160,19 +16435,6 @@ dependencies = [
 
 [[package]]
 name = "simba"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c99284beb21666094ba2b75bbceda012e610f5479dfcc2d6e2426f53197ffd95"
-dependencies = [
- "approx 0.5.1",
- "num-complex",
- "num-traits",
- "paste",
- "wide 0.7.33",
-]
-
-[[package]]
-name = "simba"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1a7200d82ff1c7b4235efd12f11e2537a402c91cf83a5cb97ce80eef787fde7"
@@ -17181,7 +16443,7 @@ dependencies = [
  "libm",
  "num-complex",
  "num-traits",
- "wide 1.7.1",
+ "wide",
 ]
 
 [[package]]
@@ -17402,9 +16664,15 @@ dependencies = [
 
 [[package]]
 name = "spin"
-version = "0.7.2"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9335ac53859132805f619b68dab9229ec74e45ad9c92d5edca2a80240806eb65"
+checksum = "6e63cff320ae2c57904679ba7cb63280a3dc4613885beafb148ee7bf9aa9042d"
+
+[[package]]
+name = "spin"
+version = "0.9.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 
 [[package]]
 name = "spin"
@@ -17413,19 +16681,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0134f9043ed38b087ac4f7d4af44c79e2c9e5094421fe3164f435ce585953b10"
 dependencies = [
  "portable-atomic",
-]
-
-[[package]]
-name = "spindle"
-version = "0.2.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "673aaca3d8aa5387a6eba861fbf984af5348d9df5d940c25c6366b19556fdf64"
-dependencies = [
- "atomic-wait",
- "crossbeam",
- "equator 0.4.2",
- "loom",
- "rayon",
 ]
 
 [[package]]
@@ -17504,6 +16759,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6637bab7722d379c8b41ba849228d680cc12d0a45ba1fa2b48f2a30577a06731"
 dependencies = [
  "float-cmp",
+]
+
+[[package]]
+name = "string-interner"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23de088478b31c349c9ba67816fa55d9355232d63c3afea8bf513e31f0f1d2c0"
+dependencies = [
+ "hashbrown 0.15.5",
+ "serde",
 ]
 
 [[package]]
@@ -17681,20 +16946,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "sysctl"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01198a2debb237c62b6826ec7081082d951f46dbb64b0e8c7649a452230d1dfc"
-dependencies = [
- "bitflags 2.13.0",
- "byteorder",
- "enum-as-inner",
- "libc",
- "thiserror 1.0.69",
- "walkdir",
 ]
 
 [[package]]
@@ -18604,12 +17855,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "214ca0b2191785cbc06209b9ca1861e048e39b5ba33574b3cedd58363d5bb5f6"
 
 [[package]]
-name = "ucd-trie"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2896d95c02a80c6d6a5d6e953d479f5ddf2dfdb6a244441010e373ac0fb88971"
-
-[[package]]
 name = "uds_windows"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -19140,7 +18385,61 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e01164c9dda68301e34fdae536c23ed6fe90ce6d97213ccc171eebbd3d02d6b8"
 dependencies = [
  "leb128fmt",
- "wasmparser",
+ "wasmparser 0.241.2",
+]
+
+[[package]]
+name = "wasmi"
+version = "0.46.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c602dd253549139314b217cb18557ac290135ed25a3d806c81d73db6b0effd49"
+dependencies = [
+ "arrayvec",
+ "multi-stash",
+ "smallvec",
+ "spin 0.9.9",
+ "wasmi_collections",
+ "wasmi_core",
+ "wasmi_ir",
+ "wasmparser 0.228.0",
+]
+
+[[package]]
+name = "wasmi_collections"
+version = "0.46.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "001f3a73d68df33e164c935fd64a4bf63bcd6cd6a6e88ae0e4328fd5aff1b7a7"
+dependencies = [
+ "string-interner",
+]
+
+[[package]]
+name = "wasmi_core"
+version = "0.46.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "909e4dcf38f60274b2d098802371e232d92c2c612b0b47a0016ec5234a3f425d"
+dependencies = [
+ "downcast-rs 2.0.2",
+ "libm",
+]
+
+[[package]]
+name = "wasmi_ir"
+version = "0.46.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab7c61bb8aa9de5b09fb63f95649af9d206f3a912b54508756a827f29eae678"
+dependencies = [
+ "wasmi_core",
+]
+
+[[package]]
+name = "wasmparser"
+version = "0.228.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4abf1132c1fdf747d56bbc1bb52152400c70f336870f968b85e89ea422198ae3"
+dependencies = [
+ "bitflags 2.13.0",
+ "indexmap",
 ]
 
 [[package]]
@@ -19686,22 +18985,12 @@ dependencies = [
 
 [[package]]
 name = "wide"
-version = "0.7.33"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ce5da8ecb62bcd8ec8b7ea19f69a51275e91299be594ea5cc6ef7819e16cd03"
-dependencies = [
- "bytemuck",
- "safe_arch 0.7.4",
-]
-
-[[package]]
-name = "wide"
 version = "1.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d920ac99c3c8edce110cb8d07dbb324d6d026011dce85b1e9355b70f0adacc4f"
 dependencies = [
  "bytemuck",
- "safe_arch 1.2.0",
+ "safe_arch",
 ]
 
 [[package]]
@@ -19840,21 +19129,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
 dependencies = [
  "windows-link",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.42.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a3e1820f08b8513f676f7ab6c1f99ff312fb97b553d30ff4dd86f9f15728aa7"
-dependencies = [
- "windows_aarch64_gnullvm 0.42.2",
- "windows_aarch64_msvc 0.42.2",
- "windows_i686_gnu 0.42.2",
- "windows_i686_msvc 0.42.2",
- "windows_x86_64_gnu 0.42.2",
- "windows_x86_64_gnullvm 0.42.2",
- "windows_x86_64_msvc 0.42.2",
 ]
 
 [[package]]
@@ -20389,8 +19663,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "rand 0.10.2",
- "rand 0.8.6",
- "rand_core 0.6.4",
  "raw-window-handle",
  "regex",
  "regex-automata",
@@ -20427,7 +19699,6 @@ dependencies = [
  "tracing-core",
  "ttf-parser",
  "twox-hash 2.1.2",
- "typenum",
  "unicode-properties",
  "ureq",
  "url",
@@ -20440,7 +19711,7 @@ dependencies = [
  "wgpu-core",
  "wgpu-hal",
  "wgpu-types",
- "wide 1.7.1",
+ "wide",
  "winit",
  "winnow 1.0.3",
  "writeable",

@@ -77,7 +77,7 @@ pub fn default_log_filter() -> String {
 
 fn log_filter(profile_native_entries: bool) -> String {
     let mut filter = String::from(
-        "wgpu=error,naga=warn,cranelift=warn,cranelift_jit=warn,cranelift_codegen=warn,diffsol=warn,info",
+        "wgpu=error,naga=warn,cranelift=warn,cranelift_jit=warn,cranelift_codegen=warn,info",
     );
     if profile_native_entries {
         filter.push_str(",rumoca_exec_cranelift::native_entry=debug");

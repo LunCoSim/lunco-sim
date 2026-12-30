@@ -1031,7 +1031,7 @@ pub fn stepper_options_from_bounds(
     let params = solver::SolverParams {
         atol: bounds.tolerance.unwrap_or(DEFAULT_TOLERANCE),
         rtol: bounds.tolerance.unwrap_or(DEFAULT_TOLERANCE),
-        // `h0` is the solver's initial step on the diffsol path.
+        // `h0` is the solver's initial step on the BDF path.
         h0: bounds.h0,
         t_start: bounds.t_start,
         t_end: bounds.t_end,

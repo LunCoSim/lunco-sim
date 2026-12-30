@@ -51,7 +51,7 @@ fn simulation_dependencies(me, ctx) {
 }
 
 fn dec(digits) {
-    let scale = 10.0 ** digits;
+    let scale = pow(10.0, digits);
     ((this * scale).round() / scale).to_string()
 }
 

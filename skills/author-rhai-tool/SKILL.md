@@ -118,7 +118,8 @@ boundary. The bridge accepts native vectors in `cmd`, `query`, and `set` and
 lowers them once; unknown custom values must be rejected, never
 stringified or changed into `null`. Rhai's built-in scalar math (`sin`, `cos`,
 `exp`, `sqrt`, `atan(x, y)`, and related functions) is already Rust-backed, so do
-not shadow those names in a tool.
+not shadow those names in a tool. Write powers as `pow(x, y)`; the operators
+`**` and `**=` are deprecated, because their last digit depends on the computer.
 
 For reusable mechanical/CAD policy, compose
 `assets/scripting/tools/mechanical_relations.rhai` instead of adding a

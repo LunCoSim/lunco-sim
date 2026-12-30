@@ -22,7 +22,7 @@ loop, `SimComponent`/`SimConnection`, USD-driven wires), [`14-simulation-layers.
 
 Two of the asks pull in opposite directions:
 
-- **"Proper solvers."** Rumoca's solvers are **adaptive implicit** (BDF / diffsol).
+- **"Proper solvers."** Rumoca's solvers are **adaptive implicit** (BDF).
   They pick step size from per-machine floating-point error estimates, so the
   same model on two peers takes different steps. The trajectory is *correct* but
   **not bit-reproducible across machines**.

@@ -100,7 +100,7 @@ fn on_tick(me, ctx) {
         drive(rover, 0.5, 0.0);
         if this.elapsed < DRIVEN_S { return; }
         let here = world_pos(rover);
-        let travel = ((here[0] - this.start[0]) ** 2.0 + (here[2] - this.start[2]) ** 2.0).sqrt();
+        let travel = hypot(here[0] - this.start[0], here[2] - this.start[2]);
         this.checks.push(t_true(travel > 0.5, "traction moves the rover, travelled " + travel + " m"));
         this.phase = "braking";
         return;
@@ -109,7 +109,7 @@ fn on_tick(me, ctx) {
     if this.elapsed < STOPPED_S - dt() * 1.5 { this.last = world_pos(rover); return; }
     let here = world_pos(rover);
     if this.elapsed < STOPPED_S { this.last = here; return; }
-    let speed = ((here[0] - this.last[0]) ** 2.0 + (here[2] - this.last[2]) ** 2.0).sqrt() / dt();
+    let speed = hypot(here[0] - this.last[0], here[2] - this.last[2]) / dt();
     this.checks.push(t_true(speed < 0.02, "the brakes stop the rover, still at " + speed + " m/s"));
     this.check_support("after braking");
     this.finish();

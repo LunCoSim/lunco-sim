@@ -267,7 +267,8 @@ headless or windowed; the fields and the `dropped == 0` rule are in
 
 One reference holds for every computer. A last-bit difference on another system
 is a fault: look for a standard-library `sin`, `powf` or `exp` in simulation code
-(`scripts/check_portable_math.sh`) or a kernel chosen by processor type.
+(`scripts/check_portable_math.sh`), a script that uses `**` instead of
+`pow(x, y)`, or a kernel chosen by processor type.
 `scripts/check_same_bits.sh` imitates another computer on this one.
 
 When refreshing that reference, capture an identified pre-change production

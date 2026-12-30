@@ -13,6 +13,11 @@ mod interface;
 #[cfg(not(target_arch = "wasm32"))]
 mod compiler_heartbeat;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod worker_threads;
+#[cfg(not(target_arch = "wasm32"))]
+pub use worker_threads::start_compiler_threads;
+
 #[cfg(test)]
 mod interface_tests;
 
@@ -556,6 +561,8 @@ impl ModelicaCompiler {
     /// authored source-root declaration instead of making construction scan
     /// or select a particular library.
     pub fn new() -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        start_compiler_threads();
         Self {
             session: Session::new(SessionConfig::default()),
             last_compile_diagnostics: None,

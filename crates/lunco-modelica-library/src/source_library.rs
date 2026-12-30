@@ -74,7 +74,7 @@ pub const SOURCE_LIBRARY_MANIFEST_FILE_NAME: &str = "manifest.json";
 /// Filename of the generated native source-library parse bundle.
 /// The version is part of the name: a bundle of another layout is absent, and
 /// the library is prepared again.
-pub const PARSED_LIBRARY_BUNDLE_FILE_NAME: &str = "parsed-library-v2.bin";
+pub const PARSED_LIBRARY_BUNDLE_FILE_NAME: &str = "parsed-library-v3.bin";
 
 /// Return the cache directory owned by the Modelica source library.
 pub fn source_library_cache_dir() -> PathBuf {

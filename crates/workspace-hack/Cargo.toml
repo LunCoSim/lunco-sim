@@ -117,7 +117,7 @@ memchr = { version = "2" }
 miniz_oxide = { version = "0.8", features = ["simd"] }
 naga-types = { version = "30", default-features = false, features = ["deserialize", "serialize", "std"] }
 nonmax = { version = "0.5" }
-num-complex = { version = "0.4", features = ["bytemuck"] }
+num-complex = { version = "0.4" }
 num-traits = { version = "0.2", features = ["i128", "libm"] }
 once_cell = { version = "1", features = ["portable-atomic"] }
 openusd = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797eadfdb5e8759cb060b7733b7fc962747e", default-features = false, features = ["serde"] }
@@ -129,8 +129,8 @@ quote = { version = "1" }
 raw-window-handle = { version = "0.6", default-features = false, features = ["std"] }
 regex-automata = { version = "0.4" }
 regex-syntax = { version = "0.8" }
-rhai = { git = "https://github.com/LunCoSim/rhai", rev = "1746fa4994dd29b25f06894be8706efe71eff68d", features = ["internals", "metadata", "portable_math", "sync"] }
-rumoca-eval-solve = { git = "https://github.com/LunCoSim/rumoca", rev = "6e2b83074f0031749daa790de36287507531875f", features = ["wire-replay"] }
+rhai = { version = "1", features = ["internals", "metadata", "sync"] }
+rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0", features = ["wire-replay"] }
 rustc-hash = { version = "1" }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["alloc", "derive", "rc"] }
@@ -156,7 +156,6 @@ toml_writer = { version = "1" }
 tracing = { version = "0.1" }
 tracing-core = { version = "0.1" }
 twox-hash = { version = "2", default-features = false, features = ["xxhash32", "xxhash64"] }
-typenum = { version = "1", default-features = false, features = ["const-generics"] }
 ureq = { version = "3", default-features = false, features = ["gzip", "rustls"] }
 url = { version = "2" }
 uuid = { version = "1", features = ["serde", "v4"] }
@@ -261,7 +260,7 @@ memchr = { version = "2" }
 miniz_oxide = { version = "0.8", features = ["simd"] }
 naga-types = { version = "30", default-features = false, features = ["deserialize", "serialize", "std"] }
 nonmax = { version = "0.5" }
-num-complex = { version = "0.4", features = ["bytemuck"] }
+num-complex = { version = "0.4" }
 num-traits = { version = "0.2", features = ["i128", "libm"] }
 once_cell = { version = "1", features = ["portable-atomic"] }
 openusd = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797eadfdb5e8759cb060b7733b7fc962747e", default-features = false, features = ["serde"] }
@@ -273,8 +272,8 @@ quote = { version = "1" }
 raw-window-handle = { version = "0.6", default-features = false, features = ["std"] }
 regex-automata = { version = "0.4" }
 regex-syntax = { version = "0.8" }
-rhai = { git = "https://github.com/LunCoSim/rhai", rev = "1746fa4994dd29b25f06894be8706efe71eff68d", features = ["internals", "metadata", "portable_math", "sync"] }
-rumoca-eval-solve = { git = "https://github.com/LunCoSim/rumoca", rev = "6e2b83074f0031749daa790de36287507531875f", features = ["wire-replay"] }
+rhai = { version = "1", features = ["internals", "metadata", "sync"] }
+rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0", features = ["wire-replay"] }
 rustc-hash = { version = "1" }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["alloc", "derive", "rc"] }
@@ -300,7 +299,6 @@ toml_writer = { version = "1" }
 tracing = { version = "0.1" }
 tracing-core = { version = "0.1" }
 twox-hash = { version = "2", default-features = false, features = ["xxhash32", "xxhash64"] }
-typenum = { version = "1", default-features = false, features = ["const-generics"] }
 ureq = { version = "3", default-features = false, features = ["gzip", "rustls"] }
 url = { version = "2" }
 uuid = { version = "1", features = ["serde", "v4"] }
@@ -339,10 +337,7 @@ linux-raw-sys = { version = "0.12", default-features = false, features = ["auxve
 mio = { version = "1", features = ["net", "os-ext"] }
 nix = { version = "0.31", default-features = false, features = ["event", "ioctl", "signal"] }
 nom = { version = "7" }
-num-complex = { version = "0.4", default-features = false, features = ["rand"] }
-rand-93f6ce9d446188ac = { package = "rand", version = "0.10" }
-rand-c38e5c1d305a1b54 = { package = "rand", version = "0.8" }
-rand_core = { version = "0.6", default-features = false, features = ["std"] }
+rand = { version = "0.10" }
 regex = { version = "1" }
 rustix = { version = "1", features = ["event", "net", "pipe", "process", "shm", "system", "termios", "time"] }
 scopeguard = { version = "1" }
@@ -386,14 +381,11 @@ linux-raw-sys = { version = "0.12", default-features = false, features = ["auxve
 mio = { version = "1", features = ["net", "os-ext"] }
 nix = { version = "0.31", default-features = false, features = ["event", "ioctl", "signal"] }
 nom = { version = "7" }
-num-complex = { version = "0.4", default-features = false, features = ["rand"] }
-rand-93f6ce9d446188ac = { package = "rand", version = "0.10" }
-rand-c38e5c1d305a1b54 = { package = "rand", version = "0.8" }
-rand_core = { version = "0.6", default-features = false, features = ["std"] }
+rand = { version = "0.10" }
 regex = { version = "1" }
 rustix = { version = "1", features = ["event", "net", "pipe", "process", "shm", "system", "termios", "time"] }
 scopeguard = { version = "1" }
-syn-dff4ba8e3ae991db = { package = "syn", version = "1", features = ["extra-traits", "full", "visit"] }
+syn-dff4ba8e3ae991db = { package = "syn", version = "1", features = ["extra-traits", "visit"] }
 tracing = { version = "0.1", default-features = false, features = ["log"] }
 ttf-parser = { version = "0.25", features = ["gvar-alloc", "no-std-float"] }
 unicode-properties = { version = "0.1", default-features = false, features = ["emoji", "general-category"] }

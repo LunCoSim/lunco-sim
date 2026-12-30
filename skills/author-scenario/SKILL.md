@@ -297,6 +297,8 @@ in Modelica, and do not turn the recipe into an `on_tick` loop. See the
   `world_rotation_quat`, lowering with `vec3_array`/`quat_array` only at a
   command, telemetry, or USD-literal boundary. Reimplementing one in rhai is
   how four scripts ended up with four copies of the same broken `acos` guard.
+- **Write powers as `pow(x, y)`.** The operators `**` and `**=` are deprecated:
+  their last digit depends on the computer, and `--validate` warns about them.
 - A scenario **senses and decides**; it drives via high-level verbs
   (`nav_to`, `drive`, `cmd`), reacts to events, and sequences phases.
 

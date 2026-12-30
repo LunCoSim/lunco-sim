@@ -46,27 +46,6 @@ fn run() {
     #[cfg(not(target_arch = "wasm32"))]
     install_panic_hook();
 
-    // ── Native-only: cap rumoca's compiler parallelism ──────────────
-    //
-    // Rumoca builds its own parser pool with bounded concurrency and 16 MB
-    // stacks. Reserve capacity for Bevy; cap parsing at two threads on small
-    // machines. No Rayon pool is configured on wasm.
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let n_cpus = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4);
-        let compile_threads = if n_cpus <= 4 {
-            2
-        } else {
-            n_cpus.saturating_sub(2)
-        };
-        rumoca_compile::parallelism::set_compiler_parallelism(compile_threads);
-        eprintln!(
-            "[lunica] rumoca compiler parallelism set to {compile_threads} threads (of {n_cpus} CPUs)"
-        );
-    }
-
     // ── wasm-only: route panics to the browser console ──────────────
     #[cfg(target_arch = "wasm32")]
     console_error_panic_hook::set_once();
@@ -306,12 +285,12 @@ fn default_plugins(headless: bool) -> bevy::app::PluginGroupBuilder {
     group.build()
 }
 
-/// Quietened log filter for the headless compile server (rumoca JIT + diffsol
-/// per-step noise downgraded to warn). The windowed GUI keeps Bevy's default
+/// Quietened log filter for the headless compile server (Cranelift noise
+/// downgraded to warn). The windowed GUI keeps Bevy's default
 /// `LogPlugin`.
 fn headless_log() -> bevy::log::LogPlugin {
     bevy::log::LogPlugin {
-        filter: "cranelift=warn,cranelift_jit=warn,cranelift_codegen=warn,diffsol=warn,info".into(),
+        filter: "cranelift=warn,cranelift_jit=warn,cranelift_codegen=warn,info".into(),
         ..default()
     }
 }
