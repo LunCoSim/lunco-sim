@@ -11,8 +11,8 @@ New reusable production models should normally live in
 
 The runtime parser intentionally supports the project subset of Modelica. Use a
 local type name inside the same package and a fully qualified name such as
-`LunCo.Electrical.Pin` across packages. A model that uses a package only through
-function calls must `import` those functions; see
+`LunCo.Electrical.Pin` across packages. Dotted function calls select their
+library; `import` a constant that you read from another package. See
 [how library packages load](../../skills/run-modelica/SKILL.md#which-library-packages-load).
 
 Do not copy assembly topology into a rover-level model. Reference component
@@ -101,9 +101,25 @@ air.
 over Mach number and cross-flow drag across it, at any angle to the flow. It takes
 the air density and speed of sound, the wind, and the rigid body's `quat_*` and
 `velocity_*`, and gives `force_x/y/z` and `torque_x/y/z` in world axes, which are the
-names and axes of the rigid body's ports. The body's nose is its +Y. Lift, control
-surfaces, damping of a turning body and heating are not modelled.
-`assets/scenes/tests/atmosphere_aero.usda` is the gate.
+names and axes of the rigid body's ports. The body's nose is its +Y. With `rate_*`
+wired, the air also slows the turning, by an estimate. `ControlSurfaces` gives the
+steering torque and force of fins or flaps: wire its `pressure` to the drag model's
+`dynamic_pressure_along` for grid fins, or `dynamic_pressure_across` for the flaps of a
+stage that falls belly first. Lift of the body, stall, and heating are not modelled.
+`assets/scenes/tests/atmosphere_aero.usda` and `stage_parts.usda` are the gates.
+
+`LunCo.Propulsion.GimballedCluster` is a stage's engines as one force: groups that start
+and stop, throttle floor, gimbal limit, engines that fail, propellant, mass and inertia
+(gate: `stage_parts.usda`). `LunCo.GNC.GatedLandingGuidance` flies a powered landing from
+the braking burn through a gate to cutoff on the ground, and asks for a thrust and a
+torque in scene axes. Its defaults fit a lander of 500 kg; the landing point's height is a
+parameter, not read from the terrain. `Examples/LanderInFlight.mo` shows both together, and
+`gated_landing.usda` is the gate, with a landing that must fail.
+
+`LunCo/Effects/` has pictures of physical effects: entry shock layer, heat shield
+tile, clouds, vent puff, cold-wall fog and dust in vacuum. `LunCo/Mechanisms/` has
+`MotorTravel` (runs a joint's motor to its end and back and stops at an overload)
+and `RopeLength` (ropes that a platform hangs from).
 
 ## Library version and interface changes
 
@@ -123,6 +139,21 @@ commit.
 The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
+
+### 2.6.0 (2026-12-30)
+
+- Added `LunCo.GNC.GatedLandingGuidance`, `LunCo.Propulsion.GimballedCluster` and
+  `LunCo.Aerodynamics.ControlSurfaces`, with examples.
+- `LunCo.Aerodynamics.SlenderBodyDrag` gained the inputs `rate_x/y/z`, the parameter
+  `turning_damping` and the outputs `dynamic_pressure_along` and
+  `dynamic_pressure_across`. With the rates left at zero, its forces are unchanged.
+
+### 2.5.0 (2026-12-30)
+
+- `LunCo.Effects.HeatShieldTile` gained the parameter `tile_fitted`: 0 models a place
+  where the tile is lost and the steel meets the stream.
+- Added `LunCo.Mechanisms` with `MotorTravel` and `RopeLength`, and the model
+  `LunCo.Effects.VacuumDust` (`1c586cac7`).
 
 ### 2.4.0 (2026-12-27)
 

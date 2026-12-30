@@ -30,6 +30,7 @@ pub mod assembly;
 pub mod avian_backend;
 pub mod body_mass;
 pub mod contact_limit;
+pub mod contact_reduction;
 pub mod drive;
 pub mod escape;
 pub mod force_ports;
@@ -64,6 +65,7 @@ pub use contact_limit::{
     ContactLimitPlugin, ContactPenetrationLimit, ContactViolation, ContactViolations,
     ContactViolationsChanged, DEFAULT_CONTACT_PENETRATION_LIMIT_M,
 };
+pub use contact_reduction::{ContactReduction, ContactReductionPlugin, ContactTriangleLimit};
 pub use escape::{
     EscapeDiagnosticPlugin, FiniteWorldEscapeGuard, PhysicsObjectPaused, UnboundedPhysicsDomain,
     WorldBounds, pause_physics_connections, pause_physics_members,
@@ -1349,6 +1351,7 @@ impl Plugin for PhysicsGatePlugin {
             .add_plugins((
                 escape::EscapeDiagnosticPlugin,
                 contact_limit::ContactLimitPlugin,
+                contact_reduction::ContactReductionPlugin,
                 scene_tuning::SceneTuningPlugin,
                 structural::StructuralLimitsPlugin,
             ))

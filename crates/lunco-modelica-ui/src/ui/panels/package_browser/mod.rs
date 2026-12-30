@@ -108,7 +108,7 @@ pub fn on_source_bundle_became_ready(
 }
 
 /// Tree id of the bundled examples, which the editor index describes.
-const BUNDLED_ROOT: &str = "bundled_root";
+pub(crate) const BUNDLED_ROOT: &str = "bundled_root";
 
 /// Show the editor index of the library on the bundled examples: that it is
 /// still being prepared, its tree once it is ready, or why it failed. The flat

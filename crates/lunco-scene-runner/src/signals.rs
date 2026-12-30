@@ -8,7 +8,8 @@
 use std::path::PathBuf;
 
 use bevy::prelude::*;
-use lunco_usd_bevy_scene::signals::RecordSignals;
+use lunco_luncosim_core::launch_options::similar_names;
+use lunco_usd_bevy_scene::signals::{RecordSignals, StageCheck};
 
 /// The simulated seconds whose steps are kept, both ends included.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -97,7 +98,15 @@ pub(crate) fn install(app: &mut App, request: SignalRequest) {
 /// The first requested signal that the ready scene does not have.
 pub(crate) fn missing_signal(world: &World) -> Option<String> {
     let log = world.get_resource::<StepSignals>()?;
-    log.request.signals.read(world).err()
+    log.request.signals.read(world, similar_names).err()
+}
+
+/// What the composed stage says about the request, `None` while no stage is
+/// composed. The scene's scripts start after the signals are checked, so none
+/// of them can add a prim or a port in time.
+pub(crate) fn check_stage(world: &World) -> Option<StageCheck> {
+    let log = world.get_resource::<StepSignals>()?;
+    log.request.signals.check_stage(world, false, similar_names)
 }
 
 fn sample_step(world: &mut World) {

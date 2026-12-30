@@ -1264,7 +1264,8 @@ pub struct ScenarioDriver<R: ScenarioRuntime> {
     presented_recording_step: Option<HeldRecordingStep>,
 }
 
-/// One simulated instant of a held recording clock.
+/// One simulated instant of a held recording clock. Its grants reach it over as
+/// many updates as their fixed cycles take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct HeldRecordingStep {
     /// Grants the clock has applied since it was held.
@@ -1284,6 +1285,19 @@ fn held_recording_step(world: &World) -> Option<HeldRecordingStep> {
             .get_resource::<lunco_core_runtime::SimTick>()
             .map_or(0, |tick| tick.0),
     })
+}
+
+/// Whether fixed cycles of the last applied grant are still to come, so that
+/// the simulation is between two pictures.
+fn held_recording_step_is_open(world: &mut World) -> bool {
+    use lunco_time::RecordingClockWait::{FixedCycle, Grant, Participant, Progress};
+    let state = world
+        .run_system_cached(|now: lunco_time::RecordingClockNow| now.state())
+        .expect("reading the recording clock needs no resource");
+    match state.and_then(|state| state.waits_for) {
+        Some(FixedCycle | Participant | Progress) => true,
+        Some(Grant) | None => false,
+    }
 }
 
 /// The window's first frame waits for the prepared scene, and starting its
@@ -2056,13 +2070,15 @@ impl<R: ScenarioRuntime> ScenarioDriver<R> {
     /// This pass never advances the shared simulation clock.
     ///
     /// While a recorder holds a simulated instant, `on_tick` runs once for that
-    /// instant however many frames the picture takes, so a picture of many
-    /// samples sees the same script steps as a picture of one. Events are
-    /// delivered in every frame.
+    /// instant, when its last fixed cycle has run, however many frames the
+    /// picture takes, so a picture of many samples sees the same script steps as
+    /// a picture of one. Events are delivered in every frame.
     pub fn run_presentation(world: &mut World, language: ScriptLanguage) {
         let step = held_recording_step(world);
         let mut pass = ScenarioPass::Presentation;
-        if let Some(mut driver) = world.get_resource_mut::<Self>()
+        if step.is_some() && held_recording_step_is_open(world) {
+            pass = ScenarioPass::HeldPresentation;
+        } else if let Some(mut driver) = world.get_resource_mut::<Self>()
             && driver.presented_recording_step != step
         {
             driver.presented_recording_step = step;

@@ -3,10 +3,6 @@
 > **Pair with:** the **Twin** and **USD / Modelica** lessons in the luncosim
 > workbench.
 
-> **Start here for the workflow:** [`../../skills/START-HERE.md`](../../skills/START-HERE.md)
-> routes the task to the right runbook, explains the format boundaries, and
-> works for installed GitHub builds as well as source checkouts.
-
 A Twin is the project that owns one engineered system. It is not a mesh, a
 running process, or a Modelica file. It is a directory whose `twin.toml`
 identifies the project and whose documents describe the system:
@@ -35,9 +31,7 @@ The formats keep their normal responsibilities:
 Python is an optional integration feature and is not used by the normal
 workflow. Use Rhai for scenario and verification policy and Modelica for
 continuous models; see [`sysml-requirements`](../../skills/sysml-requirements/SKILL.md)
-for the Twin-owned requirements boundary. SysML runtime support is enabled by
-default in the production app; use `--no-default-features` only for a
-deliberately lean build.
+for the Twin-owned requirements boundary.
 
 ## 1. Create the Twin
 
@@ -253,43 +247,16 @@ calling it standalone.
 
 ### Check a changed-file package
 
-The six-file First Drive package has a preview you can view directly.
-The scene needs the library's rover and deck mount. There is no `twin.toml`.
-From the extracted `First Drive/` directory, set `BASE` to the absolute path
-of the matching checkout. Check the inventory and base before applying the
-overlay in a separate directory.
+Copy the changed files over a **disposable copy** of the base `assets/` folder, at
+the revision that the package names, and keep their folders. Then start the
+matching executable on that copy:
 
 ```bash
-(
-  set -eu
-  revision=54ce8d22e40b0c6dbdeab76429bc1bdae53f5047
-  for file in README.md Preview.png \
-    assets/tutorials/sandbox/first_drive.usda \
-    assets/vessels/rovers/first_drive/wheel.glb \
-    assets/shaders/first_drive_hull.wesl assets/shaders/first_drive_pv.wesl
-  do
-    if [ ! -f "$file" ] || [ ! -r "$file" ]; then
-      echo "Missing $file. Check the extraction and run from First Drive." >&2
-      exit 1
-    fi
-  done
-  for file in components/power/skid_deck_mount.usda vessels/rovers/skid_rover.usda
-  do
-    if [ -z "${BASE:-}" ] || [ ! -f "$BASE/assets/$file" ] || [ ! -r "$BASE/assets/$file" ]; then
-      echo "Missing base dependency assets/$file. Supply lunco-sim at $revision." >&2
-      exit 1
-    fi
-  done
-)
+LUNCO_ASSET_ROOT="$RUN/assets" "$LUNCOSIM_BIN" --api "$PORT" --scene <scene in the copy>
 ```
 
-Stop on failure. The two base paths are early checks only. Verify the base
-revision and matching binary separately. Overlay the four asset files on a
-**disposable copy** of the base assets, preserving their directories.
-Set `RUN` to the parent of that copy, `LUNCOSIM_BIN` to the matching executable
-and `PORT` to a free API port. Launch from the same directory with
-`LUNCO_ASSET_ROOT="$RUN/assets" "$LUNCOSIM_BIN" --api "$PORT" --scene tutorials/sandbox/first_drive.usda`.
-After [shutdown](#5-run-and-inspect-the-twin), discard only the scratch copy.
+`RUN` is the folder that holds the copy and `PORT` is a free API port. After
+[shutdown](#5-run-and-inspect-the-twin), discard only the copy.
 
 ### Reusable README and inventory
 
@@ -310,8 +277,8 @@ Wait for the extracted root and readiness before querying the light.
 ```toml
 format = "standalone Twin"
 included = ["replacement/twin.toml", "replacement/replacement.usda"]
-external = ["LunCoSim macOS x86_64 0.6.0-nightly.180.1 (f361c18b)"]
-source = "LunCoSim/lunco-sim 0405498eb, assets/scenes/tests/twin_session_retirement/replacement"
+external = ["LunCoSim <platform> <version> (<commit>)"]
+source = "LunCoSim/lunco-sim <commit>, assets/scenes/tests/twin_session_retirement/replacement"
 bundled_dependencies = []
 working_directory = "replacement/ under the extraction directory"
 launch = '"$LUNCOSIM_BIN" --no-ui --api "$PORT"'

@@ -139,7 +139,7 @@ const STATIC_TOOLS = [
       required: ['name'],
     },
   },
-  // ── Model source listing (spec 032) ────────────────────────────────────
+  // ── Model source listing ────────────────────────────────────
   {
     name: 'list_bundled',
     description: 'List embedded LunCoSim example models (assets/models/*.mo). Returns each entry with `filename`, `tagline`, and a `bundled://` URI suitable for `open_uri`. Always reachable, no pagination.',
@@ -181,7 +181,7 @@ const STATIC_TOOLS = [
       },
     },
   },
-  // ── Live model interaction (spec 033 P1 + P2 + P3) ────────────────────
+  // ── Live model interaction ────────────────────
   {
     name: 'find_model',
     description: "Fuzzy search across bundled examples, admitted Modelica source libraries, the active Twin's files, and currently-open documents. Returns ranked hits with canonical URIs you can pass to `open_uri`. Scoring: 1.0 exact label, 0.9 prefix, 0.7 token-boundary, 0.5 substring, 0.3 description-only. Empty `query` is rejected.",
@@ -237,7 +237,7 @@ const STATIC_TOOLS = [
       anyOf: [{ required: ['doc'] }, { required: ['target_gid'] }],
     },
   },
-  // ── Multi-class compile + source visibility (spec 033 P0) ─────────────
+  // ── Multi-class compile + source visibility ─────────────
   {
     name: 'list_compile_candidates',
     description: 'List the non-package classes in an open document — i.e. the choices the GUI class-picker modal would present. Use this before `compile_model` on a multi-class file to know which class to target. Returns `{candidates: [{qualified, short}], ast_parsed}`.',
@@ -815,7 +815,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      // ── Model source listing (spec 032) + compile/source (spec 033 P0) ─
+      // ── Model source listing + compile/source ─
       case 'list_bundled':
       case 'list_open_documents':
       case 'list_twin':

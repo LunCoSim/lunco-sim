@@ -3219,6 +3219,13 @@ fn start_recording_when_scene_ready(
     mut commands: Commands,
 ) {
     let Some(mut pending) = pending else { return };
+    if let Some(message) = signal_sample
+        .as_deref()
+        .and_then(|sample| sample.refused.as_ref())
+    {
+        fail_recording(&mut commands, format!("cannot record signal {message}"));
+        return;
+    }
     let (mut windows, screenshots, primary) = window_capture;
     let blocker = (capture_target.is_none()
         && screenshots.iter().any(|request| match &request.0 {
@@ -4301,6 +4308,7 @@ mod recording_readiness_tests {
         world.insert_resource(RecordSignalSample {
             tick: 9,
             values: Ok(vec![Some(1.0)]),
+            refused: None,
         });
         world.run_system_once(drive_offline_clock).unwrap();
         assert!(!image_requested(&world), "the sample is of an earlier tick");
@@ -4308,6 +4316,7 @@ mod recording_readiness_tests {
         world.insert_resource(RecordSignalSample {
             tick: 10,
             values: Err("/World/A.x: the scene has no such prim".into()),
+            refused: None,
         });
         world.run_system_once(drive_offline_clock).unwrap();
         world.flush();
@@ -4322,6 +4331,7 @@ mod recording_readiness_tests {
         world.insert_resource(RecordSignalSample {
             tick: 10,
             values: Ok(vec![Some(2.0)]),
+            refused: None,
         });
         world.run_system_once(drive_offline_clock).unwrap();
         assert!(image_requested(&world));

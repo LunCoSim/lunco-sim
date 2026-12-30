@@ -7,7 +7,7 @@
 //! scenes, SysML blocks, missions) is a Document.
 //!
 //! This crate is **UI-free and headless-capable.** It has zero runtime
-//! dependencies. Apps that need UI build `DocumentView`s on top (typically in
+//! dependencies. Apps that need UI build panels on top (typically in
 //! `lunco-ui`); apps that need the ECS integration wire Documents as Bevy
 //! components or resources themselves.
 //!

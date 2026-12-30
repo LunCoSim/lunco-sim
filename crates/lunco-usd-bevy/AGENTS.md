@@ -36,8 +36,10 @@ silently dropped — a wrong-magnitude bug. Use:
 
 ## Adding a new prim type
 
-`instantiate_usd_prim_from_reader` matches on `typeName` (`"Cube"`, `"Sphere"`, `"Cylinder"`).
-Adding a new primitive shape:
+`instantiate_usd_prim_from_reader` matches on `typeName`. Analytic shapes (`Cube`, `Sphere`,
+`Cylinder`, `Cone`, `Capsule`, `Plane`) share `ShapeDims` in
+`lunco-usd-bevy-scene/src/geometry.rs`; meshes, `NurbsPatch` and curves have their own
+branches. Adding a new primitive shape:
 
 1. Add a match arm that reads explicit dimensions via `reader.real(&sdf_path, "<attr>")`
    (or `real_f32` for a mesh-builder `f32`).
@@ -60,8 +62,8 @@ USD formats and reports foreign binary composition arcs as unresolved.
    composed reader and dispatches:
    - `lunco:assetMode = "mesh"` → `asset_server.load::<Mesh>("<uri>#Mesh0/Primitive0")`,
      attached as `Mesh3d`. Compatible with `lunco-usd-avian` collider construction.
-   - `lunco:assetMode = "scene"` (default) → `asset_server.load::<Scene>("<uri>#Scene0")`,
-     attached as a child `SceneRoot`. Preserves multi-mesh hierarchy, materials, lights.
+   - `lunco:assetMode = "scene"` (default) → `asset_server.load::<WorldAsset>("<uri>#Scene0")`,
+     attached as a `WorldAssetRoot`. Preserves multi-mesh hierarchy, materials, lights.
    - `lunco:assetLabel` overrides the `#…` suffix when the file isn't laid out
      as the default labels.
 
@@ -77,8 +79,7 @@ The composer passes through three URI shapes for the resolved attribute:
 
 The cache is a **resolution step, not an address** — no scheme points at it, or
 an authored `.usda` would carry a machine-local storage location and resolve
-only inside our pipeline. A future collaborative/Nucleus-like protocol should
-take a distinct scheme (e.g. `lunco-net://`).
+only inside our pipeline.
 
 **USD composition resolution is separate from asset-source resolution.** The
 asset-source boundary belongs to `lunco-assets-runtime`; `lunco-usd-compose` owns `canonicalize_at`
@@ -93,11 +94,10 @@ Twin tree.
 
 ## When the asset is missing
 
-`AssetServer::load` returns a `Handle` immediately and surfaces load failure
-through `AssetEvent::Failed`. Today we don't observe those — a missing
-`lunco://...` results in the prim having no visible geometry but no
-crash. If you change this to surface user-facing errors, do it via observers
-on `AssetEvent`, not a system that polls every frame.
+`AssetServer::load` returns a `Handle` immediately. Failures arrive as
+`AssetLoadFailedEvent<A>` messages, read by `lunco-usd-bevy-scene` and
+`lunco-usd-bevy-runtime-core`. Report a new kind of failure from those events,
+not from a system that polls every frame.
 
 ## Testing
 
@@ -106,6 +106,5 @@ Visual projection tests in `crates/lunco-usd-bevy/tests/` run headless
 `lunco-usd-bevy-core/src/animation.rs`, beside the reader they exercise. Do
 not add a test-only crate or import animation readers into the visual test
 target; each test stays with its production owner.
-glTF loading needs `bevy::scene::ScenePlugin` + `bevy_gltf::GltfPlugin` —
-add them explicitly when a test exercises the scene-mode path. The
-default-plugins test path covers it implicitly.
+glTF loading needs `bevy::gltf::GltfPlugin` and Bevy's scene plugin: add them
+explicitly when a test exercises the scene-mode path.

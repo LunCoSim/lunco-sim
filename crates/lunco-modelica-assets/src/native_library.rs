@@ -2,12 +2,15 @@
 //!
 //! The World that runs the Modelica engine installs
 //! [`NativeLibraryIndexerPlugin`]: it follows the library dataset, installs
-//! the source roots and prepares what is missing in the background. The parsed
-//! sources come first; with them `LibraryLoadState` is ready and models
-//! compile. The editor index follows with its own `LibraryEditorIndexState`,
-//! so its failure leaves the library usable. A workbench asks for a rebuild
-//! with [`RebuildModelicaLibraryIndex`].
+//! the source roots and prepares what is missing in the background. The sources
+//! are parsed first and handed over in memory; with them `LibraryLoadState` is
+//! ready and models compile. Then the parsed bundle and the editor index are
+//! written, in that order, under `LibraryEditorIndexState`, so their failure
+//! leaves the library usable. A start that finds either file missing prepares
+//! it again. A workbench asks for a rebuild with
+//! [`RebuildModelicaLibraryIndex`].
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
@@ -21,6 +24,7 @@ use lunco_modelica_index::visual_diagram::LIBRARY_INDEX_FILE_NAME;
 use lunco_modelica_library::source_library::PARSED_LIBRARY_BUNDLE_FILE_NAME;
 use lunco_modelica_source_roots::{LibraryEditorIndexState, LibraryInventory, SourceRootRegistry};
 
+use crate::indexer::PreparedSources;
 use crate::inventory::{provided_packages, requested_library};
 
 const NATIVE_LIBRARY_DATASET_ID: &str = "engine/modelica/library";
@@ -55,7 +59,7 @@ struct NativeInstallSlotInner {
 #[derive(Resource)]
 struct NativeLibraryInstallSlot {
     state: NativeInstallSlot,
-    cancel: Arc<std::sync::atomic::AtomicBool>,
+    cancel: Arc<AtomicBool>,
 }
 
 /// Prepare the configured source root again after its load or its editor index
@@ -105,7 +109,7 @@ impl Plugin for NativeLibraryIndexerPlugin {
 
 fn start_native_index(root: std::path::PathBuf, rebuild: Rebuild) -> NativeLibraryInstallSlot {
     let slot: NativeInstallSlot = Arc::new(Mutex::new(NativeInstallSlotInner::default()));
-    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cancel = Arc::new(AtomicBool::new(false));
     let (task_slot, task_cancel) = (slot.clone(), cancel.clone());
     bevy::tasks::AsyncComputeTaskPool::get()
         .spawn(async move {
@@ -133,55 +137,69 @@ fn start_native_index(root: std::path::PathBuf, rebuild: Rebuild) -> NativeLibra
 fn prepare_library(
     slot: &NativeInstallSlot,
     root: &std::path::Path,
-    cancel: &std::sync::atomic::AtomicBool,
+    cancel: &AtomicBool,
     rebuild: Rebuild,
 ) {
-    let cancelled = || cancel.load(std::sync::atomic::Ordering::Relaxed);
+    if let Some(sources) = prepare_sources(slot, root, cancel, rebuild) {
+        write_generated_files(slot, &sources, cancel);
+    }
+}
+
+/// Make the library usable. Returns its parsed sources when generated files
+/// are still to be written.
+fn prepare_sources(
+    slot: &NativeInstallSlot,
+    root: &std::path::Path,
+    cancel: &AtomicBool,
+    rebuild: Rebuild,
+) -> Option<PreparedSources> {
     let parsed = rebuild != Rebuild::Everything && has_parsed_sources(root);
     if parsed {
         set_install_state(slot, library_ready());
         if rebuild == Rebuild::Nothing && has_editor_index(root) {
             set_index_state(slot, LibraryEditorIndexState::Loading);
-            return;
+            return None;
         }
     }
     set_index_state(slot, LibraryEditorIndexState::Building);
 
     let options = crate::indexer::Options::for_source_root(root.to_path_buf());
     let prepared = run_step(|| crate::indexer::prepare_sources(&options, Some(cancel)));
-    if cancelled() {
-        return;
+    if cancel.load(Ordering::Relaxed) {
+        return None;
     }
-    let sources = match prepared {
-        Ok(sources) => sources,
+    match prepared {
+        Ok(sources) => {
+            if !parsed {
+                lunco_modelica_library::source_library::share_parsed_sources(sources.documents());
+                set_install_state(slot, library_ready());
+            }
+            Some(sources)
+        }
         Err(error) if parsed => {
-            error!("[source library] editor index build failed: {error}");
-            set_index_state(slot, LibraryEditorIndexState::Failed(error));
-            return;
+            fail_index(slot, error);
+            None
         }
         Err(error) => {
             fail_library(slot, error);
-            return;
+            None
         }
-    };
-    if !parsed {
-        set_install_state(slot, library_ready());
     }
+}
 
-    let indexed = run_step(|| crate::indexer::build_editor_index(sources, Some(cancel)));
-    if cancelled() {
+/// Write the parsed bundle and then the editor index.
+fn write_generated_files(slot: &NativeInstallSlot, sources: &PreparedSources, cancel: &AtomicBool) {
+    let written = run_step(|| {
+        crate::indexer::publish_parsed_sources(sources)?;
+        crate::indexer::build_editor_index(sources, Some(cancel))
+    });
+    if cancel.load(Ordering::Relaxed) {
         return;
     }
-    set_index_state(
-        slot,
-        match indexed {
-            Ok(()) => LibraryEditorIndexState::Loading,
-            Err(error) => {
-                error!("[source library] editor index build failed: {error}");
-                LibraryEditorIndexState::Failed(error)
-            }
-        },
-    );
+    match written {
+        Ok(()) => set_index_state(slot, LibraryEditorIndexState::Loading),
+        Err(error) => fail_index(slot, error),
+    }
 }
 
 /// Run one step of the preparation, reporting a panic as its error.
@@ -196,6 +214,11 @@ fn library_ready() -> LibraryLoadState {
         compressed_bytes: 0,
         uncompressed_bytes: 0,
     }
+}
+
+fn fail_index(slot: &NativeInstallSlot, error: String) {
+    error!("[source library] editor index build failed: {error}");
+    set_index_state(slot, LibraryEditorIndexState::Failed(error));
 }
 
 /// Without its sources the library has no editor index either.
@@ -303,9 +326,7 @@ fn on_rebuild_modelica_library_index(
             }
         };
     if let Some(existing) = existing {
-        existing
-            .cancel
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+        existing.cancel.store(true, Ordering::Relaxed);
     }
     if rebuild == Rebuild::Everything {
         commands.insert_resource(LibraryLoadState::Loading {
@@ -479,7 +500,7 @@ mod tests {
         rebuild: Rebuild,
     ) -> (Option<LibraryLoadState>, Option<LibraryEditorIndexState>) {
         let slot = NativeInstallSlot::default();
-        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let cancel = AtomicBool::new(false);
         prepare_library(&slot, root, &cancel, rebuild);
         let mut inner = slot.lock().unwrap();
         (inner.pending_state.take(), inner.pending_index_state.take())
@@ -491,6 +512,65 @@ mod tests {
         std::fs::create_dir_all(&package).unwrap();
         std::fs::write(package.join("package.mo"), source).unwrap();
         folder
+    }
+
+    #[test]
+    fn the_library_is_ready_before_its_files_are_written() {
+        let folder = library("package Pack model M Real x = 1; end M; end Pack;");
+        let root = folder.path();
+        let slot = NativeInstallSlot::default();
+        let cancel = AtomicBool::new(false);
+        let sources = prepare_sources(&slot, root, &cancel, Rebuild::Nothing).unwrap();
+        {
+            let mut inner = slot.lock().unwrap();
+            assert!(
+                inner
+                    .pending_state
+                    .take()
+                    .is_some_and(|state| state.is_ready())
+            );
+            assert_eq!(
+                inner.pending_index_state.take(),
+                Some(LibraryEditorIndexState::Building)
+            );
+        }
+        assert!(!has_parsed_sources(root) && !has_editor_index(root));
+        assert!(lunco_modelica_library::source_library::global_parsed_source_bundle().is_some());
+
+        write_generated_files(&slot, &sources, &cancel);
+        let inner = slot.lock().unwrap();
+        assert!(inner.pending_state.is_none());
+        assert_eq!(
+            inner.pending_index_state,
+            Some(LibraryEditorIndexState::Loading)
+        );
+        assert!(has_parsed_sources(root) && has_editor_index(root));
+    }
+
+    #[test]
+    fn an_interrupted_preparation_is_done_again() {
+        let folder = library("package Pack model M Real x = 1; end M; end Pack;");
+        let root = folder.path();
+        let index = root.join(LIBRARY_INDEX_FILE_NAME);
+        std::fs::write(&index, "earlier sources").unwrap();
+
+        // Interrupted before the parsed bundle is written.
+        let slot = NativeInstallSlot::default();
+        let cancel = AtomicBool::new(false);
+        let sources = prepare_sources(&slot, root, &cancel, Rebuild::Nothing).unwrap();
+        assert!(!has_parsed_sources(root));
+
+        // Interrupted between the parsed bundle and the index.
+        crate::indexer::publish_parsed_sources(&sources).unwrap();
+        assert!(has_parsed_sources(root) && !has_editor_index(root));
+
+        let (state, index_state) = prepare(root, Rebuild::Nothing);
+        assert!(state.is_some_and(|state| state.is_ready()));
+        assert_eq!(index_state, Some(LibraryEditorIndexState::Loading));
+        assert!(std::fs::read_to_string(&index).unwrap().contains("Pack.M"));
+
+        // A complete cache is used as it is.
+        assert!(prepare_sources(&slot, root, &cancel, Rebuild::Nothing).is_none());
     }
 
     #[test]

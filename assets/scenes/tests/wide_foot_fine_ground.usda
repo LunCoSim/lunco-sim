@@ -1,0 +1,38 @@
+#usda 1.0
+(
+    defaultPrim = "WideFootFineGround"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A 3 m foot and a 0.2 m foot settle on flat ground whose collider is sampled every 0.06 m. The wide foot touches thousands of ground triangles, the small one only a few."
+)
+
+def Xform "WideFootFineGround" (
+    prepend references = @lunco://scenes/tests/camera_flat_terrain.usda@</CameraFlatTerrain>
+)
+{
+    over "SupportBody"
+    {
+        float physics:mass = 1000
+        double3 xformOp:translate = (1.953125, -1917.8, 1.953125)
+        double3 xformOp:scale = (3, 0.3, 3)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "SmallFoot" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        double size = 0.2
+        float physics:mass = 10
+        double3 xformOp:translate = (1.953125, -1917.85, 5.859375)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/wide_foot_fine_ground.rhai@
+    }
+}

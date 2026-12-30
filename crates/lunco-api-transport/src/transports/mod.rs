@@ -207,8 +207,7 @@ pub fn spawn_server(config: HttpServerConfig, bridge: HttpBridge) -> std::io::Re
 
     std::thread::spawn(move || {
         runtime.block_on(async move {
-            // Four routes, all of them real (the docs used to list ones that were
-            // never registered — every curl example 404'd):
+            // Five routes:
             //   POST /api/commands        — the one command funnel
             //   GET  /api/health          — liveness; no world access
             //   GET  /api/ready           — readiness; reads the world's

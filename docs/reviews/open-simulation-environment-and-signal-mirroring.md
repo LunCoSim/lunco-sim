@@ -1,99 +1,41 @@
-# Open: simulation-owned environment physics
+# Open: simulation-owned Sun and probe shadows
 
-Status: open design, 2026-12-10. Context: the split host (simulation World on
-its own thread, presentation World in the window; see
-[`63-simulation-thread-ownership.md`](../architecture/63-simulation-thread-ownership.md)).
+The simulation World owns what changes or measures the system. The window shows it
+([thread ownership](../architecture/63-simulation-thread-ownership.md)). GPU shadow maps are never an input to the
+simulation: they depend on camera, LOD, resolution and frame rate.
 
-## 1. Ownership rule
+## 1. `SunState` has two producers
 
-Anything that changes or measures the simulated system runs in the simulation
-World at its fixed tick, from f64 authoritative state, deterministically.
-Anything that only shows the system runs in the presentation World.
+`project_authored_sun_state` (`crates/lunco-usd-sim/src/lib.rs`) runs in both Worlds from the same clock and
+authored light.
 
-| Simulation World (authoritative) | Presentation World (window) |
-|---|---|
-| Rigid bodies, contacts, joints, Modelica | Interpolated poses |
-| Sun direction and irradiance (`SunState`, `ResolvedSun`) | `DirectionalLight` and GPU shadow maps |
-| Probe illumination: terrain and body occlusion, penumbra | Shading, materials, sky, cascades |
-| Sight lines (comms visibility) | Overlays that display sight-line results |
-| Future: thermal radiation (Sun, albedo, planet IR, view factors), power | Heat-map and power overlays |
-| Signal recording (`SignalRegistry`) | Plots, sparklines, inspectors |
+**Next step:** the simulation owns `SunState` and mirrors it. The window reads the mirror only.
 
-GPU shadow maps are never an input to the simulation. They depend on camera,
-LOD, cascade fitting, resolution and frame rate, so they are neither
-deterministic nor physically exact. The window may display simulation results,
-for example a panel's sun fraction as an overlay, by reading mirrored signals.
+## 2. An unlisted object does not shade a probe
 
-`project_authored_sun_state` currently runs in both Worlds from the same clock
-and authored light. The simulation should own `SunState` and mirror it, so that
-one owner produces it and the window has one reader path.
-
-## 2. Physical shadowing for probes (craters, a rover behind another object)
-
-Current mechanism (`lunco_terrain_surface::solar_visibility`):
-
-- **Terrain:** a certified f64 DEM ray march with disc-edge bisection gives the
-  Sun disc fraction. Crater rims and long-range horizons are handled.
-- **Bodies:** a `CollisionOcclusionIndex` over the collision shapes listed in
-  the probe's `CollectionAPI:occluders`.
-- **Gap:** an occluder that is not in that collection never shadows the probe,
-  for example another rover, a rock, or a crate moved in front of a panel.
+`lunco_terrain_surface::solar_visibility` computes terrain shadow with an f64 ray march and a disc-edge bisection.
+Bodies shade a probe only when its `CollectionAPI:occluders` lists them. A rover, rock or crate outside that
+collection never shades the panel, and nothing reports it.
 
 Target design:
 
-1. **Occluder set by standard USD collection semantics.** The probe's
-   `occluders` collection is authored with `includeRoot` or an include of the
-   scene root, and `excludes` for any paths to drop. Authoring tools and
-   templates write that collection explicitly. A lint rule
-   (`probe-occluders-missing`) reports a sun- or sight-demanding probe with no
-   `occluders` collection, so the occluder set is never chosen silently. The
-   probe's own collider (the panel or sensor) is excluded by identity, while the
-   rest of its own vehicle still shades it (for example, a mast over a panel).
-2. **One spatial index.** Query occluders through the simulation's existing
-   Avian spatial-query BVH (`SpatialQuery::cast_ray` with a collection-derived
-   filter) instead of maintaining a second per-probe BVH. Avian already keeps
-   that BVH current every physics step, deterministically. Collision shapes are
-   the optical proxy. Finer optical geometry, when needed, comes from USD
-   `purpose = "proxy"` meshes admitted as non-colliding query shapes, not from
-   render meshes.
-3. **Penumbra for bodies.** Apply the same disc-edge bisection used for terrain
-   to body occluders, so a panel crossing a rover's shadow edge ramps smoothly.
-4. **Cost bound.** Samples are already computed only for wired outputs and are
-   reused when the exact pose and surface keys match. Every probe and ray has a
-   fixed per-tick cost. Illumination runs at an authored environment cadence
-   (sun geometry changes slowly) with held outputs between samples. Large
-   fleets use the deterministic async boundary
-   ([`62-deterministic-runtime-and-async-boundaries.md`](../architecture/62-deterministic-runtime-and-async-boundaries.md)):
-   snapshot inputs at tick N, compute on workers, commit at a fixed tick. The
-   order in which workers finish never chooses the result.
-5. **Tests (Rhai production gates):**
-   - a panel in a crater is shadowed by the rim;
-   - a rover parked behind a block loses irradiance, and regains it after
-     driving out;
-   - a partial overlap gives a fractional value;
-   - negative fixture: an occluder listed in `excludes` does not shade the
-     panel;
-   - lint fixture for a missing `occluders` collection.
+1. **Occluders by standard USD collection rules.** Templates author `includeRoot`, or an include of the scene root, with
+   `excludes`. A new lint rule `probe-occluders-missing` reports a Sun or sight probe without the
+   collection. The probe's own collider is excluded by identity. The rest of its vehicle still shades it.
+2. **One spatial index.** Query Avian's spatial BVH with a filter from the collection. Do not keep a second index per probe.
+   Finer optical shapes come from USD `purpose = "proxy"` meshes, not from render meshes.
+3. **Penumbra for bodies.** Use the disc-edge bisection of the terrain for bodies too.
+4. **Bounded cost.** Sample wired outputs only, at an authored cadence with held values. Commit worker results at a fixed
+   tick, never in completion order
+   ([doc 62](../architecture/62-deterministic-runtime-and-async-boundaries.md)).
+5. **Rhai scene tests.** A crater rim shades a panel. A block shades a rover, which recovers when it drives out. A partial
+   overlap gives a fraction. An excluded occluder does not shade. A missing collection is reported.
 
-Thermal radiative exchange later reuses the same probe, occluder and cadence
-mechanism (surface-element probes, view factors through the same spatial
-index). It lives in `lunco-environment` and feeds Modelica through ordinary
-`SimComponent` outputs.
+Thermal radiation can later use the same probes and index. It belongs in `lunco-environment` and reaches Modelica
+through `SimComponent` outputs.
 
-## 3. Signal mirroring follow-up
+## 3. Shared compute pool
 
-Demand-driven mirroring is implemented; the contract is in
-[`63-simulation-thread-ownership.md`](../architecture/63-simulation-thread-ownership.md).
-
-## 4. Shared compute pool
-
-Bevy's `ComputeTaskPool` is one process-wide pool; here it has 2 workers. Both
-Worlds' parallel iterators, the simulation's multithreaded `Update`/`Last`
-executors, Avian's parallel solver, and the render app's prepare systems all
-use it. Raising the pool to every logical core
-did not change the window frame (measured), so the window is not starved today.
-With signal mirroring proportional to demand, the simulation's remaining
-pool use is Avian's own parallelism.
-The simulation's non-physics schedules can then run on the simulation thread
-with `SingleThreadedExecutor`, as `FixedFirst`/`FixedPostUpdate` already do.
-Measure the step time before making that change.
+Both Worlds, Avian and the render app share one small `ComputeTaskPool`. More workers did not shorten the
+window frame. The simulation's non-physics schedules could use `SingleThreadedExecutor`, as `FixedFirst` and
+`FixedPostUpdate` do. Measure the step time before you change it.

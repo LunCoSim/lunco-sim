@@ -10,7 +10,8 @@ import super::volume_resolution::volume_march_start;
 //! metres and without scale, its middle at the origin and its long axis on Y.
 //!
 //! The vehicle is a cylinder with rounded rims: `radius_m`, `length_m` over all and
-//! `rim_m`, the radius of the rims. A capsule is a short one, a stage a long one.
+//! `rim_m`, the radius of the rims. A capsule is a short one, a stage a long one. With `nose_m`
+//! its +Y end draws in to a point over that length, as the nose of a rocket does.
 //! Three parts give light: a layer on the side that meets the air, a wake of hot gas
 //! that streams off the edges, and the hull itself where a ray ends on it.
 //!
@@ -38,6 +39,7 @@ import super::volume_resolution::volume_march_start;
 //!@default radius_m        4.5
 //!@default length_m        50.0
 //!@default rim_m           2.0
+//!@default nose_m          0.0
 //!@default skin_m          0.4
 //!@default bound_m         80.0
 //!@default steps           40.0
@@ -62,6 +64,7 @@ struct Material {
     radius_m: f32,
     length_m: f32,
     rim_m: f32,
+    nose_m: f32,
     skin_m: f32,
     bound_m: f32,
     steps: f32,
@@ -100,16 +103,33 @@ fn jitter(p: vec2<f32>) -> f32 { return fract(52.9829189*fract(dot(p, vec2<f32>(
 fn phase(m: Material) -> f32 { return atan2(m.flow_phase_sin, m.flow_phase_cos)*1024.0/6.283185307179586; }
 fn rim(m: Material) -> f32 { return clamp(m.rim_m, 0.0, min(m.radius_m, 0.5*m.length_m)); }
 
-/// Distance to the vehicle, negative inside.
+/// How far into the nose a height is: 0 below it, 1 at the tip.
+fn into_nose(y: f32, m: Material) -> f32 {
+    if m.nose_m <= 0.0 { return 0.0; }
+    let long = min(m.nose_m, m.length_m);
+    return clamp((y - 0.5*m.length_m + long)/long, 0.0, 1.0);
+}
+/// Radius of the hull that far into the nose, over that of the vehicle: a rounded ogive.
+fn taper(k: f32) -> f32 { return sqrt(max(4.0e-4, 1.0 - pow(k, 2.2))); }
+
+/// Distance to the vehicle, negative inside. Beside the nose it is measured square to the axis,
+/// which is near enough for a glow.
 fn body(p: vec3<f32>, m: Material) -> f32 {
+    let k = into_nose(p.y, m);
+    if k > 0.0 {
+        let gap = length(p.xz) - m.radius_m*taper(k); let above = max(p.y - 0.5*m.length_m, 0.0);
+        return select(gap, length(vec2<f32>(max(gap, 0.0), above)), gap > 0.0 || above > 0.0);
+    }
     let q = vec2<f32>(length(p.xz) - m.radius_m, abs(p.y) - 0.5*m.length_m) + rim(m);
     return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - rim(m);
 }
 /// Which way the hull faces at the place nearest to a point.
 fn outward(p: vec3<f32>, m: Material) -> vec3<f32> {
-    let r = length(p.xz);
+    let r = length(p.xz); let k = into_nose(p.y, m);
     let q = vec2<f32>(r - m.radius_m, abs(p.y) - 0.5*m.length_m) + rim(m);
     var n = max(q, vec2<f32>(0.0));
+    // The slope of `taper`.
+    if k > 0.0 { n = vec2<f32>(1.0, m.radius_m*1.1*pow(k, 1.2)/(min(m.nose_m, m.length_m)*taper(k))); }
     if n.x + n.y < 1.0e-5 { n = select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), q.x > q.y); }
     n = normalize(n);
     let out = p.xz/max(r, 1.0e-5);
@@ -137,9 +157,12 @@ fn wake(q: vec3<f32>, f: Frame, step: f32, m: Material) -> vec3<f32> {
     if run <= 0.0 || m.wake_m <= 0.0 { return vec3<f32>(0.0); }
     // Outline of the vehicle as the stream sees it: a round disc along its axis, a long
     // rounded rectangle across it.
-    let high = 0.5*m.length_m*f.across + r*abs(f.stream.y);
-    let corner = min(clamp(r*abs(f.stream.y), rim(m), r), high);
-    let c = abs(q.xy) - vec2<f32>(r, high) + corner;
+    // The nose shows in it only from the side: head-on the hull behind it hides its shape.
+    let from_side = smoothstep(0.3, 0.8, f.across)*select(0.0, 1.0, q.y > 0.0 && m.nose_m > 0.0);
+    let half = r*mix(1.0, taper(into_nose(q.y/max(f.across, 0.3), m)), from_side);
+    let high = 0.5*m.length_m*f.across + r*abs(f.stream.y)*(1.0 - from_side);
+    let corner = min(clamp(r*abs(f.stream.y), rim(m), r), min(half, high));
+    let c = abs(q.xy) - vec2<f32>(half, high) + corner;
     let outline = length(max(c, vec2<f32>(0.0))) + min(max(c.x, c.y), 0.0) - corner;
     let edge = outline - 0.05*run; let width = 0.18*r + 0.055*run;
     if edge > 2.2*width { return vec3<f32>(0.0); }

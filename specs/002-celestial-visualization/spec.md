@@ -26,7 +26,7 @@ This spec lays the **foundational world architecture** for a solar-scale lunar c
 - Full coordinate frame tree with URDF/USD mapping → `009-coordinate-frame-tree`
 - Full astronomical environment (Lagrange points, n-body, asteroid belts) → `018-astronomical-environment`
 - Environmental hazards (radiation, thermal) → deferred
-- Multiplayer networking → `005-multiplayer-core` (but we design for server authority)
+- Multiplayer networking → `crates/lunco-networking` (but we design for server authority)
 - Spatial partitioning / interest management → deferred
 
 ---
@@ -280,7 +280,7 @@ As a developer, I want to run the flat-ground sandbox for quick physics iteratio
 -   **Analytical Accounting (power/thermal during time warp)** → deferred (advanced time/PhysicsMode + power systems — not yet specced)
 -   **Deformable terrain, heightmaps, terrain streaming** → future terrain spec
 -   **Environmental hazards (radiation, thermal, dust)** → future specs
--   **Multiplayer networking** → `005-multiplayer-core`
+-   **Multiplayer networking** → `crates/lunco-networking`
 -   **Spatial partitioning / interest management** → future spec
 -   **Per-entity gravity (multiple bodies simultaneously)** → future upgrade from global `Gravity`
 -   **Skybox / star background** → deferred (AD-8)

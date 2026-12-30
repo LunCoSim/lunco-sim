@@ -562,7 +562,7 @@ fn main() {
          **MCP**, and **rhai** (`cmd(\"CommandName\", #{ … })`). This page is generated from the\n\
          **runtime schema** the app itself advertises, so every command below is one you can\n\
          actually call, with the fields the deserializer actually accepts. See the\n\
-         [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the\n\
+         [Scripting Guide](scripting-guide.md) §4 for the rhai `cmd()`/`query()` bridge and the\n\
          [API doc](architecture/12-api.md) for the HTTP contract.\n\n",
     );
     md.push_str(&format!(

@@ -9,10 +9,13 @@ rigid body's <code>force_x/y/z</code> and <code>torque_x/y/z</code> ports take t
 <li><code>SlenderBodyDrag</code>: a long body of revolution at any angle to the flow.
 Along the body the drag follows a table over Mach number; across it, the drag of a
 cylinder in the cross-flow. Wind is an input and grows with height by
-<code>LunCo.Atmosphere.windPowerLaw</code>.</li>
+<code>LunCo.Atmosphere.windPowerLaw</code>. With the body's turning rate wired, the
+air also slows its turning, by an estimate.</li>
+<li><code>ControlSurfaces</code>: the steering torque and force of fins or flaps, by the
+pressure of the air they work in.</li>
 <li><code>tableValue</code>: a table read with straight lines between its rows.</li>
 </ul>
-<p>Not modelled: lift of wings and fins, control surfaces, the damping of a turning
-body, heating, and the thin air where molecules no longer act as a fluid.</p>
+<p>Not modelled: lift of wings and of the body, stall and drag of turned surfaces,
+heating, and the thin air where molecules no longer act as a fluid.</p>
 </html>"));
 end Aerodynamics;

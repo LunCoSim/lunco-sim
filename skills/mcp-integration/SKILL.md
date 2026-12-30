@@ -1,50 +1,51 @@
 ---
 name: mcp-integration
-description: Install, register, test, or troubleshoot the LunCoSim MCP server and its portable skills. Use when an agent needs MCP tools, skill discovery, host configuration, an installed npm package, or API connection troubleshooting.
+description: >
+  Install, register, test or troubleshoot the LunCoSim MCP server and the skills it
+  serves. Use for "connect Claude, Cursor or Codex to LunCoSim", "MCP cannot reach the
+  simulator", missing MCP tools or skills, packaging the npm server, or giving an agent
+  the restricted rover mission. Not for driving a running simulation (test-via-api).
 ---
 
-# MCP integration: connect the host to LunCoSim and its skills
+# Connect an MCP host
 
-Read [`mcp/README.md`](../../mcp/README.md), [`skills/START-HERE.md`](../START-HERE.md),
-and [`docs/apps/README.md`](../../docs/apps/README.md). The MCP server is a
-standard stdio server usable by Claude Code, Claude Desktop, Cline, Cursor,
-Windsurf, Codex, and other MCP-compatible hosts.
+Read [`mcp/README.md`](../../mcp/README.md) for the configuration, tool list and host
+examples. The server speaks stdio and connects to a simulator that already runs. It never
+starts, rebuilds or replaces one.
 
-## Lifecycle
+## Connect
 
-For a restricted rover mission, use the
-[lunar traverse procedure](../../mcp/README.md#restricted-lunar-traverse)
-with one dedicated headless session. Expose only `mcp/src/mission.js`.
-The operator isolates the simulator API and starts the server with an
-explicit loopback address and port. Verify the exposed stop fails and the
-measured arrival passes the hourly power and thermal checks. Exit the
-held session through its own API. The following steps apply to the general
-development server, which has broader capabilities.
+1. Start your own session, `"$LUNCOSIM_BIN" --api 4101`, and wait until
+   `curl -s http://127.0.0.1:4101/api/ready` reports ready.
+2. Register `npx @lunco/mcp-server` in the host. In a checkout, `.mcp.json` does this.
+   Set `LUNCO_API_PORT` when the port is not 4101, and `LUNCO_API_HOST` for another
+   computer.
+3. Call `list_skills`, then `read_skill(name)`, for the workflow; use the simulation
+   tools for the live application. Skills work without a simulator.
 
-1. Start this agent's production `luncosim` session with an explicit free
-   `--api PORT`, from the same checkout and working directory as its terminal.
-   MCP connects to that API; it does not launch, rebuild, or replace the
-   simulator. Verify `/api/ready` and use `DiscoverSchema` for live commands.
-2. Register either the published `@lunco/mcp-server` package or the checkout's
-   `.mcp.json`. Other agents may run on their own ports; do not control their
-   sessions or reuse an occupied API port.
-3. Call `list_skills` or read `lunco://skills` before declaring that a workflow
-   is unavailable. Use `read_skill(name)` or `lunco://skills/<name>` to load
-   the portable Markdown runbook, then follow its owner and evidence rules.
-4. Use simulation tools for the live API and skill resources for development
-   guidance. They are complementary surfaces, not duplicate implementations.
+## If it fails
 
-For a source checkout, set `LUNCOSIM_BIN` to the freshly built production
-binary. For an installed GitHub build, set it to the installed command or
-absolute path. Node/npm packaging and Python catalogue validation are tooling
-choices; Python remains an optional LunCoSim integration, not a runtime
-dependency.
+| Symptom | Check |
+|---|---|
+| Only the static tools appear | No simulator answered when the server started: check the port and `/api/ready`, then restart the server |
+| Commands reach the wrong scene | `LUNCO_API_PORT` points at another agent's session |
+| A skill is missing | The npm package carries the skills of its release; use the checkout's server for newer ones |
 
-## Acceptance
+## Restricted rover mission
 
-Test the package with `npm pack --dry-run` and confirm the tarball contains
-`skills/*/SKILL.md`. Test the server's skill listing and read operations without
-an API session; test simulation tools separately against a live `/api/ready`
-endpoint. Keep host-specific registration examples in `mcp/README.md`, not in
-individual skills. Run `npm --prefix mcp test` for the stdio sandbox and
-catalogue checks. Verify `src/mission.js` and `src/LunarNight.mo` ship together.
+For an untrusted mission agent, expose **only** `node mcp/src/mission.js`, with one
+dedicated headless session on a loopback address and an explicit port. Isolate the
+simulator API from the agent. Follow the
+[lunar traverse procedure](../../mcp/README.md#restricted-lunar-traverse): check that the
+exposed stop fails and that the arrival passes the hourly power and thermal checks, then
+end the held session through its own API. The general server is not a safe replacement.
+
+## Change the package
+
+```bash
+npm --prefix mcp test
+cd mcp && npm pack --dry-run     # must list skills/*/SKILL.md, src/mission.js, src/LunarNight.mo
+```
+
+`prepack` copies the validated `skills/` folder into the package. Test the skill tools
+without a simulator and the simulation tools with one.

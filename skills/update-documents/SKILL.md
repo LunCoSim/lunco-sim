@@ -1,99 +1,75 @@
 ---
 name: update-documents
 description: >
-  Update LunCoSim's canonical documentation and agent guidance when behavior,
-  ownership, APIs, scenes, tutorials, validation rules, or workflows change.
-  USE THIS SKILL when asked to update docs, AGENTS.md, a README, an architecture
-  page, a skill, a tutorial authoring guide, or references after a code or asset
-  change; when a document is stale; or when the user asks where a rule or option
-  should be explained. For the agent mid-code: docs/architecture, docs/README.md,
-  skills/README.md, AGENTS.md, assets/tutorials/README.md, or a request to keep
-  docs and callers synchronized.
+  Update, compact or delete LunCoSim documentation: AGENTS.md, skills, architecture
+  pages, crate READMEs, tutorials, specs and reviews. Use when code or assets changed
+  and the docs must follow, when a page is stale or too long, when asked "where should
+  this be documented", or when writing a new skill. Not for GitHub issues
+  (write-github-issue).
 ---
 
-# Update canonical LunCoSim documents
+# Update the documentation
 
-Use this skill for documentation changes that must remain aligned with the
-implemented owner. A document is a maintained interface: it must say what is
-true now, where the source of truth lives, and how to verify it.
+A document says what is true now, where the source of truth is, and how to check it.
 
-## Find the one canonical home
+## Choose the one home
 
-Read the owning source before editing prose. Then choose the narrowest home:
-
-| Question | Canonical home |
+| Question | Home |
 |---|---|
-| How the architecture works and why | `docs/architecture/` |
-| Which crate owns a responsibility | `docs/crates-index.md` |
-| How to run an application | `docs/apps/<app>/` and `docs/apps/README.md` |
-| How to author tutorials or assets | `assets/tutorials/README.md` or an applicable `skills/*/SKILL.md` |
-| How an agent should perform a task | `skills/<name>/SKILL.md` and `skills/README.md` |
-| Repository-wide operating contract | `AGENTS.md` |
-| A feature's required behavior | the relevant `specs/<nnn>-*/spec.md` |
+| How does it work, and why? | `docs/architecture/` |
+| Which crate owns it? | `docs/crates-index.md` |
+| How do I use this crate? | `crates/<crate>/README.md` |
+| How do I run this application? | `docs/apps/` |
+| How do I script it? | `docs/scripting-guide.md` |
+| How do I do this task? | `skills/<name>/SKILL.md` |
+| What must every change obey? | `AGENTS.md` |
+| What must the feature do? | `specs/<nnn>-*/spec.md` |
+| What is broken right now? | `docs/reviews/open-<name>.md` |
 
-Prefer updating an existing page over adding a second explanation. Add a new
-architecture page only when the topic has no owner; add a skill only when the
-task is a repeatable agent workflow rather than design rationale. Link between
-homes instead of copying long sections.
+Update an existing page before you add one. Link to other homes; do not copy.
+`docs/commands-reference.md` is generated from the runtime schema: regenerate it, never
+edit it by hand.
 
-## Decide what kind of edit is needed
+## Edit
 
-- **Correction:** replace the stale claim everywhere it is public. Remove the
-  retired contract, aliases, fallback instructions, and examples in the same
-  change.
-- **New behavior:** document the owner, consumer, lifecycle, and acceptance
-  evidence. Update the affected skill and index when an agent must learn a new
-  workflow.
-- **New option:** explain the decision boundary, the exact authored fields or
-  commands, and when each option is appropriate. State what must not be mixed.
-- **Removal:** remove navigation, references, examples, and obsolete skill
-  instructions; do not preserve a second “legacy” procedure unless the runtime
-  still supports it as a deliberate contract.
+1. Read the owning source first. Check every path, command, flag and name you keep.
+2. Replace a wrong claim everywhere: `rg -n '<old name>' AGENTS.md docs skills specs crates assets scripts mcp`.
+   Code comments cite docs too.
+3. Delete what is no longer useful: progress notes, dates, commit hashes, one-off
+   measurements, finished plans, discarded approaches. Git keeps them.
+4. Keep every trap and limit that still holds, with its reason.
+5. Mark what is designed but not built.
 
-For USD, distinguish authored-layer facts from composed runtime behavior. For an
-authored lesson, document its catalog entry, Rhai source, optional scene asset,
-lifecycle owner, and whether the scene uses a fixed-light world, an explicit
-ephemeris, an existing world, or no scene asset. Do not make Rust or a script
-own a scene fact that USD already authors.
+**Reviews:** delete a report when its findings land. A problem that stays open gets one
+short `open-<name>.md` with the evidence, the owner and the next step. A lasting design
+lesson moves to the architecture page.
+
+**Before you delete a page:** find its links and citations, move what is still open or
+still true, and update the indexes.
 
 ## Write a useful skill
 
-Use imperative instructions and keep `SKILL.md` under 500 lines. Its frontmatter
-description is the trigger, so include user-facing phrases and mid-code signals
-there. The body should be a runbook:
+- **The description is the trigger.** Use the words a user would say ("the rover flips
+  over") and the signs an agent would see in code. Name the neighbour it is not for.
+  About 100 words at most.
+- **Lead with what a capable agent gets wrong.** Leave out what it knows already and what
+  `AGENTS.md` or `skills/README.md` says.
+- **Order:** owner and what to read first, steps with exact commands, traps,
+  verification.
+- **Keep the body under 500 lines.** Move conditional detail to
+  `references/<topic>.md`, one level deep, and say when to read it. The MCP server
+  serves only `SKILL.md`, so the common case must work without the references.
+- **One skill per task.** If two match the same request, merge them or let one defer.
+- Add it to the table in [`skills/README.md`](../README.md) and to
+  [`skills/manifest.toml`](../manifest.toml).
 
-1. identify the owner and read the relevant architecture/source files;
-2. choose among the valid options and state the reason;
-3. make the smallest authoritative edit, updating callers and docs together;
-4. verify with the project command that proves the behavior, not only parsing;
-5. report exact paths, results, limits, and any blocker.
+## Check
 
-Put detailed, conditional material in one-level `references/` files only when the
-body would otherwise become unwieldy. Do not create auxiliary README,
-installation, changelog, or quick-reference files inside a skill.
-
-When creating a new skill in this repository, create its directory under
-`skills/`, give it a lowercase hyphenated name, add it to `skills/README.md`,
-and add it to the relevant `docs/README.md` skill table if that table lists the
-category. Generate `agents/openai.yaml` with the skill-creator helper when the
-repository skill is intended for UI discovery.
-
-## Verify the document change
-
-Search for stale names and duplicate contracts:
-
-```sh
-rg -n "old_name|old command|retired field" AGENTS.md docs skills assets
+```bash
+python3 scripts/validate_skills.py
 git diff --check
+rg -n '<deleted page or heading>' -g '!target' .
 ```
 
-For code or authored assets, run the owning focused test and the production
-scene/API gate. Use `$LUNCOSIM_BIN --validate` for USD/Rhai preflight,
-but do not call it runtime proof. For tutorial behavior, use an authored Rhai
-observer under `assets/scenarios/tests/` and run the production scene-test
-binary; keep Rust tests generic to seams that Rhai cannot observe.
-
-Before handoff, review the complete diff for stale links, duplicated explanations,
-unmarked design-vs-built claims, and instructions that preserve an obsolete
-fallback. Say explicitly when a full runtime or packaged verification was not
-run.
+If you changed commands or code, also run the owner's focused check. A documentation-only
+change does not invalidate earlier test results. Say what you could not verify.

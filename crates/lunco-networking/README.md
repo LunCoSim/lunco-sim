@@ -1,44 +1,22 @@
 # lunco-networking
 
-Status: Active (shipped — lightyear WebTransport) · Audience: anyone touching networking/replication
+> Status: Active · Audience: contributors on networking and replication
 
-Networking layer for LunCoSim — the transparent bridge between simulation state and
-sync protocols. **Domain crates never import this crate.** They declare what crosses
-the network (replicated components, `#[Command]`s) and the networking layer handles
-sync format, authority, and protocol translation silently.
+Multiplayer for LunCoSim: Lightyear 0.31 over WebTransport, for the native host, the
+dedicated server (`luncosim-server`) and the browser client. LunCoSim owns snapshot
+replication, prediction and reconciliation; Lightyear's ECS plugins for them are off.
+**Domain crates never import this crate.** They use typed `#[Command]`s and components;
+this layer handles format, authority and protocol. [Implementation
+status](#implementation-status) says what is built and [Known gaps](#known-gaps-open)
+what is not.
 
-> **Multiplayer Status:** Multiplayer uses **Lightyear 0.31** for transport and messaging
-> over **WebTransport** (native host + dedicated server + wasm client), provenance-derived
-> entity identity, server-authoritative state replication, client prediction +
-> input-matched reconciliation + physics-space smoothing, RBAC command/relay gating, and
-> a headless server (`target/debug/luncosim-server`). Snapshot replication and
-> physics reconciliation are owned by LunCoSim rather than Lightyear ECS plugins. The
-> [Implementation status](#implementation-status) table is the source of truth for
-> shipped-versus-planned capability, and [Known gaps](#known-gaps-open) lists what is
-> not built.
-
----
-
-## What's here / where to go
-
-This README is the **overview + as-built record**. Five sibling docs hold the deep
-detail; this file links into them rather than duplicating them:
-
-- **[DECISIONS.md](./DECISIONS.md)** — the canonical, dated log of *resolved* decisions
-  and their rationale (backend = lightyear, reconciliation model, identity = provenance,
-  spawn authority, clock seam, the `networking` Cargo feature, deferred items).
-- **[SYNC_ARCHITECTURE.md](./SYNC_ARCHITECTURE.md)** — *how everything stays in sync*: the
-  seven mechanisms (M1–M7), the case matrix, the tick pipeline, the convergence argument,
-  and the procedure for choosing a mechanism for a new feature. The transport-neutral
-  implementation is in `lunco-networking-sync`; as-built prediction lives in §4.1
-  (which points back here for the canonical summary).
-- **[USD_REPLICATION_POLICY.md](./USD_REPLICATION_POLICY.md)** — the entity/state
-  **replication contract**: what bodies replicate, how a USD scene declares it (derived by
-  default; `lunco:net:*` overrides), and what the internal markers mean.
-- **[DEPLOY.md](./DEPLOY.md)** — deploying `sandbox.lunco.space`: headless server build,
-  systemd unit, nginx, TLS cert + auto-renew, and the local self-signed dev-cert path.
-- **[ROS2_BRIDGE.md](./ROS2_BRIDGE.md)** — ROS2/DDS integration as a *bridge* (not a new
-  sync mechanism), coordinate-frame and time translation, and the Copper (cu29) alternative.
+| Document | Content |
+|---|---|
+| [DECISIONS.md](./DECISIONS.md) | Decisions and their reasons |
+| [SYNC_ARCHITECTURE.md](./SYNC_ARCHITECTURE.md) | The seven mechanisms (M1–M7), the case matrix, the tick pipeline, and how to choose a mechanism for a new feature |
+| [USD_REPLICATION_POLICY.md](./USD_REPLICATION_POLICY.md) | Which bodies replicate, and the `lunco:net:*` exceptions |
+| [DEPLOY.md](./DEPLOY.md) | The public server: certificates, network, services |
+| [ROS2_BRIDGE.md](./ROS2_BRIDGE.md) | Design of a ROS2 bridge; not built |
 
 ---
 
@@ -51,7 +29,6 @@ detail; this file links into them rather than duplicating them:
 - [Authority & Possession](#authority--possession)
 - [Client-Side Prediction (as-built)](#client-side-prediction-as-built)
 - [Entity Identity Mapping (as-built)](#entity-identity-mapping-as-built)
-- [What Domain Code Sees](#what-domain-code-sees)
 - [Planned subsystems (not built)](#planned-subsystems-not-built)
 - [Existing Solutions Evaluated](#existing-solutions-evaluated)
 - [Implementation status](#implementation-status)
@@ -63,48 +40,16 @@ detail; this file links into them rather than duplicating them:
 
 ## Architecture Overview
 
-Networking is a **Layer 2b** domain plugin — self-contained, headless-compatible,
-removable without affecting simulation correctness:
+| Crate | Part |
+|---|---|
+| `lunco-networking-core` | Prediction, reconciliation and session state |
+| `lunco-networking-scenario` | Wire contracts of the scenario manifest and its assets |
+| `lunco-networking-sync` | Transport-neutral runtime: codec, command capture and apply, snapshots, journals, asset transfer |
+| `lunco-networking` | Lightyear transport adapter and connection lifecycle |
 
-```
-Layer 4: UIPlugins            — lunco-workbench, lunco-ui, domain ui/panels
-Layer 3: SimulationPlugins    — Rendering, Cameras, Lighting, 3D viewport, Gizmos
-Layer 2: DomainPlugins        — Celestial, Embodiment, Mobility, Robotics, OBC, FSW
-Layer 2b: NetworkingPlugin    — lunco-networking (transport, auth, bridges)
-             Scenario wire     — lunco-networking-scenario (manifest + asset contracts)
-             Sync runtime       — lunco-networking-sync (replication, journals, transfer)
-Layer 1: SimCore              — MinimalPlugins, ScheduleRunner, big_space, Avian3D
-```
-
-Domain code speaks only the semantic API (replicated components, typed commands,
-`Port`, `DVec3`) — **no networking types anywhere**. Below the
-`Peer { SessionId }` boundary, the networking layer translates to/from the internal game
-protocol and (planned) external bridges:
-
-```
-┌─── Domain Code (lunco-mobility, lunco-celestial, lunco-hardware) ─┐
-│  Port(f64), SimConnection, DVec3, Typed Commands                  │
-└──────────────────────┬────────────────────────────────────────────┘
-                       │  lunco-networking-core (prediction/session state)
-                       │  lunco-networking-sync (transport-neutral replication runtime)
-                       │      └── lunco-networking (lightyear transport adapter)
-    ┌──────────────────┼──────────────────┐
-    ▼                  ▼                  ▼
- Internal game     CCSDS / YAMCS     DDS / ROS2
- protocol          bridge (planned)  bridge (planned)
- (lightyear/WT)    → YAMCS mission   → ROS2 nav/perception
- → LunCo clients     control
-```
-
-### Layered auth principle
-
-```
-Domain systems react to:  Command (local)  |  Command (remote, verified via policy)
-                                       ▲
-        Provenance verification ── Auth layer ── Transport layer
-```
-
-**Key principle:** Commands stay pure — they never carry origin. Local systems trigger them directly. Remote commands arrive as serialized payloads (`SyncCommand`), get auth-verified via `CommandPolicyRegistry` at the boundary, then execute locally. See [Authentication & Authorization](#authentication--authorization).
+Commands never carry their origin. A local system triggers a command directly. A remote
+one arrives as a serialized `SyncCommand`; the host resolves the connection to its
+session, checks `CommandPolicyRegistry` and then triggers the same command.
 
 ---
 
@@ -150,52 +95,25 @@ for flags, typed endpoint validation and rejection behavior.
 
 ## Authentication & Authorization
 
-The transport layer knows **which connection** sent a message (an opaque handle). Domain systems need to know **who** sent it and **what they're allowed to do**, cryptographically verifiable — not a forgeable client-provided field. Three stages bridge the gap:
+The host maps a connection to an authenticated session (`SessionId`) and never trusts an
+identity that a client writes into a message. A peer joins with the `Observer` role; its
+profile name is only display data.
 
-```
-Transport      "message came from connection #47"  → opaque handle, no identity
-   ▼
-Auth layer     "#47 = session abc123, role Operator" → maps handle → verified Session;
-               validates can-this-session-send-this-command; rejects unauthorized/expired
-   ▼
-Provenance     attaches verified authorship to command execution context (UserId metadata)
-   ▼
-Domain systems listen to target commands, and the CommandPolicyRegistry checks authorization.
-```
+`CommandPolicyRegistry` (`lunco-core-session`) decides for each command, and for the
+capabilities `JournalEdit` and `AssetOffer`, which role is needed and whether the caller
+must own the target. A command without an entry is open to every authenticated peer. A
+deployment tightens one with `CommandPolicyRegistry::set_override`, and the Rhai hook
+`rbac.authorize` can restrict further but never allow more. Only declared channel types
+are accepted from a peer.
 
-**Single Command Path — commands stay clean, never carry origin:**
-
-- Commands are triggered locally via `commands.trigger(MyCommand { ... })`.
-- Networked commands arrive as serialized payloads (`SyncCommand`), where the server resolves the connection to a `Session` (establishing the `UserId` author metadata) and performs an RBAC check against the command policy registry.
-- Provenance is verified *at the boundary* between the network and the ECS world, so domain observers can attribute edits to a verified, unforgeable session.
-
-**Current boundary:** Command and relay gating is implemented via the
-`CommandPolicyRegistry` (open-by-default, with command and relay gates unified).
-Verified session identity and per-role ACLs are outside the current transport
-contract.
+The local HTTP API has no user authentication; see
+[`open-rbac-not-enforced`](../../docs/reviews/open-rbac-not-enforced.md).
 
 ---
 
 ## ECS Replication Model
 
-Domain code declares what crosses the network with **zero networking awareness**; the
-networking layer reads it at boundary crossings. Single-player adds no replication plugins,
-so there is zero networking footprint.
-
-**Dependency direction (no reverse deps, no aggregator crate):**
-
-```
-lunco-mobility → lunco-networking (optional, feature: networking)
-lunco-networking → lunco-networking-core (only with feature: networking)
-lunco-networking → lunco-networking-scenario (only with feature: networking)
-lunco-networking → lunco-networking-sync (only with feature: networking)
-lunco-networking-core → lunco-core / lunco-core-session (simulation contracts)
-lunco-networking-scenario → lunco-hash / lunco-twin-journal / serde (wire contracts)
-lunco-networking-sync → semantic simulation/session contracts and scenario transfer
-```
-
-**As-built, replication policy is derived from the USD scene, not from a central
-`app.replicate::<T>()` registry.** Every non-static rigid body replicates by default
+**Replication policy is derived from the USD scene.** Every non-static rigid body replicates by default
 (host-authoritative; clients see a smoothly interpolated proxy); articulated rovers
 replicate per-link; cosim-driven bodies are marked opaque automatically. Scene authors
 hand-author only *exceptions*, via `lunco:net:*` attributes. The complete contract —
@@ -330,28 +248,25 @@ stable cross-process identity, derived as follows:
 - **`Provenance`** (in `lunco-core`) is a required component of any networked entity, a
   small closed set:
   - `Content { namespace, source, path }` — instantiated from shared content (USD today;
-    glTF/procedural future). `id = hash53(namespace:source:path)`. Spawned **locally** on
+    glTF/procedural future). The id is a hash of namespace, source and path. Spawned **locally** on
     each peer; spawn is **not** replicated, only state is.
   - `Derived { parent, role }` — deterministic sub-part (rover→wheels, runtime-instance
-    descendants). `id = hash53(parent_id/role)`; follows the parent.
+    descendants). The id is a hash of the parent id and the role; follows the parent.
   - `Authoritative` — born at runtime, not derivable. Id is **server-allocated**; spawn
     **is** replicated to clients.
   - `Local` — camera/gizmo/selection/preview. No global id, never networked.
 - **Enforced by design, not convention.** `GlobalEntityId` has no public integer
   constructor — it is minted only by the identity layer from a `Provenance`, or received
-  from the authority. A single `on_add` hook is the only assignment point; contradictions
-  (Authoritative spawned on a client, Local marked Networked, missing Provenance)
-  **debug-panic**. Adding a new content format only registers a new `ContentLoader`
-  namespace — the identity machinery is untouched.
-- **`hash53`** is a *fixed, specified* hash (never `DefaultHasher`), truncated to **53 bits**
+  from the authority. A new content format uses its own `Provenance::Content` namespace;
+  the identity code stays as it is.
+- **The hash** (`lunco-core/src/identity.rs`) is fixed FNV-1a (never `DefaultHasher`), folded to **53 bits**
   (JS-safe), over canonicalized bytes so it is byte-identical across desktop/wasm. 53-bit
   collision handling is per [DECISIONS.md D3a](./DECISIONS.md) (debug-time check at load;
   revisit only near ~10⁶ entities).
 - USD as-built: `lunco-usd-bevy::instantiate_usd_prim` stamps
   `Provenance::Content { namespace:"usd", source:<stage asset path>, path:<prim path> }`.
   Runtime-spawned instances get an authoritative root id (replicated) and `Derived`
-  descendants (per-peer reconstructible) — the USD-standard hierarchical-identity model that
-  fixed the instance-collision bug (B.1; see
+  descendants (per-peer reconstructible) — the USD-standard hierarchical-identity model (see
   [USD_REPLICATION_POLICY.md](./USD_REPLICATION_POLICY.md) and [DECISIONS.md D3/D4](./DECISIONS.md)).
 
 `OpId` (operation ordering) stays separate from `GlobalEntityId` (entity identity) — don't
@@ -366,57 +281,21 @@ access regardless.
 
 ---
 
-## What Domain Code Sees
-
-```rust
-// lunco-mobility/src/lib.rs — ZERO networking awareness
-#[derive(Component, Clone, Copy, Reflect)]
-#[reflect(Component)]
-struct DriveCommand { throttle: Port }
-
-fn apply_drive_commands(mut query: Query<(&DriveCommand, &mut GlobalTransform)>) {
-    for (drive, mut transform) in query.iter_mut() {
-        transform.translation += DVec3::Z * drive.throttle.value * dt;
-    }
-}
-```
-
-That's it. Transport is handled by `lunco-networking`, transport-neutral replication
-by `lunco-networking-sync`, and prediction/reconciliation by
-`lunco-networking-core`. The application composes them through the networking feature.
-
----
-
 ## Planned subsystems (not built)
 
-The following capabilities are designed but not implemented. The status table
-below is authoritative; the entries here record only the current boundary and
-the intended mechanism.
-
-- **Collaborative editing (event sourcing).** Every sandbox edit recorded as a structured
-  `EditEvent` (Spawn/Delete/TransformChanged/ParameterChanged/WireConnected/Undo/
-  CatalogEntryAdded) in an append-only `EditLog`, ordered by a `LamportClock`, replayable for
-  late-join and reversible for networked undo. Conflicts resolve by server-assigned `op_id`
-  total order (last-writer-wins per field). An op-log substrate exists today (`Mutation<P>` /
-  `OpId`), but `EditLog`/checkpoint/undo are not built. Mechanism = **M3** in
-  [SYNC_ARCHITECTURE.md](./SYNC_ARCHITECTURE.md).
-- **Yjs for Modelica code collaboration.** Concurrent `.mo` text edits need a CRDT for
-  deterministic merge; the plan uses `yrs` (Yjs-Rust) docs synced over a dedicated channel
-  plus the awareness protocol for collaborative cursors. No `yrs` dependency yet. Mechanism =
-  **M5**.
-- **Dynamic USD support.** A file watcher broadcasts `RELOAD_USD_FILE`; the server records
-  deletes+spawns as `EditEvent`s and clients converge to the reloaded scene. Runtime catalog
-  edits broadcast as `CatalogEntryAdded`. Not built.
+- **Merging of concurrent text edits.** Two people who edit the same Modelica text need a
+  CRDT; the plan is `yrs` documents on a channel of their own (**M5**). There is no `yrs`
+  dependency.
 - **Compression stack.** Three layers — semantic (position quantization `DVec3`→`u16×3`,
   smallest-three quaternions, delta encoding, dead reckoning, bit-packed bools, varint ids,
   command dictionary; ~5–10x), protocol-level (~2–3x), and LZ4/Zstd with per-channel threshold
   policy (~1.5x). Today snapshots carry absolute f64 position and velocity and the solver's
   f32 rotation in an explicit semantic reference frame, with **no** quantization or LZ4: a
   client that takes a body over starts its own simulation from these values.
-- **Interest management.** Distance/possession-tiered subscription (HIGH ±500 m full @60 Hz,
-  MEDIUM state-only @10 Hz, LOW aggregates only) to avoid the 1000-entity state explosion.
-  Targeted ~33x bandwidth reduction (≈1.5 KB/s per client, ≈15 KB/s server egress for 10
-  clients) is a *design estimate*, not measured. Today all clients get all entities.
+- **Interest tiers.** Each peer gets snapshots only of the bodies near its view
+  (`NetworkConfig`: enter at 1000 m, leave at 1500 m, recomputed at 5 Hz; bodies it owns
+  or predicts are always included). A body that leaves stays at its last pose on that
+  client. Different rates for different distances are not built.
 - **Space-standards compatibility (CCSDS / PUS / XTCE / YAMCS).** A three-layer model: the
   internal game protocol (opaque to YAMCS), an XTCE schema auto-generated from Bevy `Reflect`
   types, and a CCSDS packet stream pushed to YAMCS over WebSocket. The structural mapping is the
@@ -440,13 +319,11 @@ the intended mechanism.
 ## Existing Solutions Evaluated
 
 **Decision: don't replace ROS2/DDS — bridge to it.** LunCoSim stays Bevy ECS internally
-(deterministic system order, single `cargo run` binary, headless `MinimalPlugins`,
-WASM/browser support, `f64`/`big_space`, `App::new()`-testable) and communicates with ROS2
+(one binary, headless and browser builds, `f64` positions) and communicates with ROS2
 nodes / DDS publishers over a transparent bridge. This mirrors NASA VIPER's **cFS (flight) +
 ROS2 (autonomy)** hybrid: `lunco-port-core` ports + typed commands ≈ cFS Software Bus,
 domain crates such as `lunco-mobility` ≈ ROS2 nodes, networking layer ≈ the bridge. Bridge design
-is in **[ROS2_BRIDGE.md](./ROS2_BRIDGE.md)**; the backend choice (lightyear over
-renet2/replicon) and its rationale are in **[DECISIONS.md D1](./DECISIONS.md)**.
+is in **[ROS2_BRIDGE.md](./ROS2_BRIDGE.md)**; the backend choice is in **[DECISIONS.md D1](./DECISIONS.md)**.
 
 Standards landscape (all bridge-side, **not built**): CCSDS Space Packets, XTCE
 (CCSDS 660.0), PUS (ECSS), DDS (OMG), cFS Software Bus UDP, F Prime serialization, CCSDS
@@ -456,21 +333,16 @@ Time, CFDP file delivery.
 
 ## Implementation status
 
-Current shipped-versus-planned capability status:
-
-| Phase | Status |
+| Capability | Status |
 |---|---|
-| **1. Foundation** (transport, replication, auth, identity) | ✅ **SHIPPED** — lightyear WebTransport + provenance identity + RBAC (not replicon/renet2) |
-| **2. Collaborative Editing** (EditLog, Lamport, replay) | ❌ **PLANNED** — op-log substrate exists (`Mutation<P>`/`OpId`); EditLog/checkpoint not built |
-| **3. Networked Undo** | ❌ **PLANNED** — not built |
-| **4. Client-Side Prediction** | ✅ **SHIPPED** — predict-all-vehicles + input-matched reconciliation + physics-space smoothing (see [Client-Side Prediction](#client-side-prediction-as-built)) |
-| **5. Compression** (quantization, delta, dead-reckoning, LZ4) | ❌ **PLANNED** — snapshot carries named-frame f64 position/velocities; no position quantization/LZ4/dead-reckoning |
-| **6. Interest Management** | ❌ **PLANNED** — not built (all clients get all entities) |
-| **7. Yjs for Modelica Collaboration** | ❌ **PLANNED** — no `yrs` dependency |
-| **8. Dynamic USD Support** | ❌ **PLANNED** — not built |
-| **9. Space Standards Bridge** (CCSDS/PUS/XTCE/YAMCS) | ❌ **PLANNED** — no code in `src/` |
-| **10. ROS/DDS Bridge** | ❌ **PLANNED** — no ros2/dds code in `src/` (design in [ROS2_BRIDGE.md](./ROS2_BRIDGE.md)) |
-| **11. UI** | ⚠️ **PARTIAL** — the workbench owns the Network menu, the connection status and the connect-link prompt (`lunco-workbench`); this crate has no UI. Peer-list and interest-debug panels are not built |
+| Transport, replication, sessions and command policy, identity | Built |
+| Client-side prediction and reconciliation | Built, see [Client-Side Prediction](#client-side-prediction-as-built) |
+| Interest management | Built: one radius per peer. Rate tiers are not built |
+| Shared document edits | Built: authored entries of the Twin journal go to every peer, and a peer that joins gets the whole journal (`lunco-networking-sync::journal_plane`) |
+| Merging of concurrent text edits, networked undo | Not built |
+| Compression (quantization, delta, LZ4) | Not built; snapshots carry full-precision state |
+| CCSDS/XTCE/YAMCS bridge, ROS2/DDS bridge | Not built; no code |
+| User interface | The workbench owns the Network menu, the connection status and the connect-link prompt; this crate has none. There is no peer-list or interest panel |
 
 ---
 
@@ -479,11 +351,6 @@ Current shipped-versus-planned capability status:
 The current model uses authoritative state replication and local prediction.
 No peer re-simulates past steps.
 
-- **Per-client BigSpace projection — DONE.** Snapshot batches identify a semantic frame and
-  carry f64 Avian position, linear velocity, and angular velocity in that frame. Capture
-  converts the host's private `ActivePhysicsFrame` into the semantic frame; apply converts
-  that frame into the receiver's private active grid. The Avian bridge alone performs the
-  terminal `(CellCoord, Transform)` render split. Private grid topology never crosses peers.
 - **Input delivery under loss.** Sequenced host buffering and reliable releases
   are implemented. Continuous writes use an unreliable stream, and the client
   resends each vessel's newest action until a snapshot acknowledges it. A
@@ -500,20 +367,14 @@ No peer re-simulates past steps.
 ## Cargo feature
 
 Networking is an **opt-in Cargo feature** (`networking`) that gates the sync layer only —
-single-player compiles it out entirely (see [DECISIONS.md D7](./DECISIONS.md)). As-built the
-single transport is WebTransport; prediction runs client-side only (the server is
-authoritative and never predicts). The richer per-transport feature matrix
-(`transport-udp/-ws/-wt/-server`) was part of the aspirational multi-transport plan and is not
-how the crate is gated today.
+single-player compiles it out entirely (see [DECISIONS.md D7](./DECISIONS.md)). The
+only transport is WebTransport. Only clients predict.
 
 ---
 
 ## References
 
-- [lightyear](https://github.com/cBournhonesque/lightyear) — **the shipped backend** (0.31): WebTransport, messaging, netcode and connection clock synchronization
-- [renet2](https://github.com/UkoeHB/renet2) — *evaluated, not used* — transport abstraction (UDP, WS, WT, Steam)
-- [bevy_replicon](https://github.com/simgine/bevy_replicon) — *evaluated, not used* — ECS replication for Bevy
-- [bevy_replicon_renet2](https://github.com/simgine/bevy_replicon_renet) — *evaluated, not used* — Renet2 backend for replicon
+- [lightyear](https://github.com/cBournhonesque/lightyear) — the backend: WebTransport, messaging, netcode and connection clock synchronization
 - [yrs (Yjs Rust)](https://github.com/y-crdt/y-crdt) — CRDT-based collaborative editing (planned)
 - [CCSDS 133.0-B-2 Space Packet Protocol](https://ccsds.org/Pubs/133x0b2e2.pdf) — 6-byte primary header standard
 - [CCSDS 660.0-B-2 XTCE](https://ccsds.org/Pubs/660x0b2.pdf) — XML Telemetric and Command Exchange

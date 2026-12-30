@@ -467,6 +467,16 @@ impl DatasetEntry {
         }
     }
 
+    /// The settings that differ when the artifact is there but was prepared
+    /// from another declaration than the manifest has now. The list is empty
+    /// when the artifact does not record them.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn changed_settings(&self) -> Option<Vec<crate::pipeline::SettingChange>> {
+        let process = self.spec.process.as_ref()?;
+        let artifact = self.resolve_artifact_path().ok()??;
+        crate::manifest::changed_settings(&artifact, process)
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn resolve_artifact_path(&self) -> Result<Option<PathBuf>, String> {
         let relative = lunco_assets_path::relative_path(&self.artifact_rel)

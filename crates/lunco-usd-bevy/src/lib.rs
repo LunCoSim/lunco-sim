@@ -59,10 +59,11 @@ use lunco_usd_bevy_core::point_instancer::read_point_instancer;
 use lunco_usd_bevy_lathe as lathe;
 use lunco_usd_bevy_light::light;
 use lunco_usd_bevy_mesh::{
-    PrimitiveMeshAssets, PrimitiveMeshRequest, PrimitiveMeshResult, UsdCurveMesh, UsdPrimitiveMesh,
-    build_usd_curve_mesh, build_usd_mesh, build_usd_nurbs_patch_mesh, has_authored_nurbs_trim,
-    read_nurbs_patch_surface, refresh_curve_meshes_on_stage_or_quality_change,
-    retessellate_primitive_meshes_on_quality_change,
+    EmptyMeshes, PrimitiveMeshAssets, PrimitiveMeshRequest, PrimitiveMeshResult, UsdCurveMesh,
+    UsdPrimitiveMesh, authors_mesh_topology, build_usd_curve_mesh, build_usd_mesh,
+    build_usd_nurbs_patch_mesh, has_authored_nurbs_trim, read_nurbs_patch_surface,
+    refresh_curve_meshes_on_stage_or_quality_change, report_empty_meshes,
+    retessellate_primitive_meshes_on_quality_change, withhold_empty_meshes,
 };
 use lunco_usd_bevy_scene::{
     AuthoredPlaceholder, GlbPlaceholder, PlaceholderAssetUri, UsdAnimated, UsdPointInstance,
@@ -112,7 +113,16 @@ impl Plugin for UsdVisualPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(UsdGeometryPresentation)
             .add_plugins(lunco_usd_bevy_light::dome::DomePresentationPlugin)
+            .init_resource::<EmptyMeshes>()
             .add_systems(PostUpdate, prune_primitive_mesh_requests)
+            // Every mesh asset passes here, including the ones a glTF payload
+            // brings, before the frame's render extraction reads them.
+            .add_systems(
+                PostUpdate,
+                (withhold_empty_meshes, report_empty_meshes)
+                    .chain()
+                    .after(bevy::asset::AssetEventSystems),
+            )
             .add_systems(
                 Update,
                 lathe::regenerate_patch_meshes
@@ -1196,7 +1206,18 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
             // Native UsdGeomMesh: decode points/faceVertexIndices/normals/st
             // into a Bevy mesh. (Falls through to `None` — no fallback
             // primitive — if the topology attrs are missing/malformed.)
-            build_usd_mesh(reader, &sdf_path).map(|m| meshes.add(m))
+            let mesh = build_usd_mesh(reader, &sdf_path);
+            if mesh.is_none()
+                && authors_mesh_topology(reader, &sdf_path)
+                && !is_procedural_terrain_visual_owner(reader, &sdf_path)
+            {
+                warn!(
+                    "[usd-bevy] {}: the authored points and faces give no triangle, so nothing is \
+                     drawn; author its geometry or remove it",
+                    sdf_path.as_str()
+                );
+            }
+            mesh.map(|m| meshes.add(m))
         } else if prim_type.as_deref() == Some("NurbsPatch") {
             // Tensor-product rational surface — how USD spells a lathe, and the
             // only way to express a PARTIAL revolution (the gprims are complete

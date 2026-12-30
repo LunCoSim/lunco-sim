@@ -7,7 +7,7 @@
 //! counterpart to the authored USD material intent and the scatter in
 //! `lunco-obstacle-field`.
 //!
-//! Design constraints (see `docs/architecture/terrain-layered-rendering.md` Parts F–G
+//! Design constraints (see `docs/architecture/terrain-layered-rendering.md`
 //! and `docs/architecture/terrain-substrate.md`):
 //! - **Tile ≤ big_space cell**; tiles anchor via `lunco_core` `CellCoord` and
 //!   stream by `FloatingOrigin` position. A tile never straddles a cell.

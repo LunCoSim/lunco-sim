@@ -1,43 +1,49 @@
 ---
 name: subagent-batches
-description: Run fix/refactor work with parallel subagents split into non-overlapping file batches; agents never build or test — the coordinator verifies once at the end. Use for multi-finding fix sweeps (review reports, audits, migrations).
+description: >
+  Run many independent fixes, refactors or document edits with parallel subagents that
+  own separate files, while one coordinator builds, tests and lands the result. Use for
+  audit findings, migrations and sweeps across many files, or when asked to "use agents
+  in parallel". Not for a single fix or tightly coupled changes.
 ---
 
-# Subagent batches — parallel fixes without collisions
+# Parallel subagent batches
 
-Workflow for executing many independent code changes (e.g. findings from a review report) with parallel subagents.
+## Before you start
 
-## Core rules
+1. Read the source findings yourself and group them.
+2. Split the work into lots by **files**, not by severity. No two running agents share a
+   file.
+3. Tell the user the plan. Ask only when the scope is unclear or something is destructive.
+4. For a shared type or API change, land the core change yourself first, then fan out the
+   callers.
+5. Work in a separate worktree, so that other sessions are not disturbed.
 
-1. **Prioritize first, run second.** Read the source reports yourself, group findings, present the batch plan to the user, get agreement on scope BEFORE launching any fix agent. Deferred scopes (e.g. multiplayer/RBAC while focused on singleplayer) get a comment-only batch, not fixes.
+## What every agent prompt says
 
-2. **Split work into lots with disjoint file ownership.** Each agent gets an explicit list of files it owns and the instruction "other agents own other files — do not touch anything else." No two agents in flight may share a file. Group by file/crate proximity, not by finding severity — the lot boundary is the file set.
+- The worktree path, the goal, and where the findings are.
+- The exact list of files it owns: "Other agents own every other file. Do not touch them."
+- "Do not run cargo, builds, tests or the application. Do not commit."
+- "Check each finding against the current code before you edit. 'Already fixed' or 'wrong'
+  is a valid result."
+- Patterns that look wrong but are intentional.
+- The return format: file, what changed, what was not fixed and why, and changes needed
+  in files it does not own.
 
-3. **Agents never run builds or tests.** Every agent prompt includes: "do NOT run cargo, tests, or builds of any kind; do not commit." The coordinator runs focused checks with `-j 4` after all batches land, then expands coverage only when the changed owners require it. This avoids N agents compiling the same workspace concurrently.
+Launch the agents of one batch together. Start a new lot only on files that no running
+agent owns.
 
-4. **Launch each batch's agents in a single message** (parallel tool calls). Batches are sequential rounds; agents within a batch are parallel.
+## While they run
 
-5. **New batches must avoid files owned by still-running agents.** Track ownership; a finished agent's files are free for the next round.
+- Apply changes that cross lots yourself, or queue them. Never drop one.
+- If a finding turns out wrong, tell the agent that is working on it at once.
+- If an agent deletes the only caller of something, check that the replacement exists.
 
-## Agent prompt template
+## Finish
 
-Every fix-agent prompt contains:
-- Repo path + which report file(s) and sections to read for finding details.
-- "Verify each cited site by reading the CURRENT code before editing" — findings go stale (line drift, refactors, already-fixed). If a file was edited by an earlier batch, say so explicitly ("line numbers may have shifted; do not disturb those changes").
-- The exact item list with file:line and expected fix direction.
-- Owned-file list (exclusive).
-- Style rules: match surrounding code; no comments explaining the change or its provenance; smallest correct diff; don't overengineer.
-- Required return format: terse list of file → what changed → anything NOT fixed and why.
-
-## Coordinator duties between batches
-
-- **Handoffs:** if an agent reports an item it couldn't fix because the file belongs to another lot, either (a) SendMessage the owning agent if still running, or (b) fix it yourself if tiny, or (c) queue it for the next batch. Never let it silently drop.
-- **Caveat forwarding:** when a later report refutes/downgrades a finding an in-flight agent is working on, SendMessage the agent immediately with the correction rather than waiting.
-- **Cross-check agent claims that remove code paths:** if an agent deletes "the only call site" of something (e.g. the only registry-removal path), verify the replacement path actually exists before moving on.
-- **False-positive tolerance:** agents should report "finding is stale/wrong, nothing to change" as a valid outcome — put nuances you already know (e.g. deliberate bypass patterns) into the prompt so agents don't "fix" intentional code.
-
-## End of run
-
-- Focused build and test checks over touched crates with `-j 4`; expand only when the change crosses a workspace boundary.
-- Summarize per-lot: fixed / skipped-with-reason / deferred-with-comment.
-- User commits; never commit or push from the workflow.
+1. Read the whole diff.
+2. Run one build and the focused checks for the touched owners. Decide for each failure
+   whether the change, a stale test or an intended negative case caused it.
+3. The coordinator commits and lands the work as [`AGENTS.md`](../../AGENTS.md) says.
+   Subagents never commit.
+4. Report per lot: fixed, skipped with the reason, deferred.

@@ -2710,9 +2710,9 @@ mod authoring_tests {
         );
     }
 
-    // ── Assembly live authors (doc 48 §3.2/§3.3) ──
-    // These four are what made the rebuild cliff go away: each edit now composes on
-    // the LIVE stage instead of forcing a whole-scene rebuild. The document-level
+    // ── Assembly live authors ──
+    // Each of these edits composes on the LIVE stage instead of forcing a
+    // whole-scene rebuild. The document-level
     // `UsdOp` tests prove the ops author into save-data; THESE prove the live-stage
     // counterparts compose, which is the claim the projector arms actually depend on.
 

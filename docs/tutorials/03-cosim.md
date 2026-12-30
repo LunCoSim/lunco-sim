@@ -1,6 +1,6 @@
 # 03 — Cosim: when a Model flies physics
 
-> **Pair with:** the *Model Meets Physics* in-app lesson (LunCoSim 🎓 menu).
+> **Pair with:** the *Model Meets Physics* in-app lesson (**Scenarios → Tutorials**).
 > **Reference:** [Co-Simulation Domain](../architecture/22-domain-cosim.md) ·
 > [compose-multidomain-twin](../../skills/compose-multidomain-twin/SKILL.md) ·
 > [inspect-simulation](../../skills/inspect-simulation/SKILL.md)
@@ -109,62 +109,34 @@ Don't trust the picture — read the ports. Over the HTTP API
 If `CosimStatus` lists the entity and its variables are changing, the
 Modelica→physics chain is real.
 
-## Your turn: a battery on a rover
+## A circuit instead of a signal: the battery on a rover
 
-The bundled `assets/models/LunCo/Electrical/Battery.mo` sets the bus voltage and
-integrates its own charge from whatever current flows through its pin:
+`assets/models/LunCo/Electrical/Battery.mo` sets the bus voltage and integrates its
+charge from the current that flows through its pin. It has no
+`input Real current_in`: `Pin` carries a `flow` variable, so the circuit decides
+the current from every load and source on the bus at once. Nobody sums the draw.
+That is why the electrical domain is acausal; see
+[54 — The Electrical Domain](../architecture/54-electrical-domain-and-modelica-libraries.md).
 
-```modelica
-within LunCo.Electrical;
-model Battery
-  Pin p;
-  Real soc(start = soc_init, fixed = true, min = 0.0, max = 1.0) "State of charge, 0..1";
-  output Real soc_out;
-equation
-  p.v = max(0.0, voltage_nom * max(0.0, min(1.0, soc)) + p.i * R_internal); // empty storage has no potential
-  der(soc) = p.i / (capacity * 3600.0);                       // charge balance
-  soc_out = soc;
-end Battery;
-```
+`assets/vessels/rovers/skid_rover.usda` shows it at work. Its `power` variant
+`battery` puts the battery, the motors and the solar panel into the rover's
+`CollectionAPI:components` collection, and that collection is one Modelica network.
+A second load changes the share of the first without an edit to either.
 
-`Battery.drained` is a normalized empty-boundary signal over the authored
-0.1% state-of-charge reserve interval. The finite interval is a physical
-usable-storage reserve and keeps the event well-conditioned at the bounded
-state, rather than depending on solver epsilon at exactly `soc = 0`.
+Drive the rover and read `ReadPorts` with `port_names: ["soc_out"]` on its battery:
+it falls as the bus draws. `drained` rises to 1 inside the last 0.1 % of charge, a
+usable reserve, and is the output to connect to a `LunCoEvent`.
 
-**Note what it is *not*.** There is no `input Real current_in`. `Pin` carries a
-`flow` variable, so the current is decided by the circuit — every load and source
-on the bus at once — not written in by a caller. Nobody sums the draw; Kirchhoff
-does. That is the whole reason the electrical domain is acausal (see
-[54 — The Electrical Domain](../architecture/54-electrical-domain-and-modelica-libraries.md)).
-
-To cosim it onto a rover:
-
-1. **Attach** — place the battery, sources, and loads in the rover's explicit
-   `CollectionAPI:components` collection. The rover root owns this network when
-   the parts are part of the same assembly; no domain-named child prim is needed.
-   Each Modelica component still names its source with
-   `uniform asset info:sourceAsset = @lunco://models/LunCo/Electrical/Battery.mo@`.
-   A shipped asset is addressed `@lunco://…@`, never by a bare relative path.
-2. **Wire the circuit, not a number** — the battery, each source and each load are
-   `connect()`-ed pin to pin inside one Modelica model. A rover motor pulling
-   current is a load on that bus; adding a second load changes the first one's
-   share without editing either.
-3. **Observe** — poll `ReadPorts` with `port_names: ["soc_out"]` while you drive; it falls as the bus
-   draws.
-
-> **Status note:** the model ships and `assets/scenes/tests/lint_selftest.usda`
-> references it, but no gameplay scene currently wires a battery to a rover's
-> real current draw — so this last section is the exercise, not a pre-baked
-> example. The lander above is the proven, runnable reference.
+To add a part of your own, author it with
+`uniform asset info:sourceAsset = @lunco://models/…@` (never a bare relative path to
+a shipped file) and include it in the same collection.
 
 ## Where models live and how to edit them
 
-The full Modelica IDE is embedded in the luncosim as the **Design workspace** —
+The **Lunica** perspective of LunCoSim is the full Modelica workbench:
 open `Lander.mo`, `LunCo/Electrical/Battery.mo`, or a class from any installed
-Modelica library, edit the source or the diagram, compile, and run with live plots. That is
-the same workbench the standalone *lunica* app provides; in the luncosim it sits
-alongside the 3D scene so a model and the physics it drives can be open at once.
+Modelica library, edit the source or the diagram, compile, and run with live plots. The
+standalone *lunica* application is the same workbench without the 3D scene.
 
 See [`../architecture/22-domain-cosim.md`](../architecture/22-domain-cosim.md)
 for the master-loop schedule and the `SimConnection` / `PortRegistry` contract.

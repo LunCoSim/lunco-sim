@@ -1,12 +1,13 @@
 # lunco-materials
 
-LunCoSim's custom Bevy render materials, kept **engine-agnostic** (nothing here is
-USD-specific). There is **one** general material — [`ShaderMaterial`] — and new
+Renderer-independent look data for LunCoSim materials: parameter reflection and
+packing, engine-filled inputs, the shader catalog and images. It is **engine-agnostic** (nothing here is
+USD-specific). There is **one** general material, `ShaderMaterial`, and new
 looks are pure `.wesl` asset files, **no Rust per material**.
 
 ## Architecture
 
-`ShaderMaterial` is a single self-describing material that runs **any** `.wesl`,
+`ShaderMaterial` (in `lunco-render-bevy/src/shader_material.rs`) is a single self-describing material that runs **any** `.wesl`,
 chosen per-instance via its `shader: Handle<Shader>`:
 
 - **Parameters are declared in the shader**, not in Rust. Each `.wesl` declares a
@@ -22,12 +23,9 @@ chosen per-instance via its `shader: Handle<Shader>`:
 - **Discovery is automatic**: drop a `.wesl` in `assets/shaders/` (or an open Twin)
   and the catalog scan (`maintain_catalogs` in `lunco-scene-catalog`) picks it up.
 
-> There are **no bespoke per-effect material types**. The old `SolarPanelMaterial`
-> and `BlueprintMaterial` (hand-rolled `ExtendedMaterial`s) are gone — they are now
-> `assets/shaders/solar_panel.wesl` and `assets/shaders/blueprint.wesl` driven by
-> `ShaderMaterial`. Reach for a new `Material` type only when you need a render
-> feature `ShaderMaterial` structurally cannot express (e.g. a brand-new bind-group
-> layout); extend `ShaderMaterial` first.
+Reach for a new `Material` type only when you need a render feature
+`ShaderMaterial` structurally cannot express (for example a new bind-group
+layout). Extend `ShaderMaterial` first.
 
 ## Adding a new material (the whole process)
 
@@ -76,23 +74,25 @@ def Xform "World"
     {
         def Material "MyObject_Mat"
         {
-            rel outputs:surface.connect = </World/Looks/MyObject_Mat/Surface.outputs:surface>
+            token outputs:surface.connect = </World/Looks/MyObject_Mat/Surface.outputs:surface>
             def Shader "Surface"
             {
                 uniform token info:implementationSource = "sourceAsset"
                 asset info:wesl:sourceAsset = @lunco://shaders/my_material.wesl@
-                color3f inputs:diffuseColor = (0.2, 0.4, 0.9)
+                color3f inputs:base_color = (0.2, 0.4, 0.9)
                 float inputs:roughness = 0.3
+                token outputs:surface
             }
         }
     }
 }
 ```
 
-`apply_usd_shader_materials` (in `lunco-usd-sim`, deterministically ordered after
+`apply_usd_shader_materials` (in `lunco-usd-sim-shader`, ordered after
 `sync_usd_visuals`) follows the composed `material:binding`, reads the bound
 Shader's typed `inputs:*`, and packs values whose names match the WESL `Material`
-fields. Geometry `primvars:displayColor` remains the standard shared colour
+fields. A camelCase input name maps to the snake_case field (`baseColor` →
+`base_color`). Geometry `primvars:displayColor` remains the standard shared colour
 input for shaders that opt into `//!@engine display_color`.
 
 ### 3. Or apply it from Rust
@@ -109,21 +109,13 @@ let handle = shader_materials.add(m);   // needs ShaderMaterialPlugin registered
 
 ## Registering the pipeline
 
-A binary that renders `ShaderMaterial` adds `ShaderMaterialPlugin` (registers
-`MaterialPlugin::<ShaderMaterial>` + the schema-reflection system). USD authoring
-is separate — `lunco-usd-sim`'s `UsdSimPlugin` — so a binary with the pipeline but
-not `UsdSimPlugin` does not project the USD `UsdShade` shader network into a
+A binary that renders `ShaderMaterial` adds `ShaderMaterialPlugin` from
+`lunco-render-bevy` (it registers `MaterialPlugin::<ShaderMaterial>` and the
+schema reflection). USD authoring is separate: without `UsdShaderPlugin` from
+`lunco-usd-sim-shader`, a USD `UsdShade` network is not projected into a
 `ShaderLook`.
 
-## Crate structure
-
-```
-crates/lunco-materials/
-└── src/
-    ├── lib.rs              # re-exports
-    ├── dyn_params.rs       # ParamSchema/ParamValue: WESL `struct Material` reflection + std140 packing
-    └── shader_material.rs  # the one general ShaderMaterial + ShaderMaterialPlugin
-```
+## Shaders and tests
 
 Shaders live in `assets/shaders/*.wesl` (e.g. blueprint.wesl, solar_panel.wesl,
 regolith.wesl, terrain_layered.wesl, wheel.wesl) — pure assets, hot-reloaded.

@@ -442,6 +442,13 @@ impl Encoder {
         arguments
     }
 
+    /// Everything between the input and the name of the film.
+    fn film_arguments(&self, film: &Path) -> Vec<String> {
+        let mut arguments = self.output_arguments();
+        arguments.extend(container_arguments(film).iter().map(|&it| it.to_owned()));
+        arguments
+    }
+
     fn x264(preset: OfflineVideoPreset) -> Self {
         Self {
             name: "libx264",
@@ -539,9 +546,88 @@ fn last_lines(messages: &str) -> String {
     lines[lines.len().saturating_sub(4)..].join(" / ")
 }
 
+/// Whether the film is an MP4 or QuickTime file, whose index is normally
+/// written last.
+#[cfg(not(target_arch = "wasm32"))]
+fn has_index_at_the_end(film: &Path) -> bool {
+    film.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("mp4") || extension.eq_ignore_ascii_case("mov")
+    })
+}
+
+/// Arguments that put every encoded picture into the file as soon as it is
+/// encoded, with what a player needs to show it. The file then plays at any
+/// moment, also when nothing gets the chance to complete it.
+#[cfg(not(target_arch = "wasm32"))]
+fn container_arguments(film: &Path) -> &'static [&'static str] {
+    if has_index_at_the_end(film) {
+        &[
+            "-movflags",
+            "+empty_moov+default_base_moof+frag_every_frame",
+            "-flush_packets",
+            "1",
+        ]
+    } else {
+        &["-cluster_time_limit", "0", "-flush_packets", "1"]
+    }
+}
+
+/// An `ffmpeg` in a process group of its own. Ctrl-C in a terminal goes to
+/// every process of the foreground group, and `ffmpeg` answers it by dropping
+/// the pictures it still has to read. It ends when its input is closed, which
+/// also happens when the simulator is killed.
+#[cfg(not(target_arch = "wasm32"))]
+fn ffmpeg_command(program: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    #[cfg(windows)]
+    {
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        std::os::windows::process::CommandExt::creation_flags(
+            &mut command,
+            CREATE_NEW_PROCESS_GROUP,
+        );
+    }
+    command
+}
+
+/// Give a complete film one index in place of an entry for each picture, which
+/// video editors need. The encoded pictures are copied as they are into a second
+/// file that then takes the film's name, so the film is complete at any moment.
+#[cfg(not(target_arch = "wasm32"))]
+fn write_one_index(program: &Path, film: &Path) -> Result<(), String> {
+    let extension = film
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("mp4");
+    let indexed = film.with_extension(format!("indexed.{extension}"));
+    let output = ffmpeg_command(program)
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
+        .arg(film)
+        .args(["-map", "0", "-c", "copy"])
+        .arg(&indexed)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|error| error.to_string());
+    let result = output.and_then(|output| {
+        if output.status.success() {
+            std::fs::rename(&indexed, film).map_err(|error| error.to_string())
+        } else {
+            Err(last_lines(&String::from_utf8_lossy(&output.stderr)))
+        }
+    });
+    if result.is_err() {
+        // Absent when ffmpeg could not create it.
+        let _ = std::fs::remove_file(&indexed);
+    }
+    result
+}
+
 /// A spawned `ffmpeg` that encodes the raw pictures piped into it.
 #[cfg(not(target_arch = "wasm32"))]
 struct VideoSink {
+    program: PathBuf,
     child: std::process::Child,
     stdin: std::process::ChildStdin,
     /// Reads what ffmpeg says, so its own message explains a failure.
@@ -581,7 +667,7 @@ impl VideoSink {
             .ffmpeg_pixels()
             .ok_or("the picture was not converted for ffmpeg")?;
         let (width, height) = (picture.width, picture.height);
-        let mut child = std::process::Command::new(&take.encoder_program)
+        let mut child = ffmpeg_command(&take.encoder_program)
             .args(["-hide_banner", "-loglevel", "error", "-y"])
             .args(&encoder.device)
             .args(["-f", "rawvideo", "-pix_fmt", pixels])
@@ -590,7 +676,7 @@ impl VideoSink {
             .arg("-r")
             .arg(take.fps.to_string())
             .args(["-i", "-"])
-            .args(encoder.output_arguments())
+            .args(encoder.film_arguments(path))
             .arg(path)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
@@ -605,6 +691,7 @@ impl VideoSink {
             String::from_utf8_lossy(&messages).into_owned()
         });
         Ok(Self {
+            program: take.encoder_program.clone(),
             child,
             stdin,
             messages,
@@ -642,6 +729,7 @@ impl VideoSink {
     /// file.
     fn finish(self, pictures: u64) -> Result<(), String> {
         let Self {
+            program,
             mut child,
             stdin,
             messages,
@@ -655,6 +743,14 @@ impl VideoSink {
             Ok(status) if status.success() => {
                 if !said.is_empty() {
                     warn!("[offline-record] ffmpeg: {said}");
+                }
+                if has_index_at_the_end(&path)
+                    && let Err(reason) = write_one_index(&program, &path)
+                {
+                    warn!(
+                        "[offline-record] {} is complete and plays, but some video editors may not open it, because its index could not be written: {reason}",
+                        path.display()
+                    );
                 }
                 info!(
                     "[offline-record] video finalized: {pictures} frames encoded into {}",
@@ -733,7 +829,7 @@ mod tests {
         // Reads nothing for a while, so the pipe is full and pictures queue up.
         let take = take(
             "slow",
-            "sleep 0.4; exec cat > \"$out\"",
+            "case \"$*\" in *'-c copy'*) exit 1;; esac\nsleep 0.4; exec cat > \"$out\"",
             OfflineVideoEncoder::X264,
         );
         let film = take.paths[0].clone();
@@ -753,6 +849,60 @@ mod tests {
             .collect();
         assert!(std::fs::read(&film).unwrap() == expected);
         std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn every_encoder_writes_a_film_that_plays_when_it_is_cut_off() {
+        let mut encoders = Encoder::of_the_card(OfflineVideoPreset::Medium);
+        encoders.push(Encoder::x264(OfflineVideoPreset::Ultrafast));
+        for encoder in encoders {
+            for (film, expected) in [
+                (
+                    "a.mp4",
+                    "-movflags +empty_moov+default_base_moof+frag_every_frame -flush_packets 1",
+                ),
+                (
+                    "a.MOV",
+                    "-movflags +empty_moov+default_base_moof+frag_every_frame -flush_packets 1",
+                ),
+                ("a.mkv", "-cluster_time_limit 0 -flush_packets 1"),
+            ] {
+                let arguments = encoder.film_arguments(Path::new(film)).join(" ");
+                assert!(
+                    arguments.contains(encoder.name) && arguments.ends_with(expected),
+                    "{film}: {arguments}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_finished_film_gets_one_index_and_leaves_no_second_file() {
+        let take = take(
+            "indexed",
+            "case \"$*\" in *'-c copy'*) printf indexed > \"$out\";; *) exec cat > \"$out\";; esac",
+            OfflineVideoEncoder::X264,
+        );
+        let film = take.paths[0].clone();
+        let mut writer = PictureWriter::start(take).unwrap();
+        writer.hand_over(vec![picture(7, SIZE as usize * 4)]);
+        assert_eq!(writer.finish().result, Ok(()));
+        assert_eq!(std::fs::read(&film).unwrap(), b"indexed");
+        assert!(!film.with_extension("indexed.mp4").exists());
+        std::fs::remove_dir_all(film.parent().unwrap()).unwrap();
+    }
+
+    /// Ctrl-C reaches the processes of the simulator's group.
+    #[test]
+    fn the_encoder_has_a_process_group_of_its_own() {
+        let output = ffmpeg_command(Path::new("sh"))
+            .args(["-c", "echo $$; ps -o pgid= -p $$"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        let ids: Vec<&str> = text.split_whitespace().collect();
+        assert_eq!(ids.len(), 2, "{text}");
+        assert_eq!(ids[0], ids[1]);
     }
 
     #[test]

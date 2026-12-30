@@ -391,7 +391,7 @@ pub fn attach_component_ops(spec: &AttachSpec) -> Vec<UsdOp> {
 /// **unconditionally** — a retrofit must be able to *clear* a stale rotation back
 /// to zero, so unlike the attach path it always emits `SetRotate` (even for
 /// `[0,0,0]`). Emits no `AddPrim`/`SetRelationship`: the topology is untouched, so
-/// this never rebuilds the world (all four ops replay incrementally, §3.3).
+/// this never rebuilds the world (all four ops replay incrementally).
 ///
 /// **Apply these four as one transaction** — submit them through
 /// [`crate::commands::ApplyUsdOps`], whose runtime observer wraps them in a journal

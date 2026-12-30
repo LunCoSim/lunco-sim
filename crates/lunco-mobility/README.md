@@ -8,7 +8,7 @@ This crate implements high-performance physics models for surface vehicles, focu
 
 - **Raycast wheel model** — Finds the ground by sweeping the tire's outline along the suspension, with one query per wheel and no wheel body. Traction is decomposed in the **actual contact plane** (the normal at the contact), so leaning single-track vehicles (bikes/motorcycles) get correct lateral grip; the wheel heading axis is configurable (`lunco:wheel:headingAxis`) for raked motorcycle forks.
 - **Suspension Physics** — Spring-damper system (Hooke's Law) for realistic vehicle dynamics and oscillation suppression.
-- **Traction & Friction** — Coulomb friction model for longitudinal drive and lateral skid/slip behaviors.
+- **Traction & Friction** — One authored tire law for longitudinal drive and lateral slip, shared by raycast and jointed wheels.
 - **Authored motion realization** — Modelica/Rhai controllers publish final motor
   demands, brake values, and joint headings through generic ports. The physics
   layer realizes those values without knowing whether the vehicle is skid-steer,
@@ -27,8 +27,7 @@ lunco-mobility/
   ├── WheelRaycast         — The core high-performance wheel component (contact-plane traction)
   ├── Suspension           — Spring-damper configuration for joints
   ├── generic ports        — authored controller outputs and physical joint inputs
-  ├── DifferentialCoupling — Per-substep rocker-bogie gear constraint
-  └── systems.rs           — Ground contact query and force application logic
+  └── DifferentialCoupling — Per-substep rocker-bogie gear constraint
 ```
 
 ### Ground contact of a raycast wheel
@@ -118,69 +117,32 @@ commands.spawn((
 ));
 ```
 
-## Wheel-physics oracle (Modelica reference)
+## Suspension reference test
 
-The numerically-sensitive force laws (`suspension_force_mag`, `tire_patch_force`,
-`longitudinal_tire_step`) are validated against a **continuous, proper-solver reference**
-— Step 2 of [`docs/architecture/28-modelica-realtime-physics.md`](../../docs/architecture/28-modelica-realtime-physics.md).
+`mod oracle` in `src/lib.rs` compares the fixed-step suspension law
+(`suspension_force_mag`) with the same equation integrated by fine-step RK4,
+`m·χ̈ = m·g − (k·χ + c·χ̇)`:
 
-- **Declarative physics:** three companion `.mo` models state the ideal dynamics the
-  Rust laws approximate, with the rover's real parameters; an adaptive Modelica solver
-  integrates each as ground truth:
-  - [`assets/models/QuarterCar.mo`](../../assets/models/QuarterCar.mo) — suspension,
-    `m·χ̈ = m·g − (k·χ + c·χ̇)` (`k=8000`, `c=2800`, `m=250`).
-  - [`assets/models/SlidingBlock.mo`](../../assets/models/SlidingBlock.mo) — friction,
-    a block decelerating to rest under continuous-through-zero contact friction.
-  - [`assets/models/DrivenChassis.mo`](../../assets/models/DrivenChassis.mo) — drive,
-    a chassis accelerating to a traction-balanced terminal velocity.
-- **In-repo oracle:** `#[cfg(test)] mod oracle` integrates the *same* equations with
-  fine-step RK4 (≈ the Modelica answer to many digits, this system being non-stiff)
-  and compares against the production law stepped semi-implicitly at `dt = 1/60`.
-  Run: `scripts/run_rust_tests.sh -p lunco-mobility --lib --filter oracle -- --nocapture`.
+1. In the gentle regime the law tracks the reference and settles at `χ_eq = m·g/k`.
+2. An under-damped spring decays; it has no limit cycle.
+3. A hard landing is capped at `2·k·χ`, so the damper cannot pass an impact spike
+   of `c·v`.
 
-It covers all three force laws (9 tests), each against the same continuous
-reference:
+The law agrees with the continuous physics in the gentle regime and caps stiff
+transients on purpose, to stay stable at a fixed step.
 
-**Suspension** (`suspension_force_mag`, quarter-car):
-1. **Gentle regime** — tracks the continuous reference to sub-cm (≈3 mm) and settles
-   at `χ_eq = m·g/k`. Physics + integration validated.
-2. **No limit-cycle** — an under-damped config still decays (late ringing < 15 % of
-   early). The dead-band / `.max(0)` bugs would ring forever; this is the guard.
-3. **The bound is the fix** — on a hard landing the production law caps the force at
-   `2·k·χ` (3.2 kN) while the old `.max(0)` cliff passes the full `c·v` impact spike
-   (36 kN, the 27 kN-class transient the jitter work removed).
+```bash
+scripts/run_rust_tests.sh -p lunco-mobility --lib --filter oracle -- --nocapture
+```
 
-**Friction** (`tire_patch_force`, sliding block → rest):
-4. **Smooth stop** — a sliding block tracks the reference (Coulomb→viscous knee) and
-   comes to rest with **zero** sign-flips through zero.
-5. **Dead-band chatters** — the old slip dead-band sign-flips **149×** near rest (the
-   stiction limit-cycle = steering jitter) where the continuous law flips 0. The
-   oracle catches that exact regression.
-6. **Braking grips harder** — full-cone braking stops the block while weak coasting
-   grip is still rolling.
-
-**Drive** (`longitudinal_tire_step`, longitudinal accel):
-7. **Terminal velocity** — moderate throttle balances grip at `v_term = drive/k`
-   (matches the reference to mm/s).
-8. **Reverse mirrors forward** — negative throttle gives the exact mirror (the
-   `clamp(0,1)`→`clamp(-1,1)` fix).
-9. **Traction limit** — excess throttle breaks the friction cone (wheelspin); net
-   accel → `(drive−μN)/m`.
-
-The Rust laws are *stabilised approximations*: they agree with the continuous
-physics in the gentle regime and intentionally cap stiff transients / regularise
-through zero to stay stable at a fixed step — exactly the gap the oracle measures.
-
-**Live Modelica cross-check (optional):** run any of `QuarterCar.mo` /
-`SlidingBlock.mo` / `DrivenChassis.mo` through lunica (open in the workbench,
-Compile, FastRun) and compare its trace (`f_susp` / `f_fric` / `f_drive`, `chi` / `v`)
-against the matching RK4 reference in the `oracle` module — they integrate identical
-equations and should agree to many digits. `DrivenChassis.mo` exposes `throttle` as a
-parameter, so the 0.2 / −0.2 / 0.8 oracle scenarios are a parameter scrub.
+[`QuarterCar.mo`](../../assets/models/QuarterCar.mo) is the same equation in
+Modelica: run it in Lunica (Compile, Fast Run) to compare `f_susp` and `chi`.
+`SlidingBlock.mo` and `DrivenChassis.mo` are the matching friction and drive models;
+no Rust test compares them.
 
 ## See Also
 
 - `lunco-controller` — Translates user input into the shared `SetPorts` inputs consumed here.
 - `lunco-hardware` — Provides the physical actuators (motors, brakes) that mobility systems interface with.
 - `avian3d` — The underlying physics engine for force integration.
-- `docs/architecture/28-modelica-realtime-physics.md` — the realtime/multiplayer physics plan this oracle is Step 2 of.
+- `docs/architecture/28-modelica-realtime-physics.md` — the realtime physics design.

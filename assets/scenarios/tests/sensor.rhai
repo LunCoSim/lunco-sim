@@ -274,6 +274,7 @@ fn undeclared_modelica_event_consumer_source() {
     source += "  #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: [], required_inputs: [] }\n";
     source += "}\n";
     source += "fn on_start(me, ctx) {\n";
+    source += "  subscribe(\"sensor_modelica_event_dependency_probe\");\n";
     source += "  let rejected = false;\n";
     source += "  try { get(ctx.generic_target, \"Transform.translation\"); } catch (error) { rejected = true; }\n";
     source += "  emit(\"sensor_undeclared_entity_read_rejected\", rejected);\n";
@@ -781,9 +782,11 @@ fn verdict(s, dependency_port_read_rejected, dependency_mutation_rejected, first
     f.push(t_true(s.undeclared_readports_result_received == true
         && s.undeclared_readports_rejected == true,
         "ReadPorts exposed another scenario's Modelica participant without a declared dependency"));
-    f.push(t_true(s.undeclared_event_setup_ok == true
-        && s.undeclared_event_rejected == true
-        && s.undeclared_event_delivered == false,
+    f.push(t_true(s.undeclared_event_setup_ok == true,
+        "the undeclared Modelica event probes did not attach"));
+    f.push(t_true(s.undeclared_event_rejected == true,
+        "a scenario subscribed to an event of a Modelica participant it did not declare and got no error"));
+    f.push(t_true(s.undeclared_event_delivered == false,
         "a scenario consumed an event from a Modelica participant it did not declare"));
     f.push(t_true(s.undeclared_entity_read_rejected == true,
         "a simulation scenario read a reflected entity field without declaring it"));

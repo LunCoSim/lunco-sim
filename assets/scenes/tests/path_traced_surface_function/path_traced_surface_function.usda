@@ -38,7 +38,7 @@ def Xform "SurfaceTest" (
             def Shader "Shader"
             {
                 uniform token info:id = "UsdPreviewSurface"
-                color3f inputs:diffuseColor = (0.2, 0.2, 0.2)
+                color3f inputs:diffuseColor = (0.20000000298023224, 0.20000000298023224, 0.20000000298023224)
                 float inputs:metallic = 0.0
                 float inputs:roughness = 1.0
                 float inputs:ior = 1.0
@@ -52,9 +52,9 @@ def Xform "SurfaceTest" (
             def Shader "Shader"
             {
                 uniform token info:id = "UsdPreviewSurface"
-                color3f inputs:diffuseColor = (0.3272, 0.3272, 0.3272)
+                color3f inputs:diffuseColor = (0.3271999955177307, 0.3271999955177307, 0.3271999955177307)
                 float inputs:metallic = 0.0
-                float inputs:roughness = 0.3
+                float inputs:roughness = 0.30000001192092896
                 float inputs:ior = 1.5
                 token outputs:surface
             }
@@ -68,8 +68,8 @@ def Xform "SurfaceTest" (
                 uniform token info:implementationSource = "sourceAsset"
                 uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/surface_function_probe.wesl@
                 color3f inputs:base_color = (0.5, 0.5, 0.5)
-                color3f inputs:frost_color = (0.2, 0.2, 0.2)
-                float3 inputs:facing = (-1, 0, 0)
+                color3f inputs:frost_color = (0.20000000298023224, 0.20000000298023224, 0.20000000298023224)
+                float3 inputs:facing = (-1.0, 0.0, 0.0)
                 token outputs:surface
             }
         }
@@ -81,8 +81,8 @@ def Xform "SurfaceTest" (
             {
                 uniform token info:implementationSource = "sourceAsset"
                 uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/surface_function_probe.wesl@
-                color3f inputs:base_color = (0, 0, 0)
-                float inputs:emission_cd_m2 = 1276
+                color3f inputs:base_color = (0.0, 0.0, 0.0)
+                float inputs:emission_cd_m2 = 1276.0
                 token outputs:surface
             }
         }
@@ -95,12 +95,93 @@ def Xform "SurfaceTest" (
                 uniform token info:implementationSource = "sourceAsset"
                 uniform asset info:wesl:sourceAsset = @lunco://shaders/solar_panel.wesl@
                 color3f inputs:cell_color = (0.5, 0.5, 0.5)
-                float inputs:cell_rows = 1000
-                float inputs:cell_cols = 1000
-                float inputs:cell_gap = 0.0002
-                float inputs:bus_width = 0
-                float inputs:border = 0
+                float inputs:cell_rows = 1000.0
+                float inputs:cell_cols = 1000.0
+                float inputs:cell_gap = 0.00019999999494757503
+                float inputs:bus_width = 0.0
+                float inputs:border = 0.0
                 token outputs:surface
+            }
+        }
+        def Material "WornPlain"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SurfaceTest/Looks/WornPlain/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                custom asset info:wesl:sourceAsset = @lunco://shaders/worn_finish.wesl@
+                custom color3f inputs:base_color = (0.3271999955177307, 0.3271999955177307, 0.3271999955177307)
+                custom float inputs:roughness = 0.30000001192092896
+                custom float inputs:metallic = 0.0
+                custom float inputs:wear = 0.0
+                custom float inputs:grain = 0.0
+                custom float inputs:dust = 0.0
+                custom float inputs:dust_y = 0.0
+                custom token outputs:surface = ""
+            }
+        }
+        def Material "MetricCells"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SurfaceTest/Looks/MetricCells/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                custom asset info:wesl:sourceAsset = @lunco://shaders/solar_cells.wesl@
+                custom color3f inputs:cell_color = (0.3499999940395355, 0.3499999940395355, 0.3499999940395355)
+                custom color3f inputs:line_color = (0.14270000159740448, 0.14270000159740448, 0.14270000159740448)
+                custom float inputs:cell_m = 0.0005000000237487257
+                custom float inputs:gap_m = 0.00009999999747378752
+                custom float inputs:per_panel = 4.0
+                custom float inputs:seam_m = 0.0
+                custom float inputs:radius_m = 0.0
+                custom float inputs:bus_m = 0.0
+                custom token outputs:surface = ""
+            }
+        }
+        def Material "WireMean"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SurfaceTest/Looks/WireMean/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                custom color3f inputs:diffuseColor = (0.30000001192092896, 0.30000001192092896, 0.30000001192092896)
+                custom float inputs:metallic = 0.19499999284744263
+                custom float inputs:roughness = 0.44999998807907104
+                custom float inputs:ior = 1.5
+                custom token outputs:surface = ""
+            }
+        }
+        def Material "FineWire"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SurfaceTest/Looks/FineWire/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                custom asset info:wesl:sourceAsset = @lunco://shaders/woven_tire.wesl@
+                custom color3f inputs:wire_color = (1.0, 1.0, 1.0)
+                custom float inputs:pitch_m = 0.0005000000237487257
+                custom float inputs:wire_m = 0.00009999999747378752
+                custom float inputs:radius_m = 0.445499986410141
+                custom token outputs:surface = ""
+            }
+        }
+        def Material "CoarseWire"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SurfaceTest/Looks/CoarseWire/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                custom asset info:wesl:sourceAsset = @lunco://shaders/woven_tire.wesl@
+                custom color3f inputs:wire_color = (1.0, 1.0, 1.0)
+                custom float inputs:pitch_m = 1.0
+                custom float inputs:wire_m = 0.0010000000474974513
+                custom float inputs:radius_m = 0.445499986410141
+                custom token outputs:surface = ""
             }
         }
     }
@@ -109,8 +190,8 @@ def Xform "SurfaceTest" (
     )
     {
         double size = 1.0
-        double3 xformOp:translate = (0, 0, -0.005)
-        float3 xformOp:scale = (2, 2, 0.01)
+        double3 xformOp:translate = (0.0, 0.0, -0.005)
+        float3 xformOp:scale = (2.0, 2.0, 0.009999999776482582)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         rel material:binding = </SurfaceTest/Looks/Grey>
     }
@@ -119,8 +200,8 @@ def Xform "SurfaceTest" (
     )
     {
         double size = 1.0
-        double3 xformOp:translate = (0, 0, -0.005)
-        float3 xformOp:scale = (2, 2, 0.01)
+        double3 xformOp:translate = (0.0, 0.0, -0.005)
+        float3 xformOp:scale = (2.0, 2.0, 0.009999999776482582)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         rel material:binding = </SurfaceTest/Looks/Frost>
     }
@@ -130,9 +211,9 @@ def Xform "SurfaceTest" (
     )
     {
         double size = 1.0
-        double3 xformOp:translate = (0, 0, -0.005)
-        float3 xformOp:rotateXYZ = (90, 90, 0)
-        float3 xformOp:scale = (0.01, 2, 2)
+        double3 xformOp:translate = (0.0, 0.0, -0.005)
+        float3 xformOp:rotateXYZ = (90.0, 90.0, 0.0)
+        float3 xformOp:scale = (0.009999999776482582, 2.0, 2.0)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
         rel material:binding = </SurfaceTest/Looks/Function>
     }
@@ -142,8 +223,8 @@ def Xform "SurfaceTest" (
     )
     {
         double size = 1.0
-        double3 xformOp:translate = (0, 0, -0.005)
-        float3 xformOp:scale = (2, 2, 0.01)
+        double3 xformOp:translate = (0.0, 0.0, -0.005)
+        float3 xformOp:scale = (2.0, 2.0, 0.009999999776482582)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         rel material:binding = </SurfaceTest/Looks/PanelMean>
     }
@@ -153,8 +234,8 @@ def Xform "SurfaceTest" (
     )
     {
         double size = 1.0
-        double3 xformOp:translate = (0, 0, -0.005)
-        float3 xformOp:scale = (2, 2, 0.01)
+        double3 xformOp:translate = (0.0, 0.0, -0.005)
+        float3 xformOp:scale = (2.0, 2.0, 0.009999999776482582)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         rel material:binding = </SurfaceTest/Looks/Cells>
     }
@@ -164,8 +245,8 @@ def Xform "SurfaceTest" (
     )
     {
         double size = 1.0
-        double3 xformOp:translate = (0, 0, -0.005)
-        float3 xformOp:scale = (2, 2, 0.01)
+        double3 xformOp:translate = (0.0, 0.0, -0.005)
+        float3 xformOp:scale = (2.0, 2.0, 0.009999999776482582)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         rel material:binding = </SurfaceTest/Looks/Glow>
     }
@@ -175,33 +256,33 @@ def Xform "SurfaceTest" (
     )
     {
         float inputs:intensity = 2400000.0
-        float inputs:radius = 0.05
+        float inputs:radius = 0.05000000074505806
         bool inputs:normalize = true
         color3f inputs:color = (1.0, 1.0, 1.0)
         bool inputs:shadow:enable = false
         float lunco:light:range = 1000.0
-        double3 xformOp:translate = (3, 0, 2.5)
+        double3 xformOp:translate = (3.0, 0.0, 2.5)
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
     def Camera "Near" (
         prepend apiSchemas = ["LunCoCameraAPI"]
     )
     {
-        double3 xformOp:translate = (0, 0, 6)
+        double3 xformOp:translate = (0.0, 0.0, 6.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
         float focalLength = 35.0
-        float2 clippingRange = (0.01, 100.0)
+        float2 clippingRange = (0.009999999776482582, 100.0)
     }
     def Camera "Back" (
         prepend apiSchemas = ["LunCoCameraAPI"]
     )
     {
-        double3 xformOp:translate = (0, 0.02, 6)
+        double3 xformOp:translate = (0.0, 0.02, 6.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
         float focalLength = 35.0
-        float2 clippingRange = (0.01, 100.0)
+        float2 clippingRange = (0.009999999776482582, 100.0)
     }
     def Scope "CameraTrack" (
         prepend apiSchemas = ["LunCoCameraTrackAPI"]
@@ -218,5 +299,60 @@ def Xform "SurfaceTest" (
     {
         uniform token info:implementationSource = "sourceAsset"
         uniform asset info:sourceAsset = @lunco://scenarios/tests/surface_function.rhai@
+    }
+    def Cube "WornPlate" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "A worn finish without wear, grain and dust is a plain material."
+    )
+    {
+        double size = 1.0
+        custom double3 xformOp:translate = (0.0, 0.0, -0.005)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (2.0, 2.0, 0.01)
+        custom rel material:binding = </SurfaceTest/Looks/WornPlain>
+    }
+    def Cube "MetricPanel" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Cells narrower than a pixel: 0.35 with 0.55 of the lines at 0.1427 over a fifth of the sheet, the mean of PanelReference."
+    )
+    {
+        double size = 1.0
+        custom double3 xformOp:translate = (0.0, 0.0, -0.005)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (2.0, 2.0, 0.01)
+        custom rel material:binding = </SurfaceTest/Looks/MetricCells>
+    }
+    def Cube "WireReference" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "What the shader gives wire that is too fine to see through."
+    )
+    {
+        double size = 1.0
+        custom double3 xformOp:translate = (0.0, 0.0, -0.005)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (2.0, 2.0, 0.01)
+        custom rel material:binding = </SurfaceTest/Looks/WireMean>
+    }
+    def Cube "FineWirePlate" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Wire finer than a pixel: the holes close."
+    )
+    {
+        double size = 1.0
+        custom double3 xformOp:translate = (0.0, 0.0, -0.005)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (2.0, 2.0, 0.01)
+        custom rel material:binding = </SurfaceTest/Looks/FineWire>
+    }
+    def Cube "CoarseWirePlate" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Thin wires a metre apart: the camera looks through a hole into the dark."
+    )
+    {
+        double size = 1.0
+        custom double3 xformOp:translate = (0.0, 0.0, -0.005)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (2.0, 2.0, 0.01)
+        custom rel material:binding = </SurfaceTest/Looks/CoarseWire>
     }
 }

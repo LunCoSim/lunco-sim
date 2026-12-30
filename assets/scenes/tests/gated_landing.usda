@@ -1,0 +1,44 @@
+#usda 1.0
+(
+    defaultPrim = "GatedLanding"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "GatedLanding" (
+    doc = "Three landings of a small lander in closed loop inside Modelica: on the point ahead, 100 m to the side, and with one engine of four."
+)
+{
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def Scope "Flights" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/GNC/Examples/GatedLandings.mo@
+        custom double outputs:nominal_phase = 0.0
+        custom double outputs:nominal_touch_mps = 0.0
+        custom double outputs:nominal_miss_m = 0.0
+        custom double outputs:nominal_tilt_deg = 0.0
+        custom double outputs:nominal_time_s = 0.0
+        custom double outputs:nominal_left_kg = 0.0
+        custom double outputs:divert_phase = 0.0
+        custom double outputs:divert_touch_mps = 0.0
+        custom double outputs:divert_miss_m = 0.0
+        custom double outputs:divert_tilt_deg = 0.0
+        custom double outputs:divert_time_s = 0.0
+        custom double outputs:weak_phase = 0.0
+        custom double outputs:weak_touch_mps = 0.0
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/gated_landing.rhai@
+    }
+}

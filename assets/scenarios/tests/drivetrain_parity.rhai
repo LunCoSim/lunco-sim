@@ -21,22 +21,12 @@
 //
 // ── HOW FAILURE IS SIGNALLED ────────────────────────────────────────────────
 //
-// There is NO exit-code mechanism for a scenario — a scenario is a tick hook on
-// a live sim, not a process. So this file uses the verdict contract the rhai
-// test harness already established (`assets/scripting/tests/lib/test_assert.rhai`):
-// checks return "" on pass or a message on failure, and the run ends with a
-// greppable verdict on stdout (the process log):
+// The run emits `DRIVETRAIN_PARITY` on the telemetry bus with value "PASS" or
+// "FAIL". `luncosim test` reads that verdict and sets its exit code. The log
+// ends with the same verdict:
 //
 //     TESTS_OK <n>                  or   TESTS_FAIL <n>/<m>   (+ "  FAIL ..." lines)
 //     DRIVETRAIN PARITY: PASS       or   DRIVETRAIN PARITY: FAIL      <- LAST line
-//
-// A caller greps for `DRIVETRAIN PARITY:`. The suite ALSO emits
-// `DRIVETRAIN_PARITY` on the telemetry bus with value "PASS"/"FAIL" and raises a
-// toast, so a UI run is not silent either.
-//
-// The helpers are defined LOCALLY rather than imported: `tests/lib/*.rhai` is
-// concatenated by a shell runner for one-shot `RunRhai` scripts and is NOT part
-// of the scenario prelude, and rhai has no cross-file function sharing.
 //
 // ── WHY A PASSING-LOOKING RUN IS NOT ENOUGH ─────────────────────────────────
 //

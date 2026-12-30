@@ -2804,6 +2804,10 @@ fn unparseable_source_preserved_and_edits_blocked() {
         Err(DocumentError::ValidationFailed(_))
     ));
     assert_eq!(doc.source().unwrap(), garbage);
+    let reason = usda_to_data(garbage).unwrap_err().to_string();
+    assert_eq!(doc.parse_error(), Some(reason.as_str()));
+    let export = doc.export_bytes("usda").unwrap_err().to_string();
+    assert!(export.contains(&reason), "{export}");
     // Structural edits blocked.
     let err = doc
         .apply(UsdOp::AddPrim {

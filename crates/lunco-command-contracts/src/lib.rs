@@ -92,12 +92,11 @@ impl fmt::Display for SessionId {
 /// names so a domain author who's read the ontology picks the right one
 /// without translation. Note this axis is orthogonal to *authority* (who
 /// may issue a command against an entity): authority is a runtime gate on
-/// the target, not a property of the channel — see `crates/lunco-networking/
-/// AUTHORITY.md`.
+/// the target, not a property of the channel.
 ///
 /// Single-user runs treat all three identically (everything is applied
 /// locally; `NetworkRole::Standalone` is authoritative). The network layer
-/// (future) consults this to route correctly.
+/// consults this to route correctly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SyncChannel {
     /// In-process only; never serialized. Camera, view toggles, editor
@@ -107,13 +106,12 @@ pub enum SyncChannel {
     /// ROS Service / F′ Command). Client applies optimistically, server
     /// reconciles + acks; stale `parent_gen` is rejected. Examples:
     /// `AcquireControl`, `AddComponent`, `SetPlacement`, USD prim edits,
-    /// spawn. Possession/authority arbitration rides here (the ontology's
-    /// `AcquireStream` pattern).
+    /// spawn. Possession/authority arbitration rides here too.
     CommandBus,
     /// **ControlStream** — best-effort, latest-sample-wins, no ack, no
     /// replay (ROS 2 Topic / `cmd_vel` / F′ setpoint+rate-group). Examples:
     /// rover throttle, manual joystick input, live parameter scrubs,
-    /// presence cursors. This is AGENTS.md §4.2 made declarative.
+    /// presence cursors.
     ControlStream,
     /// **BulkData** — reliable + ordered like [`Self::CommandBus`], but a
     /// *separate* lane for large, non-latency-critical payloads: the scenario

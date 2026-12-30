@@ -22,7 +22,7 @@
 //! `HeightModifier::with_min_wavelength`), and features too small for that
 //! sampling fade out instead of aliasing — a far tile skips the synthesis
 //! entirely (cheap), a near tile resolves it fully. This is "over-zoom gated by
-//! LOD depth" from `docs/architecture/terrain-substrate.md`, lever 3.
+//! LOD depth" from `docs/architecture/terrain-substrate.md`.
 
 use std::sync::Arc;
 

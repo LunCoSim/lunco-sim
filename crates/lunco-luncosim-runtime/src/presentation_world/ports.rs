@@ -173,7 +173,8 @@ fn publish_port_demand(
 ) {
     let now = time.elapsed();
     for (id, ports) in &ports {
-        if ports.read.swap(false, Ordering::Relaxed) {
+        // Most ports have no reader, and a load is much cheaper than a swap.
+        if ports.read.load(Ordering::Relaxed) && ports.read.swap(false, Ordering::Relaxed) {
             demand.last_read.insert(*id, now);
         }
     }

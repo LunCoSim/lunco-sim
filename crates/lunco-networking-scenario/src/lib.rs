@@ -36,8 +36,7 @@
 //!   comparison of the asset list, not a rolling-hash rsync (assets are discrete
 //!   content-addressed files — a "delta" is just "the asset whose CID differs").
 //!
-//! See `docs/architecture/13-twin-and-workflow.md` §3a (the aspirational
-//! `[scenarios.*]` section) and `SYNC_ARCHITECTURE.md` §3 (the "Asset files →
+//! See `docs/architecture/14-simulation-layers.md` and `SYNC_ARCHITECTURE.md` §3 (the "Asset files →
 //! content-addressed → fetch by hash → M1" row) for the design lineage.
 
 use lunco_hash::content::Cid;

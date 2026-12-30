@@ -8,8 +8,10 @@
 mod frame_schedules;
 mod physics_presentation;
 mod resting_bodies;
+mod serial_easing;
 pub use frame_schedules::install_frame_schedule_executors;
 pub use resting_bodies::rest_unmoved_bodies;
+pub use serial_easing::ease_on_calling_thread;
 mod wheel_support;
 
 use avian3d::prelude::PhysicsPlugins;
@@ -107,17 +109,6 @@ mod physics_configuration_tests {
         let body = app.world_mut().spawn(RigidBody::Dynamic).id();
 
         assert!(
-            app.world()
-                .get::<bevy_transform_interpolation::NonlinearTranslationEasing>(body)
-                .is_some()
-        );
-        assert!(
-            app.world()
-                .get::<bevy_transform_interpolation::NonlinearRotationEasing>(body)
-                .is_some()
-        );
-
-        assert!(
             app.world().get::<TranslationInterpolation>(body).is_some(),
             "a physical body's rendered translation must be eased between solved poses"
         );
@@ -137,81 +128,30 @@ mod physics_configuration_tests {
 }
 
 #[cfg(test)]
-mod big_space_propagation_gate_tests {
+mod big_space_origin_gate_tests {
     use super::*;
 
     #[derive(Resource, Default)]
-    struct GateRuns(u32);
+    struct OriginWalks(u32);
 
-    #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
-    struct BigSpaceGateRuns {
-        local_origins: u32,
-        high_precision: u32,
-    }
-
-    fn count_gate_run(mut runs: ResMut<GateRuns>) {
-        runs.0 += 1;
-    }
-
-    fn count_local_origin_gate(mut runs: ResMut<BigSpaceGateRuns>) {
-        runs.local_origins += 1;
-    }
-
-    fn count_high_precision_gate(mut runs: ResMut<BigSpaceGateRuns>) {
-        runs.high_precision += 1;
+    fn count_local_origin_gate(mut walks: ResMut<OriginWalks>) {
+        walks.0 += 1;
     }
 
     #[test]
-    fn low_precision_gate_ignores_descendant_global_transform_outputs() {
-        let mut app = App::new();
-        app.init_resource::<GateRuns>()
-            .add_systems(Update, count_gate_run.run_if(low_precision_propagation_due));
-
-        let root = app.world_mut().spawn(CellCoord::default()).id();
-        let descendant = app.world_mut().spawn(GlobalTransform::IDENTITY).id();
-
-        // The initial root admission opens the gate once.
-        app.update();
-        assert_eq!(app.world().resource::<GateRuns>().0, 1);
-
-        // A descendant GlobalTransform is BigSpace output, not an input to the
-        // low-precision root walk. Mutating it must not reopen the gate.
-        app.world_mut()
-            .entity_mut(descendant)
-            .insert(GlobalTransform::from_translation(Vec3::new(1.0, 0.0, 0.0)));
-        app.update();
-        assert_eq!(app.world().resource::<GateRuns>().0, 1);
-
-        // An actual local spatial input still opens the gate.
-        app.world_mut()
-            .get_mut::<Transform>(root)
-            .expect("CellCoord requires a local Transform")
-            .translation
-            .x += 1.0;
-        app.update();
-        assert_eq!(app.world().resource::<GateRuns>().0, 2);
-    }
-
-    #[test]
-    fn origin_shift_gets_one_settle_pass_then_high_precision_gate_closes() {
+    fn origin_shift_gets_one_settle_pass_then_the_origin_walk_stops() {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, BigSpaceDefaultPlugins))
-            .init_resource::<BigSpaceGateRuns>()
+            .init_resource::<OriginWalks>()
             .add_systems(
                 PostStartup,
-                (
-                    count_local_origin_gate.in_set(BigSpaceSystems::LocalFloatingOrigins),
-                    count_high_precision_gate.in_set(BigSpaceSystems::PropagateHighPrecision),
-                ),
+                count_local_origin_gate.in_set(BigSpaceSystems::LocalFloatingOrigins),
             )
             .add_systems(
                 PostUpdate,
-                (
-                    count_local_origin_gate.in_set(BigSpaceSystems::LocalFloatingOrigins),
-                    count_high_precision_gate.in_set(BigSpaceSystems::PropagateHighPrecision),
-                ),
+                count_local_origin_gate.in_set(BigSpaceSystems::LocalFloatingOrigins),
             );
-        configure_big_space_propagation_gates(&mut app);
+        configure_big_space_origin_gate(&mut app);
 
         let root = app.world_mut().spawn(BigSpaceRootBundle::default()).id();
         let origin = app
@@ -228,9 +168,7 @@ mod big_space_propagation_gate_tests {
         // Drain startup and first-frame additions before recording the baseline.
         app.update();
         app.update();
-        let baseline = app.world().resource::<BigSpaceGateRuns>();
-        let local_origins_before = baseline.local_origins;
-        let high_precision_before = baseline.high_precision;
+        let before = app.world().resource::<OriginWalks>().0;
 
         app.world_mut()
             .get_mut::<CellCoord>(origin)
@@ -238,9 +176,8 @@ mod big_space_propagation_gate_tests {
             .x = 1;
         app.update();
 
-        let after_shift = app.world().resource::<BigSpaceGateRuns>();
-        assert!(after_shift.local_origins > local_origins_before);
-        assert!(after_shift.high_precision > high_precision_before);
+        let after_shift = app.world().resource::<OriginWalks>().0;
+        assert!(after_shift > before);
         assert!(app.world().resource::<BigSpaceOriginSettlePending>().0);
         assert!(
             !app.world()
@@ -251,19 +188,13 @@ mod big_space_propagation_gate_tests {
             "a changed origin remains unsettled after its first computation"
         );
 
-        let high_precision_after_shift = after_shift.high_precision;
-        let local_origins_after_shift = after_shift.local_origins;
         app.update();
 
-        let after_settle = app.world().resource::<BigSpaceGateRuns>();
+        let after_settle = app.world().resource::<OriginWalks>().0;
         assert_eq!(
-            after_settle.local_origins,
-            local_origins_after_shift + 1,
+            after_settle,
+            after_shift + 1,
             "the changed local origin needs one follow-up compute to restore its unchanged flag"
-        );
-        assert_eq!(
-            after_settle.high_precision, high_precision_after_shift,
-            "settling the origin flag is not another spatial input change"
         );
         assert!(
             app.world()
@@ -275,12 +206,11 @@ mod big_space_propagation_gate_tests {
         );
         assert!(!app.world().resource::<BigSpaceOriginSettlePending>().0);
 
-        let settled = *after_settle;
         app.update();
         assert_eq!(
-            *app.world().resource::<BigSpaceGateRuns>(),
-            settled,
-            "stable inputs must close both BigSpace propagation gates after settling"
+            app.world().resource::<OriginWalks>().0,
+            after_settle,
+            "stable inputs must stop the origin walk after settling"
         );
     }
 }
@@ -500,7 +430,7 @@ impl Plugin for LunCoSimSimulationPlugin {
                 )
                     .chain(),
             );
-        configure_big_space_propagation_gates(app);
+        configure_big_space_origin_gate(app);
         // Every host installs the same Modelica engine from the simulation
         // composition. Presentation plugins do not create solver owners.
         app.add_plugins((
@@ -1373,31 +1303,6 @@ impl Plugin for LunCoSimHeadlessPlugin {
 #[derive(Resource, Default)]
 struct BigSpaceOriginSettlePending(bool);
 
-type HighPrecisionPropagationChanges = Or<(
-    (With<FloatingOrigin>, Changed<CellCoord>),
-    (
-        With<CellCoord>,
-        Without<Stationary>,
-        Or<(Changed<Transform>, Changed<CellCoord>, Changed<ChildOf>)>,
-    ),
-    (With<Grid>, Changed<Children>),
-    (With<Stationary>, Without<StationaryInitialized>),
-)>;
-
-/// Open the high-precision propagation set only when an input can change its output.
-///
-/// BigSpace's propagation system already prunes clean subtrees, but an active
-/// channeled pass still creates a compute scope and walks grids before finding
-/// clean work. The application owns the schedule boundary, while BigSpace
-/// remains the sole owner of propagation and its per-entity rules. This
-/// condition mirrors only authoritative inputs that can invalidate a
-/// high-precision global transform; a false positive costs one ordinary pass,
-/// while a false negative would leave rendered GlobalTransforms stale. The
-/// per-compute local-origin unchanged flag is output, not persistent input.
-fn high_precision_propagation_due(changed: Query<(), HighPrecisionPropagationChanges>) -> bool {
-    !changed.is_empty()
-}
-
 type LocalOriginPropagationChanges = Or<(
     (With<FloatingOrigin>, Changed<CellCoord>),
     // The frame the origin sits in, whose whole pose places it.
@@ -1431,7 +1336,7 @@ fn update_big_space_origin_settle_pending(
 }
 
 /// Apply application-owned input admission without replacing BigSpace's systems.
-fn configure_big_space_propagation_gates(app: &mut App) {
+fn configure_big_space_origin_gate(app: &mut App) {
     app.init_resource::<BigSpaceOriginSettlePending>()
         .add_systems(
             PostStartup,
@@ -1453,50 +1358,7 @@ fn configure_big_space_propagation_gates(app: &mut App) {
     .configure_sets(
         PostUpdate,
         BigSpaceSystems::LocalFloatingOrigins.run_if(local_origin_propagation_due),
-    )
-    .configure_sets(
-        PostStartup,
-        BigSpaceSystems::PropagateHighPrecision.run_if(high_precision_propagation_due),
-    )
-    .configure_sets(
-        PostUpdate,
-        BigSpaceSystems::PropagateHighPrecision.run_if(high_precision_propagation_due),
-    )
-    .configure_sets(
-        PostStartup,
-        BigSpaceSystems::PropagateLowPrecision.run_if(low_precision_propagation_due),
-    )
-    .configure_sets(
-        PostUpdate,
-        BigSpaceSystems::PropagateLowPrecision.run_if(low_precision_propagation_due),
     );
-}
-
-type LowPrecisionPropagationChanges = Or<(
-    Or<(Changed<Transform>, Added<Transform>)>,
-    Or<(Changed<ChildOf>, Changed<Children>)>,
-    (
-        Or<(With<Grid>, With<CellCoord>)>,
-        Or<(Changed<GlobalTransform>, Added<GlobalTransform>)>,
-    ),
-)>;
-
-/// Open BigSpace's low-precision walk only when a local transform hierarchy or
-/// an upstream high-precision root changed.
-fn low_precision_propagation_due(
-    changed: Query<(), LowPrecisionPropagationChanges>,
-    // This is deliberately the same root predicate BigSpace uses for its low
-    // precision walk. A descendant `GlobalTransform` is an OUTPUT of that walk;
-    // treating it as an input makes the application reopen the walk because of
-    // BigSpace's own previous-frame writes.
-    mut removed_transforms: RemovedComponents<Transform>,
-    mut removed_hierarchy: RemovedComponents<ChildOf>,
-    mut removed_global_transforms: RemovedComponents<GlobalTransform>,
-) -> bool {
-    !changed.is_empty()
-        || removed_transforms.read().next().is_some()
-        || removed_hierarchy.read().next().is_some()
-        || removed_global_transforms.read().next().is_some()
 }
 
 /// Install BigSpace's plugins, with cell changes that keep eased poses whole

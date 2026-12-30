@@ -176,6 +176,12 @@ impl Plugin for LuncoVizPlugin {
         // Reconcile only when the config or a stable entity identity changes,
         // before the next UI frame reads the config.
         .add_systems(Update, reconcile_persisted_plot_bindings);
+        {
+            use lunco_core::ComponentChangesAppExt;
+            app.track_component_changes::<lunco_core::GlobalEntityId>()
+                .track_component_changes::<ChildOf>()
+                .track_component_changes::<lunco_usd_bevy_scene::UsdPrimPath>();
+        }
         app.init_resource::<lunco_api::queries::ApiQueryRegistry>();
         app.world_mut()
             .resource_mut::<lunco_api::queries::ApiQueryRegistry>()
@@ -203,17 +209,11 @@ impl Plugin for LuncoVizPlugin {
 #[cfg(feature = "ui")]
 fn reconcile_persisted_plot_bindings(
     mut registry: ParamSet<(Res<VisualizationRegistry>, ResMut<VisualizationRegistry>)>,
-    ids: Query<
-        (),
-        Or<(
-            Added<lunco_core::GlobalEntityId>,
-            Changed<lunco_core::GlobalEntityId>,
-        )>,
-    >,
+    ids: Res<lunco_core::ComponentChanges<lunco_core::GlobalEntityId>>,
     all_ids: Query<(Entity, &lunco_core::GlobalEntityId)>,
 ) {
     let registry_changed = registry.p0().is_changed();
-    if !registry_changed && ids.is_empty() {
+    if !registry_changed && !ids.is_changed() {
         return;
     }
 

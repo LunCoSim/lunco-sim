@@ -183,7 +183,8 @@ fn sync_nodes(
             Added<bevy::ui::InteractionDisabled>,
         ),
     >,
-    changed_hierarchy: Query<(), Or<(Changed<Children>, Changed<ChildOf>)>>,
+    // A node that joins or leaves a parent changes the children of that parent.
+    changed_hierarchy: Query<(), (With<Node>, Changed<Children>)>,
     removed: (
         RemovedComponents<bevy::ui::InteractionDisabled>,
         RemovedComponents<RuntimeUiPressCallbacks>,
@@ -191,6 +192,8 @@ fn sync_nodes(
         RemovedComponents<Children>,
     ),
 ) {
+    // Scene teardown empties the catalogue.
+    let catalogue_reset = catalogue.is_changed();
     let (mut removed_disabled, mut removed_callbacks, mut removed_tags, mut removed_children) =
         removed;
     for root in &new_roots {
@@ -205,13 +208,11 @@ fn sync_nodes(
             .try_remove::<bevy::input_focus::tab_navigation::TabIndex>();
         catalogue.0.remove(&entity);
     }
-    catalogue
-        .0
-        .retain(|entity, _| controls.get(*entity).is_ok());
     let disabled_removed = removed_disabled.read().count() != 0;
     let tags_removed = removed_tags.read().count() != 0;
     let children_removed = removed_children.read().count() != 0;
-    let content_changed = !changed_surfaces.is_empty()
+    let content_changed = catalogue_reset
+        || !changed_surfaces.is_empty()
         || !changed_text.is_empty()
         || !changed_tags.is_empty()
         || !changed_disabled.is_empty()
@@ -220,19 +221,10 @@ fn sync_nodes(
         || tags_removed
         || children_removed;
     for (entity, callbacks, tags, node, visible, disabled) in &controls {
-        let active = visible.get() && surface_active(entity, &roots, &parents);
-        if node.is_some()
-            && active
-            && catalogue
-                .0
-                .get(&entity)
-                .is_some_and(|control| control.enabled == !disabled)
-            && !callbacks.is_changed()
-            && !visible.is_changed()
-            && !content_changed
-        {
+        if !content_changed && !callbacks.is_changed() && !visible.is_changed() {
             continue;
         }
+        let active = visible.get() && surface_active(entity, &roots, &parents);
         if !active {
             catalogue.0.remove(&entity);
             if node.is_some() {
@@ -433,6 +425,7 @@ mod tests {
         let root = app
             .world_mut()
             .spawn((
+                Node::default(),
                 RuntimeUiSurface::from_definition(
                     &definition,
                     Handle::default(),
@@ -446,6 +439,7 @@ mod tests {
         let control = app
             .world_mut()
             .spawn((
+                Node::default(),
                 RuntimeUiPressCallbacks(vec!["activate".into()]),
                 InheritedVisibility::VISIBLE,
                 ChildOf(root),

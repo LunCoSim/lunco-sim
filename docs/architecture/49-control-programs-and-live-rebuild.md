@@ -56,9 +56,7 @@ button, pointer travel, scroll, a gamepad or an `InputMap` changed. Between
 changes the state keeps its value, so nothing else may write it and expect the
 devices to overwrite that on the next frame.
 
-The low-level composition regression checks the schedule dependency, one native
-press/release without repeats, 480 varying-duration host frames and more than
-500 fixed ticks. Headful acceptance uses `InjectWindowInput` with ordinary
+Headful acceptance uses `InjectWindowInput` with ordinary
 press/release transitions; this exercises the Bevy event path after event
 creation, not the OS device/compositor path.
 

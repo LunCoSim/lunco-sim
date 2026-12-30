@@ -804,10 +804,8 @@ fn refresh_doc_backed_scene_source(
         .host(doc)
         .ok_or_else(|| format!("doc-backed USD document {doc} is unavailable"))?
         .document();
-    if document.parse_error().is_some() {
-        return Err(format!(
-            "USD source for `{path}` is invalid; replace it with a valid source before loading"
-        ));
+    if let Some(reason) = document.parse_error() {
+        return Err(format!("USD source for `{path}` is invalid: {reason}"));
     }
     let Some(recipe) = document.authoring_recipe().cloned() else {
         return Ok(());
@@ -1008,9 +1006,10 @@ fn prepare_restart_document_refresh(
         .host(doc)
         .ok_or_else(|| format!("active Twin USD document {doc} is unavailable"))?;
     let document = host.document();
-    if document.parse_error().is_some() {
+    if let Some(reason) = document.parse_error() {
         return Err(format!(
-            "active Twin USD document {doc} has invalid authored source"
+            "active Twin USD document `{}` is invalid: {reason}",
+            document.origin().display_name()
         ));
     }
     let generation = document.generation();
@@ -1783,6 +1782,9 @@ mod restart_overlay_tests {
 
     #[test]
     fn a_twin_scene_that_cannot_be_prepared_names_the_cause() {
+        let reason = lunco_usd_authoring::author::usda_to_data("not a USD layer")
+            .expect_err("the text is not USDA")
+            .to_string();
         #[derive(Resource, Default)]
         struct Failures(Vec<String>);
         let mut app = App::new();
@@ -1821,7 +1823,7 @@ mod restart_overlay_tests {
         assert_eq!(failures.len(), 1, "{failures:?}");
         assert!(
             failures[0].contains("could not be prepared: USD source for")
-                && failures[0].contains("is invalid"),
+                && failures[0].contains(&format!("is invalid: {reason}")),
             "{failures:?}"
         );
     }

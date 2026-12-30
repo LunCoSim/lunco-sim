@@ -2,8 +2,8 @@
 
 use bevy::prelude::Mesh;
 use lunco_usd_bevy_mesh::{
-    build_primitive_mesh, build_usd_curve_mesh, build_usd_mesh, build_usd_nurbs_patch_mesh,
-    read_nurbs_patch_surface,
+    authors_mesh_topology, build_primitive_mesh, build_usd_curve_mesh, build_usd_mesh,
+    build_usd_nurbs_patch_mesh, read_nurbs_patch_surface,
 };
 use lunco_usd_bevy_scene::{ShapeDims, UsdGeomAxis};
 use lunco_usd_bevy_stage::canonical::CanonicalStage;
@@ -397,7 +397,14 @@ mod mesh_tests {
         // Corners 0, 1, 2 and 0, 2, 3: lower left, lower right, upper right, upper left.
         assert_eq!(
             uvs,
-            &[[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0], [1.0, 0.0], [0.0, 0.0]]
+            &[
+                [0.0, 1.0],
+                [1.0, 1.0],
+                [1.0, 0.0],
+                [0.0, 1.0],
+                [1.0, 0.0],
+                [0.0, 0.0]
+            ]
         );
     }
 
@@ -426,6 +433,27 @@ mod mesh_tests {
         let __cs = parse("#usda 1.0\ndef Mesh \"Empty\"\n{\n}\n");
         let reader = __cs.view();
         assert!(build_usd_mesh(&reader, &SdfPath::new("/Empty").unwrap()).is_none());
+    }
+
+    /// Authored topology without a face is a fault of the prim; a prim that
+    /// states no topology is not.
+    #[test]
+    fn empty_topology_is_told_from_unauthored_topology() {
+        let __cs = parse(
+            "#usda 1.0\n\
+             def Mesh \"Hollow\"\n{\n\
+             point3f[] points = []\n\
+             int[] faceVertexCounts = []\n\
+             int[] faceVertexIndices = []\n}\n\
+             def Mesh \"Holder\"\n{\n}\n",
+        );
+        let reader = __cs.view();
+        let hollow = SdfPath::new("/Hollow").unwrap();
+        let holder = SdfPath::new("/Holder").unwrap();
+        assert!(build_usd_mesh(&reader, &hollow).is_none());
+        assert!(authors_mesh_topology(&reader, &hollow));
+        assert!(build_usd_mesh(&reader, &holder).is_none());
+        assert!(!authors_mesh_topology(&reader, &holder));
     }
 
     /// An index pointing past the end of `points` is rejected, not panicked on.

@@ -190,4 +190,62 @@ def Xform "VehicleFinishes" (
             custom token outputs:surface = ""
         }
     }
+    def Material "WornPaint" (
+        doc = "Painted or bare surface of a used machine: mottling, fine grain, and moon dust on what is lower than dust_y. Geometry in metres."
+    )
+    {
+        token outputs:surface
+        token outputs:surface.connect = </VehicleFinishes/WornPaint/Shader.outputs:surface>
+        def Shader "Shader"
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            custom asset info:wesl:sourceAsset = @lunco://shaders/worn_finish.wesl@
+            custom color3f inputs:base_color = (0.7200000286102295, 0.7200000286102295, 0.699999988079071)
+            custom float inputs:roughness = 0.44999998807907104
+            custom float inputs:metallic = 0.0
+            custom float inputs:wear = 0.4000000059604645
+            custom float inputs:grain = 0.15000000596046448
+            custom float inputs:dust = 0.0
+            custom float inputs:dust_y = 0.0
+            custom token outputs:surface = ""
+        }
+    }
+    def Material "SolarCells" (
+        doc = "Solar cells of a fixed size in metres on a flat sheet, or round a hull on Y when radius_m is not 0."
+    )
+    {
+        token outputs:surface
+        token outputs:surface.connect = </VehicleFinishes/SolarCells/Shader.outputs:surface>
+        def Shader "Shader"
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            custom asset info:wesl:sourceAsset = @lunco://shaders/solar_cells.wesl@
+            custom color3f inputs:cell_color = (0.012000000104308128, 0.02199999988079071, 0.07500000298023224)
+            custom color3f inputs:line_color = (0.41999998688697815, 0.4000000059604645, 0.36000001430511475)
+            custom float inputs:cell_m = 0.1599999964237213
+            custom float inputs:gap_m = 0.007000000216066837
+            custom float inputs:per_panel = 4.0
+            custom float inputs:seam_m = 0.02800000086426735
+            custom float inputs:radius_m = 0.0
+            custom float inputs:bus_m = 0.0035000001080334187
+            custom token outputs:surface = ""
+        }
+    }
+    def Material "WovenTire" (
+        doc = "Wire mesh of an airless tire that turns about X; radius_m is its outer radius. Geometry in metres, without scale."
+    )
+    {
+        token outputs:surface
+        token outputs:surface.connect = </VehicleFinishes/WovenTire/Shader.outputs:surface>
+        def Shader "Shader"
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            custom asset info:wesl:sourceAsset = @lunco://shaders/woven_tire.wesl@
+            custom color3f inputs:wire_color = (0.4000000059604645, 0.4000000059604645, 0.41999998688697815)
+            custom float inputs:pitch_m = 0.03400000184774399
+            custom float inputs:wire_m = 0.010999999940395355
+            custom float inputs:radius_m = 0.445499986410141
+            custom token outputs:surface = ""
+        }
+    }
 }

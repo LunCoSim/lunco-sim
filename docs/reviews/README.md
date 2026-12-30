@@ -1,64 +1,39 @@
-# Reviews & standing issues
+# Reviews
 
-Two kinds of file live here, and the difference is the lifecycle.
+This folder holds open problems only. It is not an archive: git keeps closed reports.
 
-| Pattern | What it is | Lifecycle |
-|---|---|---|
-| `open-<name>.md` | A known defect or accepted limitation that is **not fixed**, kept deliberately visible | Stays until the issue is closed, then deleted |
-| `YYYY-MM-DD-<name>.md` | An audit report from a review pass ([`skills/deep-audit`](../../skills/deep-audit/SKILL.md)) | **Deleted once its findings land** — git remembers it |
+- `open-<name>.md` describes a problem, limit or unbuilt design that is still true in the current source. Delete it
+  in the change that closes it.
+- A dated `YYYY-MM-DD-<name>.md` is an audit report or a proposal. Delete it when its findings land. Move
+  a finding that stays open to its own `open-<name>.md`.
+- Move lasting design, contracts and traps to `docs/architecture/` or a skill before you delete the file.
+- State the problem, the current evidence, the owner path and the next step. Leave out progress logs, commit
+  hashes, session ports and one-off measurements.
+- Add each kept file to the index below, and remove its line with the file.
 
-A closed report left in place reads as an open problem list, and the next
-reviewer wastes a pass re-confirming it. Anything worth keeping from a report is
-either a finding that is still open — which becomes an `open-*.md` — or a design
-lesson, which belongs in the architecture doc for that subsystem.
+## Open
 
-[Twin navigation](twin-navigation-review.md) records context, Twin browser, search,
-ownership, lifecycle, and production acceptance.
+| File | What is open |
+|---|---|
+| [`open-400fps-performance-handover.md`](open-400fps-performance-handover.md) | Frame rate, physics step and 4x/8x targets are not qualified on the current build |
+| [`open-determinism-sources.md`](open-determinism-sources.md) | Places where two runs or two computers can differ; missing replay and restore |
+| [`open-simulation-environment-and-signal-mirroring.md`](open-simulation-environment-and-signal-mirroring.md) | Sun probes see listed occluders only; `SunState` is computed in both Worlds |
+| [`open-manipulator-joint-accuracy.md`](open-manipulator-joint-accuracy.md) | Robot-arm benchmarks against MuJoCo are not built ([reference data](panda-mujoco-reference.csv)) |
+| [`open-lunar-regional-surface.md`](open-lunar-regional-surface.md) | No qualified regional datasets for the Apollo 15 and Nobile sites; none in the browser |
+| [`open-daytime-sky.md`](open-daytime-sky.md) | Limits and owner decisions of the computed sky |
+| [`open-path-traced-media.md`](open-path-traced-media.md) | Grids, light picking and 4K dispatch time of traced media |
+| [`open-path-traced-surfaces.md`](open-path-traced-surfaces.md) | Textures, globe and terrain are not traced as WESL surfaces |
+| [`open-rbac-not-enforced.md`](open-rbac-not-enforced.md) | The local API has no user authentication |
+| [`2026-12-01-operator-view-and-camera-programs.md`](2026-12-01-operator-view-and-camera-programs.md) | Proposal: separate control, input route and view; camera programs |
 
-## Standing issues
+## Leads to recheck
 
-- [Live USD interaction coverage](open-live-usd-interactions.md) records the Twin inventory, production checks and sources with outstanding namespace diagnostics.
+Seen in reports that are now deleted, and not checked against the current build. Reproduce one before you
+work on it; delete the line when it is settled.
 
-- [`open-daytime-sky.md`](open-daytime-sky.md) — the computed sky of a body with
-  air: the decision, its limits and open choices.
-- [`open-model-authoring-ux-gaps.md`](open-model-authoring-ux-gaps.md) —
-  current generic UX and runtime-evidence backlog derived from vehicle modeling
-  and live simulation; it does not propose vehicle-specific core APIs.
-- [`open-simulation-environment-and-signal-mirroring.md`](open-simulation-environment-and-signal-mirroring.md) —
-  simulation-owned illumination with occlusion by every collider (craters, a
-  rover behind another object), future thermal radiation, and on-demand
-  per-body kinematics recording.
-- [`open-200fps-performance-handover.md`](open-200fps-performance-handover.md) —
-  the Apollo High-quality frame loop is below the stable 200 FPS target; the
-  handover records the Tracy evidence and owner-first optimization plan.
-- [`open-400fps-performance-handover.md`](open-400fps-performance-handover.md) —
-  the current 150-FPS and sub-0.5 ms physics targets, separate app/Twin
-  readiness milestones, change-driven globe LOD implementation, and measured
-  startup/render blockers.
-- [`open-builder-perspective-render-stalls.md`](open-builder-perspective-render-stalls.md) —
-  Tracy diagnosis of the event-driven render-initialisation bursts seen when
-  opening the Builder perspective; telemetry is not the dominant cause.
-- [`open-rbac-not-enforced.md`](open-rbac-not-enforced.md) — **the project does
-  not enforce access control.** Trusted LAN only; never expose a host to an
-  untrusted network.
-- [`open-2026-07-27-sandbox-windows-nightly.md`](open-2026-07-27-sandbox-windows-nightly.md) —
-  defects found in the `sandbox-windows-x86_64` nightly during a tester session.
-- [`open-griffin-sysml-ir-migration.md`](open-griffin-sysml-ir-migration.md) —
-  Griffin's migration from flat SysML attributes and Rhai reconstruction to
-  standard typed topology, bindings, constraints, and provenance over the
-  neutral SysML IR.
-- [`open-deterministic-simulation-contract.md`](open-deterministic-simulation-contract.md) —
-  cross-domain tick determinism, async preparation/admission, physics profile,
-  and replay evidence still required after stable execution ordering landed.
-- [`open-determinism-sources.md`](open-determinism-sources.md) —
-  every place where two runs or two machines can differ, with its owner and the
-  wanted contract, and the tests that are missing.
-- [`open-manipulator-joint-accuracy.md`](open-manipulator-joint-accuracy.md) —
-  soft joint servos on articulated arms, the MuJoCo reference benchmark and the
-  plan to close the gap.
-- [`open-path-traced-surfaces.md`](open-path-traced-surfaces.md) —
-  the path tracer draws WESL surfaces that are given as functions; textures and the
-  globe are not possible yet.
-- [`open-path-traced-media.md`](open-path-traced-media.md) —
-  flames, smoke and dust are invisible to the path tracer's rays, and they
-  light nothing; the design traces them in three more steps.
+- Articulated scenes sometimes failed an exact replay, together with a continuous-collision case in Avian
+  (October 2026, before the current wheel and joint solver work).
+- A rejected recording with zero images ended with `free(): invalid pointer` (October 2026).
+- One edit of a wheel, suspension or tire may refresh every wheel on the stage.
+- Rover models: supports for the radio and drive housings, hub gaps on the six-wheel rover and Rucheyok
+  ([Hyperdrive 562c6e09](https://hyperdrive.lunco.space/r/562c6e09-fa0d-4917-bbf7-0851a937435a)).

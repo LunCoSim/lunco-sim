@@ -2,15 +2,31 @@
 
 > Status: Active · Audience: anyone assembling a rover, lander, or satellite
 
-This document is the step-by-step architectural guide for assembling mission-grade space vessels (wheeled rovers, powered descent landers, spider-rovers, and satellites) in LunCoSim using the 3-plane modular architecture.
+The order of work and the rules that decide whether an assembly works. The full
+procedure for wheeled vehicles is the
+[`build-vehicle` skill](../../skills/build-vehicle/SKILL.md). Vehicle behaviour is in
+[33](33-spacecraft-modeling.md), power networks in
+[54](54-electrical-domain-and-modelica-libraries.md), landers in
+[lander actuation](lander-actuation-modelica.md).
 
-## 0. Start with the generic authoring facades
+## Steps
 
-The reusable build loop is documented in
-[`48-assembly-editor.md`](48-assembly-editor.md) and
-[`../scripting-guide.md#model-and-assembly-authoring-human-and-ai`](../scripting-guide.md#model-and-assembly-authoring-human-and-ai).
-For a new vehicle or lander, keep the Twin-specific manifest in Rhai and use
-the shared `model_authoring` library to inspect and plan it:
+1. **Reference parts.** Take the smallest reusable parts from `assets/components/` and
+   `assets/vessels/sensors/`. A part file holds an interface and nameplate defaults and
+   contains no vehicle path. The vehicle owns the topology: a rover with six motors
+   references six motors; do not start from a four-motor network.
+2. **Mount them.** See below.
+3. **Group networks.** Apply `CollectionAPI:components` to the vehicle root, include the
+   real part prims and connect their pins
+   ([54 §2](54-electrical-domain-and-modelica-libraries.md#2-a-network-is-a-usd-collection)).
+4. **Wire control.** Commands, sensors and actuators are connected ports. Continuous
+   control is a `LunCo.GNC` or drivetrain model. Rhai handles mission events.
+5. **Wire changing mass.** A tank publishes its mass. Connect it, with the COM and
+   inertia, to the body's inputs. Nothing is copied without a wire.
+6. **Prove it.** Run an acceptance scene (below).
+
+The `model_authoring` Rhai library helps to inspect and plan. It returns plans only;
+apply them through the [assembly editor](48-assembly-editor.md) review.
 
 ```rhai
 let context = model_authoring::model_context(doc, "/Vehicle", "@root@");
@@ -18,178 +34,33 @@ let ready = model_authoring::readiness_report(doc, "/Vehicle", "@root@", policy)
 let graph = model_authoring::port_graph(doc, "/Vehicle", "@root@");
 ```
 
-Use `scene_recipe` for the surrounding scene and `wiring_plan` for the
-Modelica/Rhai/physics connections. Use `publish_component` to validate and
-prepare a reusable component before its explicit Save-As. All returned USD
-changes are dry and must go through the existing review/journal path. These
-facades do not know any vehicle name; the Twin owns
-dimensions, routes, thresholds, and component policy.
+`scene_recipe` plans the surrounding scene, `wiring_plan` the connections, and
+`publish_component` prepares a part for an explicit Save As.
 
----
+## Mounted parts
 
-## 1. Core Architectural Principles
+- A **fixed** part (battery, panel, lamp) belongs to the vehicle's rigid body. Give it
+  mass and a collider, but no `PhysicsRigidBodyAPI`.
+- A **moving** part has its own rigid body and the joint that attaches it, in the same
+  asset.
+- An unjointed body falls away in the first step although it stays in the USD tree. The
+  lint `nested-body-no-joint` reports it.
 
-When building any vehicle assembly in LunCoSim:
+## Asset frame and placement
 
-1. **Decoupled Component References**:
-   - Component files in `assets/components/` (`battery.usda`, `motor.usda`, `cryo_tank.usda`) contain **zero vehicle-specific paths** (`/SkidRover` or `/Rover`).
-   - Component files define reusable part interfaces and nameplate defaults. The vehicle
-     file references those parts and owns its actual topology.
+A vehicle asset is Y-up, in metres, with −Z forward. The scene owns position and initial
+heading; author the heading in one layer only. An `xformOp` that is not listed in
+`xformOpOrder` does nothing, so check the composed order.
 
-2. **Assembly Roots and Standard Collections for Networks**:
-   - Every independently solved physical network has one network-root prim applying
-     `CollectionAPI:components`. When the network belongs to a vehicle assembly, the
-     assembly root owns it; a domain-named child is unnecessary.
-   - The collection includes the actual assembled part prims; it does not create proxy
-     copies below the Scope.
-   - Every included Modelica facet explicitly uses
-     `info:implementationSource = "sourceAsset"` with a `.mo` source.
-   - Runtime Rust projection reads and validates the composed stage; the selected synthesizer emits the transient Modelica wrapper. The existing `synth.<name>` Rhai policy seam may own the emitted source, unit merge, and diagram layout without changing Rust.
-   - One collection is one runtime compilation boundary. The synthesizer partitions
-     its composed program graph into explicit connected Modelica units, so independent
-     acausal units remain separate equation subgraphs without duplicate Scopes or
-     runtime entities.
+## Stability
 
-3. **Vehicle Assembly Defines Topology**:
-   - The vehicle assembly layer authors the Kirchhoff pin connections between components:
-     ```usda
-     def Xform "Battery" (
-         prepend references = @lunco://components/power/battery.usda@</Battery>
-     ) {}
+A high centre of mass on grippy, low-gravity ground can tip a vehicle on a normal start.
+That is load transfer, not solver noise. Check contact forces, friction, centre of mass
+and inertia together. Do not widen the test limit or smooth the picture.
 
-     def Xform "Motor_FL" (
-         prepend references = @lunco://components/mobility/motor.usda@</Motor>
-     )
-     {
-         custom token connectors:p.connect = </SkidRover/Battery.connectors:p>
-     }
+## Acceptance
 
-     # The rover root owns the network collection and boundary.
-     over "SkidRover" (
-         prepend apiSchemas = ["CollectionAPI:components"]
-     )
-     {
-         uniform token collection:components:expansionRule = "explicitOnly"
-         prepend rel collection:components:includes = [
-             </SkidRover/Battery>,
-             </SkidRover/Motor_FL>,
-         ]
-     }
-     ```
-
-4. **Dynamic Mass Properties & Center of Mass (CoM) Shift**:
-   - Components that consume or vent mass (`CryoTank.mo`, `PropellantTank.mo`) publish `output Real mass_kg`.
-   - `lunco-cosim` copies `mass_kg` to Avian's generic runtime `Mass` port every step.
-   - Avian3D automatically computes the composite Center of Mass ($\mathbf{R}_{\text{CoM}}$) and Moment of Inertia ($I$) shift via Steiner's Parallel Axis Theorem without any hardcoded Rust logic.
-
-5. **Raw Physics vs. Sensor Telemetry Data Pipeline**:
-   - **Modelica Physics Equations** read **raw ground-truth data** ($\mathbf{p}_{\text{true}}$, $\mathbf{v}_{\text{true}}$, $T_{\text{true}}$) to solve conservation laws ($\sum i = 0$, $\sum Q = 0$).
-   - **Control Algorithms & Flight Software** read **sensor telemetry outputs ONLY** (`IMUSensor`, `ThermalSensor`, `ElectricalSensor`, `StarTracker`, `Altimeter`).
-
-6. **Continuous Math in Modelica; Assembly Policy in Rhai**:
-   - Rhai scenario scripts handle **high-level mission events and state switches ONLY** (`wait_for_from("lander_touchdown", "/Mission/Lander")`, `state = "SAFE_MODE"`).
-   - Per-tick PID loops, numerical integration, matrix math, and thruster mapping run natively inside **Modelica** (`LunCo.GNC`) or **Rust**. Rhai may decide which authored members are merged into generated Modelica units and where those units/members are placed visually, but it does not read USD or replace continuous equations with a per-tick script.
-
-### 1.1 Mounted parts have one physical owner
-
-A fixed rover part — a battery, photovoltaic deck, lamp, motor housing, or
-instrument box — is part of the rover's one rigid body. Reference its reusable
-component and give the component mass and collision geometry, but do not apply a
-second `PhysicsRigidBodyAPI` to the mounted child. Its colliders and mass belong
-to the nearest host body. A part that must move relative to the rover is the
-different case: it owns a rigid body **and** the joint that attaches it, in the
-same reusable assembly.
-
-This distinction is structural, not visual. A child can remain in the USD tree
-while its unjointed body falls away in the first physics step. The
-`nested-body-no-joint` lint catches the authoring error, while a drive test must
-still verify that mounted descendants preserve their body-relative positions.
-
-### 1.2 Separate asset frame from scene placement
-
-The canonical vehicle frame is Y-up, right-handed, SI metres, with the vehicle
-forward direction conventionally along −Z. The asset owns its local geometry and
-declares that contract; the scene placement owns the initial heading for a
-particular route or point of interest. Do not duplicate a heading in the asset,
-a variant, and a wrapper layer.
-
-If a placement can author a rotation, the base prim must declare that rotation
-op in `xformOpOrder`; an attribute that is not listed is inert. Keep one
-authoritative heading in the strongest scene layer and leave subsequent heading
-changes to the vehicle controller. Verify the composed `xformOpOrder` and
-`xformOp:rotateXYZ` after composition, not only the source layer.
-
-### 1.3 Stability is an assembled-load property
-
-On low-gravity, high-grip terrain, a high centre of mass can turn a normal
-straight launch into a real pitch-over. Treat that as a load-transfer defect
-before treating it as solver noise: inspect the wheel contact forces, friction
-cone, contact plane, authored `physics:centerOfMass`, mass, and inertia together.
-Do not hide a repeatable tip by loosening the acceptance limit or adding
-rendering smoothing.
-
-A vehicle acceptance scene should settle, drive under its real control path, and
-assert all of the following: measurable travel, bounded tilt, no missing or
-detached descendants, enough fixed-step samples, and the scenario's authored
-verdict. The same scene can also assert generated electrical outputs, so a rover
-that looks correct but has a disconnected panel cannot pass.
-
-### 1.4 Fixed photovoltaic decks use the electrical component contract
-
-Use the shared `components/power/solar_panel.usda` for a fixed panel. The
-vehicle owns its area, placement and wiring; the component's fixed collecting
-normal is +Y unless the vehicle explicitly overrides it. The component owns the
-visual frame/cell surface, mass/collision facet, environment probe and
-`SolarPanel.mo` source. A horizontal collecting face uses the component's +Y
-normal. Include the panel, battery and driven loads in the same explicit
-`CollectionAPI:components` collection on the rover root and connect the panel pin to the
-battery pin.
-
-The acceptance is a chain, not a mesh check: the rover-root network must compile,
-the authored root boundary must publish `solar_power`/`solar_incidence`, and it
-must publish `soc` while receiving current. Read the stable boundary names through
-`ReadPorts`; generated child-unit and member-instance names are diagnostic only.
-
----
-
-## 2. Step-by-Step Build Walkthrough
-
-### Step 1: Compose Reusable Parts
-Reference the smallest reusable part definitions. Keep topology in the vehicle assembly:
-a six-motor rover references six motor parts and authors six connections. Do not compose a
-four-motor network as a base for a six-motor one; topology is an assembly fact, not a
-component type.
-
-### Step 2: Group Network Members with CollectionAPI
-Apply `CollectionAPI:components` to the network-root prim and explicitly include the actual
-part paths. OpenUSD computes membership after references, variants, and other composition
-arcs have been resolved.
-
-### Step 3: Reference Generic Components
-Reference generic components from `assets/components/`:
-```usda
-def Scope "Sensors"
-{
-    def Scope "IMU" (
-        prepend apiSchemas = ["LunCoProgramAPI"]
-        prepend references = @lunco://components/sensors/imu.usda@</Sensors>
-    )
-    {
-    }
-}
-```
-
-### Step 4: Wire Netlist Connections
-Author `connect` statements connecting component input/output ports.
-
-### Step 5: Add FSW Autopilot Behavior Tree Action
-Attach the GNC control loop model from `LunCo.GNC` (`LanderPID.mo`, `ThrusterMapper.mo`, or `PoweredDescentGuidance.mo`).
-
----
-
-## 3. Supported Vessel Modalities
-
-- **Wheeled Rovers**: USD/Avian motor and reduction powertrain + `DCMotor.mo` electrical facet + `Battery.mo` + a deck-sized `SolarPanel.mo` strung for direct energy transfer onto the battery bus + Rocker-bogie joints.
-- **Powered Descent Landers**: `BellNozzle.mo` + `RCSThruster.mo` + `CryoTank.mo` + `PoweredDescentGuidance.mo` + `LanderPID.mo`.
-- **Spider-Rovers (Legged Quadrupeds/Hexapods)**: 12 $\times$ `ServoAxis.mo` + `EncoderSensor.mo` + `TouchdownSensor.mo` footpads + Trot/Crawl gait generator.
-- **Lander-Jumpers**: `JumperSpring.mo` + `RCSThruster.mo` + `TouchdownSensor.mo` hopping state machine.
+A vehicle scene settles, drives through its real control path and checks: distance
+travelled, tilt, that no part is missing or has moved on the body, enough fixed steps,
+and power under load
+([54 §2b](54-electrical-domain-and-modelica-libraries.md#2b-prove-a-photovoltaic-source-reaches-the-battery)).

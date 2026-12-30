@@ -11,6 +11,7 @@ model HeatShieldTile "One heat shield tile: outer face, depth of the tile, steel
   parameter Real steel_thickness_m(unit = "m") = 0.00397 "Hull behind the tile. Default: assumption";
   parameter Real steel_density(unit = "kg/m3") = 7900;
   parameter Real steel_heat(unit = "J/(kg.K)") = 500;
+  parameter Real tile_fitted = 1 "1 with the tile, 0 where it is lost and the steel meets the stream";
   parameter Real heating_part = 1 "Heating at this place over that at the stagnation point";
   parameter Real start_k(unit = "K") = 290 "Temperature at the start";
   parameter Real surroundings_k(unit = "K") = 250 "Temperature the outer face radiates to";
@@ -32,16 +33,18 @@ equation
   assert(thickness_m > 0 and tile_density > 0 and tile_heat > 0 and steel_thickness_m > 0,
     "HeatShieldTile requires a tile and a steel wall of positive thickness and heat capacity");
   assert(emissivity > 0 and emissivity <= 1, "HeatShieldTile requires an emissivity in (0,1]");
-  surface_k = T[1];
+  assert(tile_fitted >= 0 and tile_fitted <= 1 and tile_fitted*(1 - tile_fitted) <= 0,
+    "HeatShieldTile requires tile_fitted 0 or 1");
+  surface_k = if tile_fitted > 0.5 then T[1] else steel;
   steel_k = steel;
   absorbed_w_m2 = heating_part*heating_w_m2 - emissivity*stefan_boltzmann*(surface_k^4 - surroundings_k^4);
   for i in 1:layers - 1 loop
     inward[i] = tileConductivity((T[i] + T[i + 1])/2)*(T[i] - T[i + 1])/depth;
   end for;
   inward[layers] = tileConductivity((T[layers] + steel)/2)*(T[layers] - steel)/(depth/2);
-  der(T[1]) = pace*(absorbed_w_m2 - inward[1])/layer_capacity;
+  der(T[1]) = pace*((if tile_fitted > 0.5 then absorbed_w_m2 else 0) - inward[1])/layer_capacity;
   for i in 2:layers loop
     der(T[i]) = pace*(inward[i - 1] - inward[i])/layer_capacity;
   end for;
-  der(steel) = pace*inward[layers]/steel_capacity;
+  der(steel) = pace*(if tile_fitted > 0.5 then inward[layers] else absorbed_w_m2)/steel_capacity;
 end HeatShieldTile;

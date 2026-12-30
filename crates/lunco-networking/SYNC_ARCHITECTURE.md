@@ -10,16 +10,9 @@ features are disabled. LunCoSim's typed snapshot, control-frame, reconciliation
 and presentation owners provide those capabilities through the `Frame` message;
 there is no parallel Replicon entity stream or native interpolation timeline.
 
-The capstone. The other docs cover pieces (identity, transport, gaps). This one
-answers the whole question: **across all possible cases, how is state kept
-consistent — derivably, not feature-by-feature?**
-
-> **Thesis:** you never choose a sync mechanism per feature. You classify each
-> piece of state along four axes; the axes *determine* the mechanism. There are
-> only **seven mechanisms**, and every syncable thing in the system maps to exactly
-> one. "Synced by architecture" = the classification is declared (often implied by
-> provenance), enforced by design, and the runtime routes accordingly. Nothing is
-> hand-wired, and nothing can leak onto — or fall off — the sync layer by accident.
+> Do not invent a sync mechanism for a feature. Classify each piece of state along
+> four axes; the axes determine the mechanism. There are seven mechanisms, and every
+> synced thing uses one of them. M5 (concurrent text) is designed and not built.
 
 ---
 
@@ -58,7 +51,7 @@ late spawns and manifests for the same mount. A despawn cancels only matching
 owner work. Reliable journal and ownership envelopes may wait for their matching
 root under the codec's bounded byte budget; budget exhaustion disconnects visibly.
 The version handshake is admitted before any traffic is consumed on a connection.
-The positional codec and ordered-control contract is version 10; peers must match it exactly. Run status carries the producer's
+`WIRE_VERSION` (`lunco-networking-sync/src/sync.rs`) numbers the codec and the ordered-control contract; peers must match it exactly. Run status carries the producer's
 immutable scope alongside its experiment UUID. Its consumer requires the exact
 admitted run origin, transport, and live mount before changing a row.
 
@@ -179,11 +172,9 @@ and can the receiver reproduce it?"
 | **M2** | **State replication (snapshot)** — server→clients, periodic, last-writer-wins; receiver-role = **Predicted** (autonomous proxy) or **Interpolated** (simulated proxy) | unreliable + delta | LWW convergence |
 | **M3** | **Command / op-log** — reliable, ordered `Mutation<P>`; server validates, stamps `OpId`, broadcasts; event-sourced | reliable, total order | convergent replay |
 | **M4** | **Input stream** — client→server, high-rate, unreliable, sim-tick-stamped; the newest action per vessel is resent until acknowledged; the basis of prediction | best-effort, newest action resent | (lossy ok) |
-| **M5** | **CRDT** — concurrent structured/text docs (yrs/Yjs) | reliable, commutative | CRDT merge |
+| **M5** | **CRDT** (not built) — concurrent structured/text docs (yrs/Yjs) | reliable, commutative | CRDT merge |
 | **M6** | **Shared clock** — server-authoritative sim-tick + dt + warp/pause; the substrate every other channel is stamped in | reliable + estimated offset | tick alignment |
 | **M7** | **Local-only** — never synced; owned/recomputed per peer | — | n/a |
-
-Seven. That's the whole vocabulary. Everything below is *routing*.
 
 ---
 
@@ -214,9 +205,6 @@ Seven. That's the whole vocabulary. Everything below is *routing*.
 | RNG seed | — | Static | — | **M6/M3** (seed once, then deterministic) |
 | Camera / selection / panels / gizmo | Local | — | — | **M7** |
 | Meshes/materials/interp buffers | Derived-local | — | Reconstructible (recompute) | **M7** |
-
-This table *is* the completeness claim: enumerate the state, classify, route. There
-is no row without a mechanism, and no row needs a *new* mechanism.
 
 ---
 
@@ -376,8 +364,7 @@ Shape:
   Writing `Transform` in netcode (reconcile, smoothing, snapshot-apply) silently
   disables render interpolation for that body → raw fixed-rate stepping = jitter
   visible *only on the client* (the host never reconciles). All M2 correction must
-  therefore go through `Position`/`Rotation`/velocity, never `Transform`. This cost
-  a multi-hour debug; it is the single most important client-side sync invariant.
+  therefore go through `Position`/`Rotation`/velocity, never `Transform`.
 - **Velocity, not pose, drives proxies.** `drive_kinematic_proxies` sets
   `LinearVelocity`/`AngularVelocity` = curve feed-forward + soft correction (capped),
   never a deadbeat `(target−pos)/h` (that spiked ~50 m/s and tunnelled contacts).
@@ -508,8 +495,8 @@ are layered, not entangled**:
 
 Because M2 is LWW-from-authority and M3 is totally-ordered-from-authority, a missed
 M2 packet self-heals next snapshot and a missed M3 packet is retransmitted —
-**there is no state that can drift permanently.** A periodic state-hash beacon
-(cheap, since content is deterministic) detects any bug-induced divergence.
+**no synced state drifts permanently.** A periodic state-hash comparison that would
+detect a divergence caused by a bug is not built.
 
 ---
 
@@ -524,35 +511,28 @@ M2 packet self-heals next snapshot and a missed M3 packet is retransmitted —
 | **Own a cosim-driven entity** | computability=Opaque ⇒ M2-Interpolated, not Predicted (ownership ≠ predictability) |
 | **Time-warp / pause** | the host reports its transport reliably and every client follows it; a client's `SetTimeTransport` is a request to the host; M2 continues at the warped rate |
 | **Host migration** (listen-server host leaves) | world is fully reconstructible from M1 + M3 checkpoint + last M2 ⇒ a new host can resume (hard; deferred, but architecture *permits* it because nothing is unrecoverable) |
-| **Desync detection** | periodic M6-stamped state-hash compare |
-| **New content format** | new `ContentLoader` namespace → still M1; zero changes elsewhere |
-| **New synced component** | declare its `SyncClass` → routed automatically; undeclared ⇒ stays M7 (fail-safe) |
+| **Desync detection** | not built; a periodic M6-stamped state-hash compare would do it |
+| **New content format** | a new `Provenance::Content` namespace → still M1 |
+| **New shared command** | declare its channel with `declare_channel`; undeclared ⇒ stays local (M7) |
 
 ---
 
-## 7. Enforced by design (the same discipline as identity)
+## 7. What is declared, and where
 
-Sync class is **declared, never assumed**, and the default is safe:
+Nothing crosses the sync layer by accident, because the default is local:
 
-1. **Local is the default.** A component does *not* cross the sync layer unless it
-   declares a `SyncClass`. Forgetting to declare = it stays local (M7) — fail-safe,
-   never an accidental leak or accidental authority.
-2. **`SyncClass` is derivable from provenance + the four axes**, so most
-   declarations are one line and machine-checkable for contradictions (e.g.
-   `Local` + `Server` authority = compile/registration error; `Content` +
-   `Authoritative` = error).
-3. **A single registration point** (mirroring the identity `on_add` hook):
-   `app.sync::<T>(SyncClass::…)` routes T to M1/M2/M3/M5; M4/M6 are
-   system-provided; M7 needs no registration. Domain crates call only this — they
-   never touch a transport or a backend type (the domain-clean invariant).
-4. **Contradiction checks panic in debug.** You cannot register state whose axes
-   disagree, can't predict an Opaque entity, can't make a Local component
-   authoritative.
+1. A **command** crosses only when its type has a channel, given once with
+   `app.declare_channel::<C>(SyncChannel::…)` (`lunco-luncosim-services` holds the
+   application's list). The host refuses an undeclared or `Local` type from a peer.
+2. The **pose** of a rigid body is replicated by a rule derived from the USD scene, with
+   `lunco:net:*` attributes for the exceptions
+   ([USD_REPLICATION_POLICY.md](./USD_REPLICATION_POLICY.md)).
+3. **Identity** comes from `Provenance` (README → *Entity Identity Mapping*).
+4. Any other component stays local. There is no general switch that replicates a
+   component type.
 
-So "how is everything synced?" has a one-sentence operational answer: **declare
-each component's sync class (usually implied by its provenance); the runtime routes
-it to one of seven mechanisms; the tick pipeline composes them in fixed order; each
-mechanism is independently convergent — therefore the world converges.**
+The selection rule of §9 and the case matrix are tested as pure logic in
+`proto-tests/src/sync_class.rs`; the runtime does not use that model.
 
 ---
 
@@ -562,47 +542,40 @@ mechanism is independently convergent — therefore the world converges.**
   reconciliation owners. **M6** ⇐ Lightyear connection clock synchronization
   and LunCoSim's simulation tick contract. README → *Transport Abstraction*
   describes the channels they use.
-- **M2 local write chokepoint** ⇐ `lunco_spatial::attach::migrate_to_grid` (commit
-  `7e5fddce`). When an applied snapshot or a reconciled prediction changes *which
+- **M2 local write chokepoint** ⇐ `lunco_spatial::attach::migrate_to_grid`. When an applied snapshot or a reconciled prediction changes *which
   grid* a body belongs to (e.g. an SOI crossing), the local `(ChildOf, CellCoord,
   Transform)` triple must land atomically — splitting the writes lets an observer
-  see a half-migrated `(parent, cell, local_tf)` and mis-tag the entity (the bug
-  that marked rover chassis `RigidBody::Static`). `migrate_to_grid` is the single
+  see a half-migrated `(parent, cell, local_tf)` and mis-tag the entity (a rover chassis then
+  became `RigidBody::Static`). `migrate_to_grid` is the single
   sanctioned path; the workspace `clippy.toml` bans raw `add_child` /
   `set_parent_in_place` to enforce it. M2 named-frame state is converted before
   this local projection, so replicated position, orientation and velocity axes
   survive grid crossings together; the private split never crosses peers.
-- **M3** ⇐ the existing `#[Command]` + `lunco-command-contracts::Mutation<P>` envelope (already
-  built — it *is* the op-log).
-- **M5** ⇐ the Yjs/yrs plan in the README (Modelica text).
+- **M3** ⇐ `#[Command]` with the `lunco-command-contracts::Mutation<P>` envelope, and the
+  Twin journal for authored document edits (`lunco-networking-sync::journal_plane`).
+- **M5** ⇐ not built; see README → *Planned subsystems*.
 - **M7** ⇐ today's local components (camera, selection) — unchanged.
 - The hard project-specific work (the open items in README → *Known gaps*) lives
   inside M1 (identity), M2 (big_space pose,
   cosim-eligibility), and M6 (sim clock) — each has a home.
 
-The architecture is complete: four axes, seven mechanisms, one tick pipeline, one
-convergence argument, one enforcement rule. Every case in §3 and §6 lands in it
-without invention.
-
 ---
 
 ## 9. Selecting a mechanism for a NEW feature (the procedure)
 
-The seven mechanisms are not novel — they're the field's established patterns,
-renamed and unified: M1 = "load the static world locally, replicate only dynamic
+The seven mechanisms are established patterns: M1 = "load the static world locally, replicate only dynamic
 actors" (Unreal/Source); M2 = snapshot interpolation + autonomous/simulated proxy
 (Valve/Unreal); M3 = reliable RPCs / op-log / event sourcing; M4 = redundant
 tick-stamped input backlog (Source `usercmd`, Overwatch, GGPO); M5 = CRDT
 (Yjs/Figma); M6 = clock sync (NTP-style offset, client runs ahead); M7 =
-local/cosmetic. **What's ours is the routing discipline (classify → route →
-enforce), not the mechanisms.**
+local/cosmetic.
 
 ### The daily surface
 
 Domain authors touch a tiny API — never a socket, backend, or serializer:
 
 ```rust
-app.sync::<Transform>(SyncClass::Continuous);                   // → M2 (role decided at runtime)
+// Poses of rigid bodies need no declaration: USD_REPLICATION_POLICY.md (M2).
 // Session ownership uses ClaimControl/ReleaseControlClaim on M3 and the
 // existing ownership snapshot for peer readback.
 app.declare_channel::<SetPorts>(SyncChannel::ControlStream);    // → M4/M3 (reuses #[Command])
@@ -647,7 +620,7 @@ Step 4 — Authority sanity check (reject contradictions):
    No single owner / concurrent   → M5
    Local + "must be authoritative"→ STOP, reclassify (debug-panics anyway)
 
-Step 5 — Declare: app.sync::<S>(class) / register_command / stamp Provenance.
+Step 5 — Declare: declare_channel::<C>(channel) for a command / stamp Provenance.
    (M6 you don't choose — it's the substrate everything is stamped in.)
 ```
 
@@ -659,7 +632,8 @@ Step 5 — Declare: app.sync::<S>(class) / register_command / stamp Provenance.
   never changes = wrong pick.
 - **Predicting something the client can't compute** → wrong; M2-Interpolated.
 - **Two users edit the same thing:** one field → M3 (server LWW); free text → M5.
-- **Added a component and nothing syncs** → you didn't declare it; default is M7.
+- **Added a component and nothing syncs** → expected: components are local (M7). Carry
+  the change in a declared command, or derive it from state that is synced.
 
 ### The biggest bandwidth saver: don't sync derived state (Step 0.5)
 
@@ -672,7 +646,7 @@ materials / LODs / animation pose, interpolation buffers & smoothed camera, cosi
 not M2. This is also a correctness win: derived state computed from synced inputs
 *can't* disagree.
 
-### Worked examples
+### Worked examples (how each would be classified)
 
 | New feature / state | Mechanism |
 |---|---|
@@ -686,5 +660,5 @@ not M2. This is also a correctness win: derived state computed from synced input
 | Procedural rocks scattered by seed | **M1** (seed shared once via M6/M3) |
 | "Highlight selected" outline | **M7** (per-peer view) |
 
-No feature ever needs a new mechanism — if it seems to, the state was misclassified
-(re-run Step 0.5 and Step 3 first).
+If a feature seems to need a new mechanism, classify its state again, starting from
+Step 0.5 and Step 3.

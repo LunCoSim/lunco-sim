@@ -5,7 +5,8 @@ Procedural **crater + rock field** generation for rover testing.
 Generates obstacle fields on the fly with tunable distribution parameters
 (density, size distribution, spatial pattern, seed) so a rover can be tested
 across varied surface conditions. The spec drives the DEM terrain's crater and
-rock layers; this crate itself spawns nothing.
+rock layers; this crate itself spawns nothing: `lunco-terrain-surface` consumes
+`ObstacleFieldSpec` and observes `UpdateObstacleFieldSpec` to rebuild them.
 
 The generation core is **pure and deterministic** — the same `(spec, seed)`
 always yields the same field. So networking replicates only the
@@ -26,11 +27,3 @@ always yields the same field. So networking replicates only the
 
 `ObstacleFieldPlugin`, `UpdateObstacleFieldSpec`, `EditObstacleField` (one
 setting by its path), `ObstacleFieldSpec`, `Pattern`; plus mesh helpers (`grid_mesh`, `grid_indices`, `grid_normals`).
-
-## Status
-
-Working generator. This crate spawns nothing: the DEM terrain
-(`lunco-terrain-surface`) consumes `ObstacleFieldSpec` and observes
-`UpdateObstacleFieldSpec` to rebuild its crater/rock layers. See
-`PLAN.md` for the phased roadmap (streaming, dynamics, tuning UI, bake cache,
-experiment sweep).

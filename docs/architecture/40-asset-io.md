@@ -61,7 +61,8 @@ composition arc before OpenUSD's infallible identifier callback. That callback
 records any rejected identity; stage construction checks its diagnostics before
 publishing the stage.
 
-The workspace uses the published native Rust `openusd` 0.8.0 crate.
+The workspace uses the native Rust `openusd` 0.8.0 crate from the official fork
+`LunCoSim/openusd`, pinned by commit in the root `Cargo.toml`.
 Asset I/O identities use the contributing spec reported by
 `Attribute::resolve_info_at`, including unresolved external assets.
 `UsdRead::asset_source_layer` carries that provenance through prepared plans
@@ -155,14 +156,8 @@ APIs return errors or panic on `wasm32-unknown-unknown`. Among them:
 | `tokio::fs::*` (default features) | Pulls `mio` → wasm link error | Compile failure |
 
 Failure mode is **wasm-only**. Native `cargo test` passes; the browser
-build silently no-ops or crashes. Without a policy, every wasm port
-hunts the same class of bug — the day we wrote this doc the team spent
-several hours tracing four separate instances (mio in `lunco-api`,
-`std::fs` in cosim, `std::fs` in the USD composer's sublayer reads,
-`crossbeam-channel` in an earlier scripting transport).
-
-The fix isn't a smarter function; it's a rule that any code reading a
-shippable asset goes through one path that works on both targets.
+build silently no-ops or crashes. So any code reading a shippable asset goes
+through one path that works on both targets.
 
 For Twin document and source assets, the Rhai lifecycle policy chooses indexed
 files and their load order. Typed domain commands validate Twin ownership and
@@ -218,8 +213,7 @@ Wins beyond wasm support:
 - **Hot reload.** Edit the `.mo` file, AssetServer re-emits, drain re-fires.
 - **Change detection.** `AssetEvent<ModelicaSource>` for free.
 - **Single resolver.** Asset paths route through the registered
-  `AssetSource` (the authored `lunco://` and `twin://` sources, plus future
-  `https://`, `lunco://`), so swapping out where the bytes come
+  `AssetSource` (`lunco://` and `twin://`), so swapping out where the bytes come
   from doesn't ripple into domain code.
 
 ## Ownership boundary for files
@@ -338,10 +332,10 @@ disjoint sibling paths rather than live inside that folder.
 
 | Loader | Asset type | Where | Extensions |
 |---|---|---|---|
-| `UsdLoader` | `UsdStageAsset` | `lunco-usd-bevy-stage` | `.usda` |
+| `UsdLoader` | `UsdStageAsset` | `lunco-usd-bevy-stage` | `.usd`, `.usda`, `.usdc` |
 | `ModelicaSourceLoader` | `ModelicaSource` | `lunco-modelica-runtime` | `.mo` |
 | `PythonSourceLoader` | `PythonSource` | `lunco-scripting` (`python` feature) | `.py` |
-| `RhaiSourceLoader` | `RhaiSource` | `lunco-scripting-rhai-runtime` | `.rhai` |
+| `RhaiSourceLoader` | `RhaiSource` | `lunco-scripting-rhai-world` | `.rhai` |
 
 New source classes get their own `Asset` + `AssetLoader` in the owning
 domain crate. Loaders are normally dumb (parse to bytes / utf-8 / domain AST);
@@ -418,14 +412,13 @@ trail.
 | Layer | Catches | Where |
 |---|---|---|
 | `clippy.toml` at the repo root — **run every night** by the `lints` job of `.github/workflows/tests.yml` through `scripts/check_lints.sh` (`cargo clippy --workspace --all-targets -- -D warnings`) | Everything that is genuinely wrong *on native* too: the `big_space` re-parenting atomicity contract (`add_child` / `set_parent_in_place` → `migrate_to_grid`) and deferred writes to entities that may already be gone | `clippy.toml` |
-| `ci/wasm-lint/clippy.toml` — **config only; no workflow invokes it** | The wasm-portability bans — `std::fs::*`, `std::thread::spawn`, `std::time::Instant::now` — for a clippy run with `--target wasm32-unknown-unknown` and `CLIPPY_CONF_DIR=ci/wasm-lint` on the crates that ship to the browser | `ci/wasm-lint/clippy.toml` |
-| `scripts/check_wasm.sh` — **run every night** by the `browser-build` job of `.github/workflows/tests.yml` | **Anything** that breaks the wasm *link*, including transitive deps that pull `mio`/`tokio-fs`/`std::thread`. | `scripts/check_wasm.sh` |
+| `ci/wasm-lint/clippy.toml` — selected by `scripts/check_wasm.sh` through `CLIPPY_CONF_DIR` with `--target wasm32-unknown-unknown` | The calls that compile and then panic or fail in a page: `std::fs::*`, `std::thread::spawn` and every blocking wait, `std::time::Instant::now`, `SystemTime::now` | `ci/wasm-lint/clippy.toml` |
+| `scripts/check_wasm.sh` — **run every night** by the `browser-build` job of `.github/workflows/tests.yml` | The bans above, then **anything** that breaks the wasm *link*, including transitive deps that pull `mio`/`tokio-fs`/`std::thread` | `scripts/check_wasm.sh` |
 | This file | Human awareness | here |
 
 > ### Why the portability bans do NOT run on native
 >
-> **Native is the one target where they cannot be true**, and enforcing them there
-> is what made clippy unusable in this repo:
+> **Native is the one target where they cannot be true:**
 >
 > - **`std::fs` / `std::thread`** — the overwhelming majority of call sites are
 >   already inside `#[cfg(not(target_arch = "wasm32"))]`, where using them is
@@ -433,42 +426,29 @@ trail.
 > - **`std::time::Instant::now`** — worse. `web_time` supplies its native impl via
 >   `pub use std::time::*`, so on native `web_time::Instant` **is**
 >   `std::time::Instant` — the same DefId. Clippy resolves straight through the
->   re-export and flags every *correct* caller: **73 hits in `lunco-modelica-core`
->   alone, all false, not one true.**
+>   re-export and flags every *correct* caller.
 >
-> **A lint that is wrong every single time it fires is a lint people silence** —
-> and a silenced lint is how the hole stayed open. On `wasm32`, `cfg` strips the
+> A lint that is always wrong gets silenced. On `wasm32`, `cfg` strips the
 > native-only code before clippy sees it and the two `Instant` types are genuinely
 > distinct, so the bans fire **only** on code that will actually break in a browser.
 >
 > **Do not move these entries back into the root `clippy.toml`.**
 
-**Known debt, counted rather than hidden:** `lunco-modelica-core` has ~16 `std::fs`
-calls that *are* reachable on wasm (the package browser and icon loader) — the
- long-standing source-library-on-web gap. The native Modelica indexer now lives
- in `lunco-modelica-assets` and is not part of the wasm package. These sites are **not**
-`#[allow]`ed: a non-fatal CI step prints the count and the sites every run, and it
-must trend to zero. An `#[allow]` would hide the debt *and* blind the gate to new
-wasm bugs in those same files.
+Clippy sees only our source; the linker sees the whole graph, so the wasm build
+catches what a dependency drags in.
 
-The wasm-build step is the killer. Clippy only sees our source; the
-linker sees the whole graph. Today's whole adventure (mio, crossbeam,
-`std::time::Instant`, `std::fs`) would have failed CI at PR time with
-no manual hunt.
+## Reads in a browser page
 
-## Migration status
+The page starts by reading `assets/sources.json`, which the
+`build_asset_manifest` step of `scripts/build_web.sh` writes: the text files of
+the library, scenes included, up to 2 MB each. `lunco-storage::shipped_files`
+answers reads and directory listings of those files, and the page's asset
+readers take them from there before they ask the server. The Modelica runtime
+inventory (`lunco-assets-runtime::models`) reads the authored `assets/models/`
+tree through `lunco-storage`; no snapshot is compiled into the binary.
 
-| Site | Status |
-|---|---|
-| `lunco-usd-bevy-stage/UsdLoader` | ✅ Bevy AssetLoader |
-| `lunco-usd-bevy-stage/compose.rs` compose (resolver-backed stage, injected fetcher) | ✅ injected fetcher, wasm path pre-fetches via `LoadContext::read_asset_bytes` |
-| `lunco-usd-sim-cosim/src/lib.rs` modelica/python source reads | ✅ migrated to AssetServer (see `ModelicaSource` / feature-gated `PythonSource`) |
-| `lunco-usd-ui/src/ui/browser_dispatch.rs` twin browser open | ✅ routed through the shared `OpenFile` USD document command |
-| `lunco-usd-commands/src/lib.rs` usd document load | ✅ reads through the storage abstraction |
-| Modelica source-root admission | ✅ `lunco-modelica-source-roots` owns Application/Twin registration, manifest-aware Twin resolution, ordered `TwinClosed` unloads, and stale-preparation fences; filesystem enumeration is delegated to `lunco-assets-runtime`, and the compiler host installs/removes the returned source sets |
-| `lunco-modelica-library/source_library.rs` source-library fetch | ✅ owns source-library admission and browser fetch state; the wasm worker handoff is a typed bridge implemented by `lunco-modelica-execution`, so compiler-only consumers do not own the fetch implementation |
-| Files a page is shipped with | ✅ the page starts by reading `assets/sources.json`, which `scripts/build_web.sh` writes: every text of the library, scenes included, up to 2 MB each; `lunco-storage::shipped_files` answers the reads and directory listings of those files, and the asset readers of the page take them from there before they ask the server |
-| `lunco-assets-runtime::models` runtime inventory | ✅ reads the authored `assets/models/` tree through `lunco-storage`; no compiled snapshot or embedded fallback |
+Modelica source roots belong to `lunco-modelica-source-roots`, and source-library
+admission and browser fetch state to `lunco-modelica-library`.
 
 ## Related foot-guns (same rule applies)
 

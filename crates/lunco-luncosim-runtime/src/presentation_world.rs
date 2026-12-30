@@ -48,8 +48,9 @@
 //!   recording holds the simulation clock, the World presents the latest
 //!   snapshot exactly on every update instead, at its completed tick.
 //! - Order. The simulation pushes each tick's snapshot in `FixedLast` and
-//!   sends ordered messages in `Last`; the presentation World drains ordered
-//!   messages before the snapshot ring. A tick of a scene generation not yet
+//!   sends ordered messages in `Last`; the presentation World applies the
+//!   ordered messages of each completed update together, before the snapshot
+//!   ring. A tick of a scene generation not yet
 //!   followed is skipped, never presented on the previous scene.
 
 use bevy::platform::time::Instant;
@@ -61,15 +62,19 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use crossbeam_queue::ArrayQueue;
 
 use bevy::asset::{AssetId, AssetServer, Assets, Handle};
+use bevy::ecs::change_detection::Tick;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use bevy_transform_interpolation::prelude::{TransformInterpolation, TransformInterpolationPlugin};
 use bevy_transform_interpolation::{
-    RotationEasingState, TransformEasingSystems, TranslationEasingState,
+    RotationEasingState, ScaleEasingState, TransformEasingSystems, TranslationEasingState,
 };
 use big_space::prelude::{CellCoord, Grid};
 use lunco_core::SceneResource as _;
-use lunco_core::{GlobalEntityId, Provenance, SceneMountState, SceneTransitionCoordinator};
+use lunco_core::{
+    ComponentChanges, ComponentChangesAppExt, GlobalEntityId, Provenance, SceneMountState,
+    SceneTransitionCoordinator,
+};
 use lunco_mobility::support_contacts::WheelSupportContacts;
 use lunco_physics::snapshot::{
     ActiveSnapshotFrame, SimSnapshot, SimSnapshotSet, SimSnapshots, SnapshotFrame,
@@ -280,6 +285,10 @@ enum FeedMessage {
     Apply(FeedApply),
     /// Everything the feed carries for ticks up to this one has been sent.
     TicksComplete(u64),
+    /// Every message of one simulation update has been sent. The presentation
+    /// World applies them together, so a frame between two messages never sees
+    /// a Twin that is still open without the documents that closed with it.
+    UpdateComplete,
 }
 
 /// A clone of simulation data that applies it to the receiving World.
@@ -1666,6 +1675,7 @@ pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
                 completed_tick: None,
                 stage_replacements: None,
                 closed: false,
+                unfinished: false,
                 ready: Some(ready_sender),
                 events: Vec::new(),
             },
@@ -1707,6 +1717,8 @@ pub struct PresentationFeed {
     /// until the first update after a handover.
     stage_replacements: Option<u64>,
     closed: bool,
+    /// Messages were sent since the last [`FeedMessage::UpdateComplete`].
+    unfinished: bool,
     /// Signalled once, after the first publication.
     ready: Option<Sender<()>>,
     /// Forwarded events of this update, published after its mirrors.
@@ -1724,6 +1736,7 @@ impl PresentationFeed {
         if self.closed {
             return;
         }
+        self.unfinished = true;
         if self.sender.send(message).is_err() {
             self.closed = true;
             warn!("[presentation] the presentation World closed its end of the feed");
@@ -1770,6 +1783,7 @@ pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
             publish_presentation_stage_edits,
             publish_presentation_scene_document,
             complete_published_ticks,
+            complete_published_update,
         )
             .chain()
             // The window admits a command only after the state it was sent
@@ -1800,6 +1814,19 @@ fn complete_published_ticks(mut feed: ResMut<PresentationFeed>) {
     {
         feed.completed_tick = Some(tick);
         feed.send(FeedMessage::TicksComplete(tick));
+    }
+}
+
+/// End the update's messages, so the window can apply them, and release the
+/// host that waits for the first ones.
+fn complete_published_update(mut feed: ResMut<PresentationFeed>) {
+    if feed.unfinished {
+        feed.send(FeedMessage::UpdateComplete);
+        feed.unfinished = false;
+    }
+    if let Some(ready) = feed.ready.take() {
+        // The waiting host may have stopped waiting; nothing is lost.
+        let _ = ready.send(());
     }
 }
 
@@ -1927,10 +1954,6 @@ fn publish_presentation_feed(world: &mut World) {
     let mut feed = world.resource_mut::<PresentationFeed>();
     while let Some(status) = feed.status.pop() {
         feed.latest_status = Some(status);
-    }
-    if let Some(ready) = feed.ready.take() {
-        // The waiting host may have stopped waiting; nothing is lost.
-        let _ = ready.send(());
     }
 }
 
@@ -2786,6 +2809,33 @@ fn set_mirrored_pose(transform: &mut Mut<Transform>, (translation, rotation): (V
     }
 }
 
+/// Place the bodies that moved in the last step between its two poses.
+fn ease_mirrored_bodies(
+    mut bodies: Query<
+        (
+            &mut Transform,
+            &TranslationEasingState,
+            &RotationEasingState,
+            &ScaleEasingState,
+        ),
+        With<MirroredBody>,
+    >,
+    time: Res<Time<Fixed>>,
+) {
+    let overstep = time.overstep_fraction();
+    for (mut transform, translation, rotation, scale) in &mut bodies {
+        if let (Some(start), Some(end)) = (translation.start, translation.end) {
+            transform.translation = start.lerp(end, overstep);
+        }
+        if let (Some(start), Some(end)) = (rotation.start, rotation.end) {
+            transform.rotation = start.slerp(end, overstep);
+        }
+        if let (Some(start), Some(end)) = (scale.start, scale.end) {
+            transform.scale = start.lerp(end, overstep);
+        }
+    }
+}
+
 /// Compose every mirrored body's posed grid pose in the mirrored frame and
 /// record the largest distance from its mirrored position.
 fn check_mirrored_poses(
@@ -2961,10 +3011,13 @@ impl Plugin for PresentationPlugin {
         );
         app.insert_resource(SnapshotMirror::new(link.snapshots))
             .init_resource::<SimSnapshots>()
+            .track_component_changes::<UsdPrimPath>()
+            .track_component_changes::<GlobalEntityId>()
             .init_resource::<lunco_core_runtime::SimTick>()
             .init_resource::<lunco_time::ResolveDrawnTime>()
             .insert_resource(FeedFollower {
                 receiver: link.receiver,
+                arriving: Vec::new(),
                 status: link.status,
                 closed: false,
                 offered: None,
@@ -3079,15 +3132,25 @@ pub fn add_presentation(app: &mut App, link: PresentationLink) {
         lunco_api::ApiExecutorPlugin,
         PresentationPlugin::new(link),
     ));
+    lunco_luncosim_simulation::ease_on_calling_thread(app);
+    app.add_systems(
+        RunFixedMainLoop,
+        ease_mirrored_bodies.in_set(TransformEasingSystems::Ease),
+    );
 }
 
-/// Take everything the feed published, bind the identities it carried and
+/// Apply every simulation update that has completely arrived, bind the identities it carried and
 /// follow the simulation's tick interval.
 fn drain_presentation_feed(world: &mut World) {
     world.resource_scope(|world, mut follower: Mut<FeedFollower>| {
+        let mut arriving = std::mem::take(&mut follower.arriving);
         loop {
-            match follower.receiver.try_recv() {
-                Ok(message) => follower.receive(world, message),
+            match take_completed_update(&follower.receiver, &mut arriving) {
+                Ok(update) => {
+                    for message in update {
+                        follower.receive(world, message);
+                    }
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     // The presentation App ends with the simulation it shows.
@@ -3099,9 +3162,24 @@ fn drain_presentation_feed(world: &mut World) {
                 }
             }
         }
+        follower.arriving = arriving;
         follower.bind_identities(world);
         follower.follow_tick_interval(world);
     });
+}
+
+/// The messages of the next simulation update, once all of them are here. What
+/// has come of an update that is still being sent stays in `arriving`.
+fn take_completed_update(
+    receiver: &Receiver<FeedMessage>,
+    arriving: &mut Vec<FeedMessage>,
+) -> Result<Vec<FeedMessage>, TryRecvError> {
+    loop {
+        match receiver.try_recv()? {
+            FeedMessage::UpdateComplete => return Ok(std::mem::take(arriving)),
+            message => arriving.push(message),
+        }
+    }
 }
 
 fn report_presentation_status(world: &mut World) {
@@ -3200,6 +3278,8 @@ fn collect_projected_prim(added: On<Add<UsdPrimPath>>, mut projected: ResMut<Pro
 #[derive(Resource)]
 struct FeedFollower {
     receiver: Receiver<FeedMessage>,
+    /// Messages of the simulation update that has not completely arrived.
+    arriving: Vec<FeedMessage>,
     status: StatusRing,
     /// The simulation dropped its end of the feed.
     closed: bool,
@@ -3229,10 +3309,22 @@ struct FeedFollower {
     status_queries: Option<StatusQueries>,
 }
 
+/// How many prims of a stage this World shows, and how many of them have an
+/// identity. Valid until a prim or an identity comes or goes.
+#[derive(Clone, Copy)]
+struct CountedPrims {
+    stage: Option<AssetId<UsdStageAsset>>,
+    changes: [Tick; 2],
+    projected: usize,
+    identified: usize,
+}
+
 #[allow(clippy::type_complexity)]
 struct StatusQueries {
     roots: QueryState<(), With<UsdSceneRoot>>,
     prims: QueryState<(&'static UsdPrimPath, Has<GlobalEntityId>)>,
+    /// The last count of `prims`, and what it was made for.
+    counted: Option<CountedPrims>,
     easing: QueryState<
         (
             &'static TranslationEasingState,
@@ -3278,6 +3370,7 @@ impl FeedFollower {
                     self.replace_stage(world, stage, snapshot);
                 }
             }
+            FeedMessage::UpdateComplete => {}
             FeedMessage::TicksComplete(tick) => {
                 world.resource_mut::<SnapshotMirror>().completed = Some(tick);
             }
@@ -3530,16 +3623,36 @@ impl FeedFollower {
         let queries = self.status_queries.get_or_insert_with(|| StatusQueries {
             roots: world.query_filtered(),
             prims: world.query(),
+            counted: None,
             easing: world.query_filtered(),
         });
         let scene_roots = queries.roots.iter(world).count();
-        let (projected_prims, identities_bound) = queries
-            .prims
-            .iter(world)
-            .filter(|(prim, _)| Some(prim.stage_handle.id()) == stage)
-            .fold((0, 0), |(projected, bound), (_, has_id)| {
-                (projected + 1, bound + usize::from(has_id))
-            });
+        let changes = [
+            world
+                .resource_ref::<ComponentChanges<UsdPrimPath>>()
+                .last_changed(),
+            world
+                .resource_ref::<ComponentChanges<GlobalEntityId>>()
+                .last_changed(),
+        ];
+        let counted = match queries.counted {
+            Some(counted) if (counted.stage, counted.changes) == (stage, changes) => counted,
+            _ => {
+                let (projected, identified) = queries
+                    .prims
+                    .iter(world)
+                    .filter(|(prim, _)| Some(prim.stage_handle.id()) == stage)
+                    .fold((0, 0), |(projected, bound), (_, has_id)| {
+                        (projected + 1, bound + usize::from(has_id))
+                    });
+                *queries.counted.insert(CountedPrims {
+                    stage,
+                    changes,
+                    projected,
+                    identified,
+                })
+            }
+        };
         let (mut eased_bodies, mut resting_bodies) = (0, 0);
         for (translation, rotation) in queries.easing.iter(world) {
             let ends = (translation.end.is_some(), rotation.end.is_some());
@@ -3571,8 +3684,8 @@ impl FeedFollower {
             followed_generation: self.followed.as_ref().map(|scene| scene.generation),
             follow_error: self.follow_error.clone(),
             scene_roots,
-            projected_prims,
-            identities_bound,
+            projected_prims: counted.projected,
+            identities_bound: counted.identified,
             identities_pending: self.pending.len() + self.pending_content.len(),
             snapshot_tick: mirror.tick,
             snapshot_bodies: mirror.bodies,
@@ -4072,7 +4185,26 @@ mod snapshot_mirror_tests {
         assert_eq!(next(Some(6)), Some(6));
     }
 
-    /// The simulation reports a tick complete after the events of its update.
+    /// A window frame between two messages of one update applies neither.
+    #[test]
+    fn an_update_is_taken_only_when_all_of_it_has_arrived() {
+        let (end, link) = presentation_channel();
+        let mut feed = end.feed;
+        let mut arriving = Vec::new();
+        let mut take = || take_completed_update(&link.receiver, &mut arriving);
+        feed.send(FeedMessage::TicksComplete(1));
+        assert!(matches!(take(), Err(TryRecvError::Empty)));
+        feed.send(FeedMessage::TicksComplete(2));
+        feed.send(FeedMessage::UpdateComplete);
+        assert!(matches!(
+            take().unwrap()[..],
+            [FeedMessage::TicksComplete(1), FeedMessage::TicksComplete(2)]
+        ));
+        assert!(matches!(take(), Err(TryRecvError::Empty)));
+    }
+
+    /// The simulation reports a tick complete after the events of its update,
+    /// and then the update itself, unless it sent nothing.
     #[test]
     fn a_tick_is_complete_after_the_events_of_its_update() {
         let (end, link) = presentation_channel();
@@ -4082,14 +4214,23 @@ mod snapshot_mirror_tests {
         feed.events.push(FeedApply(Box::new(|_| {})));
         simulation.insert_resource(feed).add_systems(
             Last,
-            (publish_presentation_feed, complete_published_ticks).chain(),
+            (
+                publish_presentation_feed,
+                complete_published_ticks,
+                complete_published_update,
+            )
+                .chain(),
         );
         simulation.update();
         simulation.update();
         let sent: Vec<_> = link.receiver.try_iter().collect();
         assert!(matches!(
             sent[..],
-            [FeedMessage::Apply(_), FeedMessage::TicksComplete(7)]
+            [
+                FeedMessage::Apply(_),
+                FeedMessage::TicksComplete(7),
+                FeedMessage::UpdateComplete
+            ]
         ));
     }
 }

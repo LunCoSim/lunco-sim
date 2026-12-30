@@ -1577,9 +1577,7 @@ fn file_mtime(path: &std::path::Path) -> Option<std::time::SystemTime> {
 /// per app. Events from any domain's registry flow into one canonical
 /// journal.
 ///
-/// **Note:** the previous lifecycle-summary `TwinJournal` Resource was
-/// removed in the foundation consolidation — see `crates-index.md`.
-/// The `JournalResource` is now the single source of truth; consumers
+/// The `JournalResource` is the single source of truth; consumers
 /// read lifecycle events via `journal.entries_for_doc(doc)` filtered on
 /// `EntryKind::Lifecycle`.
 pub struct TwinJournalPlugin;

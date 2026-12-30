@@ -901,28 +901,76 @@ fn unsaved_edits_are_not_restored_over_a_document_of_another_owner() {
 
 #[test]
 fn a_document_of_a_closed_twin_is_not_restored() {
-    let mut app = restore_app();
-    app.world_mut().trigger(RestoreUsdDocument {
-        doc: DocumentId::fresh(),
-        source: "#usda 1.0\n".to_owned(),
-        origin: lunco_workspace::restored::RestoredOrigin::Untitled {
-            name: "Draft.usda".to_owned(),
-        },
-        owner: lunco_workspace::restored::RestoredOwner::Twin { twin: 1 },
-        dirty: true,
-    });
-    app.update();
+    for closed in [false, true] {
+        let mut app = restore_app();
+        let root = tempfile::tempdir().expect("temporary Twin folder");
+        let folder = match lunco_twin::TwinMode::open(root.path()).expect("the folder opens") {
+            lunco_twin::TwinMode::Twin(twin) | lunco_twin::TwinMode::Folder(twin) => twin,
+            lunco_twin::TwinMode::Orphan(_) => panic!("expected a folder"),
+        };
+        let mut workspace = app
+            .world_mut()
+            .resource_mut::<lunco_workspace::WorkspaceResource>();
+        let twin = workspace.0.add_twin(folder);
+        if closed {
+            workspace.0.close_twin(twin);
+            app.world_mut().trigger(lunco_workspace::TwinClosed {
+                twin,
+                root: root.path().to_path_buf(),
+                was_active: true,
+            });
+        }
+        app.world_mut().trigger(RestoreUsdDocument {
+            doc: DocumentId::fresh(),
+            source: "#usda 1.0\n".to_owned(),
+            origin: lunco_workspace::restored::RestoredOrigin::Untitled {
+                name: "Draft.usda".to_owned(),
+            },
+            owner: lunco_workspace::restored::RestoredOwner::Twin { twin: twin.raw() },
+            dirty: true,
+        });
+        app.update();
 
-    let refused = app.world().resource::<Restored>().0[0]
-        .result
-        .clone()
-        .expect_err("the Twin of the saved session is closed");
-    assert!(refused.contains("its Twin is closed"), "{refused}");
-    assert_eq!(
-        app.world()
+        let world = app.world();
+        let result = world.resource::<Restored>().0[0].result.clone();
+        let open = world
             .resource::<DocumentRegistry<UsdDocument>>()
             .ids()
-            .count(),
-        0
-    );
+            .count();
+        let listed = world
+            .resource::<lunco_workspace::WorkspaceResource>()
+            .documents()
+            .len();
+        if closed {
+            let refused = result.expect_err("the Twin of the saved session is closed");
+            assert!(refused.contains("its Twin is closed"), "{refused}");
+            assert_eq!((open, listed), (0, 0));
+        } else {
+            assert!(result.is_ok(), "{result:?}");
+            assert_eq!((open, listed), (1, 1));
+        }
+    }
+}
+
+/// `ListOpenDocuments` reports the entry's `dirty`, and the exit prompt asks
+/// for every entry with unsaved changes.
+#[test]
+fn a_restored_document_is_listed_with_its_unsaved_state() {
+    for dirty in [true, false] {
+        let mut app = restore_app();
+        let temp = tempfile::tempdir().expect("temporary USD file");
+        let path = temp.path().join("scene.usda");
+        lunco_storage::write_file_sync(&path, b"#usda 1.0\n").expect("USD source exists");
+        let (reserved, opened) = restore(&mut app, &path, "#usda 1.0\n", dirty);
+        assert_eq!(opened, Ok(reserved));
+        app.update();
+
+        let entry = app
+            .world()
+            .resource::<lunco_workspace::WorkspaceResource>()
+            .document(reserved)
+            .expect("the document is listed");
+        assert_eq!(entry.dirty, dirty);
+        assert_eq!(entry.has_unsaved_changes(), dirty);
+    }
 }

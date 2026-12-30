@@ -4,7 +4,7 @@
 //! same: the *global default* geometry rides in the shared LunCoSim settings
 //! file under the `"window"` key, via
 //! [`lunco_settings`] — the canonical home for persisted user
-//! preferences (AGENTS.md §3). Per-Twin window bounds layer on top in the
+//! preferences. Per-Twin window bounds layer on top in the
 //! concrete Workbench's Twin-local `.lunco/workspace.json`; this module owns
 //! only the global baseline.
 //!
@@ -23,8 +23,7 @@
 //! section (so `lunco-settings` flushes it on change) and adds
 //! [`save_window_geometry`], which mirrors the
 //! live `Window` back into the resource only when the window actually
-//! moved/resized (`Changed<Window>`-gated — no per-frame polling, per
-//! AGENTS.md §7.1).
+//! moved/resized (`Changed<Window>`-gated — no per-frame polling).
 
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, PrimaryWindow, WindowPosition, WindowResolution};
@@ -92,7 +91,7 @@ impl SettingsSection for WindowGeometry {
 /// Ship-default primary-window width (logical points) used the first
 /// time an app launches, before any geometry has been persisted. Lives
 /// here as a single named constant rather than a magic number copied
-/// into each binary (AGENTS.md §3 tunability mandate).
+/// into each binary (a tunable value belongs to its owner).
 pub const DEFAULT_WINDOW_WIDTH: f32 = 1600.0;
 /// Ship-default primary-window height. See [`DEFAULT_WINDOW_WIDTH`].
 pub const DEFAULT_WINDOW_HEIGHT: f32 = 1000.0;

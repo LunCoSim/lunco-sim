@@ -1,7 +1,7 @@
 //! `UsdCommandsPlugin` — typed-command surface for USD documents and authoring.
 //!
 //! Plumbs USD into the shared workbench command bus described in
-//! `AGENTS.md` §4.2:
+//! `docs/architecture/12-api.md`:
 //!
 //! - **Open**: observes [`OpenFile`] once for USD and dispatches the host's
 //!   USD file-open route. Modelica observes the same

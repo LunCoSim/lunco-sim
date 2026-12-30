@@ -1,260 +1,85 @@
 # 23 — Environment Domain
 
-> Status: Active · Audience: contributors on gravity, atmosphere, and celestial-body providers
->
-> Per-entity environmental state (gravity, atmosphere, radiation, ...)
-> computed from celestial-body providers. Implements the Modelica
-> `inner`/`outer` pattern in ECS terms.
+> Status: Active · Audience: contributors on gravity, sunlight and celestial-body providers
 
-For in-depth engineering docs, see
-**[`../../crates/lunco-environment/README.md`](../../crates/lunco-environment/README.md)**.
-
-## Why environment is its own domain
-
-In a space sim, "the environment" varies by location and celestial body:
-
-| Location | g (m/s²) | Atmosphere | Solar flux |
-|----------|----------|-----------|-----------|
-| Earth surface | 9.81 | 101 kPa, 1.2 kg/m³ | 1361 W/m² |
-| Moon surface | 1.62 | vacuum | 1361 W/m² |
-| Mars surface | 3.72 | 0.6 kPa | 586 W/m² |
-| LEO orbit | ~8.7 | trace | 1361 W/m² |
-
-A global `Gravity` resource can't express "balloon on Mars while rover on
-Moon." Environmental state must be **per-entity and position-dependent**.
-
-## The three-layer pattern
+Environment is computed for each entity from its place, because a balloon on Mars and a
+rover on the Moon can share one simulation. A provider on the celestial body describes
+the physics, a `Local*` component caches the value, and consumers read the cache.
 
 ```
-       PROVIDERS                     COMPUTED                  CONSUMERS
-   (on celestial Body)          (on each entity)
-
-   GravityProvider ─────►    LocalGravity ────────► ConstantLinearAcceleration (Avian)
-                                                    inject_environment (cosim — planned)
-   AtmosphereProvider ──sys►  LocalAtmosphere ────► aerodynamic models, cosim
-   RadiationProvider ───►    LocalRadiation ─────► solar panel models, cosim
+GravityProvider (body)  ->  LocalGravity (entity)  ->  Avian ConstantLinearAcceleration
+                                                   ->  environment probe ports
 ```
 
-Providers define the physics model (how does gravity vary with altitude,
-what's the atmospheric density profile, etc.). `Local*` components cache
-the computed value. Surface gravity reads the shared native simulation-pose
-boundary and responds to ancestor motion/readiness and body links in
-`FixedUpdate`; mounted consumers never use a rendered parent pose. Steady surface work selects linked
-consumers and existing fields that may need cleanup; unlinked spatial entities
-without a field cannot produce an update. A flat field has no position
-dependence: between global invalidations it admits only spatial entities
-missing `LocalGravity`, using an archetypal query. Flat-field global
-invalidations check all spatial entities; surface invalidations remain
-restricted to linked consumers and existing fields. Consumers
-read `Local*` rather than recomputing from position.
+Built: gravity, sunlight with visibility, earthshine, and the light of an atmosphere
+(`lunco_environment::air`). Not built: air density and pressure, radiation, magnetic
+field, ambient temperature. The [crate README](../../crates/lunco-environment/README.md)
+shows how to add one.
 
-The reusable IMU accepts the environment probe's `gravity_x/y/z` through
-`double inputs:gravity_world_x/y/z`. Referencing vessels and fixtures retain
-those double connection types; a float override would narrow the canonical
-environment sample before the Modelica conversion. Raw rigid-body ports keep
-their separately declared interface types.
+`lunco-environment` is render-free and must stay so: gravity, earthshine and the Sun
+ports run headless. Code that needs a renderer belongs in `lunco-render-bevy`
+([render decoupling](render-decoupling.md)).
 
-`LocalGravity` owns the exact vector and its change provenance. Consumer motion
-updates Avian's persistent acceleration without an
-external-force wake notification, including the final movement sample at sleep
-admission. Changed source fields retain native wake notifications. External
-position/rotation edits use native pose wake detection. The provider-pose cache
-compares physical poses once per system pass, so a prescribed sample's tick stamp
-alone is not source motion. The environment owner registers the provider-pose
-cache as scene state, so teardown releases its retained samples before replacement.
-Native sleep thresholds and timers remain unchanged. Live integration and rollback
-consume the same exact acceleration component.
-The celestial site mount writes `GravityBody` only when its body identity differs
-or is absent, preserving the link's change tick during ordinary scene updates.
+This is Modelica's `inner`/`outer` pattern: `GravityProvider` on the body is the `inner
+World`, `GravityBody { body_entity }` on a consumer is the `outer World`, and
+`LocalGravity::acceleration()` is `world.g`.
 
-## Lighting — the environmental analog of gravity
+## Gravity
 
-`lunco-environment` also owns the **physical lighting parameters of the sky**
-(`lighting.rs`: `LunarSun`, `FULL_EARTH_EARTHSHINE_LUX`). Same reasoning as gravity: brightness is
-environmental state that varies by body and location, not a render setting. The airless
-Moon's surface is lit by exactly two things — the Sun (hard key) and earthshine (faint
-cool-blue, shadowless fill).
+- Only bodies linked to a provider get surface gravity, computed in `FixedUpdate` from
+  the simulation pose, never from a rendered one.
+- `LocalGravity` is applied as an acceleration. A Modelica model must not subtract
+  weight.
+- A change of the field wakes a sleeping body; a change of place alone does not.
+- Keep the `double` type along a gravity wire. A `float` override narrows the sample
+  before the model sees it.
 
-USD light photometry is resolved by the native schema registry. Intensity,
-exposure, colour, temperature controls, dimensions, and normalization are
-required composed reads; malformed or unavailable values reject
-the light. Graphics does not replace omitted USD photometry. Editor preview
-key/fill lights have their own `editor_preview_illuminance` setting and
-`EditorPreviewLight` marker, preserving their relative illumination on live
-quality updates. `LightRangeAuthorship` retains the separate renderer range
-choice, and dome cubemap resolution remains a Graphics setting.
+## Environment probes and sight lines
 
-### Exposure is a RATIO — `illuminance / 2^EV100`
+A probe is a prim that publishes the environment at its place as fixed ports, so a
+reusable vehicle can use them without naming anything in the scene. Models connect them
+with ordinary USD wires; nothing is injected into a model's inputs.
 
-Bevy renders physically: final pixel ≈ luminance ÷ 2^`ev100`. **Neither the light's
-illuminance nor the camera's EV100 means anything on its own** — only their ratio does.
-This is why `LunarSun` carries both as one resource: a scene that dims the sun cannot then
-leave a camera under-exposed, because the two move together.
+| Source | Outputs |
+|---|---|
+| Probe | `gravity_x/y/z`; `sun_direction_x/y/z` (unit vector in the probe's frame), `sun_angular_radius`, `sun_visibility`, `sun_irradiance_w_m2` |
+| `LunCoSightLine`, a child of a probe with `rel lunco:sight:target` | `direction_x/y/z`, `range_m`, `angular_radius`, `visibility` |
 
-| Context | illuminance | EV100 | ratio | result |
-|---|---|---|---|---|
-| Studio / editor default | 12 000 lx | 9.7 | 14.4 | legible, intended |
-| Studio "corrected" to lunar illuminance only | 128 000 lx | 9.7 | 153.9 | blown white |
-| Lunar EV with studio illuminance | 12 000 lx | 16 | 0.183 | 4.1 stops under |
-| **Calibrated lunar pair** | **128 000 lx** | **16** | **1.95** | correct |
+- The target of a sight line may be a celestial body, an authored `DistantLight`, or any
+  prim with a simulated pose. To aim at something else, edit the relationship.
+- A reusable asset leaves the relationship unbound, and the scene that composes it binds
+  it with an `over`. There is no default target.
+- `sun_irradiance_w_m2` is the unobstructed value. Multiply it by `sun_visibility`.
+- Visibility is the smaller of two parts: the share of the disc that other bodies leave
+  clear (umbra, penumbra) and the terrain's
+  [own sample](terrain-layered-rendering.md). The dimming by air is not in it; the
+  [computed sky](50-usd-driven-visuals.md#the-sky-of-a-body-with-air) dims only the
+  picture.
+- Ports carry units, bounds and frames. A missing, ambiguous or coincident target
+  withdraws the sample with a diagnostic, and a running consumer then faults. It never
+  receives zero.
+- Bodies, orbits and probes are sampled at the same instant and tick.
+- A direction has three `double` components from one provider. `lint_usd.rhai` reports
+  incomplete or mixed triplets, narrowing, a sight line outside a probe, and an unbound
+  target in an assembled scene.
+- A spawnable component may leave its `target_mount_x/y/z` inputs unconnected. An
+  assembly may expose a member's triplet as `<member>_target_mount_x/y/z`.
 
-`LunarSun::default()` is the canonical lunar calibration (128 000 lx / EV 16 / 0.53°
-angular diameter); EV 16 lands 0.13-albedo regolith at mid-gray.
-**Raise EV100 to darken the image, lower it to brighten.**
+`components/comms/antenna.usda` is passive geometry. `antenna_tracking.usda` adds the
+moving links, hinges and controller; a scene gives its `inputs:target_mount_*` a sight
+line's `outputs:direction_*`.
 
-**Settings → General → Fixed viewport exposure** (also in Graphics → Camera
-look) sets a saved EV100 for the
-active scene viewport. A camera's fixed EV100 in **Image controls…** takes
-precedence. With both controls off, the viewport uses scene exposure. Camera
-feeds have independent exposure controls in **Style**. See
-[camera image controls](render-decoupling.md#camera-image-controls).
+## Sunlight
 
-> A non-lunar scene (the luncosim) deliberately `insert_resource`s its own **studio** values
-> before plugins are added, because the calibrated lunar pair crushes an editor's dark
-> blueprint ground to black. That is not a bug to "fix at the source" — a shared test scene
-> has many consumers. **Author cinematic values in the scene that wants them**, as an
-> override on the light prim, not in the shared asset.
+`LunarSun` holds the calibration at 1 AU: 1361 W/m², 128 000 lx, and the Sun's angular
+diameter. `SunState` keeps physical W/m² apart from the lux of the drawn light. A scene
+with celestial bodies scales both by the inverse square of the distance. A scene without
+them uses its one authored `DistantLight`.
 
-The exact mismatch above produced a black viewport in practice: a 10 klx luncosim sun under
-a 128 klx-tuned EV16 camera.
-
-### Uniform ambient is the SUM of authored untextured `DomeLight` prims
-
-Uniform environment illumination is standard UsdLux — an untextured `UsdLuxDomeLight` — and
-`GlobalAmbientLight` is composed as the **sum** over those domes
-(`lunco-usd-bevy-light::light::on_usd_light_added`). Summing is what UsdLux semantics require:
-lights add, and one light's presence must never delete another's contribution.
-
-Two consequences that are not obvious:
-
-- **A *textured* dome contributes nothing to that sum.** Its texture becomes IBL instead —
-  the strictly better version of the same quantity. So adding a starfield sky will not
-  darken an authored fill, but replacing a fill dome's texture with one will remove it from
-  the sum entirely.
-- A procedural starfield camera background is not a `DomeLight` and contributes no
-  illumination. Its USD material is rendered as an emissive fullscreen backdrop;
-  authored `DomeLight`/earthshine values remain the lighting source.
-- **There is no `lunco:env:ambientBrightness`.** It is **deleted, not deprecated**, with
-  deliberately **no fallback read**.
-
-> [!WARNING]
-> **This is the repo's worked example of the two-writers bug** (see `AGENTS.md` §3, "Do not
-> preserve legacy, shims, or fallbacks"). A scene could once author both the custom
-> attribute — assigned by the `lunco-luncosim-ui` presentation bridge — and a dome, whose sum was
-> assigned by the light loader. Two writers, one field, load order deciding the winner.
-> Because a textured dome contributes zero, authoring a starfield sky drove the sum to zero
-> and **silently deleted the scene's regolith-bounce fill**; the projector's memoised
-> `last` guard meant it never ran again to put it back. The symptom was a scene that
-> rendered correctly until someone gave it a sky, and then rendered dark.
->
-> If a second independent ambient contributor is ever introduced, this must become a
-> composition of tracked contributions rather than an assignment — that is precisely what
-> would reintroduce the bug.
-
-### Where the remaining knobs live
-
-The scene-level `LunCoEnvironment` prim (a singleton under the default prim, e.g.
-`/World/Environment`) carries the render knobs with no natural light-prim home:
-`lunco:env:exposureEv100`, `lunco:env:bloomIntensity`. **Ambient and earthshine are
-deliberately not among them** — both are lights, and USD already spells lights. The
-ambient slider persists onto a `DomeLight` child of that prim
-(`<Environment>/AmbientFill`); earthshine's **tint** persists as `inputs:color` on the
-authored `DistantLight` nested under the body it reflects from.
-
-Its **brightness** persists nowhere, because it is not an opinion. `drive_earthshine_from_phase`
-recomputes it every frame from the Sun–Earth–site geometry as
-`FULL_EARTH_EARTHSHINE_LUX × (1 + cos α) / 2`, so an authored value would be overwritten by
-its own driver on the next frame. There is correspondingly no slider — the inspector shows
-a readout, and what moves it is the sim clock.
-
-A `DistantLight` whose parent prim carries `lunco:body` is that body's
-reflected fill (earthshine at the Moon), not a second Sun. The USD light reader
-decides it from the namespace, and the light entity is created with the
-`Earthshine` marker in the same command, so no Sun reader ever sees the fill
-unmarked. A malformed `lunco:body` refuses the light. The web build leaves such
-a fill dark: WebGL2 has one directional light, and a second would cull the Sun.
-
-An environment probe publishes the two facts every scene supplies as fixed,
-schema-declared outputs: local gravity and the scene Sun. The Sun outputs are
-`sun_direction_x/y/z` (unit direction in the probe mount frame),
-`sun_angular_radius`, `sun_visibility` and `sun_irradiance_w_m2`. The Sun is the
-ephemeris `sun` body when the scene declares celestial bodies, and otherwise the
-ray registered for the scene's authored `DistantLight` (see
-[the Sun of a dated site](#the-sun-of-a-dated-site)). Because these are fixed
-ports, a reusable vehicle reaches the Sun without naming anything, as it reaches
-gravity.
-
-Every other target is reached through a `LunCoSightLine`, a typed prim that is a
-child of an environment probe and names its target by USD relationship,
-`rel lunco:sight:target`. The target may be a celestial body declaration
-(`lunco:body`), an authored `DistantLight`, or any prim with a simulated pose such
-as a spacecraft, ground station or vehicle. A sight line publishes fixed outputs:
-`direction_x/y/z`, `range_m`, `angular_radius` and `visibility`. Retargeting is an
-ordinary relationship edit; nothing is encoded in a port name. Each consumer
-exposes a generic `target_mount_x/y/z` vector, so the same solar panel or pointing
-controller receives a bearing to the Sun, Earth, a station or another vehicle by
-changing only its USD wire.
-
-A USD relationship cannot reach outside the asset that authors it, so a reusable
-asset may declare an unbound sight line and leave its target to the composing
-scene, which binds it with an `over` setting `lunco:sight:target`. The USD bridge
-binds the relationship to live entities through the prim index: the parent probe
-is the origin and mount frame, and the target prim's entity is the target. A
-celestial declaration carries a `PhysicalPresence` link, maintained by the
-celestial bridge, to the ephemeris body entity spawned for it.
-
-`resolve_sight_lines` and `resolve_probe_suns` run before
-`CosimSet::Propagate`. Each resolves the probe-to-target displacement through
-`SimulationPoseQuery`, normalizes it once into `UnitDirection3`, and publishes the
-direction, range and apparent angular radius. Apparent size follows the real
-geometry: `asin(R/d)` with `R` the target's `DirectionTargetRadius` (catalog data
-for celestial bodies), else the bounding sphere of its admitted collision shapes,
-else zero, and `d` the live distance. A ray carries the angle its light authored
-(UsdLux `inputs:angle`). The resolved geometry is kept as `ResolvedSight` (and
-`ResolvedSun` on a probe) for visibility sampling. A missing, coincident,
-ambiguous or unresolvable target withdraws the sample and emits a structured
-`RuntimeDiagnostic`; a running consumer of a withdrawn sample faults.
-
-Natural bodies hide targets behind them. The same resolution step computes the
-share of the target's disc that each `CelestialOccluder` leaves clear and keeps
-the smallest as `ResolvedSight::clear_of_bodies`: zero in a planet's umbra, a
-fraction in its penumbra, and one for a target in front of the body. The terrain
-owner publishes the smaller of this and its own sample as `sun_visibility` or
-`visibility`, so a probe in orbit sees eclipses with no terrain in the scene.
-The body is its mean sphere for a probe in orbit. Within `surface_depth_m` of the
-mean surface the sphere shrinks with the probe, down to the deepest ground, so
-the terrain keeps the local horizon and the body adds only night. Refraction and
-the dimming of light through an atmosphere are not part of the probe signals;
-the [computed sky](50-usd-driven-visuals.md#the-sky-of-a-body-with-air) dims only
-the rendered Sun. The probe origin
-stands for all its sampling points. `sun_irradiance_w_m2` stays the unobstructed
-value; consumers multiply it by `sun_visibility`.
-
-Every probe and sight-line output carries an engineering contract beside its
-declared name, so `ListPorts`/`ReadPorts` report units, bounds and frames: gravity
-in `m/s2`, direction components as `1` in `[-1, 1]` in frame
-`lunco:environment-probe-mount` (the probe prim's composed transform), angular
-radius in `rad`, range in `m`, visibility as `1` in `[0, 1]`, and irradiance in
-`W/m2`. Missing physical samples are `RequiredOutputSamples`, so a wired exchange
-stops rather than receive a fabricated zero.
-
-Celestial point providers publish `PrescribedSimulationPose` in the active
-physics frame, with the admitted cycle tick. Natural bodies and prims on a
-`KeplerOrbit` are sampled at the same epoch, so a probe on a spacecraft and the
-Sun it looks at never belong to different instants. Pending, stale, conflicting native
-and prescribed ownership, invalid rotation, or a different frame makes a pose
-unavailable. The publisher withdraws unavailable samples. Native bodies and
-mounted probes retain the same shared reader. Solar occlusion resolves its probe
-origin, direction and terrain conversion through that reader too.
-
-Static directional lights use the same resolver as explicit framed rays. The
-render light consumes the resolved `sun` ray or target for presentation,
-`SunRenderState` records its finalized render direction for shadows, and
-Modelica reads the probe outputs through ordinary USD connections. A celestial
-scene gets finite body positions from the ephemeris driven by the one
-`CelestialClock` projection of the same celestial child at each physical
-communication boundary; a scene without bodies gets a ray for its one authored
-`DistantLight`. Neither choice adds another coordinate or time-conversion path.
+- Edits of the light in USD update the running light. A live `SetEnvironmentLight` holds
+  until the same channel changes in the source or the scene is replaced.
+- The ephemeris evaluates each instant once and reuses the exact result. It does not
+  round time.
 
 ### The Sun of a dated site
 
@@ -285,142 +110,48 @@ date outside the ephemeris, publishes the runtime warning
 for a date, or to check the Sun over a place, use
 [`luncosim sun`](../apps/luncosim/README.md#sun-over-a-place).
 
-The scene-light change gate observes the exact calibrated render illuminance,
-named `sun` ray, scene/frame and light/target membership, plus relevant spatial
-ancestry changes. It observes the light's exact rotation, illuminance and parent
-rather than raw change ticks; equal-value stores and the projection's own
-unchanged output do not perpetuate admission. Other named rays and physical
-W/m² revisions do not by themselves invalidate the render-light projection. Finite target motion still
-updates the light; removal or duplication of either source is observable.
+### Exposure
 
-`lunco-celestial-ephemeris` owns exact-epoch analytical reuse. Its provider cache
-retains final ecliptic body results, native heliocentric ICRF f64 operands and
-the native geocentric Moon sample. VSOP2013 EMB and ELP/MPP02 Moon each evaluate
-once at a given Julian-Date bit pattern, including a missing result. Native
-`Vsop2013Earth::heliocentric_position_from_samples` composes the checked samples;
-the application does not implement the Earth/Moon relation. The native sample
-calls own epoch validity; the provider's serialized exact-epoch boundary keeps
-their epochs coherent. EMB-only queries retain their independent valid range.
-A different epoch clears all samples. Reuse preserves the existing subtraction,
-rotation and parent-composition order; it does not quantize time or approximate
-positions. The cache belongs to the provider instance and uses its existing
-serialized access boundary.
+The brightness of a pixel is illuminance divided by 2^EV100, so neither number means
+anything alone. The lunar pair is 128 000 lx with EV 16, which shows 0.13-albedo soil as
+middle grey. An exposure chosen for a dim studio light makes a lunar scene white, and a
+dim light under EV 16 looks black. **Raise EV100 to darken.**
 
-Every composed consumer triplet must be complete and `double`, and its three
-axes must come from one provider with matching axes: a probe's
-`sun_direction_*`, a sight line's `direction_*`, or one assembly input relay. A
-spawnable component may expose the complete unconnected `target_mount_x/y/z`
-interface, and may declare unbound sight lines; its parent composition supplies
-and validates those wires and targets. A `CollectionAPI:components` assembly may
-expose a declared program member's triplet as `<member>_target_mount_x/y/z`;
-each assembly triplet still needs a complete connection to one provider. Rhai
-policy `lint_usd.rhai` reports a sight line whose parent is not a probe, an
-unbound sight line outside a spawnable asset, an ambiguous or missing target,
-incomplete or mixed triplets, and precision narrowing before simulation.
+`LunarSun` does not carry exposure: it is presentation. In order of priority it comes
+from the camera's fixed EV100 in **Image controls…**, then **Settings → General → Fixed
+viewport exposure**, then `lunco:env:exposureEv100` of the scene. See
+[camera image controls](render-decoupling.md#camera-image-controls). Author cinematic
+values in the scene that wants them, not in a shared asset.
 
-There is no implicit target. In an assembled scene, a target triplet without a
-valid provider connection is a lint error; the publishers never guess a body or
-fabricate zero components.
+### Ambient light is the sum of untextured domes
 
-The passive antenna, `components/comms/antenna.usda`, contains geometry and its
-directional endpoint, with no nested rigid bodies, joints or controller. It
-follows its parent through the ordinary hierarchy. The articulated
-`components/comms/antenna_tracking.usda` references that geometry and owns its
-two rigid links, hinge joints, mass properties and `AntennaTrackerController`.
-A pointing scene references this component, adds a `LunCoSightLine` under the
-antenna's probe targeting the station or body, and connects its
-`outputs:direction_*` to the controller's `inputs:target_mount_x/y/z`. Those inputs have no target defaults. The plain
-antenna Xform does not duplicate this interface. A passive antenna needs no
-station or `SolarSystem`; a target positioned relative to a celestial body
-still requires that scene's celestial composition.
+Uniform fill light is a standard `DomeLight` without a texture. Several add up, as
+UsdLux requires. A textured dome gives image-based light instead and adds nothing to
+this sum. A star field as camera background gives no light. There is no
+`lunco:env:ambientBrightness`.
 
-## Invariants
+> [!WARNING]
+> The ambient level must have one writer. When two systems assign it, load order decides
+> which one wins, and adding a sky can silently delete the fill. A second source must be
+> added to the sum, never assigned.
 
-**1. Nothing here is gated on rendering.** `lunco-environment` is **render-free** —
-it has no `render` feature and must not grow one ([`render-decoupling.md`](render-decoupling.md)).
-Gravity, the earthshine fill and **the sun feed** all run headless.
+### Earthshine
 
-> The `solar` module was once behind `#[cfg(feature = "render")]` despite naming
-> nothing render-related. The consequence was silent: **a sun-tracking Modelica model
-> running headless received nothing at all** — no error, no warning, just zeros. If a
-> module here needs a renderer, it is in the wrong crate; the two things that genuinely
-> did (`wire_terrain_materials` / `shade_dynamic_entities`, and the `Bloom` arm of
-> `SetEnvironmentLight`) now live in `lunco-render-bevy`.
+A `DistantLight` below a prim with `lunco:body` is that body's reflected light, not a
+second Sun. Its colour is authored as `inputs:color`. Its brightness has no control: it
+is computed every frame as `FULL_EARTH_EARTHSHINE_LUX × (1 + cos α) / 2` from the
+geometry. WebGL2 supports one directional light, so the web build leaves earthshine
+dark.
 
-**2. Direction normalization has one owner.** The generic provider converts
-finite position displacement to `UnitDirection3` once. Rigid frame rotations
-preserve unit length; downstream Modelica models consume that contract directly.
-Authored panel normals remain independently normalized because they are model
-parameters, not coordinate-conversion output.
+### Scene render settings
 
-## Modelica `inner`/`outer` analog
-
-Modelica's `inner World world` / `outer World world` pattern, implemented
-in ECS:
-
-| Modelica | LunCoSim |
-|----------|----------|
-| `inner World world` | `GravityProvider` component on the body entity |
-| `outer World world` | `GravityBody { body_entity }` component on consumer entities |
-| `world.g` | `LocalGravity::acceleration()` cached on consumer entities |
-
-## Status
-
-- **Gravity:** implemented. `LocalGravity`, `compute_local_gravity`,
-  `sync_local_gravity_to_avian` (the Avian acceleration projection) all live in
-  `lunco-environment`. Replaces the previous standalone `gravity_system`
-  in `lunco-celestial`.
-- **Light of the atmosphere:** implemented. `lunco_environment::air` owns the
-  parameters of a body's air and computes its sky and the sunlight below it.
-- **Density and pressure of the atmosphere, radiation, magnetic field, thermal
-  ambient:** scaffolded
-  in the crate README as templates for future work; no implementations yet.
-
-## Integration with co-simulation
-
-Modelica models declare environmental needs as `input`:
-
-```modelica
-model Balloon
-  input Real g = 9.81;            // will be injected from LocalGravity
-  input Real airDensity = 1.225;  // from LocalAtmosphere (when implemented)
-  // ...
-end Balloon;
-```
-
-`lunco-environment` writes the probe's current gravity samples and requested
-direction triplets to its `SimComponent.outputs`. Cosim topology remains an
-ordinary USD output-to-input connection, and Modelica consumes the values at
-its configured communication points. An absent provider sample is removed and
-reported; the bridge does not inject an input-side alias or keep a second
-per-body projection cache.
+The `LunCoEnvironment` prim under the default prim carries `lunco:env:exposureEv100` and
+`lunco:env:bloomIntensity`. Lights are authored as lights. Photometry comes from the USD
+schema defaults, and a malformed value rejects the light. Preview lights have their own
+setting, `editor_preview_illuminance`.
 
 ## See also
 
-- [`../../crates/lunco-environment/README.md`](../../crates/lunco-environment/README.md) — engineering docs, how to add a new domain
-- [`22-domain-cosim.md`](22-domain-cosim.md) — where the injection happens
-- [`../../crates/lunco-celestial/`](../../crates/lunco-celestial/) — celestial bodies and their providers
-- `specs/018-astronomical-environment` — detailed environment spec
-
-Physical solar probes, sampling geometry, optical proxy selection, required
-co-simulation samples and Modelica consumers are defined in
-[the terrain illumination contract](terrain-layered-rendering.md). `SunState`
-keeps physical W/m2 separate from render lux. Fixed lighting uses the authored
-Sun direction and the one-AU physical calibration; celestial lighting applies
-the provider's inverse-square distance at its admitted celestial epoch.
-
-Fixed lighting selects the primary mount’s single unscoped authored
-`DistantLight`. Direction comes from the composed transform in the active
-physics frame and illuminance comes from the resolved UsdLux photometry.
-Changing or undoing either authored channel updates its runtime consumer.
-Live controls last until their channel changes in the authored source or the
-scene is replaced. The DistantLight projector updates photometry, color, angular
-diameter, shadow enablement, and cascade bounds from the exact changed
-properties in each native notice. Mounted children keep their identities.
-Preview lights and additive mounts have separate identities.
-
-Before co-simulation initialization, `InitializationSampling` reuses the physical
-gravity, direction and solar sample producers without advancing the fixed clock.
-This lets required Modelica inputs be admitted while scene readiness holds that
-clock. Terrain and collider preparation must be admitted before a solar visibility
-sample is published; malformed authored sampling still produces a runtime fault.
+- [22 — Co-simulation](22-domain-cosim.md)
+- [`lunco-celestial`](../../crates/lunco-celestial/) and
+  [`specs/018-astronomical-environment`](../../specs/018-astronomical-environment)

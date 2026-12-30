@@ -225,12 +225,22 @@ fn install_global_parsed_source_bundle(
     let _ = GLOBAL_PARSED_SOURCE_BUNDLE.set(Arc::new(parsed));
 }
 
+/// Hand over the library that this process has just parsed, so models compile
+/// before its bundle is on disk. A library that is already resident stays.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn share_parsed_sources(
+    parsed: Arc<Vec<lunco_modelica_ast::resource_uri::SourceFileSnapshot>>,
+) {
+    let _ = GLOBAL_PARSED_SOURCE_BUNDLE.set(parsed);
+}
+
 /// The pre-parsed source library bundle, loading it on demand if not yet present.
 ///
 /// This is the **unified** accessor that drill-in / class-lookup paths
 /// use on both targets:
 /// - If [`global_parsed_source_bundle`] is already populated (wasm chunked decode,
-///   worker hand-off, or a prior native lazy-load), return it.
+///   worker hand-off, native [`share_parsed_sources`], or a prior native
+///   lazy-load), return it.
 /// - On **native**, lazily deserialize the parsed bundle (the bundle the
 ///   `modelica_library_indexer` writes) into the process-wide slot on first call —
 ///   one ~1–3 s bincode decode, then every subsequent lookup is an

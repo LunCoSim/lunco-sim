@@ -10,6 +10,20 @@ fn read_ports(entity, port_names) {
     query("ReadPorts", #{ api_id: entity, port_names: port_names })
 }
 
+/// The same read as a map from port name to value, for a display or a rule that
+/// needs several values of one entity: `port_map(id, ["height_m"]).height_m`.
+/// The map is empty when there is no such entity or the read was refused, as it is
+/// when one of the names is no port of it; a value from an empty map is `()`. A test
+/// checks `contains(name)` before it judges.
+fn port_map(entity, port_names) {
+    let values = #{};
+    if entity == () || entity <= 0 { return values; }
+    let record = read_ports(entity, port_names);
+    if record == () || record.ports == () { return values; }
+    for row in record.ports { values[row.name] = row.value; }
+    values
+}
+
 /// Read selected inputs, also where an output has the same name.
 fn read_input_ports(entity, port_names) {
     query("ReadPorts", #{ api_id: entity, port_names: port_names, direction: "in" })

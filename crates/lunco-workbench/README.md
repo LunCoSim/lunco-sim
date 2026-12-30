@@ -1,10 +1,7 @@
 # lunco-workbench
 
-LunCoSim's own workbench shell — the engineering-IDE frame we render
-every panel inside. Native replacement for
-[`bevy_workbench`](https://github.com/LunCoSim/bevy_workbench), tailored
-to the Document System and the multi-domain composition workflow
-documented in [`docs/architecture/11-workbench.md`](../../docs/architecture/11-workbench.md).
+The LunCoSim workbench shell: the frame that every panel is drawn in. The
+design is in [`docs/architecture/11-workbench.md`](../../docs/architecture/11-workbench.md).
 
 ```text
 ┌────────────────────────────────────────────────────────────┐
@@ -21,8 +18,7 @@ documented in [`docs/architecture/11-workbench.md`](../../docs/architecture/11-w
 
 ## Three concepts, three different things
 
-Part of the motivation for this crate was to untangle three ideas that
-share the word "workspace" in other tools:
+Other tools use the word "workspace" for all three:
 
 | Concept | Our term | Lives in | Analogy |
 |---|---|---|---|
@@ -162,8 +158,7 @@ cargo run --bin lunica      # Modelica workbench
 - Multi-instance tabs can be seeded by a perspective with
   `PerspectiveLayoutPlan::open_instance`; the instance panel's `default_slot()`
   determines the insertion region and cached user layouts remain authoritative.
-- **Perspectives** (renamed from the earlier `Workspace` trait — the
-  latter is now taken for the editor session concept). Register any
+- **Perspectives**. Register any
   number; registered perspectives are API/guided-available, and those
   opting into the default switcher appear in the transport bar. Clicking
   a visible tab applies its slot preset by rebuilding the dock.
@@ -198,31 +193,13 @@ alignment and changing-ID diagnostics through **Settings → Appearance → Egui
 debug overlays** in debug builds. The shell applies it to both egui theme styles
 before painting any context.
 
-## Not yet built
-
-- **Standard perspective presets** (Build / Simulate / Analyze / Plan /
-  Observe) — host apps define them as they migrate panels.
-
-- **Detached panel windows** — planned; the current panel contract is dock-only.
-
-## Design rationale
-
-See [`docs/architecture/11-workbench.md`](../../docs/architecture/11-workbench.md).
+Task layouts (View, Analyze, Build, Editor, Systems, Lunica) come from the
+application Rhai policy, not from this crate. A perspective can declare floating
+panels; a panel cannot leave the application window.
 
 Authoring-only perspectives can override `Perspective::show_in_switcher()`
-to stay out of the everyday title-bar navigation while remaining available to
-`ActivatePerspective` and guided guideds.
-
-### Why Perspective instead of "Workspace"?
-
-Different tools use the same word for different things. The table
-above summarises the three ideas we care about. Blender calls its
-layout presets "workspaces"; Eclipse calls them "perspectives". When
-we needed a term for the bigger thing (the VS-Code-style editor
-session containing many open Twins + recents + settings), **Workspace**
-was the clear industry choice. That forced the renaming of the layout
-preset to **Perspective** — a compact, precise, established term with
-no naming collision.
+to stay out of the title bar while remaining available to
+`ActivatePerspective` and guided lessons.
 
 ## Crate graph
 

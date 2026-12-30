@@ -14,7 +14,7 @@
   },
   "usdGeomValidators:EncapsulationChecker.InvalidNestedGprims": {
    "status": "to-fix",
-   "reason": "A shape is authored under another shape; the lint rule shape-under-shape reports the same. The wheel prims are the deviation recorded in docs/architecture/21-domain-usd.md; the other parts move under an Xform (P0.5 of 39-usd-native-migration-plan.md).",
+   "reason": "A shape is authored under another shape; the lint rule shape-under-shape reports the same. The wheel prims are the deviation recorded in docs/architecture/21-domain-usd.md; the other parts move under an Xform (docs/architecture/engineering-backlog-and-standards.md, section 5).",
    "findings": {
     "assets/components/cameras/inspection_head.usda": [
      "/InspectionHead/Sunshade"
@@ -303,7 +303,10 @@
     ],
     "assets/materials/vehicle_finishes.usda": [
      "/VehicleFinishes/MliFoil/Surface.info:wesl:sourceAsset",
-     "/VehicleFinishes/SolarPanel/Shader.info:wesl:sourceAsset"
+     "/VehicleFinishes/SolarCells/Shader.info:wesl:sourceAsset",
+     "/VehicleFinishes/SolarPanel/Shader.info:wesl:sourceAsset",
+     "/VehicleFinishes/WornPaint/Shader.info:wesl:sourceAsset",
+     "/VehicleFinishes/WovenTire/Shader.info:wesl:sourceAsset"
     ],
     "assets/scenes/fixtures/light_stands_for.usda": [
      "/Lamps/Looks/Gas/Shader.info:wesl:sourceAsset"
@@ -384,8 +387,12 @@
     ],
     "assets/scenes/tests/path_traced_surface_function/path_traced_surface_function.usda": [
      "/SurfaceTest/Looks/Cells/Shader.info:wesl:sourceAsset",
+     "/SurfaceTest/Looks/CoarseWire/Shader.info:wesl:sourceAsset",
+     "/SurfaceTest/Looks/FineWire/Shader.info:wesl:sourceAsset",
      "/SurfaceTest/Looks/Function/Shader.info:wesl:sourceAsset",
-     "/SurfaceTest/Looks/Glow/Shader.info:wesl:sourceAsset"
+     "/SurfaceTest/Looks/Glow/Shader.info:wesl:sourceAsset",
+     "/SurfaceTest/Looks/MetricCells/Shader.info:wesl:sourceAsset",
+     "/SurfaceTest/Looks/WornPlain/Shader.info:wesl:sourceAsset"
     ],
     "assets/scenes/tests/path_traced_surface_rays/path_traced_surface_rays.usda": [
      "/SurfaceTest/Looks/Glow/Shader.info:wesl:sourceAsset",
@@ -419,8 +426,12 @@
     ],
     "assets/scenes/tests/raster_surface_function/raster_surface_function.usda": [
      "/SurfaceTest/Looks/Cells/Shader.info:wesl:sourceAsset",
+     "/SurfaceTest/Looks/CoarseWire/Shader.info:wesl:sourceAsset",
+     "/SurfaceTest/Looks/FineWire/Shader.info:wesl:sourceAsset",
      "/SurfaceTest/Looks/Function/Shader.info:wesl:sourceAsset",
-     "/SurfaceTest/Looks/Glow/Shader.info:wesl:sourceAsset"
+     "/SurfaceTest/Looks/Glow/Shader.info:wesl:sourceAsset",
+     "/SurfaceTest/Looks/MetricCells/Shader.info:wesl:sourceAsset",
+     "/SurfaceTest/Looks/WornPlain/Shader.info:wesl:sourceAsset"
     ],
     "assets/scenes/tests/raster_vacuum/raster_vacuum.usda": [
      "/AirTest/Looks/WeslBlack/Shader.info:wesl:sourceAsset"

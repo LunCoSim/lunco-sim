@@ -10,7 +10,7 @@ bus, reachable from the **HTTP API** (`POST /api/commands`, `{"type":"ExecuteCom
 **MCP**, and **rhai** (`cmd("CommandName", #{ … })`). This page is generated from the
 **runtime schema** the app itself advertises, so every command below is one you can
 actually call, with the fields the deserializer actually accepts. See the
-[Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
+[Scripting Guide](scripting-guide.md) §4 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
 **482 commands** across **65** crates. All documented.

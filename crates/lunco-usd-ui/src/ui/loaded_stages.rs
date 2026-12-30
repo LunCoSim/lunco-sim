@@ -149,7 +149,7 @@ pub struct UsdBrowserView {
 /// entry's parse cache, via [`LoadedStage::build_row`]) only when the
 /// `(stage id, document generation, dirty state, review-session revision)` signature
 /// changes — so a static scene costs one cheap signature walk per frame, no
-/// parsing and no string churn (`AGENTS.md` §7.1 frame discipline).
+/// parsing and no string churn (`docs/architecture/42-ui-frame-discipline.md`).
 pub fn produce_usd_browser_view(
     mut loaded: ResMut<LoadedUsdStages>,
     registry: Res<DocumentRegistry<UsdDocument>>,

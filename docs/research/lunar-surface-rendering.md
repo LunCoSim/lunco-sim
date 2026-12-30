@@ -1,6 +1,6 @@
 # Research Note: High-Quality Lunar Surface Rendering
 
-> Status: Research · Audience: engineers building real-time lunar terrain, materials, and camera simulation
+> Status: Active · Audience: engineers building real-time lunar terrain, materials, and camera simulation
 
 This note synthesizes public NASA, NASA JPL, Open Robotics, and computer-graphics references on rendering the Moon. It focuses on methods that produce detailed, stable terrain at rover scale while retaining believable views over larger distances. It separates measured data, synthetic terrain, material shading, and camera processing because each solves a different part of the image.
 

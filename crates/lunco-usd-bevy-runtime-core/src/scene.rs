@@ -976,20 +976,7 @@ pub fn stable_scene_transition_failure(
     roots: Option<&lunco_assets_core::TwinRoots>,
 ) -> (String, String) {
     let subject = stable_scene_transition_subject(transition, roots);
-    let internal_twin = match transition {
-        SceneTransition::Load { path, .. }
-        | SceneTransition::Restart { path, .. }
-        | SceneTransition::RuntimeReset { path, .. } => lunco_assets_core::parse_twin_uri(path),
-        _ => None,
-    };
-    let detail = match (internal_twin, lunco_assets_core::parse_twin_uri(&subject)) {
-        (Some((authority, _)), Some((source_identity, _))) if authority != source_identity => {
-            stable_source_detail(error, roots)
-        }
-        (Some(_), _) => "Twin scene failed to load. See application logs for details.".into(),
-        _ => error.to_owned(),
-    };
-    (subject, detail)
+    (subject, stable_source_detail(error, roots))
 }
 
 pub(crate) fn on_scene_transition_failed(
@@ -1652,6 +1639,19 @@ mod tests {
                 );
                 assert!(app.world().get_entity(root).is_err());
             }
+        }
+    }
+
+    #[test]
+    fn a_failed_twin_scene_reports_its_cause_after_the_twin_is_gone() {
+        let error = "USD layer `twin://gone/rover.usda` is invalid";
+        let transition = SceneTransition::load("twin://gone/scene.usda", "");
+        let roots = lunco_assets_core::TwinRoots::default();
+        for roots in [None, Some(&roots)] {
+            assert_eq!(
+                stable_scene_transition_failure(&transition, error, roots),
+                ("Twin scene".to_owned(), error.to_owned())
+            );
         }
     }
 

@@ -213,8 +213,8 @@ for.
 | Primary action / brand        | `theme.tokens.accent`                           |
 | Success / warning / error     | `theme.tokens.{success,warning,error}`          |
 | Body / muted text             | `theme.tokens.{text,text_subdued}`              |
-| Panel background              | `theme.colors.mantle`                           |
-| Widget surface                | `theme.colors.surface0..surface2`               |
+| Card or button surface        | `theme.tokens.surface_raised`                   |
+| Inset surface (text input)    | `theme.tokens.surface_sunken`                   |
 | Uncolored Modelica connection | `theme.schematic.wire_unknown`                  |
 | Class-kind badge              | `theme.schematic.class_{model,block,package,…}_badge` |
 | Schematic muted / heading     | `theme.schematic.{text_muted,text_heading}`     |
