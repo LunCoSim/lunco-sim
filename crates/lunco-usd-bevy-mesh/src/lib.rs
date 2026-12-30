@@ -10,7 +10,11 @@ use bevy::prelude::*;
 use openusd::sdf::Path as SdfPath;
 use openusd_schemas::geom::tokens as gtok;
 
+mod empty_mesh;
 mod primitive_assets;
+pub use empty_mesh::{
+    EmptyMeshes, authors_mesh_topology, report_empty_meshes, withhold_empty_meshes,
+};
 pub use primitive_assets::{PrimitiveMeshAssets, PrimitiveMeshRequest, PrimitiveMeshResult};
 
 use lunco_usd_bevy_lathe as lathe;
@@ -1482,7 +1486,11 @@ pub fn build_usd_mesh(reader: &impl UsdRead, path: &SdfPath) -> Option<Mesh> {
     // USD viewer.
     let uvs = Some(reader.points2(path, "primvars:st"))
         .filter(|v: &Vec<[f32; 2]>| !v.is_empty())
-        .map(|st| st.into_iter().map(|[s, t]| [s, 1.0 - t]).collect::<Vec<_>>());
+        .map(|st| {
+            st.into_iter()
+                .map(|[s, t]| [s, 1.0 - t])
+                .collect::<Vec<_>>()
+        });
 
     let n_corners = indices.len();
     let normals_per_vertex = normals.as_ref().is_some_and(|n| n.len() == points.len());

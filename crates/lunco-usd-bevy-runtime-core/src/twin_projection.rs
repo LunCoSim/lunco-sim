@@ -752,8 +752,7 @@ fn report_twin_doc_load_failed(
         .unwrap_or_else(|_| "Twin scene preparation failed".to_owned());
     let message = format!("Twin scene source `{source_uri}` could not be loaded: {detail}");
     warn!("[usd-e1b] {message}");
-    empty_reason.0 =
-        Some("Twin scene could not be loaded. See application logs for details.".into());
+    empty_reason.0 = Some(message.clone());
     lunco_core::trigger_runtime_error(commands, TWIN_SCENE_LOAD_FAILED, message);
 }
 

@@ -1702,17 +1702,18 @@ pub struct SourceRootChanged {
 /// `source_library::global_parsed_source_bundle()` is populated (the in-process slot holds the
 /// source-bearing AST snapshots; install is a clone plus the engine's
 /// source-set boundary, with no re-parsing. `LibraryLoadState::Ready` only means
-/// that the parsed sources are available to compile against; native fills the parsed slot lazily
-/// after a class is first opened, so using that UI state as the bootstrap gate
+/// that the parsed sources are available to compile against; native can fill the parsed slot as
+/// late as the first opened class, so using that UI state as the bootstrap gate
 /// would strand the shared engine before the actual AST source set exists. The
 /// system itself is target-agnostic — the native/web difference is **upstream**,
 /// in *who fills that slot*:
 ///
 /// - **Web:** the worker-decoded bundle is installed into the slot during boot,
 ///   so this runs the bulk install → instant full-source library resolution.
-/// - **Native:** the slot is filled **lazily** (first `parsed_source_bundle()` disk
-///   read), so at boot it is empty and this system waits without reading the
-///   bundle. The first class lookup seats the complete bundle through the same
+/// - **Native:** a process that parses the library itself fills the slot at once.
+///   With a prepared library the slot is filled **lazily** (first
+///   `parsed_source_bundle()` disk read), so at boot it is empty and this system
+///   waits without reading the bundle. The first class lookup seats the complete bundle through the same
 ///   engine source-set boundary; this system then publishes the common ready
 ///   notification for documents that were projected before that lookup.
 fn drive_source_bundle_bootstrap(

@@ -430,9 +430,15 @@ fn push_package(
             is_loading,
         } => {
             let key = format!("{PACKAGE}{id}");
+            let indexing = *is_loading && id == crate::ui::panels::package_browser::BUNDLED_ROOT;
             rows.push(TreeRow {
                 branch: Some(false),
-                note: if depth == 0 { "library" } else { "" }.to_owned(),
+                note: match depth {
+                    _ if indexing => "preparing index",
+                    0 => "library",
+                    _ => "",
+                }
+                .to_owned(),
                 hint: if depth == 0 { "Read-only" } else { "" }.to_owned(),
                 search: package_path.clone(),
                 ..TreeRow::branch(key.clone(), depth, name)
@@ -445,7 +451,12 @@ fn push_package(
                 let label = format!("Cannot be read; click to try again: {error}");
                 rows.push(remark(format!("{key}#"), depth + 1, &label, "problem"));
             } else if children.is_none() || *is_loading {
-                rows.push(remark(format!("{key}#"), depth + 1, "Reading…", "muted"));
+                let label = if indexing {
+                    "Preparing the library index…"
+                } else {
+                    "Reading…"
+                };
+                rows.push(remark(format!("{key}#"), depth + 1, label, "muted"));
             }
             for child in children.iter().flatten() {
                 push_package(rows, world, child, depth + 1, searching);

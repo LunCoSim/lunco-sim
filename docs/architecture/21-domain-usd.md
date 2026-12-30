@@ -1227,6 +1227,19 @@ LunCo attribute. A script may change it live with `set_physics_substeps(n)`;
 scene teardown restores the engine standard. An invalid or disagreeing count is
 not applied and lint reports `physics-scene-substeps-invalid`.
 
+### Contacts with many triangles
+
+The narrow phase makes one contact manifold per touched triangle, and the solver
+iterates all of them in every substep. When one collider pair touches more than
+`ContactTriangleLimit` triangles (default 128), `lunco-physics::contact_reduction`
+keeps at most 47 contact points: the deepest one, and those that would become the
+deepest after a small tilt, turn or shift. They carry the same support polygon and
+the same walls. A pair within the limit is solved with every point. A reduced pair
+gets new contacts whenever the gap at a kept point has changed by 0.25 mm. The body
+is named once per scene, in a warning and in the event `physics.contact-triangles`.
+Coarser ground or a smaller foot avoids the reduction.
+`physxRigidBody:maxContactImpulse` caps each point, so fewer points carry less in total.
+
 ### Structural limits and crashes
 
 A rigid-body solver cannot represent an impact beyond what a structure survives:

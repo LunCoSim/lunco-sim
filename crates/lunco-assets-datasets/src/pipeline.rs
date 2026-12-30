@@ -285,6 +285,89 @@ pub fn declaration_key(config: &ProcessConfig) -> std::io::Result<String> {
     Ok(digest(&bytes))
 }
 
+/// Whether an artifact recorded with this declaration was prepared the way
+/// `config` asks for now.
+pub(crate) fn declaration_matches(config: &ProcessConfig, recorded: &str) -> bool {
+    declaration_key(config).is_ok_and(|key| key == recorded)
+}
+
+/// A setting that an artifact was prepared with and its manifest now declares
+/// differently. A side without a value does not have the setting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingChange {
+    /// The step and the name of the setting, such as `crop.window_m`.
+    pub setting: String,
+    /// The recorded value.
+    pub prepared: Option<String>,
+    /// The value the manifest declares.
+    pub declared: Option<String>,
+}
+
+impl std::fmt::Display for SettingChange {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let value = |value: &Option<String>| value.clone().unwrap_or_else(|| "not set".to_owned());
+        write!(
+            formatter,
+            "{} was {}, now {}",
+            self.setting,
+            value(&self.prepared),
+            value(&self.declared)
+        )
+    }
+}
+
+/// The settings of a prepared bundle that differ from the manifest, or `None`
+/// when it has no receipt or was prepared from this declaration. The list is
+/// empty when the receipt does not tell what changed: a planner chose the
+/// settings, or another version of the processor prepared the bundle.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn changed_settings(
+    output: &Path,
+    config: &ProcessConfig,
+) -> Option<Vec<SettingChange>> {
+    let recipe = config.pipeline.as_ref()?;
+    let receipt = read_receipt(output)?;
+    if declaration_matches(config, &receipt.declaration) {
+        return None;
+    }
+    if recipe.planner.is_some() {
+        return Some(Vec::new());
+    }
+    let settings = |input: &str, config: &ProcessConfig| {
+        let mut settings: BTreeMap<String, String> = toml::Table::try_from(config)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, value)| (name, value.to_string()))
+            .collect();
+        settings.insert("input".to_owned(), input.to_owned());
+        settings
+    };
+    let mut prepared = BTreeMap::new();
+    for step in &receipt.steps {
+        for (name, value) in settings(&step.input, &step.config) {
+            prepared.insert(format!("{}.{name}", step.id), value);
+        }
+    }
+    let mut declared = BTreeMap::new();
+    for step in &recipe.steps {
+        for (name, value) in settings(&step.input, &recipe.operation_config(step).ok()?) {
+            declared.insert(format!("{}.{name}", step.id), value);
+        }
+    }
+    let names: BTreeSet<String> = prepared.keys().chain(declared.keys()).cloned().collect();
+    Some(
+        names
+            .into_iter()
+            .map(|setting| SettingChange {
+                prepared: prepared.get(&setting).cloned(),
+                declared: declared.get(&setting).cloned(),
+                setting,
+            })
+            .filter(|change| change.prepared != change.declared)
+            .collect(),
+    )
+}
+
 /// Resolve declared inputs through the shared asset owner on the processing worker.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn input_paths(
@@ -439,7 +522,7 @@ pub fn bundle_present(path: &Path, config: &ProcessConfig) -> bool {
     let Some(receipt) = read_receipt(path) else {
         return false;
     };
-    if declaration_key(config).ok().as_ref() != Some(&receipt.declaration)
+    if !declaration_matches(config, &receipt.declaration)
         || receipt.artifacts.len() != pipeline.artifacts.len()
     {
         return false;
@@ -464,4 +547,73 @@ pub fn bundle_present(path: &Path, config: &ProcessConfig) -> bool {
                 && crate::file_digest(&file).is_ok_and(|hash| hash == record.sha256)
         })
     })
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    fn recipe(steps: &str) -> ProcessConfig {
+        toml::from_str(&format!(
+            r#"
+kind = "pipeline"
+output = "dem.v1"
+[pipeline]
+artifacts = [{{from="crop", path="dem.tif", kind="dem"}}]
+{steps}
+"#
+        ))
+        .unwrap()
+    }
+
+    /// Record a bundle as the processor does.
+    fn prepare(output: &Path, config: &ProcessConfig) {
+        let recipe = config.pipeline.as_ref().unwrap();
+        let receipt = PipelineReceipt {
+            key: digest(b"key"),
+            declaration: declaration_key(config).unwrap(),
+            inputs: BTreeMap::new(),
+            steps: recipe
+                .steps
+                .iter()
+                .map(|step| ExecutedStep {
+                    id: step.id.clone(),
+                    input: step.input.clone(),
+                    config: recipe.operation_config(step).unwrap(),
+                })
+                .collect(),
+            artifacts: vec![ArtifactDigest {
+                path: "dem.tif".into(),
+                sha256: digest(b"dem"),
+            }],
+        };
+        std::fs::write(output.join(RECEIPT), toml::to_string(&receipt).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_changed_recipe_names_each_setting_that_differs() {
+        let folder = tempfile::tempdir().unwrap();
+        let old = recipe(
+            "[[pipeline.steps]]\nid = \"crop\"\ninput = \"source\"\nkind = \"dem\"\noutput = \"crop\"\nwindow_m = 4000.0\nfilter = \"cubic\"\n",
+        );
+        let new = recipe(
+            "[[pipeline.steps]]\nid = \"crop\"\ninput = \"source\"\nkind = \"dem\"\noutput = \"crop\"\nwindow_m = 6000.0\ncenter_lat = -85.5\n",
+        );
+        assert_eq!(changed_settings(folder.path(), &new), None, "no receipt");
+        prepare(folder.path(), &old);
+        assert_eq!(changed_settings(folder.path(), &old), None);
+        let changes: Vec<String> = changed_settings(folder.path(), &new)
+            .unwrap()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            changes,
+            [
+                "crop.center_lat was not set, now -85.5",
+                "crop.filter was \"cubic\", now not set",
+                "crop.window_m was 4000.0, now 6000.0",
+            ]
+        );
+    }
 }

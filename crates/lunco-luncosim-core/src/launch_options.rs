@@ -563,7 +563,8 @@ pub static LAUNCH_OPTIONS: &[LaunchOption] = &[
         help: "Write these ports to a CSV beside the film, one row per\n\
                picture with its number, simulation time and wall time:\n\
                /World/Rover.speed,/World/Engine.thrust. A prim or port\n\
-               the scene does not have ends the take with an error.",
+               the scene does not have ends the take with an error that\n\
+               lists similar names.",
     },
     LaunchOption {
         names: &["--record-profile"],
@@ -855,6 +856,27 @@ fn find(name: &str) -> Option<&'static LaunchOption> {
 /// The smallest name similarity that is offered as a hint.
 const NEAREST_SIMILARITY: f64 = 0.7;
 
+/// How much two names are alike, when it is enough for a hint.
+fn similarity(typed: &str, name: &str) -> Option<f64> {
+    Some(strsim::jaro(typed, name)).filter(|similarity| *similarity > NEAREST_SIMILARITY)
+}
+
+/// The names most like `typed`, best first and three at most: the hint of a
+/// message about a name that does not exist.
+pub fn similar_names(typed: &str, names: &[&str]) -> Vec<String> {
+    let mut similar: Vec<(f64, &str)> = names
+        .iter()
+        .filter_map(|&name| Some((similarity(typed, name)?, name)))
+        .collect();
+    similar.sort_by(|left, right| right.0.total_cmp(&left.0).then(left.1.cmp(right.1)));
+    similar.dedup_by_key(|(_, name)| *name);
+    similar
+        .into_iter()
+        .take(3)
+        .map(|(_, name)| name.to_owned())
+        .collect()
+}
+
 /// The option of `command` whose long name is most like the option part of
 /// `argument`.
 fn nearest(argument: &str, command: Command) -> Option<&'static str> {
@@ -870,8 +892,7 @@ fn nearest(argument: &str, command: Command) -> Option<&'static str> {
         .iter()
         .filter(|option| option.accepted_by(command))
         .map(LaunchOption::name)
-        .map(|name| (strsim::jaro(typed, name.trim_start_matches('-')), name))
-        .filter(|(similarity, _)| *similarity > NEAREST_SIMILARITY)
+        .filter_map(|name| Some((similarity(typed, name.trim_start_matches('-'))?, name)))
         .max_by(|left, right| left.0.total_cmp(&right.0))
         .map(|(_, name)| name)
 }
@@ -1176,6 +1197,13 @@ pub fn answer_launch(command: Command, build: &Build) -> Option<AppExit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn similar_names_are_the_closest_ones_best_first() {
+        let names = ["speed_limit", "speeds", "thrust", "speed", "spend", "speed"];
+        assert_eq!(similar_names("sped", &names), ["speed", "spend", "speeds"]);
+        assert!(similar_names("azimuth", &["speed"]).is_empty());
+    }
 
     const FULL: Build = Build {
         ui: true,

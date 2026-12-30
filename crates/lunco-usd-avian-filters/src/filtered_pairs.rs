@@ -37,7 +37,7 @@ use avian3d::prelude::*;
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use lunco_physics::FilteredPairs;
+use lunco_physics::{ContactReduction, FilteredPairs};
 use lunco_usd_bevy_scene::{UsdPrimPath, instance_key};
 use lunco_usd_bevy_stage::{UsdInstanceRoot, UsdStageAsset};
 use openusd::sdf::Path as SdfPath;
@@ -417,6 +417,7 @@ pub struct UsdCollisionFilter<'w, 's> {
     linear_velocity: Query<'w, 's, &'static LinearVelocity>,
     angular_velocity: Query<'w, 's, &'static AngularVelocity>,
     default_friction: Res<'w, DefaultFriction>,
+    reduction: ContactReduction<'w>,
 }
 
 /// Add contact-modification capability without overwriting an authored pair
@@ -441,11 +442,15 @@ pub fn enable_static_friction_contact_hooks(
     q_changed: Query<(Entity, &Friction), Changed<Friction>>,
 ) {
     for (entity, friction) in &q_changed {
-        if (friction.static_coefficient - friction.dynamic_coefficient).abs() <= f32::EPSILON {
+        if !has_static_branch(friction) {
             continue;
         }
         enable_collision_hook(&mut commands, entity, ActiveCollisionHooks::MODIFY_CONTACTS);
     }
+}
+
+fn has_static_branch(friction: &Friction) -> bool {
+    (friction.static_coefficient - friction.dynamic_coefficient).abs() > f32::EPSILON
 }
 
 fn use_static_friction(max_tangent_speed: f32) -> bool {
@@ -485,8 +490,9 @@ impl CollisionHooks for UsdCollisionFilter<'_, '_> {
         !(names(collider1, collider2, body2) || names(body1, collider2, body2))
     }
 
-    fn modify_contacts(&self, contacts: &mut ContactPair, _commands: &mut Commands) -> bool {
+    fn modify_contacts(&self, contacts: &mut ContactPair, commands: &mut Commands) -> bool {
         let _span = bevy::log::info_span!("usd_avian_modify_contacts").entered();
+        self.reduction.apply(contacts, commands);
         let surface_friction = |collider: Entity, body: Option<Entity>| {
             self.friction
                 .get(collider)
@@ -495,8 +501,11 @@ impl CollisionHooks for UsdCollisionFilter<'_, '_> {
                 .or_else(|| body.and_then(|body| self.friction.get(body).ok().copied()))
                 .unwrap_or(self.default_friction.0)
         };
-        let combined = surface_friction(contacts.collider1, contacts.body1)
-            .combine(surface_friction(contacts.collider2, contacts.body2));
+        let surfaces = [
+            surface_friction(contacts.collider1, contacts.body1),
+            surface_friction(contacts.collider2, contacts.body2),
+        ];
+        let combined = surfaces[0].combine(surfaces[1]);
         let point_velocity = |body: Option<Entity>, anchor: Vec3| {
             let Some(body) = body else {
                 return Vec3::ZERO;
@@ -512,7 +521,9 @@ impl CollisionHooks for UsdCollisionFilter<'_, '_> {
             linear + angular.cross(anchor)
         };
 
-        for manifold in &mut contacts.manifolds {
+        // The narrow phase has already set the dynamic coefficient.
+        let static_branch = surfaces.iter().any(has_static_branch);
+        for manifold in contacts.manifolds.iter_mut().filter(|_| static_branch) {
             let max_tangent_speed = manifold.points.iter().fold(0.0 as f32, |maximum, point| {
                 let relative = point_velocity(contacts.body2, point.anchor2)
                     - point_velocity(contacts.body1, point.anchor1);

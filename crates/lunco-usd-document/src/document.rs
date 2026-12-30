@@ -1118,6 +1118,14 @@ impl lunco_twin_journal::OpPayload for UsdOp {
 // UsdDocument
 // ─────────────────────────────────────────────────────────────────────
 
+/// Base source text that is not USDA. Save writes the text back unchanged
+/// rather than emptying the file.
+#[derive(Debug)]
+struct InvalidSource {
+    text: String,
+    reason: String,
+}
+
 /// The canonical Document representation of one USD source file.
 ///
 /// Owns the root layer's authored [`sdf::Data`], a [`lunco_doc::DocumentOrigin`]
@@ -1141,11 +1149,10 @@ pub struct UsdDocument {
     runtime: std::sync::Arc<sdf::Data>,
     /// Disposable presentation derived from authored/runtime facts.
     view: std::sync::Arc<sdf::Data>,
-    /// Set only when the base source text failed to parse on construction:
-    /// holds the verbatim source so [`source`](Self::source) and Save preserve
-    /// the file rather than silently emptying it. While `Some`, structural ops
-    /// are rejected; a base [`UsdOp::ReplaceSource`] clears it.
-    parse_error: Option<std::sync::Arc<str>>,
+    /// Set only when the base source text failed to parse on construction.
+    /// While `Some`, structural ops are rejected; a base
+    /// [`UsdOp::ReplaceSource`] clears it.
+    parse_error: Option<std::sync::Arc<InvalidSource>>,
     /// Original USDA text until a structural base-layer edit requires native
     /// SDF serialization. Binary preparation has no original text representation.
     authored_source: Option<std::sync::Arc<str>>,
@@ -1260,7 +1267,10 @@ impl UsdDocument {
                 );
                 (
                     usda_to_data(EMPTY_USDA).unwrap_or_default(),
-                    Some(source_text.expect("invalid text preparation retains its source")),
+                    Some(InvalidSource {
+                        text: source_text.expect("invalid text preparation retains its source"),
+                        reason: error.to_string(),
+                    }),
                     None,
                 )
             }
@@ -1276,7 +1286,7 @@ impl UsdDocument {
             base: std::sync::Arc::new(base),
             runtime: std::sync::Arc::new(usda_to_data(EMPTY_USDA).unwrap_or_default()),
             view: std::sync::Arc::new(usda_to_data(EMPTY_USDA).unwrap_or_default()),
-            parse_error: parse_error.map(std::sync::Arc::from),
+            parse_error: parse_error.map(std::sync::Arc::new),
             authored_source: authored_source.map(std::sync::Arc::from),
             generation: 0,
             base_revision: 0,
@@ -1331,8 +1341,8 @@ impl UsdDocument {
     /// If the document was opened from un-parseable source, the verbatim
     /// original text is returned instead so the file is never corrupted.
     pub fn source(&self) -> Result<String, DocumentError> {
-        if let Some(raw) = &self.parse_error {
-            return Ok(raw.to_string());
+        if let Some(invalid) = &self.parse_error {
+            return Ok(invalid.text.clone());
         }
         if let Some(source) = &self.authored_source {
             return Ok(source.to_string());
@@ -1342,9 +1352,9 @@ impl UsdDocument {
 
     /// Require parsed authored state before composition or encoded admission.
     fn ensure_parsed(&self) -> Result<(), DocumentError> {
-        if let Some(error) = &self.parse_error {
+        if let Some(reason) = self.parse_error() {
             return Err(DocumentError::ValidationFailed(format!(
-                "invalid USD document source: {error}"
+                "invalid USD document source: {reason}"
             )));
         }
         Ok(())
@@ -1631,9 +1641,11 @@ impl UsdDocument {
         (ops.len() as u64 == expected).then_some(ops)
     }
 
-    /// Source parse diagnostic, when the document was opened with invalid USDA.
+    /// The parser's reason, when the document was opened with invalid USDA.
     pub fn parse_error(&self) -> Option<&str> {
-        self.parse_error.as_deref()
+        self.parse_error
+            .as_deref()
+            .map(|invalid| invalid.reason.as_str())
     }
 
     /// Retire presentation derived from the outgoing scene. Authored layers,

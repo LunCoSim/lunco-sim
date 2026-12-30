@@ -145,6 +145,31 @@ fn seed_bound_inputs(world: &mut World, registry: &PortRegistry, epoch: u64) {
     }
 }
 
+/// The authored name of a connection endpoint for a diagnostic.
+///
+/// A projected USD prim is named by its whole path. An entity that a prim owns,
+/// such as a wheel's drive port, has a short name and is placed below the path
+/// of its nearest named owner. An entity with no name says so.
+pub(crate) fn endpoint_name(world: &World, entity: Entity) -> String {
+    let own = world.get::<Name>(entity).map_or_else(
+        || format!("unnamed entity {entity}"),
+        |name| name.as_str().to_owned(),
+    );
+    if own.starts_with('/') {
+        return own;
+    }
+    let mut current = entity;
+    while let Some(parent) = world.get::<ChildOf>(current) {
+        current = parent.parent();
+        if let Some(name) = world.get::<Name>(current)
+            && name.starts_with('/')
+        {
+            return format!("{name}/{own}");
+        }
+    }
+    own
+}
+
 /// Invalid declared contracts or initial values cannot enter a physical transaction.
 /// The binding owner records the endpoint diagnostic and holds the host through
 /// the same runtime-fault boundary used for unsafe force-producing topology.
@@ -155,17 +180,11 @@ pub(crate) fn reject_connection_contract(
     detail: String,
     dropped_value: Option<f64>,
 ) {
-    let endpoint_name = |entity| {
-        world
-            .get::<Name>(entity)
-            .map(|name| name.as_str().to_owned())
-            .unwrap_or_else(|| format!("{entity:?}"))
-    };
     let detail = format!(
         "connection {}.{} -> {}.{}: {detail}",
-        endpoint_name(spec.start_element),
+        endpoint_name(world, spec.start_element),
         spec.start_connector,
-        endpoint_name(spec.end_element),
+        endpoint_name(world, spec.end_element),
         spec.end_connector,
     );
     crate::failure::reject_input(

@@ -416,6 +416,24 @@ pub(crate) struct CameraSourceStep {
     pub escaping_terrain: bool,
 }
 
+/// How far a camera sphere may move along the unit `ray`, up to `length`, when it
+/// meets a surface with the unit `normal` after `distance` metres. The skin is
+/// kept as separation along the normal.
+pub(crate) fn contact_travel(
+    distance: f64,
+    normal: DVec3,
+    ray: DVec3,
+    length: f64,
+    settings: &AvatarCollisionSettings,
+) -> f64 {
+    let approach = -ray.dot(normal);
+    if approach > 0.0 {
+        (distance - settings.skin_m / approach - settings.sweep_tolerance_m).clamp(0.0, length)
+    } else {
+        0.0
+    }
+}
+
 /// Cast the physical sphere against native props and the full source. This owner
 /// applies directional skin pullback; the shared movement loop owns projection.
 pub(crate) fn cast_camera_source_step(
@@ -504,12 +522,7 @@ pub(crate) fn cast_camera_source_step(
         return Err("camera volume cast returned invalid contact facts".into());
     }
     let normal = normal.normalize();
-    let approach = -ray.dot(normal);
-    let travel = if approach > 0.0 {
-        (distance - settings.skin_m / approach - settings.sweep_tolerance_m).clamp(0.0, length)
-    } else {
-        0.0
-    };
+    let travel = contact_travel(distance, normal, ray, length, settings);
     Ok(CameraSourceStep {
         position: start + ray * travel,
         contact_normal: Some(normal),

@@ -22,7 +22,8 @@
 //! connection belongs to a typed backend island and must be partitioned before
 //! stepping; it must not be guessed from an SCC in this causal fabric.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use bevy::prelude::*;
@@ -133,12 +134,101 @@ struct CompiledTarget {
     waiting_for_binding: bool,
 }
 
+/// The most wires a loop report spells out.
+const LOOP_REPORT_WIRES: usize = 10;
+
+/// What the single-pass exchange means for the values in a loop.
+const LOOP_DELAY: &str = "every wire in it delivers the value its source had when the simulation \
+                          step began, so a change takes one step per wire to come round";
+
+/// The shortest cycle in a strongly connected component of at least two nodes,
+/// in travel order. Equal lengths resolve to the lowest starting node, then to
+/// the earliest edge.
+fn shortest_cycle(edges: &[Vec<usize>], component: &[usize]) -> Vec<usize> {
+    let mut members = component.to_vec();
+    members.sort_unstable();
+    let mut best: Vec<usize> = Vec::new();
+    for &start in &members {
+        let mut parent: HashMap<usize, usize> = HashMap::new();
+        let mut queue = VecDeque::from([start]);
+        'search: while let Some(node) = queue.pop_front() {
+            for &next in &edges[node] {
+                if next == start {
+                    let mut cycle = vec![node];
+                    let mut at = node;
+                    while at != start {
+                        at = parent[&at];
+                        cycle.push(at);
+                    }
+                    if best.is_empty() || cycle.len() < best.len() {
+                        cycle.reverse();
+                        best = cycle;
+                    }
+                    break 'search;
+                }
+                if members.binary_search(&next).is_ok() && !parent.contains_key(&next) {
+                    parent.insert(next, node);
+                    queue.push_back(next);
+                }
+            }
+        }
+        // No cycle between distinct participants is shorter.
+        if best.len() == 2 {
+            break;
+        }
+    }
+    best
+}
+
+/// Describe a coupled component: its shortest loop, then its other wires in
+/// fabric order, [`LOOP_REPORT_WIRES`] in all, then the count of the rest.
+/// `wires` are the (source, target) nodes of the component's wires and `label`
+/// spells one of them.
+fn describe_loop(
+    wires: &[(usize, usize)],
+    cycle: &[usize],
+    label: impl Fn(usize) -> String,
+) -> String {
+    let looped: Vec<usize> = (0..cycle.len())
+        .filter_map(|hop| {
+            let ends = (cycle[hop], cycle[(hop + 1) % cycle.len()]);
+            wires.iter().position(|wire| *wire == ends)
+        })
+        .collect();
+    let spell = |indices: &[usize]| {
+        indices
+            .iter()
+            .map(|index| label(*index))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let shown = &looped[..looped.len().min(LOOP_REPORT_WIRES)];
+    let others: Vec<usize> = (0..wires.len())
+        .filter(|index| !looped.contains(index))
+        .take(LOOP_REPORT_WIRES - shown.len())
+        .collect();
+    let mut text = format!("shortest loop ({} wires): {}", looped.len(), spell(shown));
+    if !others.is_empty() {
+        text.push_str("; also coupled to it: ");
+        text.push_str(&spell(&others));
+    }
+    match wires.len() - shown.len() - others.len() {
+        0 => {}
+        1 => text.push_str("; 1 more wire not listed"),
+        rest => text.push_str(&format!("; {rest} more wires not listed")),
+    }
+    text
+}
+
 /// One force-producing feedback cycle found at compile time, spanning at least
 /// two participants.
 #[derive(Clone)]
 struct DetectedLoop {
     entity: Entity,
     global_id: Option<lunco_core::GlobalEntityId>,
+    /// Fingerprint of the coupled wires. An unchanged loop keeps its `detail`
+    /// when the fabric is compiled again.
+    wires: u64,
     detail: String,
     force_producing: bool,
     requires_realtime_safe: bool,
@@ -403,7 +493,7 @@ impl CompiledWiring {
     /// single-participant co-sim shape and are excluded: a reported cycle must
     /// span ≥ 2 participants (an SCC of ≥ 2 nodes, via iterative Tarjan).
     fn detect_force_feedback_loops(&mut self, world: &World) {
-        self.loops.clear();
+        let previous = std::mem::take(&mut self.loops);
 
         // Participant graph. Self-edges dropped (see doc above).
         let mut node_ix: HashMap<Entity, usize> = HashMap::new();
@@ -486,7 +576,7 @@ impl CompiledWiring {
                 comp.iter().map(|&i| nodes[i]).collect();
             // Every wire whose both endpoints sit inside the SCC IS the coupling;
             // wires are already in P10 order, so the description is deterministic.
-            let mut parts: Vec<String> = Vec::new();
+            let mut coupled: Vec<&CompiledWire> = Vec::new();
             let mut force_producing = false;
             let mut requires_realtime_safe = false;
             for w in &self.wires {
@@ -523,10 +613,7 @@ impl CompiledWiring {
                     && members.contains(&source.src_entity)
                     && members.contains(&dst.entity)
                 {
-                    parts.push(format!(
-                        "{:?}:{} -> {:?}:{}",
-                        source.src_entity, source.src_port, dst.entity, dst.name
-                    ));
+                    coupled.push(w);
                 }
             }
             // Canonical member: same network-stable key the P10 sort uses, so the
@@ -561,10 +648,47 @@ impl CompiledWiring {
             if !force_producing {
                 continue;
             }
+            let ends = |wire: &CompiledWire| {
+                (
+                    &self.sources[wire.source_index],
+                    &self.targets[wire.dst_index],
+                )
+            };
+            let mut fingerprint = DefaultHasher::new();
+            for wire in &coupled {
+                let (source, target) = ends(wire);
+                (source.src_entity, &source.src_port).hash(&mut fingerprint);
+                (target.entity, &target.name).hash(&mut fingerprint);
+            }
+            let wires = fingerprint.finish();
+            let detail = previous
+                .iter()
+                .find(|known| known.wires == wires)
+                .map(|known| known.detail.clone())
+                .unwrap_or_else(|| {
+                    let nodes_of: Vec<(usize, usize)> = coupled
+                        .iter()
+                        .map(|wire| {
+                            let (source, target) = ends(wire);
+                            (node_ix[&source.src_entity], node_ix[&target.entity])
+                        })
+                        .collect();
+                    describe_loop(&nodes_of, &shortest_cycle(&edges, &comp), |index| {
+                        let (source, target) = ends(coupled[index]);
+                        format!(
+                            "{}:{} -> {}:{}",
+                            crate::binding::endpoint_name(world, source.src_entity),
+                            source.src_port,
+                            crate::binding::endpoint_name(world, target.entity),
+                            target.name
+                        )
+                    })
+                });
             self.loops.push(DetectedLoop {
                 entity,
                 global_id: world.get::<lunco_core::GlobalEntityId>(entity).copied(),
-                detail: parts.join(", "),
+                wires,
+                detail,
                 force_producing,
                 requires_realtime_safe,
                 realtime_safe,
@@ -735,12 +859,14 @@ fn propagate_connections_with_cache(
                     && !loop_info.realtime_safe
                 {
                     error!(
-                        "[cosim] unsafe force-producing algebraic loop rejected: {}",
+                        "[cosim] force-producing algebraic loop rejected and the simulation held: \
+                         this client predicts the body it pushes, and not every program in the \
+                         loop is declared realtime-safe; {LOOP_DELAY}; {}",
                         loop_info.detail
                     );
                 } else {
                     warn!(
-                        "[cosim] algebraic loop in the wiring — co-simulated with a 1-step delay: {}",
+                        "[cosim] algebraic loop in the wiring: {LOOP_DELAY}; {}",
                         loop_info.detail
                     );
                 }
@@ -1756,6 +1882,94 @@ mod wire_order_tests {
             .iter()
             .map(|loop_diag| loop_diag.detail.clone())
             .collect()
+    }
+
+    /// The report of a force-producing ring of `names`, with `extra` wires
+    /// between its members. `reversed` spawns the wires in the opposite order.
+    fn ring_report(names: &[Option<&str>], extra: &[(usize, usize)], reversed: bool) -> String {
+        let mut world = World::new();
+        init_builtin_ports(&mut world);
+        world.init_resource::<CosimDiagnostics>();
+        let nodes: Vec<Entity> = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let mut node = world.spawn((
+                    GlobalEntityId::from_raw(index as u64 + 1),
+                    participant(&["in"], &["out", "force"]),
+                ));
+                if let Some(name) = name {
+                    node.insert(Name::new(name.to_string()));
+                }
+                node.id()
+            })
+            .collect();
+        world
+            .entity_mut(nodes[0])
+            .insert(avian3d::prelude::RigidBody::Dynamic);
+        let mut pairs: Vec<(usize, usize)> = (0..nodes.len())
+            .map(|index| (index, (index + 1) % nodes.len()))
+            .chain(extra.iter().copied())
+            .collect();
+        if reversed {
+            pairs.reverse();
+        }
+        for (source, target) in pairs {
+            wire(&mut world, nodes[source], "out", nodes[target], "in");
+        }
+        wire(&mut world, nodes[0], "force", nodes[0], "force_y");
+        propagate_connections(&mut world);
+        let mut reports = loop_diagnostics(&world);
+        assert_eq!(reports.len(), 1);
+        reports.remove(0)
+    }
+
+    #[test]
+    fn a_long_loop_lists_ten_wires_and_counts_the_rest() {
+        let names: Vec<String> = (0..14).map(|index| format!("/Plant/N{index:02}")).collect();
+        let names: Vec<Option<&str>> = names.iter().map(|name| Some(name.as_str())).collect();
+        let ring = ring_report(&names, &[], false);
+        assert!(
+            ring.starts_with("shortest loop (14 wires): /Plant/N"),
+            "{ring}"
+        );
+        assert_eq!(ring.matches(" -> ").count(), 10, "{ring}");
+        assert!(ring.ends_with("; 4 more wires not listed"), "{ring}");
+        assert_eq!(ring, ring_report(&names, &[], true));
+
+        // A return wire closes a two-wire loop, which leads the report.
+        let short = ring_report(&names, &[(6, 5)], false);
+        let (first, others) = short.split_once("; also coupled to it: ").unwrap();
+        assert!(first.starts_with("shortest loop (2 wires): "), "{short}");
+        assert!(first.contains("/Plant/N05:out -> /Plant/N06:in"), "{short}");
+        assert!(first.contains("/Plant/N06:out -> /Plant/N05:in"), "{short}");
+        assert_eq!(others.matches(" -> ").count(), 8, "{short}");
+        assert!(others.ends_with("; 5 more wires not listed"), "{short}");
+        assert_eq!(short, ring_report(&names, &[(6, 5)], true));
+    }
+
+    #[test]
+    fn the_shortest_cycle_is_found_and_ties_go_to_the_lowest_node() {
+        // 0→1→2→3→0 with the chords 2→0 and 3→1: two loops of three.
+        let edges = vec![vec![1], vec![2], vec![3, 0], vec![0, 1]];
+        assert_eq!(shortest_cycle(&edges, &[3, 1, 0, 2]), [0, 1, 2]);
+        // Node 4 leaves the component and is not followed.
+        let edges = vec![vec![4, 1], vec![2], vec![0], vec![], vec![3]];
+        assert_eq!(shortest_cycle(&edges, &[2, 1, 0]), [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_loop_report_names_owned_and_unnamed_endpoints() {
+        let report = ring_report(&[Some("/Rover"), None], &[], false);
+        assert!(report.contains("/Rover:out -> unnamed entity "), "{report}");
+
+        let mut world = World::new();
+        let rover = world.spawn(Name::new("/Rover")).id();
+        let port = world.spawn((Name::new("Port_Drive"), ChildOf(rover))).id();
+        let loose = world.spawn(Name::new("Marker")).id();
+        let name = |entity| crate::binding::endpoint_name(&world, entity);
+        assert_eq!(name(port), "/Rover/Port_Drive");
+        assert_eq!(name(loose), "Marker");
     }
 
     /// A cycle spanning two explicit causal participants is dynamic feedback.

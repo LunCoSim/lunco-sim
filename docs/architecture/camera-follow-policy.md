@@ -44,6 +44,20 @@ against the terrain owner's DEM roots and support tiles. The terrain owner
 sweeps the full composed source independently of physical support residency.
 The camera envelope encloses the near-plane corners. Source overlap and
 unavailable work remain explicit.
+The arm is never shorter than what takes the camera out of the subject's bounding
+radius, measured over the same shown parts, or than the requested distance when
+that is less. An obstacle met before that length leaves no room for the camera in
+front of it, as when a vehicle touches a post or drives under a low gate. The arm
+reaches past such an obstacle while at least half of six sight lines from the
+camera to the subject stay clear of it, and keeps reaching past it until the arm
+is clear of it or it hides the subject. An obstacle that hides the subject, such
+as a wall the vehicle is pressed against, and terrain are not passed: the rig
+raises the arm, or lowers it under a roof, to the first of a few fixed elevation
+changes that is free, and the normal rotation easing carries the view there. When
+no elevation is free, the arm keeps the shortest length. An obstacle met farther
+out shortens the arm. The final sweep of the camera's own travel ignores no
+obstacle, so the camera never enters one. `crates/lunco-avatar-camera/src/arm.rs`
+owns this decision, and the `follow_camera_vehicle_overlap` scene covers it.
 Movement casts the physical sphere and applies skin as a directional pullback
 from an approaching contact, matching Avian's movement mechanism. The margin is
 not an enlarged colliding shell, so clear tangent travel remains possible.

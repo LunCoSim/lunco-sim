@@ -829,6 +829,21 @@ pub fn prepared_cache_key(output: &Path, process: &ProcessConfig) -> Option<Stri
     }
 }
 
+/// How a prepared artifact differs from what its manifest declares now, or
+/// `None` when it has no receipt or was prepared from this declaration. The
+/// list is empty when the receipt does not tell what changed.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn changed_settings(
+    output: &Path,
+    process: &ProcessConfig,
+) -> Option<Vec<crate::pipeline::SettingChange>> {
+    if process.kind == "pipeline" {
+        return crate::pipeline::changed_settings(output, process);
+    }
+    let receipt = leaf_receipt(output, process)?;
+    (!crate::pipeline::declaration_matches(process, &receipt.declaration)).then(Vec::new)
+}
+
 /// A source-only absence is not an integrity override. A packaged leaf can be
 /// independently verified when its manifest pins the original source digest.
 #[cfg(not(target_arch = "wasm32"))]
@@ -846,8 +861,7 @@ pub fn prepared_source_matches(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn leaf_payload_valid(output: &Path, process: &ProcessConfig, receipt: &LeafReceipt) -> bool {
-    if crate::pipeline::declaration_key(process).ok().as_deref()
-        != Some(receipt.declaration.as_str())
+    if !crate::pipeline::declaration_matches(process, &receipt.declaration)
         || receipt.artifacts.is_empty()
     {
         return false;

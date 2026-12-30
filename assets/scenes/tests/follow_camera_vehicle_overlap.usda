@@ -1,0 +1,81 @@
+#usda 1.0
+(
+    defaultPrim = "FollowCameraVehicleOverlap"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "FollowCameraVehicleOverlap"
+{
+    def PhysicsScene "PhysicsScene"
+    {
+        vector3f physics:gravityDirection = (0.0, -1.0, 0.0)
+        float physics:gravityMagnitude = 0.0
+    }
+    def DistantLight "Sun"
+    {
+        custom float intensity = 1000.0
+    }
+    def Camera "Avatar" (
+        prepend apiSchemas = ["LunCoAvatarAPI", "LunCoCameraAPI"]
+    )
+    {
+        uniform bool lunco:avatar = true
+        float2 clippingRange = (0.1, 100000.0)
+        custom double3 xformOp:translate = (0.0, 10.0, 25.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cube "Rover" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        double size = 2.0
+        double3 xformOp:translate = (0.0, 1.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        bool physics:kinematicEnabled = true
+        float physics:mass = 100.0
+    }
+    def Cube "GateVehicle" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        double size = 2.0
+        double3 xformOp:translate = (60.0, 1.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        bool physics:kinematicEnabled = true
+        float physics:mass = 100.0
+    }
+    def Cube "Beam" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (60.0, 2.1, 0.0)
+        double3 xformOp:scale = (8.0, 0.4, 0.4)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+    def Cube "Wall" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (-1.15, 10.0, 0.0)
+        double3 xformOp:scale = (0.5, 30.0, 40.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+    def Cube "Block" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 6.0
+        double3 xformOp:translate = (9.0, 4.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/follow_camera_vehicle_overlap.rhai@
+    }
+}

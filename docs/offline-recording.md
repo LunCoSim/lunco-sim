@@ -474,8 +474,11 @@ picture,sim_s,wall_s,/World/Rover.speed,/World/Engine.thrust
   them with the tick; the recorder asks for a picture only when it has the
   sample of that tick.
 - A prim or port the scene does not have ends the take before the first
-  picture, with an error that names the signal and an error exit. A signal that
-  disappears during the take ends it in the same way.
+  picture, with an error that names the signal, lists similar names, and an error
+  exit. What the composed stage already rules out ends the run before the scene
+  loads. In a scene whose scripts can still add prims, the early check only warns
+  and the take ends when the scene is ready. A signal that disappears during the
+  take ends it in the same way.
 - A port that exists but has not produced a value yet leaves its field empty. A
   port that has no value in any picture is an error at the end of the take.
 - The file is written when the take ends. A take that fails half way still
@@ -593,6 +596,11 @@ for. The largest share says what to make cheaper.
 else is a directory receiving a `frame_%06d.png` sequence. `ffmpeg` is probed before
 arming a video take; if unavailable the request is rejected. Choose a PNG directory
 explicitly to record a frame sequence. Each camera's output has its own encoder.
+
+A film that is cut off at any moment, even by a killed process, plays up to the last
+picture its encoder has written. A finished `.mp4` / `.mov` is copied once, without
+encoding again, so that it has one ordinary index; this needs room for a second copy
+for a moment.
 
 `--record-encoder` says who compresses: `x264` on the processor (default: it works
 on every computer), or `card`, the graphics card's encoder (`h264_nvenc`, then

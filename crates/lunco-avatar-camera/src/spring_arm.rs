@@ -49,6 +49,8 @@ pub(crate) struct FollowPolicyContext<'w, 's> {
     diagnostics: Option<ResMut<'w, lunco_core::RuntimeDiagnostics>>,
     orbits: OrbitalAxes<'w, 's>,
     rides: Query<'w, 's, (), With<crate::ride::CameraRide>>,
+    bounds: crate::subject::SubjectBounds<'w, 's>,
+    arms: Local<'s, ArmStates>,
 }
 
 /// The local orbital frame of a followed spacecraft.
@@ -110,6 +112,7 @@ impl FollowPolicyContext<'_, '_> {
     }
 }
 
+use crate::arm::{ArmProbe, ArmState, ArmStates, raised};
 use crate::collision::{VesselCollisionFilterCache, VesselCollisionTopology, VesselJoints};
 
 /// The turning frame each following camera last rode, with the subject it
@@ -213,6 +216,7 @@ pub(crate) fn spring_arm_system(
     mut ridden: Local<RiddenFrames>,
 ) {
     ridden.0.retain(|camera, _| q_avatar.contains(*camera));
+    policy.arms.0.retain(|camera, _| q_avatar.contains(*camera));
     if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
         return;
     }
@@ -463,6 +467,30 @@ pub(crate) fn spring_arm_system(
         let frame_rotation = reference_axes
             .filter(|_| matches!(plan.attitude, FollowAttitude::Heading))
             .map(|(east, north, up)| surface_camera_rotation(east, north, up, 0.0, 0.0));
+        let up = if reference_axes.is_some() || surface_mode.is_some() {
+            let Some(up) = reference_axes.map(|(_, _, up)| up).or_else(|| {
+                gravity_up_in_grid(child_of.0, &gravity, &q_parents, &q_grids, &q_spatial)
+            }) else {
+                policy.report(Some("camera follow has no surface-relative up axis".into()));
+                continue;
+            };
+            up.as_dvec3()
+        } else {
+            DVec3::Y
+        };
+        let lateral_focus = reference_axes
+            .map(|(east, north, _)| {
+                east.as_dvec3() * plan.focus_x - north.as_dvec3() * plan.focus_z
+            })
+            .unwrap_or(DVec3::new(plan.focus_x, 0.0, plan.focus_z));
+        let vertical_offset = up * plan.height + lateral_focus;
+        let previous = policy
+            .arms
+            .0
+            .get(&avatar_ent)
+            .filter(|state| state.target == arm.target)
+            .cloned()
+            .unwrap_or_else(|| ArmState::new(arm.target));
         let next_rotation = ease_in_frame(
             tf.rotation,
             ridden
@@ -471,27 +499,10 @@ pub(crate) fn spring_arm_system(
                 .filter(|(target, _)| *target == arm.target)
                 .map(|(_, rotation)| *rotation),
             frame_rotation,
-            desired_rot,
+            raised(desired_rot, up, previous.lift),
             plan.rotation_alpha as f32,
         );
         let offset = next_rotation.mul_vec3(Vec3::Z).as_dvec3() * plan.distance;
-        let vertical_offset: DVec3 = if reference_axes.is_some() || surface_mode.is_some() {
-            let Some(up) = reference_axes.map(|(_, _, up)| up).or_else(|| {
-                gravity_up_in_grid(child_of.0, &gravity, &q_parents, &q_grids, &q_spatial)
-            }) else {
-                policy.report(Some("camera follow has no surface-relative up axis".into()));
-                continue;
-            };
-            up.as_dvec3() * plan.height
-        } else {
-            DVec3::Y * plan.height
-        };
-        let lateral_focus = reference_axes
-            .map(|(east, north, _)| {
-                east.as_dvec3() * plan.focus_x - north.as_dvec3() * plan.focus_z
-            })
-            .unwrap_or(DVec3::new(plan.focus_x, 0.0, plan.focus_z));
-        let vertical_offset = vertical_offset + lateral_focus;
         let Some(current_pos) =
             grid_absolute_seeded(avatar_ent, Some(&cell), &tf, &q_parents, &q_grids)
                 .map(|position| position.0)
@@ -501,26 +512,33 @@ pub(crate) fn spring_arm_system(
             ));
             continue;
         };
-        let resolved = (|| -> Result<DVec3, crate::locomotion::CameraMotionError> {
-            let solve = |origin: DVec3, delta: DVec3| {
-                crate::locomotion::cast_camera_source_step(
-                    to_physics.transform_position(origin),
-                    to_physics.transform_vector(delta),
-                    radius,
-                    &policy.collision_settings,
-                    &policy.terrain,
-                    policy
-                        .terrain_budget
-                        .as_deref()
-                        .map_or(0, |budget| budget.max_intervals),
-                    native,
-                    filter,
-                )
-                .map(|motion| to_source.transform_position(motion.position))
+        let probe = ArmProbe {
+            native,
+            terrain: &policy.terrain,
+            terrain_budget: policy
+                .terrain_budget
+                .as_deref()
+                .map_or(0, |budget| budget.max_intervals),
+            settings: &policy.collision_settings,
+            filter,
+            shape: &shape,
+            camera_radius_m: radius,
+            to_physics,
+            subject: target_pos,
+            subject_radius_m: policy.bounds.radius_m(arm.target).unwrap_or(0.0),
+            focus_offset: vertical_offset,
+            distance: plan.distance,
+        };
+        let resolved = (|| -> Result<(DVec3, ArmState), crate::locomotion::CameraMotionError> {
+            let solved = probe.measure(next_rotation, &previous.passed)?;
+            // The view turns to a new elevation from the next frame on.
+            let lift = if solved.free && previous.lift == 0 {
+                0
+            } else {
+                probe.choose_lift(desired_rot, up, &previous.passed, previous.lift)?
             };
-            let ray_origin = solve(target_pos, vertical_offset)?;
-            let desired_pos = solve(ray_origin, offset)?;
-            let boom = desired_pos - ray_origin;
+            let ray_origin = to_source.transform_position(solved.focus);
+            let boom = to_source.transform_vector(solved.boom);
             let target_len = boom.length();
             let current_len = current_pos.distance(ray_origin);
             let final_len = resolve_camera_arm_length(current_len, target_len, plan.position_alpha);
@@ -548,7 +566,16 @@ pub(crate) fn spring_arm_system(
                 native,
                 filter,
             )
-            .map(|point| to_source.transform_position(point))
+            .map(|point| {
+                (
+                    to_source.transform_position(point),
+                    ArmState {
+                        target: arm.target,
+                        lift,
+                        passed: solved.passed,
+                    },
+                )
+            })
         })();
         // A separated payload obstructs again once the whole undamped arm, from
         // the subject to the requested camera point, is clear of it.
@@ -581,10 +608,10 @@ pub(crate) fn spring_arm_system(
             policy.report(Some(error));
             continue;
         }
-        let final_pos = match resolved {
-            Ok(position) => {
+        let (final_pos, arm_state) = match resolved {
+            Ok(solved) => {
                 policy.report(None);
-                position
+                solved
             }
             Err(crate::locomotion::CameraMotionError::Invalid(error)) => {
                 policy.report(Some(error));
@@ -616,6 +643,7 @@ pub(crate) fn spring_arm_system(
             tf.translation = new_tf.translation;
             tf.rotation = new_tf.rotation;
         }
+        policy.arms.0.insert(avatar_ent, arm_state);
         match frame_rotation {
             Some(rotation) => ridden.0.insert(avatar_ent, (arm.target, rotation)),
             None => ridden.0.remove(&avatar_ent),

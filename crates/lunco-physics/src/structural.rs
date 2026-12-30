@@ -269,7 +269,7 @@ fn nearest<T: Component + Copy>(
     }
 }
 
-fn label(
+pub(crate) fn label(
     entity: Option<Entity>,
     names: &Query<(Option<&Name>, Option<&GlobalEntityId>)>,
 ) -> String {
@@ -283,7 +283,10 @@ fn label(
     }
 }
 
-fn source_of(entity: Entity, names: &Query<(Option<&Name>, Option<&GlobalEntityId>)>) -> u64 {
+pub(crate) fn source_of(
+    entity: Entity,
+    names: &Query<(Option<&Name>, Option<&GlobalEntityId>)>,
+) -> u64 {
     names
         .get(entity)
         .ok()

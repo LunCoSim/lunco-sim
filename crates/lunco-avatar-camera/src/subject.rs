@@ -69,7 +69,7 @@ impl SubjectBounds<'_, '_> {
     /// size). A part hidden within the subject, such as a sensor beam, is not
     /// framed. Visibility is read below the subject only, so a scene that is
     /// still covered while it loads measures the same.
-    fn radius_m(&self, subject: Entity) -> Option<f64> {
+    pub(crate) fn radius_m(&self, subject: Entity) -> Option<f64> {
         let origin = self.transforms.get(subject).ok()?.affine();
         let to_subject = origin.inverse();
         let mut radius: Option<f64> = None;

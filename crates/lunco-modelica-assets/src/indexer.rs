@@ -1,10 +1,13 @@
 // Indexing admits paired source text and syntax through Rumoca's checked parser.
 use lunco_modelica_ast::ClassType;
-use rumoca_compile::parsing::ast::{ClassDef, StoredDefinition};
+use rayon::iter::{IntoParallelIterator, ParallelIterator};
+use rumoca_compile::parsing::ast::ClassDef;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 // `web_time::Instant` keeps the elapsed-time type portable if this module is
 // inspected from a cross-target build; the module itself is native-only.
 use web_time::Instant;
@@ -171,24 +174,10 @@ fn is_top_level_self_ref(name: &str, current_path: &str, is_package_file: bool) 
     false
 }
 
+/// Reads and parses the sources of one library.
 struct SourceLibraryIndexer {
     /// Folder the published source names are relative to.
     library_root: std::path::PathBuf,
-    /// Shared source-aware engine. Indexed ports, parameters and icons consume
-    /// the same Rumoca-resolved snapshots as the workbench.
-    ///
-    /// Populated bulk after `scan_dir` finishes via
-    /// `engine.session_mut().replace_in_memory_source_set("source-bundle", …)`
-    /// — same code path the web bootstrap uses to install the
-    /// prebuilt source library bundle. Indexer and runtime then have the
-    /// SAME session shape; any `extends` chain that resolves at
-    /// runtime resolves here too.
-    engine: lunco_modelica_core::engine::ModelicaEngine,
-    /// Flat map of fully-qualified-name → own ClassDef. Used for
-    /// fields that don't need inheritance (description,
-    /// class_kind and own diagram_graphics). Resolved members come from
-    /// `engine.icon_for` and friends — single source of truth.
-    classes: HashMap<String, ClassDef>,
     /// Per-file logging during scan_dir when true; otherwise a tick
     /// every couple seconds with running counters.
     verbose: bool,
@@ -196,14 +185,18 @@ struct SourceLibraryIndexer {
     bytes_scanned: usize,
     scan_started: Option<Instant>,
     last_progress_print: Option<Instant>,
-    /// Bundle of every parsed `.mo` collected during the scan. Written
-    /// at the end of `main()` to the parsed bundle in the library folder so the
-    /// workbench can install paired source text and syntax
-    /// via `Session::replace_parsed_source_set` — mirrors the wasm
-    /// runtime's `parsed-*.bin.zst` strategy on native.
+    /// Every parsed `.mo` of the scan: source text paired with its syntax.
     parsed_bundle: Vec<lunco_modelica_ast::resource_uri::SourceFileSnapshot>,
+    /// Where each file of `parsed_bundle` declares its classes.
+    scopes: Vec<SourceScope>,
     source_parser: lunco_modelica_ast::rumoca_adapter::SourceFileParser,
     source_errors: Vec<String>,
+}
+
+/// The package path that a source file's folder gives its classes.
+struct SourceScope {
+    package_path: String,
+    is_package_file: bool,
 }
 
 /// HTML-tag and whitespace-collapse patterns for [`clean_info_text`].
@@ -246,14 +239,13 @@ impl SourceLibraryIndexer {
     fn new(library_root: std::path::PathBuf) -> Self {
         Self {
             library_root,
-            engine: lunco_modelica_core::engine::ModelicaEngine::new(),
-            classes: HashMap::new(),
             verbose: false,
             files_scanned: 0,
             bytes_scanned: 0,
             scan_started: None,
             last_progress_print: None,
             parsed_bundle: Vec::with_capacity(2700),
+            scopes: Vec::with_capacity(2700),
             source_parser: lunco_modelica_ast::rumoca_adapter::SourceFileParser::default(),
             source_errors: Vec::new(),
         }
@@ -275,19 +267,13 @@ impl SourceLibraryIndexer {
         Ok(())
     }
 
-    /// Install the admitted source text in the engine's within-aware lookup index.
-    fn install_into_engine(&mut self) {
-        let count = self.parsed_bundle.len();
-        let started = Instant::now();
-        self.engine.replace_in_memory_source_set(
-            "source-bundle",
-            rumoca_compile::compile::SourceRootKind::DurableExternal,
-            self.parsed_bundle.clone(),
-        );
-        println!(
-            "[indexer] installed {count} docs into engine session in {:.1}s",
-            started.elapsed().as_secs_f64()
-        );
+    fn into_sources(self) -> PreparedSources {
+        PreparedSources {
+            library_root: self.library_root,
+            verbose: self.verbose,
+            documents: Arc::new(self.parsed_bundle),
+            scopes: self.scopes,
+        }
     }
 
     fn scan_dir(&mut self, dir: &Path, package_prefix: &str) {
@@ -359,16 +345,14 @@ impl SourceLibraryIndexer {
         }
     }
 
-    /// Parse and index a single `.mo` file. Extracted from the file
+    /// Parse a single `.mo` file. Extracted from the file
     /// branch of `scan_dir` so we can also ingest top-level companion
     /// files (e.g. `Complex.mo`) that live next to `Modelica/` rather
     /// than inside it.
     fn ingest_file(&mut self, path: &Path, source: &str, file_name: &str, package_prefix: &str) {
         // `package.mo` declares `package <FolderName> …
         // end <FolderName>` per MLS — the class inside IS the package,
-        // so we must collapse rather than prefix. Track the file role so
-        // both the placement mapping below and `add_stored_definition`
-        // treat the class name correctly.
+        // so the class index collapses its name rather than prefixing it.
         let is_package_file = file_name == "package.mo";
         // The library folder can move, so a source is named within it.
         let Some(source_uri) =
@@ -386,9 +370,11 @@ impl SourceLibraryIndexer {
                 return;
             }
         };
-        let ast = parsed.definition.clone();
         self.parsed_bundle.push(parsed);
-        self.add_stored_definition(ast, package_prefix, is_package_file);
+        self.scopes.push(SourceScope {
+            package_path: package_prefix.to_owned(),
+            is_package_file,
+        });
     }
 
     /// Top-level companion-file shorthand: load a flat `.mo` at the
@@ -402,155 +388,116 @@ impl SourceLibraryIndexer {
             .to_string();
         self.ingest_file(path, source, &file_name, "");
     }
+}
 
-    fn add_stored_definition(
-        &mut self,
-        ast: StoredDefinition,
-        current_path: &str,
-        is_package_file: bool,
-    ) {
-        for (name, class) in ast.classes {
-            let full_name = if is_top_level_self_ref(&name, current_path, is_package_file) {
-                current_path.to_string()
-            } else if current_path.is_empty() {
-                name.to_string()
-            } else {
-                format!("{}.{}", current_path, name)
-            };
-            self.add_class(class, &full_name);
-        }
+/// Add `class` and its nested classes to the flat inventory.
+fn collect_classes<'a>(
+    class: &'a ClassDef,
+    full_name: String,
+    classes: &mut BTreeMap<String, &'a ClassDef>,
+) {
+    for (nested_name, nested_class) in &class.classes {
+        collect_classes(nested_class, format!("{full_name}.{nested_name}"), classes);
     }
+    classes.insert(full_name, class);
+}
 
-    fn add_class(&mut self, mut class: ClassDef, full_name: &str) {
-        // The flat index stores each declaration once, without cloning its
-        // descendants again at every level of the package hierarchy.
-        for (nested_name, nested_class) in std::mem::take(&mut class.classes) {
-            self.add_class(nested_class, &format!("{}.{}", full_name, nested_name));
+/// Describe one class for the editor. `engine` holds the whole library and
+/// resolves the inherited members.
+fn class_entry(
+    engine: &mut lunco_modelica_core::engine::ModelicaEngine,
+    full_name: &str,
+    class: &ClassDef,
+) -> lunco_modelica_index::index::ClassEntry {
+    let snapshot = engine.diagram_snapshot(
+        full_name,
+        lunco_modelica_core::diagram::DiagramScope::ClassInterface,
+    );
+    let (ports, parameters, icon_graphics, resolution, resolution_message) = match snapshot {
+        Ok(snapshot) => {
+            let resolved = snapshot.class(full_name).expect("captured target class");
+            (
+                snapshot.class_ports(resolved),
+                resolved.parameters(),
+                resolved.icon.clone(),
+                lunco_modelica_index::index::ClassResolutionState::Resolved,
+                None,
+            )
         }
-        self.classes.insert(full_name.to_string(), class);
-    }
+        Err(error) => (
+            Vec::new(),
+            Vec::new(),
+            None,
+            lunco_modelica_index::index::ClassResolutionState::Missing,
+            Some(error),
+        ),
+    };
 
-    fn index_all(&mut self) -> Vec<lunco_modelica_index::index::ClassEntry> {
-        let mut all_comps = Vec::new();
+    let category = lunco_modelica_ast::modelica_parent_path(full_name)
+        .unwrap_or("")
+        .replace('.', "/");
 
-        // Snapshot keys so we can iterate while mutably borrowing
-        // `self.engine` for icon queries. The classes themselves
-        // stay borrowed read-only via per-iteration `self.classes.get`.
-        let mut names: Vec<String> = self.classes.keys().cloned().collect();
-        names.sort();
-        for (index, full_name) in names.iter().enumerate() {
-            if self.verbose {
-                println!(
-                    "[indexer] interface {}/{}: {}",
-                    index + 1,
-                    names.len(),
-                    full_name
-                );
-            }
-            let full_name = full_name.as_str();
-            let Some(class) = self.classes.get(full_name) else {
-                continue;
-            };
-            if matches!(
-                class.class_type,
-                ClassType::Model | ClassType::Block | ClassType::Connector
-            ) {
-                let snapshot = self.engine.diagram_snapshot(
-                    full_name,
-                    lunco_modelica_core::diagram::DiagramScope::ClassInterface,
-                );
-                let (ports, parameters, icon_graphics, resolution, resolution_message) =
-                    match snapshot {
-                        Ok(snapshot) => {
-                            let resolved =
-                                snapshot.class(full_name).expect("captured target class");
-                            (
-                                snapshot.class_ports(resolved),
-                                resolved.parameters(),
-                                resolved.icon.clone(),
-                                lunco_modelica_index::index::ClassResolutionState::Resolved,
-                                None,
-                            )
-                        }
-                        Err(error) => (
-                            Vec::new(),
-                            Vec::new(),
-                            None,
-                            lunco_modelica_index::index::ClassResolutionState::Missing,
-                            Some(error),
-                        ),
-                    };
+    // Diagram annotation — used when a connector instance
+    // is rendered on a parent's diagram (carries the
+    // `%name` Text label and the larger filled triangle
+    // graphic that source library signal connectors use only in the
+    // diagram view, not as port markers).
+    let diagram_graphics = lunco_modelica_ast::annotations::extract_diagram(&class.annotation);
 
-                let category = lunco_modelica_ast::modelica_parent_path(full_name)
-                    .unwrap_or("")
-                    .replace('.', "/");
+    // Pull the first authored Text graphic's string for the
+    // palette text fallback (used when a class has no
+    // structural icon primitives but still labels itself).
+    // Walks the typed Icon via `extract_icon` — same path
+    // the workbench uses, no regex over Debug output.
+    let icon_text =
+        lunco_modelica_ast::annotations::extract_icon(&class.annotation).and_then(|icon| {
+            icon.graphics.iter().find_map(|g| match g {
+                lunco_modelica_ast::annotations::GraphicItem::Text(t) => {
+                    Some(t.text_string.clone())
+                }
+                _ => None,
+            })
+        });
 
-                // Diagram annotation — used when a connector instance
-                // is rendered on a parent's diagram (carries the
-                // `%name` Text label and the larger filled triangle
-                // graphic that source library signal connectors use only in the
-                // diagram view, not as port markers).
-                let diagram_graphics =
-                    lunco_modelica_ast::annotations::extract_diagram(&class.annotation);
-
-                // Pull the first authored Text graphic's string for the
-                // palette text fallback (used when a class has no
-                // structural icon primitives but still labels itself).
-                // Walks the typed Icon via `extract_icon` — same path
-                // the workbench uses, no regex over Debug output.
-                let icon_text = lunco_modelica_ast::annotations::extract_icon(&class.annotation)
-                    .and_then(|icon| {
-                        icon.graphics.iter().find_map(|g| match g {
-                            lunco_modelica_ast::annotations::GraphicItem::Text(t) => {
-                                Some(t.text_string.clone())
-                            }
-                            _ => None,
-                        })
-                    });
-
-                let short_description =
-                    lunco_modelica_ast::ast_extract::description_from_tokens(&class.description);
-                let (documentation_info, _) =
-                    lunco_modelica_index::doc_extract::extract_documentation(&class.annotation);
-                let documentation_info = documentation_info.as_deref().map(clean_info_text);
-                // `expandable connector` (MLS §9.1.3) is a connector
-                // with the `expandable` keyword — folded into the
-                // typed enum so consumers don't need a separate flag.
-                let class_kind = match (&class.class_type, class.expandable) {
-                    (lunco_modelica_ast::ClassType::Connector, true) => {
-                        lunco_modelica_index::index::ClassKind::ExpandableConnector
-                    }
-                    (t, _) => lunco_modelica_index::index::map_class_type(t),
-                };
-
-                // Emit the canonical `ClassEntry` directly. Per-doc
-                // runtime fields (source_range, extends, children,
-                // equation_count, experiment) stay at their defaults —
-                // the live AST producer fills them when a user opens
-                // the file.
-                all_comps.push(lunco_modelica_index::index::ClassEntry {
-                    name: full_name.to_string(),
-                    kind: class_kind,
-                    description: short_description.unwrap_or_default(),
-                    documentation: (documentation_info, None),
-                    icon: icon_graphics,
-                    diagram_graphics,
-                    icon_text,
-                    category,
-                    partial: class.partial,
-                    ports,
-                    parameters,
-                    source_range: None,
-                    extends: Vec::new(),
-                    children: Vec::new(),
-                    equation_count: 0,
-                    experiment: None,
-                    resolution,
-                    resolution_message,
-                });
-            }
+    let short_description =
+        lunco_modelica_ast::ast_extract::description_from_tokens(&class.description);
+    let (documentation_info, _) =
+        lunco_modelica_index::doc_extract::extract_documentation(&class.annotation);
+    let documentation_info = documentation_info.as_deref().map(clean_info_text);
+    // `expandable connector` (MLS §9.1.3) is a connector
+    // with the `expandable` keyword — folded into the
+    // typed enum so consumers don't need a separate flag.
+    let class_kind = match (&class.class_type, class.expandable) {
+        (lunco_modelica_ast::ClassType::Connector, true) => {
+            lunco_modelica_index::index::ClassKind::ExpandableConnector
         }
-        all_comps
+        (t, _) => lunco_modelica_index::index::map_class_type(t),
+    };
+
+    // Emit the canonical `ClassEntry` directly. Per-doc
+    // runtime fields (source_range, extends, children,
+    // equation_count, experiment) stay at their defaults —
+    // the live AST producer fills them when a user opens
+    // the file.
+    lunco_modelica_index::index::ClassEntry {
+        name: full_name.to_string(),
+        kind: class_kind,
+        description: short_description.unwrap_or_default(),
+        documentation: (documentation_info, None),
+        icon: icon_graphics,
+        diagram_graphics,
+        icon_text,
+        category,
+        partial: class.partial,
+        ports,
+        parameters,
+        source_range: None,
+        extends: Vec::new(),
+        children: Vec::new(),
+        equation_count: 0,
+        experiment: None,
+        resolution,
+        resolution_message,
     }
 }
 
@@ -603,7 +550,9 @@ pub(crate) fn native_library_roots(
 pub fn run(opts: Options) -> Result<(), String> {
     let t_total = Instant::now();
     let sources = prepare_sources(&opts, None)?;
-    build_editor_index(sources, None)?;
+    publish_parsed_sources(&sources)?;
+    build_editor_index(&sources, None)?;
+    drop(sources);
 
     if opts.warm {
         println!();
@@ -618,22 +567,178 @@ pub fn run(opts: Options) -> Result<(), String> {
     Ok(())
 }
 
-/// The checked sources of one library, ready for [`build_editor_index`].
-pub(crate) struct PreparedSources(SourceLibraryIndexer);
+/// The checked, parsed sources of one library.
+pub(crate) struct PreparedSources {
+    library_root: std::path::PathBuf,
+    verbose: bool,
+    documents: Arc<Vec<lunco_modelica_ast::resource_uri::SourceFileSnapshot>>,
+    /// One for each of `documents`.
+    scopes: Vec<SourceScope>,
+}
+
+/// The most sessions that index classes together. Each keeps its own query
+/// caches in memory.
+const MAX_INDEX_WORKERS: usize = 4;
+
+/// Classes that a worker takes at a time. Neighbours share base classes, whose
+/// resolution the worker's session keeps.
+const INDEX_CHUNK: usize = 32;
+
+/// Stack of an index thread: deep library classes recurse this far.
+const INDEX_STACK_BYTES: usize = 16 * 1024 * 1024;
+
+/// Sessions for a computer with `processors` logical processors: half stay
+/// free for the application and the models that compile meanwhile.
+fn index_workers(processors: usize) -> usize {
+    (processors / 2).clamp(1, MAX_INDEX_WORKERS)
+}
+
+impl PreparedSources {
+    /// The parsed files, shared with their readers.
+    pub(crate) fn documents(
+        &self,
+    ) -> Arc<Vec<lunco_modelica_ast::resource_uri::SourceFileSnapshot>> {
+        self.documents.clone()
+    }
+
+    /// Every class of the library by its qualified name.
+    fn classes(&self) -> BTreeMap<String, &ClassDef> {
+        let mut classes = BTreeMap::new();
+        for (document, scope) in self.documents.iter().zip(&self.scopes) {
+            let path = scope.package_path.as_str();
+            for (name, class) in &document.definition.classes {
+                let full_name = if is_top_level_self_ref(name, path, scope.is_package_file) {
+                    path.to_owned()
+                } else if path.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{path}.{name}")
+                };
+                collect_classes(class, full_name, &mut classes);
+            }
+        }
+        classes
+    }
+
+    /// One engine for each of `workers`, all holding the same library. Their
+    /// sessions share the parsed files and the class map.
+    fn engines(&self, workers: usize) -> Vec<lunco_modelica_core::engine::ModelicaEngine> {
+        use lunco_modelica_core::engine::ModelicaEngine;
+
+        let started = Instant::now();
+        let mut engine = ModelicaEngine::new();
+        engine.replace_in_memory_source_set(
+            "source-bundle",
+            rumoca_compile::compile::SourceRootKind::DurableExternal,
+            (*self.documents).clone(),
+        );
+        // The first lookup builds the class map, which the clones then share.
+        if let Some(name) = self
+            .documents
+            .iter()
+            .find_map(|document| document.definition.classes.keys().next())
+        {
+            engine.has_class(name);
+        }
+        let mut engines = Vec::with_capacity(workers);
+        for _ in 1..workers {
+            let mut clone = ModelicaEngine::new();
+            *clone.session_mut() = engine.session_mut().clone_for_isolated_work();
+            engines.push(clone);
+        }
+        engines.push(engine);
+        println!(
+            "[indexer] installed {} docs into {} engine sessions in {:.1}s",
+            self.documents.len(),
+            engines.len(),
+            started.elapsed().as_secs_f64()
+        );
+        engines
+    }
+
+    /// Describe every model, block and connector, in the order of their names.
+    /// The result does not depend on `workers` or on which one finishes first.
+    fn index_classes(
+        &self,
+        workers: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<lunco_modelica_index::index::ClassEntry>, String> {
+        let classes = self
+            .classes()
+            .into_iter()
+            .filter(|(_, class)| {
+                matches!(
+                    class.class_type,
+                    ClassType::Model | ClassType::Block | ClassType::Connector
+                )
+            })
+            .collect::<Vec<_>>();
+        let chunks = classes.chunks(INDEX_CHUNK).collect::<Vec<_>>();
+        let next = AtomicUsize::new(0);
+        let engines = self.engines(workers);
+        // Physics and the compiler wait on Rayon's global pool, where a waiting
+        // thread may pick up any job. These long jobs have a pool of their own.
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .thread_name(|index| format!("library-index-{index}"))
+            .stack_size(INDEX_STACK_BYTES)
+            .build()
+            .map_err(|error| format!("cannot start the index threads: {error}"))?;
+        let index_chunks = |mut engine: lunco_modelica_core::engine::ModelicaEngine| {
+            let mut done = Vec::new();
+            while check_cancelled(cancel).is_ok() {
+                let position = next.fetch_add(1, Ordering::Relaxed);
+                let Some(chunk) = chunks.get(position) else {
+                    break;
+                };
+                if self.verbose {
+                    println!(
+                        "[indexer] interfaces {}/{}: {}",
+                        position * INDEX_CHUNK + 1,
+                        classes.len(),
+                        chunk[0].0
+                    );
+                }
+                let entries = chunk
+                    .iter()
+                    .map(|(name, class)| class_entry(&mut engine, name, class))
+                    .collect::<Vec<_>>();
+                done.push((position, entries));
+            }
+            done
+        };
+        let mut indexed = pool
+            .install(|| {
+                engines
+                    .into_par_iter()
+                    .map(index_chunks)
+                    .collect::<Vec<_>>()
+            })
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        check_cancelled(cancel)?;
+        indexed.sort_unstable_by_key(|(position, _)| *position);
+        Ok(indexed
+            .into_iter()
+            .flat_map(|(_, entries)| entries)
+            .collect())
+    }
+}
 
 /// Stop between two steps once `cancel` is set.
-fn check_cancelled(cancel: Option<&std::sync::atomic::AtomicBool>) -> Result<(), String> {
-    if cancel.is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Relaxed)) {
+fn check_cancelled(cancel: Option<&AtomicBool>) -> Result<(), String> {
+    if cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
         return Err("source library indexing cancelled".into());
     }
     Ok(())
 }
 
-/// Parse every source of the library and publish the parsed bundle, which is
-/// all that the compiler needs. `cancel` is checked between packages.
+/// Parse every source of the library, which is all that the compiler needs.
+/// `cancel` is checked between packages.
 pub(crate) fn prepare_sources(
     opts: &Options,
-    cancel: Option<&std::sync::atomic::AtomicBool>,
+    cancel: Option<&AtomicBool>,
 ) -> Result<PreparedSources, String> {
     check_cancelled(cancel)?;
     let library_root = opts
@@ -689,14 +794,25 @@ pub(crate) fn prepare_sources(
         indexer.files_scanned, scan_mb, scan_secs,
     );
 
-    // Native mirror of the wasm `parsed-*.bin.zst` artifact: bincode-serialised
-    // source snapshots that a session installs directly via
-    // `Session::replace_parsed_source_set`.
-    check_cancelled(cancel)?;
-    let bundle_path =
-        library_root.join(lunco_modelica_library::source_library::PARSED_LIBRARY_BUNDLE_FILE_NAME);
+    Ok(indexer.into_sources())
+}
+
+/// Write the parsed bundle, from which later starts read the library. An
+/// editor index of earlier sources is removed first, so an interruption leaves
+/// the index missing and the next start builds it.
+pub(crate) fn publish_parsed_sources(sources: &PreparedSources) -> Result<(), String> {
+    let index_path = sources
+        .library_root
+        .join(lunco_modelica_index::visual_diagram::LIBRARY_INDEX_FILE_NAME);
+    if index_path.is_file() {
+        fs::remove_file(&index_path)
+            .map_err(|error| format!("cannot replace {}: {error}", index_path.display()))?;
+    }
+    let bundle_path = sources
+        .library_root
+        .join(lunco_modelica_library::source_library::PARSED_LIBRARY_BUNDLE_FILE_NAME);
     let t_bundle = Instant::now();
-    write_parsed_bundle(&bundle_path, &indexer.parsed_bundle).map_err(|e| {
+    write_parsed_bundle(&bundle_path, &sources.documents).map_err(|e| {
         format!(
             "cannot publish parsed bundle {}: {e}",
             bundle_path.display()
@@ -707,30 +823,26 @@ pub(crate) fn prepare_sources(
         .unwrap_or(0.0);
     println!(
         "[indexer] wrote parsed bundle (zstd): {} docs, {:.1} MB in {:.1}s → {}",
-        indexer.parsed_bundle.len(),
+        sources.documents.len(),
         mb,
         t_bundle.elapsed().as_secs_f64(),
         bundle_path.display()
     );
 
-    Ok(PreparedSources(indexer))
+    Ok(())
 }
 
 /// Resolve the interface of every class and publish the editor index: the
 /// palette, the class search and the tree of bundled examples.
 pub(crate) fn build_editor_index(
-    PreparedSources(mut indexer): PreparedSources,
-    cancel: Option<&std::sync::atomic::AtomicBool>,
+    sources: &PreparedSources,
+    cancel: Option<&AtomicBool>,
 ) -> Result<(), String> {
     check_cancelled(cancel)?;
     println!("[indexer] indexing components (resolving inheritance)...");
     let t_index = Instant::now();
-    // Bulk-install all parsed defs into the engine session BEFORE
-    // index_all runs. After this, `engine.icon_for(name)` resolves
-    // any class via rumoca's MLS § 5 lookup — same path the
-    // workbench uses. No indexer-side resolver heuristic.
-    indexer.install_into_engine();
-    let components = indexer.index_all();
+    let processors = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let components = sources.index_classes(index_workers(processors), cancel)?;
     println!(
         "[indexer] index done: {} components in {:.1}s",
         components.len(),
@@ -757,7 +869,7 @@ pub(crate) fn build_editor_index(
         components: &'a [lunco_modelica_index::index::ClassEntry],
         bundled: &'a [lunco_modelica_index::package_tree::types::PackageNode],
     }
-    let output_path = indexer
+    let output_path = sources
         .library_root
         .join(lunco_modelica_index::visual_diagram::LIBRARY_INDEX_FILE_NAME);
     let index = LocalLibraryIndex {
@@ -1055,15 +1167,57 @@ enum WarmKind {
 
 #[cfg(test)]
 mod parsed_bundle_tests {
-    use super::{SourceLibraryIndexer, encode_parsed_bundle};
+    use super::{SourceLibraryIndexer, encode_parsed_bundle, index_workers};
     use std::{io::Read, path::PathBuf};
+
+    fn index(
+        indexer: SourceLibraryIndexer,
+        workers: usize,
+    ) -> Vec<lunco_modelica_index::index::ClassEntry> {
+        indexer.into_sources().index_classes(workers, None).unwrap()
+    }
+
+    #[test]
+    fn the_index_does_not_depend_on_the_number_of_workers() {
+        let build = |workers| {
+            let mut source = String::from(
+                "package Many connector Pin Real v; flow Real i; end Pin; \
+                 partial model Base Pin p; parameter Real k = 2; end Base; ",
+            );
+            for model in 0..150 {
+                source.push_str(&format!(
+                    "model M{model} extends Base; Pin n{model}; end M{model}; "
+                ));
+            }
+            source.push_str("model Broken extends Missing; end Broken; end Many;");
+            let mut indexer = SourceLibraryIndexer::new(PathBuf::new());
+            indexer.ingest_file(std::path::Path::new("Many.mo"), &source, "Many.mo", "");
+            assert!(indexer.source_errors.is_empty());
+            index(indexer, workers)
+        };
+        let alone = build(1);
+        assert_eq!(alone.len(), 153);
+        let entry = alone.iter().find(|entry| entry.name == "Many.M7").unwrap();
+        assert_eq!(entry.ports.len(), 2);
+        assert!(alone.windows(2).all(|pair| pair[0].name < pair[1].name));
+        assert_eq!(
+            serde_json::to_string(&alone).unwrap(),
+            serde_json::to_string(&build(4)).unwrap()
+        );
+    }
+
+    #[test]
+    fn the_index_leaves_processors_to_the_application() {
+        for (processors, workers) in [(1, 1), (2, 1), (4, 2), (16, 4)] {
+            assert_eq!(index_workers(processors), workers);
+        }
+    }
 
     #[test]
     fn indexed_documentation_keeps_qualified_ownership_and_decoded_strings() {
         let mut indexer = SourceLibraryIndexer::new(PathBuf::new());
         indexer.ingest_file(std::path::Path::new("Docs.mo"), r#"package Docs package A model Part output Real y=1; annotation(Documentation(info="<p>first C:\\new</p>")); end Part; end A; package B model Part output Real y=2; annotation(Documentation(info="<p>second</p>")); end Part; end B; end Docs;"#, "Docs.mo", "");
-        indexer.install_into_engine();
-        let entries = indexer.index_all();
+        let entries = index(indexer, 1);
         let a = entries
             .iter()
             .find(|entry| entry.name == "Docs.A.Part")
@@ -1099,8 +1253,7 @@ end Bounded;
             "Bounded.mo",
             "",
         );
-        indexer.install_into_engine();
-        let entries = indexer.index_all();
+        let entries = index(indexer, 1);
         let root = entries
             .iter()
             .find(|entry| entry.name == "Bounded.Root")
@@ -1187,14 +1340,7 @@ end Facts;
             "",
         );
         assert!(indexer.source_errors.is_empty());
-        assert!(
-            indexer
-                .classes
-                .values()
-                .all(|class| class.classes.is_empty())
-        );
-        indexer.install_into_engine();
-        let entries = indexer.index_all();
+        let entries = index(indexer, 1);
         let derived = entries
             .iter()
             .find(|entry| entry.name == "Facts.Derived")

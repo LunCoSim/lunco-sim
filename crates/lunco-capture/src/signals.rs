@@ -13,7 +13,9 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
+use lunco_luncosim_core::launch_options::similar_names;
 pub use lunco_usd_bevy_scene::signals::RecordSignals;
+use lunco_usd_bevy_scene::signals::StageCheck;
 
 /// The requested ports at one simulation tick.
 #[derive(Resource, Clone, Debug, PartialEq)]
@@ -23,6 +25,8 @@ pub struct RecordSignalSample {
     /// One value per requested signal, `None` for a port that has not produced
     /// one yet; or the first signal the scene does not have.
     pub values: Result<Vec<Option<f64>>, String>,
+    /// The signals the composed scene cannot have, known before it is loaded.
+    pub refused: Option<String>,
 }
 
 /// Samples the requested ports. Added to the World that simulates.
@@ -38,13 +42,27 @@ impl Plugin for RecordSignalsPlugin {
     }
 }
 
-fn sample_signals(world: &mut World) {
+/// `stage` keeps what the composed stage says, which is asked for once.
+fn sample_signals(world: &mut World, mut stage: Local<Option<StageCheck>>) {
     let Some(tick) = world.get_resource::<lunco_core_runtime::SimTick>() else {
         return;
     };
     let tick = tick.0;
-    let values = world.resource::<RecordSignals>().read(world);
-    let sample = RecordSignalSample { tick, values };
+    let signals = world.resource::<RecordSignals>();
+    if stage.is_none() {
+        // The scripts of the scene run before its first picture.
+        *stage = signals.check_stage(world, true, similar_names);
+        for signal in stage.iter().flat_map(|check| &check.awaited) {
+            warn!(
+                "[offline-record] {signal} (the take ends with an error if no script adds it before the first picture)"
+            );
+        }
+    }
+    let sample = RecordSignalSample {
+        tick,
+        values: signals.read(world, similar_names),
+        refused: stage.as_ref().and_then(|check| check.refused.clone()),
+    };
     if world.get_resource::<RecordSignalSample>() != Some(&sample) {
         world.insert_resource(sample);
     }
@@ -170,6 +188,7 @@ mod tests {
         world.run_system_once(sample_signals).unwrap();
         let sample = world.resource::<RecordSignalSample>();
         assert_eq!(sample.tick, 4);
+        assert_eq!(sample.refused, None, "no stage is composed yet");
         assert!(
             sample
                 .values

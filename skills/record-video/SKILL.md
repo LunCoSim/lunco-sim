@@ -118,7 +118,10 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
   at that picture, for example
   `--record-signals /World/Rover.speed,/World/Rover.position_y`. Any port of
   the Ports panel works: model and script outputs, joints, body states. A wrong
-  prim or port ends the run with an error before the first picture. Use it for
+  prim or port ends the run with an error before the first picture, and the
+  message lists similar names. What the composed stage rules out ends the run
+  before the scene is loaded. In a scene with a script, which can add prims, the
+  log warns then and the run ends when the scene is ready. Use it for
   graphs and captions in the edit in place of reading values from the picture.
 - **The same start every time: `--fresh-session`.** The run ignores the Twin's
   saved session (open documents, layout, views, runtime edits) and does not
@@ -300,6 +303,15 @@ query("RecordingClockStatus")   // #{ held, grants, advanced_secs }
   is recorded as `failure`, not converted into another camera.
 - **Take aborted?** A failed frame save aborts loudly and names the frame; the
   sequence up to it is intact. Disk-full is the usual cause.
+- **Stopped or killed take?** The film plays up to its last encoded pictures: every
+  picture enters the file with its own index entry, and `ffmpeg` runs in its own
+  process group, so Ctrl-C or a kill of the simulator lets it write what it was
+  handed. If `ffmpeg` itself is killed, the pictures inside the encoder are lost
+  (13 with `ultrafast` and 56 with `medium` on 32 threads). An `.mp4` or `.mov`
+  that was cut off is fragmented; for an editor that does not open it, run
+  `ffmpeg -i take.mp4 -c copy fixed.mp4`. A take that ends normally gets one
+  index by itself; this needs free space for a second copy of the film for a
+  moment.
 - A killed run may leave `.tmp` files next to frames — litter, not corruption;
   writes are atomic.
 - Stop through `StopOfflineRecording`, including an armed request still waiting

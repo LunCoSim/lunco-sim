@@ -37,6 +37,7 @@ use lunco_environment::{GravityBody, GravityProvider};
 use lunco_spatial::attach::{local_pose_to_grid_storage, migrate_to_grid_local_pose};
 use lunco_spatial::coords::grid_absolute_seeded;
 
+mod arm;
 mod collision;
 mod follow_user;
 pub use follow_user::present_followed_user_view;

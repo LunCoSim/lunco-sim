@@ -147,7 +147,9 @@ impl LaunchStartAttributes {
             attributes: attributes.clone(),
             ..Default::default()
         };
-        request.check().map_err(|error| format!("`--set`: {error}"))?;
+        request
+            .check()
+            .map_err(|error| format!("`--set`: {error}"))?;
         Ok(Self(attributes))
     }
 }
@@ -253,6 +255,11 @@ pub(crate) fn prepare_stage_input(
     server: &AssetServer,
     roots: &lunco_assets_core::TwinRoots,
 ) -> Result<PreparedStageInput, StageInputError> {
+    if let Some(reason) = document.parse_error() {
+        return Err(StageInputError::Preparation(format!(
+            "`{root_id}` is not valid USD: {reason}"
+        )));
+    }
     let input = document
         .capture_stage_input(root_id, false)
         .map_err(|error| StageInputError::Preparation(error.to_string()))?;

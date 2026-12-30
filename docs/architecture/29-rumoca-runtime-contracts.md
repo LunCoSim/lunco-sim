@@ -80,11 +80,14 @@ validates reuse or triggers reconstruction. The maintained Rumoca revision
 supplies this cache contract, the base-class lookup context described below,
 and immutable shared class interfaces.
 The native source library is prepared in two steps with separate states.
-`LibraryLoadState` is ready as soon as the parsed source bundle is published;
-the library's namespaces come from its file names, so models compile from then
-on. `LibraryEditorIndexState` follows the editor index, which is built and read
-in the background. A failed index stays visible there and does not fail the
-library.
+`LibraryLoadState` is ready as soon as the sources are parsed: they are handed
+to the process in memory, and the library's namespaces come from its file names,
+so models compile from then on. The rest runs in the background under
+`LibraryEditorIndexState`: the parsed bundle is written first, then the editor
+index is built, written and read. A failure there stays visible and does not
+fail the library. Each file is moved into place when complete, and an earlier
+index is removed before a new bundle appears. An interruption therefore leaves a
+file missing, and the next start prepares it again.
 
 The shared declaration lookup distinguishes member types from base-class names.
 Base names are resolved before expanding the current class's inherited contents
@@ -97,9 +100,13 @@ lookups do not deep-clone the interface's members or nested headers. The existin
 file fingerprint invalidates edited facts, and retained snapshots stay isolated
 from the replacement.
 
-The native indexer parses each source once. Its flat class inventory moves nested
-declarations out of the one AST copy, rather than cloning descendants at every
-package level. Documentation comes from each qualified class's own annotation;
+The native indexer parses each source once. Its flat class inventory borrows the
+declarations of the parsed files, which it shares with the compiler. Up to four
+isolated Rumoca sessions, on at most half of the processors, resolve the classes.
+They share the parsed documents, and run on their own threads so that neither
+physics nor a compile waits for them. The entries are put in the order of the
+class names whichever session finishes first. Documentation comes from each
+qualified class's own annotation;
 there is no second documentation parse or short-name documentation map. Qualified
 class order is stable. Paired source/AST documents remain complete for session
 installation and the persisted source-snapshot bundle.

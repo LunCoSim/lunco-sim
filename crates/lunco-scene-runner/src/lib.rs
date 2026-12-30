@@ -162,8 +162,8 @@ use bevy::time::TimeUpdateStrategy;
 use lunco_api::{ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQueryResult, api_param_str};
 use lunco_api_core::{ApiErrorCode, ApiValue};
 use lunco_assets_datasets::{
-    DatasetProvisioningActive, DatasetRegistry, DatasetState, RequestDataset,
-    SceneDatasetRequirements,
+    DatasetEntry, DatasetProvisioningActive, DatasetRegistry, DatasetScope, DatasetState,
+    RequestDataset, SceneDatasetRequirements, pipeline::SettingChange,
 };
 use lunco_cosim_core::UsdSourcedCosim;
 use lunco_luncosim_simulation::LunCoSimHeadlessPlugin;
@@ -1159,8 +1159,9 @@ DIAGNOSTIC AXES (default settings match the gate profile):
                              Load a typed JSON state reference for Rhai comparisons.
     --record-signals PRIM.PORT,...
                              Write these ports to the --signals-out file, one row
-                             per fixed step. A port that the ready scene does not
-                             have ends the run before the scenario starts.
+                             per fixed step. A prim or port that the scene does
+                             not have ends the run before the scenario starts;
+                             the message lists similar names.
     --signals-out FILE       CSV file for --record-signals. It is written when the
                              run ends, also after a failure.
     --signals-window FROM,TO Keep only the steps between these simulated seconds.
@@ -2017,11 +2018,20 @@ fn scene_dataset_admission(
     }
     let mut request = Vec::new();
     let mut unavailable = Vec::new();
+    let mut outdated = Vec::new();
     for entry in requirements
         .required()
         .filter_map(|id| registry.entry(id))
         .filter(|entry| !entry.available() && entry.state.needs_request())
     {
+        // A run that may ask for the data prepares it again by itself.
+        if matches!(entry.state, DatasetState::Missing)
+            && !(may_download && entry.spec.is_pinned())
+            && let Some(changes) = entry.changed_settings()
+        {
+            outdated.push(outdated_dataset(entry, &changes));
+            continue;
+        }
         let reason = match &entry.state {
             DatasetState::Failed(error) => error.as_str(),
             DatasetState::Cancelled => "its download was cancelled",
@@ -2041,16 +2051,65 @@ fn scene_dataset_admission(
         };
         unavailable.push(format!("'{}' ({}): {reason}", entry.name, entry.id));
     }
+    let mut errors = Vec::new();
     if !unavailable.is_empty() {
-        SceneDatasetAdmission::Unavailable(format!(
+        errors.push(format!(
             "the scene needs data that is not available: {}",
             unavailable.join("; ")
-        ))
+        ));
+    }
+    if !outdated.is_empty() {
+        errors.push(format!(
+            "the scene needs data that was prepared with other settings: {}",
+            outdated.join("; ")
+        ));
+    }
+    if !errors.is_empty() {
+        SceneDatasetAdmission::Unavailable(errors.join("; "))
     } else if request.is_empty() {
         SceneDatasetAdmission::Wait
     } else {
         SceneDatasetAdmission::Request(request)
     }
+}
+
+/// What to tell about data that is on this computer but was prepared with other
+/// settings than its manifest declares now.
+fn outdated_dataset(entry: &DatasetEntry, changes: &[SettingChange]) -> String {
+    let changes = if changes.is_empty() {
+        "its recipe or the program that prepares it has changed since".to_owned()
+    } else {
+        changes
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let command = match &entry.scope {
+        DatasetScope::Twin { root, .. } => format!(
+            "luncosim datasets fetch --twin \"{}\" --dataset {}",
+            root.display(),
+            entry.key
+        ),
+        DatasetScope::Engine => {
+            format!("cargo run -p lunco-assets -- process -g {}", entry.group)
+        }
+    };
+    let sources = if entry.inputs_ready() {
+        "nothing has to be downloaded, its sources are on this computer"
+    } else {
+        "its sources are not all on this computer and have to be downloaded"
+    };
+    // Only a pinned dataset may be prepared without being asked for by hand.
+    let allow = if entry.spec.is_pinned() {
+        ", or add --datasets to allow that here"
+    } else {
+        ""
+    };
+    format!(
+        "'{}' ({}): {changes}; run `{command}` to prepare it again{allow} ({sources})",
+        entry.name, entry.id
+    )
 }
 
 /// Request the scene's missing data, or fail when this run cannot get it.
@@ -2376,6 +2435,7 @@ pub fn run() -> u8 {
     let load_waits = {
         let mut waits = 0u32;
         let mut requested_datasets = BTreeSet::new();
+        let mut signals_checked = cli.signals.is_none();
         while readiness_started.elapsed() < cli.readiness_timeout {
             if let Err(error) = hold_scenarios_closed(&mut app) {
                 eprintln!("luncosim test NO-VERDICT  scene={}  — {error}", cli.scene);
@@ -2402,6 +2462,20 @@ pub fn run() -> u8 {
                     SceneTestProcessStatus::RunnerError,
                     Some(error),
                 );
+            }
+            if !signals_checked && let Some(check) = signals::check_stage(app.world()) {
+                signals_checked = true;
+                if let Some(error) = check.refused {
+                    let error = format!("cannot record signal {error}");
+                    eprintln!("luncosim test NO-VERDICT  scene={}  — {error}", cli.scene);
+                    return finish_scene_test(
+                        &app,
+                        &cli,
+                        2,
+                        SceneTestProcessStatus::RunnerError,
+                        Some(error),
+                    );
+                }
             }
             waits += 1;
             std::thread::yield_now();
@@ -3324,7 +3398,7 @@ mod tests {
         SceneDatasetAdmission, VerificationVerdict, parse_verdict_payload, scene_dataset_admission,
     };
     use lunco_assets_datasets::{
-        AssetCatalog, DatasetRegistry, DatasetState, SceneDatasetRequirements,
+        AssetCatalog, DatasetRegistry, DatasetScope, DatasetState, SceneDatasetRequirements,
     };
     use lunco_telemetry_core::TelemetryValue;
     use std::collections::{BTreeMap, BTreeSet};
@@ -3372,6 +3446,8 @@ mod tests {
         ));
         assert!(
             error.contains("Star map")
+                && error.contains("it is not on this computer")
+                && !error.contains("other settings")
                 && error.contains("--datasets")
                 && error.contains("luncosim datasets fetch --twin"),
             "{error}"
@@ -3413,6 +3489,102 @@ mod tests {
             &asked,
         ));
         assert!(error.contains("host unreachable"), "{error}");
+    }
+
+    #[test]
+    fn data_prepared_with_other_settings_is_not_called_missing() {
+        let twin = tempfile::tempdir().unwrap();
+        let scope = DatasetScope::Twin {
+            source_identity: "site".into(),
+            authority: None,
+            display_name: "Site".into(),
+            root: twin.path().to_path_buf(),
+        };
+        let cache = scope.local_cache_root();
+        let bundle = cache.join("dem.v1");
+        std::fs::create_dir_all(&bundle).unwrap();
+        std::fs::write(
+            bundle.join(lunco_assets_datasets::pipeline::RECEIPT),
+            format!(
+                r#"
+key = "{0}"
+declaration = "{0}"
+[inputs]
+source = "{0}"
+[[steps]]
+id = "crop"
+input = "source"
+[steps.config]
+kind = "dem"
+output = "crop"
+window_m = 4000.0
+[[artifacts]]
+path = "dem.tif"
+sha256 = "{0}"
+"#,
+                "0".repeat(64)
+            ),
+        )
+        .unwrap();
+        let admission = |may_download: bool, pin: Option<String>| {
+            let catalog: AssetCatalog = serde_json::from_value(serde_json::json!({
+                "dem": {
+                    "name": "Height map",
+                    "url": "https://example.invalid/dem.tif",
+                    "dest": "dem.tif",
+                    "sha256": pin,
+                    "process": {
+                        "kind": "pipeline",
+                        "output": "dem.v1",
+                        "pipeline": {
+                            "steps": [{
+                                "id": "crop",
+                                "input": "source",
+                                "kind": "dem",
+                                "output": "crop",
+                                "window_m": 6000.0,
+                            }],
+                            "artifacts": [{"from": "crop", "path": "dem.tif", "kind": "dem"}],
+                        },
+                    },
+                },
+            }))
+            .unwrap();
+            let mut registry = DatasetRegistry::default();
+            assert_eq!(registry.register_scoped(catalog, "site", scope.clone()), 1);
+            let id = registry.entries()[0].id.clone();
+            let mut requirements = SceneDatasetRequirements {
+                scene: Some(bevy::prelude::Entity::PLACEHOLDER),
+                ..Default::default()
+            };
+            requirements.artifacts.insert(id, Default::default());
+            scene_dataset_admission(&requirements, &registry, may_download, &BTreeSet::new())
+        };
+        let outdated = |admission| match admission {
+            SceneDatasetAdmission::Unavailable(error) => {
+                assert!(
+                    error.contains("prepared with other settings")
+                        && error.contains("crop.window_m was 4000.0, now 6000.0")
+                        && error.contains("luncosim datasets fetch --twin")
+                        && error.contains("--dataset dem")
+                        && !error.contains("not on this computer and this run"),
+                    "{error}"
+                );
+                error
+            }
+            other => panic!("expected outdated data, got {other:?}"),
+        };
+
+        let error = outdated(admission(false, None));
+        assert!(error.contains("have to be downloaded"), "{error}");
+        std::fs::write(cache.join("dem.tif"), b"heights").unwrap();
+        let error = outdated(admission(true, None));
+        assert!(error.contains("nothing has to be downloaded"), "{error}");
+        // A pinned dataset is prepared again by the run itself.
+        assert!(matches!(
+            admission(true, Some("0".repeat(64))),
+            SceneDatasetAdmission::Request(_)
+        ));
     }
 
     #[test]

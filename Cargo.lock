@@ -8171,6 +8171,7 @@ dependencies = [
  "lunco-command-contracts",
  "lunco-core",
  "lunco-core-runtime",
+ "lunco-luncosim-core",
  "lunco-port-core",
  "lunco-render",
  "lunco-status-core",
@@ -10433,6 +10434,7 @@ dependencies = [
  "lunco-workspace",
  "serde",
  "serde_json",
+ "tempfile",
  "workspace-hack",
 ]
 

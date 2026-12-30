@@ -61,6 +61,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [features]
 datasets = ["lunco-luncosim-runtime/datasets"]
 ui = [
