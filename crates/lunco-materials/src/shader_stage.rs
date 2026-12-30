@@ -195,6 +195,11 @@ mod tests {
             (
                 surface,
                 ShaderStage::Volume,
+                Err(ShaderStageError::VolumeWithFragment),
+            ),
+            (
+                "// light_along\nfn helper() {}",
+                ShaderStage::Volume,
                 Err(ShaderStageError::MissingVolumeFunction),
             ),
             (
