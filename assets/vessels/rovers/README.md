@@ -80,9 +80,9 @@ but an order on `Body` that omits the scale leaves a 1 m cube). A mounted
 battery is a child of the rover's single rigid body, so do not add a second
 `PhysicsRigidBodyAPI` or a joint for it.
 
-Rovers with a `power` variant select `battery` by default; the ideal bus
-(`power = "infinite"`) is an explicit choice for scenes that study traction
-without an energy budget. The skid and six-wheel rovers centre the nominal pack
+The skid, six-wheel and rocker-bogie rovers select `power = "battery"` by default;
+`ackermann_rover.usda` selects the ideal bus, `power = "infinite"`. Use the ideal
+bus to study traction without an energy budget. The skid and six-wheel rovers centre the nominal pack
 in their chassis. Rocker-bogie uses a `0.8 × 0.3 × 1.2 m` case in its
 `1.9 × 0.5 × 1.5 m` body, and the compact Rucheyok (2 × 0.6 × 3 m body on
 0.4 m wheels) mounts the nominal pack at `(0, 0.15, 0)`.

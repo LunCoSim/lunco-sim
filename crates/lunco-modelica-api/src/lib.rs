@@ -382,7 +382,7 @@ impl ApiQueryProvider for ListLibraryProvider {
     }
 }
 
-// ─── ListCompileCandidates (spec 033 P0) ───────────────────────────────
+// ─── ListCompileCandidates ───────────────────────────────
 
 struct ListCompileCandidatesProvider;
 
@@ -565,7 +565,7 @@ fn bounds_api_value(b: &lunco_experiments::RunBounds) -> ApiValue {
     })
 }
 
-// ─── CompileStatus (spec 033 P0) ───────────────────────────────────────
+// ─── CompileStatus ───────────────────────────────────────
 
 struct CompileStatusProvider;
 
@@ -1143,7 +1143,7 @@ impl ApiQueryProvider for GetExperimentResultProvider {
     }
 }
 
-// ─── GetDocumentSource (spec 033 P0, US 1.6) ───────────────────────────
+// ─── GetDocumentSource ───────────────────────────
 
 struct GetDocumentSourceProvider;
 
@@ -1274,7 +1274,7 @@ impl ApiQueryProvider for GetShareLinkProvider {
     }
 }
 
-// ─── DescribeModel (spec 033 P1, structural extension) ────────────────
+// ─── DescribeModel ────────────────
 //
 // Returns the structural picture of one class within a doc:
 // class_kind, extends, components (subinstances), connections (wiring),
@@ -1492,7 +1492,7 @@ fn component_info_api_value(c: &lunco_modelica_ast::ast_extract::ComponentInfo) 
     })
 }
 
-// ─── SnapshotVariables (spec 033 P1) ───────────────────────────────────
+// ─── SnapshotVariables ───────────────────────────────────
 
 struct SnapshotVariablesProvider;
 
@@ -1536,7 +1536,7 @@ impl ApiQueryProvider for SnapshotVariablesProvider {
 
         // Doc must exist before we go fishing for the entity. A doc with
         // no linked entity (compile not run yet) is not an error per
-        // spec 033 US 4 #3 — return an empty payload with `t: null` so
+        // return an empty payload with `t: null` so
         // the agent can detect the gap programmatically.
         let registry = world.resource::<ModelicaDocuments>();
         if registry.host(doc_id).is_none() {
@@ -1630,7 +1630,7 @@ impl ApiQueryProvider for SnapshotVariablesProvider {
     }
 }
 
-// ─── FindModel (spec 033 P3) ───────────────────────────────────────────
+// ─── FindModel ───────────────────────────────────────────
 //
 // Cross-source fuzzy search. Scans bundled examples, the active
 // Twin's documents, the source-library index, and currently-open documents,

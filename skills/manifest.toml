@@ -11,7 +11,7 @@ name = "luncosim-onboarding"
 category = "orientation"
 primary_for = ["where to start", "how skills work", "what LunCoSim can do"]
 defer_to = ["repo-map", "capability-discovery"]
-evidence = "skills/START-HERE.md"
+evidence = "skills/luncosim-onboarding/SKILL.md"
 
 [[skills]]
 name = "repo-map"
@@ -121,7 +121,7 @@ evidence = "skills/assembly-quality/SKILL.md"
 [[skills]]
 name = "interactive-component-authoring"
 category = "authoring"
-primary_for = ["component-by-component Editor authoring", "interactive assembly cycle"]
+primary_for = ["split a model into components", "source dimensions before geometry", "component-by-component build"]
 defer_to = ["edit-usd-assembly", "assembly-quality", "author-usd-component"]
 evidence = "skills/interactive-component-authoring/SKILL.md"
 
@@ -256,7 +256,7 @@ name = "deep-audit"
 category = "architecture"
 primary_for = ["workspace audit"]
 defer_to = ["subagent-batches", "luncosim-architecture"]
-evidence = "docs/reviews/"
+evidence = "skills/deep-audit/SKILL.md"
 
 [[skills]]
 name = "subagent-batches"
@@ -277,7 +277,7 @@ name = "performance-profiling"
 category = "performance"
 primary_for = ["FPS", "Tracy", "periodic stalls"]
 defer_to = ["inspect-simulation", "deep-audit"]
-evidence = "docs/reviews/open-400fps-performance-handover.md"
+evidence = "skills/performance-profiling/SKILL.md"
 
 [[skills]]
 name = "mcp-integration"

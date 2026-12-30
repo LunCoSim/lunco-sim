@@ -56,7 +56,7 @@ Key rules:
 
 | Verb | Effect |
 |---|---|
-| `CompileModel` / `CompileActiveModel` | Compile only, idempotent (skip if compiled & clean unless `force`). Never plays |
+| `CompileModel` | Compile only, idempotent (skip if compiled & clean unless `force`). Never plays |
 | `RunActiveModel` | Compile-if-stale, then play |
 | `ResumeActiveModel` | Unpause (no compile) |
 | `PauseActiveModel` | Pause |
@@ -132,15 +132,15 @@ document via `DocumentId`) and render from the shared document:
 ```
 
 `WorkbenchState.selected_entity` is the selection bridge — any
-context (library browser, 3D viewport click, colony tree) can set
+context (package browser, 3D viewport click) can set
 it to open the Modelica editor for any entity.
 
 ### Diagram panel
 
 The diagram panel is a **`lunco-canvas` view over the document**:
 
-- On every frame, if `doc.generation()` advanced past `last_seen_gen`,
-  rebuild the canvas scene from the cached AST (synchronous — sub-millisecond).
+- When the document generation changes, a background task projects the canvas
+  scene from the AST. The panel shows the previous scene until it finishes.
 - User actions (drag from palette, draw wire, drag to move, right-click
   delete) emit AST ops. The outer render loop drains them and applies
   to the document.
@@ -156,22 +156,26 @@ The diagram panel is a **`lunco-canvas` view over the document**:
 Text-backed editor with IDE-standard **debounced commit**:
 
 - Per-keystroke → local buffer only
-- ~350 ms idle (or focus-loss) → `ReplaceSource` to the document
-- Diagram panel sees the generation bump on its next frame → rebuild
-
-Word-wrap is toggleable at the top of the panel (default off — long
-lines scroll horizontally, matching VS Code's default).
+- ~350 ms idle → `EditText` with the changed range to the document
+- The generation bump starts a new diagram projection
 
 ### Panel Layout
 
-| Panel | ID Pattern | Position | Purpose |
-|-------|-----------|----------|---------|
-| Library Browser | `library_browser` | Left dock | File navigation, drag `.mo` files |
-| Code Editor | `modelica_preview` | Center tab | Source code editing, compile & run |
-| Diagram | `modelica_diagram_preview` | Center tab | Component block diagram (`lunco-canvas`) |
-| Telemetry | `modelica_inspector` | Right dock | Parameters, inputs, variable toggles |
-| Console | `modelica_console` | Bottom dock | Messages of compiling, saving and opening models (HTML) |
-| Diagnostics | `modelica_diagnostics` | Bottom dock | Findings of the active model; a press opens the source line (HTML) |
+| Panel | ID | Purpose |
+|-------|-----------|---------|
+| Model tab | `modelica_model_view` | One open model; hosts the code, diagram, icon and documentation views |
+| Code | `modelica_code` | Source editing |
+| Diagram | `modelica_diagram` | Component block diagram (`lunco-canvas`) |
+| Component palette | `modelica_component_palette` | Components to place in the diagram |
+| Diagram inspector | `modelica_diagram_inspector` | The selected diagram component |
+| Telemetry | `modelica_inspector` | Parameters, inputs, variable toggles |
+| Experiments | `modelica_experiments` | Batch runs and their setup |
+| Console | `modelica_console` | Messages of compiling, saving and opening models |
+| Diagnostics | `modelica_diagnostics` | Findings of the active model; a press opens the source line |
+| Journal | `modelica_journal` | Document changes |
+
+The HTML pages of these panels are declared in
+`assets/ui/surfaces/modelica.json`.
 
 Users can drag, split, tab, and float panels freely. Layout persists via `lunco-workbench` persistence.
 
@@ -181,6 +185,7 @@ Users can drag, split, tab, and float panels freely. Layout persists via `lunco-
 |--------|--------|-------------|
 | `lunica` | Desktop | Full Modelica workbench with all panels |
 | `lunica` | wasm32 | Web version (Modelica work in a dedicated Web Worker) |
+
 The headless Modelica tools are split between the compiler host and the native
 asset/tool package:
 
@@ -226,7 +231,7 @@ roots, Editor documents, or scene composition.
 
 ## Key Dependencies
 
-- `rumoca-compile`, `rumoca-phase-parse` — Modelica compilation and parsing (Rumoca 0.10.4)
+- `rumoca-compile`, `rumoca-phase-parse` — Modelica compilation and parsing (upstream Rumoca, pinned by revision in the root `Cargo.toml`)
 - `lunco-workbench` — docking, persistence, panel system
 - `lunco-canvas` — interactive diagram rendering substrate
 - `lunco-viz` — shared line and multi-series trajectory rendering

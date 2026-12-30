@@ -1,49 +1,30 @@
 # Propulsion plume model and rendering
 
-`LunCo.Propulsion.computeFreeJetProfile` owns a reduced, forward, supersonic
-ideal-gas streamtube. `computePlumePhotometry` handles per-nozzle normalization
-and optical estimates. `PlumePhotometry` and `RCSJet` expose the same field to
-USD. Modelica owns all continuous math and transported distance; Rhai authors
-connections and supplies test stimuli. Rust's existing Modelica, USD, scalar
-port and material mechanisms are sufficient. No plume-specific Rust is needed.
+> Status: Active · Audience: contributors on propulsion models, plume rendering and lander assets
 
-The Twin and shared asset library form one interface revision. Deploy the
-updated BellNozzle, plume models, package order, shader and authored connections
-together. An older library cannot resolve `gamma_out`/`exit_lip_angle_rad`;
-an intermediate Twin using `flow_phase_m` also needs the current phase pair.
-Do not add substitute gas values or compatibility outputs to conceal a mixed
-deployment.
+`LunCo.Propulsion.computeFreeJetProfile` is a reduced model of a supersonic jet: an
+ideal-gas stream tube. `computePlumePhotometry` estimates the light of one nozzle.
+`PlumePhotometry` and `RCSJet` give both to USD as ports. Modelica owns all the
+mathematics, USD connects it, and generic shader ports carry it to the GPU. No Rust is
+specific to plumes.
 
-The upstream chamber uses a limiting-reactant mass balance: reacting fuel is
-`min(fuel_flow, oxidizer_flow/O_F)`, and useful mixture fraction is reacting
-propellant divided by total delivered flow. Chemical heat uses reacting fuel.
-O/F remains a diagnostic, rather than an unbounded feedback variable in the
-pressure solve when fuel runs out. The nominal stoichiometric point is
-unchanged; off-design performance is a reduced study model, not equilibrium
-chemistry. Both reservoir-depletion gates must exercise the coupled feed.
+The chamber burns the limiting reactant: reacting fuel is
+`min(fuel_flow, oxidizer_flow/O_F)`, and only reacting fuel gives heat. O/F is a
+diagnostic, never a feedback variable. Off-design results are a study model, not
+equilibrium chemistry.
 
 ## Gas model
 
-Inputs are delivered thrust F, mass flow mdot, effective Isp velocity, exit radius
-r_e, exit Mach M_e, gamma, gas constant R and ambient pressure p_a. BellNozzle
-and the plume share `supersonicExitMach`, the bracketed supersonic inverse of
-the [isentropic area-Mach relation](https://www.grc.nasa.gov/WWW/BGH/isentrop.html).
-Nozzle contour supplies the exit wall tangent. Effective Isp velocity includes
-pressure thrust; it must not be substituted for gas speed:
+Inputs: delivered thrust F, mass flow mdot, exit radius r_e, exit Mach M_e, gamma, gas
+constant R and ambient pressure p_a. `BellNozzle` and the plume share
+`supersonicExitMach`, the inverse of the
+[area-Mach relation](https://www.grc.nasa.gov/WWW/BGH/isentrop.html). The nozzle contour
+gives the wall angle at the exit. The effective Isp velocity includes pressure thrust, so
+never use it as the gas speed.
 
-The inverse starts from a near-sonic estimate and applies safeguarded Newton
-steps to the logarithmic area residual. It retains the supersonic Mach bracket
-and uses bisection when a Newton step would leave that bracket. The area-Mach
-relation and supersonic root are unchanged.
-
-Station radii and their Mach roots depend on nozzle geometry and, in air, on
-the ratio of ambient to exit pressure (see "In air"). The
-`computeFreeJetGeometry` owner computes that ten-value station vector once for
-`RCSJet` parameters and at each `PlumePhotometry` 60 Hz geometry sample. The
-profile calculation consumes that vector during Modelica residual evaluation;
-current thrust, flow, temperature, density and emission still use the current
-simulation state. A changed `PlumePhotometry` geometry input therefore takes
-effect on the cached station radii and Mach values at the next sample boundary.
+`computeFreeJetGeometry` gives the station radii and Mach numbers. `PlumePhotometry`
+samples them at 60 Hz, so a changed geometry input acts at the next sample; thrust, flow
+and temperature act at once.
 
 ```
 A_e = pi*r_e^2
@@ -54,20 +35,16 @@ T0  = T_e*(1 + (gamma-1)*M_e^2/2)
 h0  = u_e^2/2 + gamma*R*T_e/(gamma-1)
 ```
 
-The opening closure is explicit: a finite exit disk plus transverse thermal
-spread (two transverse degrees of freedom, each with assumed variance R*T_e)
-and the geometric lip direction:
+The jet widens by thermal spread and by the wall angle:
 
 ```
 r(z) = sqrt(r_e^2 + 2*(z/(sqrt(gamma)*M_e))^2) + z*tan(lip_angle)
 ```
 
-This is an engineering spreading closure, not a Prandtl-Meyer or CFD solution.
-Five stations at z/L = [0, 1/16, 4/16, 9/16, 1] resolve the near-nozzle gradient.
-At each station the supersonic area relation gives M; constant stagnation
-enthalpy gives T and u; `rho = mdot/(pi*r^2*u)` closes mass. Outputs include
-station radius, density, temperature, speed and engineering residuals. The
-thrust residual also compares F against mdot times effective Isp velocity.
+This is an engineering closure, not a CFD or Prandtl-Meyer solution. Five stations at
+z/L = [0, 1/16, 4/16, 9/16, 1] hold radius, density, temperature and speed. Constant
+stagnation enthalpy gives T and u, and `rho = mdot/(pi*r^2*u)` closes mass. Residuals of
+mass, energy and thrust are outputs.
 
 ### In air
 
@@ -117,203 +94,98 @@ Where this stops being valid:
   the ambient density is not an input.
 - Afterburning of fuel-rich exhaust in air is not modelled.
 
-`Propulsion.Examples.JetFromDenseAirToVacuum` runs one nozzle from two
-atmospheres to vacuum and checks that the jet widens without a break; the scene
-test `plume_dense_air` runs it in the engine.
+Gate: `plume_dense_air`, with `Propulsion.Examples.JetFromDenseAirToVacuum`.
 
-L is an explicit rendering observation horizon, default 20 exit radii. Vacuum
-exhaust does not physically stop there. The model rejects invalid gas/nozzle
-parameters and positive thrust without flow. Zero thrust produces no modeled hot gas, including residual
-unburnt feed during shutdown; the propulsion owner still drains that feed.
-It does not predict rarefied backflow, chemistry, resolved shocks, the gas
-state of the air mixed in, interaction between adjacent jets, or plume-surface
-interaction.
-NASA's [plume-surface interaction overview](https://www.nasa.gov/plume-surface-interaction/)
-illustrates why those are separate physical problems.
+### Limits of the gas model
+
+L is the length that is drawn, 20 exit radii by default; real exhaust in vacuum does not
+stop there. Invalid gas or nozzle values, and thrust without flow, are rejected. Zero
+thrust gives no hot gas. Not modelled: rarefied backflow, chemistry, shocks, mixed air,
+jets that meet, and
+[plume-surface interaction](https://www.nasa.gov/plume-surface-interaction/).
 
 ## Optical approximation and GPU boundary
 
-The radiative estimate is `P_rad = eta_rad*mdot*h0`. The optically thin emission
-profile is weighted by rho squared and normalized to P_rad by eight-point Gauss-Legendre quadrature over the
-piecewise-linear radius and log-linear emissivity field. Independent composite
-Simpson integration verifies that budget. Positive log interpolation resolves
-the steep density-squared falloff without bright axial station bands. Radiation is passive postprocessing
-of the gas solution: its small energy loss is neglected in the adiabatic gas
-state. The owner requires eta_rad <= 0.01 to bound this neglected term to 1%. Defaults eta_rad = 0.0002 (main), 0.00005 (RCS), efficacy = 200 lm/W,
-R = 300 J/(kg K), and the fuel-family RGB palette are **uncalibrated study
-assumptions**. They are not a combustion spectrum, blackbody law, or measured
-Griffin radiometry. Calibration needs species/temperature/emission data.
+Radiated power is `P_rad = eta_rad*mdot*h0`. Emission is weighted by density squared and
+normalized to P_rad. The gas does not lose this energy, so the model requires
+eta_rad <= 0.01.
 
-USD connects the physical scalar outputs to a unit Cylinder's scale/center and
-to `plume.wesl` on the material's `outputs:volume`. The nozzle is at local y=-0.5 after its 180 degree rotation;
-exhaust expands downstream. The cylinder is an invertible render bound, never
-a collider or force-actuator frame. Keep a shared RCS actuator on its original
-mount and put its visual volume in a child, so volume scaling cannot change
-force position or direction.
+The defaults are **uncalibrated study assumptions**: eta_rad 0.0002 (main) and 0.00005
+(RCS), efficacy 200 lm/W, R = 300 J/(kg K), and the colours of the fuel family. They are
+not measurements of any engine.
 
-The existing shader-port adapter validates and lowers Modelica f64 values to GPU
-f32 uniforms. One Cylinder and one material integrate both optical components.
-The shader interpolates the five stations, converts ray length to metres, and
-integrates isotropic `j*efficacy/(4*pi)` in cd/m2 with camera exposure. Output is
-additive RGB with zero alpha. `core_fraction` partitions the field between the
-outer profile and `core_width`; their normalized radial weights have unit
-cross-sectional mean. Each component retains its hot/edge colour parameters.
-`fade_start` is the share of the length after which the light fades to nothing at the end:
-0.85 by default, less for a long soft exhaust.
+**Volume.** USD connects the outputs to a unit `Cylinder` and to `plume.wesl` on the
+material's `outputs:volume`. The nozzle is at local y = −0.5. The cylinder only bounds
+the drawing; it is never a collider or a force frame. Keep an RCS actuator on its mount
+and put the visual volume in a child, so that scaling cannot move the force.
 
-`plume_emission` in `plume_field.wesl` gives the light of one point, in cd/m2 per
-metre. The fragment marches it for the rasterizer. The path tracer reads it through
-`medium_at` ([Media given as functions](50-usd-driven-visuals.md#media-given-as-functions)):
-the plume emits and has no extinction, so its majorant is zero. A mirror then shows the
-flame, and surfaces near it are lit by it. `PlumeLight` gives the same light in the
-rasterizer, which does not light surfaces with a volume. It names the flame in
-`rel lunco:light:standsFor`, and the path tracer leaves the lamp out while it traces that
-flame. Author the relationship on every lamp that represents a plume. `VolumeLightAPI` on the
-flame makes the path tracer sample it as a light, which removes most of the noise of its light.
+**Shader.** The shader adds light and has no extinction. `core_fraction` and `core_width`
+split the light between core and outer jet. `fade_start` is the share of the length
+after which the light fades, 0.85 by default. Noise and fade reduce the shown light, so
+the picture does not conserve P_rad exactly.
 
-The coherent lateral displacement is a function of axial position and the
-Modelica phase only. It translates each cross-section without changing its area.
-Its magnitude is bounded by the remaining observation-envelope radius, so the
-raster bound encloses the complete emitted support. Three-dimensional noise is
-bounded attenuation shared by both components. Attenuation and the explicit
-tail fade reduce the displayed radiant estimate; they do not conserve its exact
-integral. The underlying unattenuated field remains normalized to Modelica's
-radiative estimate. Numerical ray integration has a separate approximation error.
+**Path tracer.** It reads the same `plume_emission` function
+([Media given as functions](50-usd-driven-visuals.md#media-given-as-functions)), so
+mirrors show the flame and surfaces are lit by it. The rasterizer cannot light surfaces
+with a volume, so `PlumeLight` adds a lamp there. Author `rel lunco:light:standsFor` on
+every such lamp, naming its flame: the path tracer then leaves the lamp out.
+`VolumeLightAPI` on the flame removes most of the noise.
 
-`seed` is an authored, per-emitter scalar with default zero. Vehicle instances
-choose stable seeds on the bound `Shader.inputs:seed`; GPU instance allocation
-never determines appearance. An unconnected `Gprim.inputs:seed` does not feed
-a material uniform. Shared stock RCS tints use small local Material references
-with a seed override, so each emitter keeps its identity without copying the
-shader or its physical model.
-Modelica publishes a bounded sine/cosine phase over a 1024-exit-radius period.
-Both axial displacement and 3D attenuation wrap their integer lattices.
-Attenuation frequency is rounded to 1/1024 cell per exit radius so the transport
-period contains whole cells. Two optical noise bands need two 3D evaluations
-per accepted ray sample; neither band crossfades two full noise fields. The
-wrapped cubic interpolant joins values and slopes, so pause and transport rate use the simulation clock without a render-clock mirror.
+**`seed`.** Author a different `Shader.inputs:seed` for each emitter, zero by default. An
+unconnected `Gprim.inputs:seed` does nothing.
 
-`steps` is a total ray ceiling, clamped to 16--512. The shared visual requests
-128. Clip all four station intervals to opaque depth first, estimate sampling
-demand from metric path length and core radius, then distribute the available
-samples proportionally with a cumulative partition. Every nonempty interval gets
-at least one sample; the sum cannot exceed the ceiling. Each interval uses its
-actual `ds`. This is a bounded numerical approximation, not an exact power
-conservation claim. Compare the selected budget with a higher-budget reference
-for close, end-on and side views before changing authored quality.
+**`steps`.** The most samples per ray, 16 to 512; the shared material asks for 128.
+Compare with a higher value in close, end-on and side views before changing it.
 
-The reusable stock lander's passive model is `/DescentLander/PlumePhotometry`,
-separate from rendered geometry and from the main propulsion model partition.
-The `engine_exhaust` authoring helper wires one volume and one local light.
+**Movement.** The phase comes from Modelica as a sine and cosine pair, so the plume
+follows simulation time and pause.
 
-The reusable rocket visual anchors this point-light proxy at the nozzle exit
-(the unscaled Exhaust frame), independently of the observation volume. Its world position therefore stays at the nozzle as the
-envelope length changes or intersects terrain during landing. Luminous power
-still comes from photometry, including extinction at zero delivered energy.
-The ground illumination is an approximation, not resolved plume-surface radiation.
+The stock lander's model is `/DescentLander/PlumePhotometry`, apart from geometry and
+main propulsion. The `engine_exhaust` helper wires one volume and one lamp. The lamp is
+fixed at the nozzle exit, whatever the length of the plume. Light on the ground is an
+approximation.
 
 ## Exit filling and hot nozzle walls
 
-Both optical components start across the physical exit disk. The near-exit radial
-distribution is `(45/32)*(1-r^8)^2`, with unit disk mean. Over four exit radii
-it blends into the existing normalized downstream core distribution and its
-authored width. Advected intermittency develops over that same distance rather
-than cutting holes into the exit plane. This changes optical distribution, not
-the gas density, mass flow, or available radiant power. Increasing apparent
-density by inventing extra propellant is not an optical fix.
+The light fills the whole exit disk and blends into the downstream profile over four exit
+radii. This changes only the distribution of light. Do not make a plume look denser by
+adding propellant.
 
-`NozzleWallThermal` estimates throat, middle and exit-wall temperatures using
-three existing `ThermalMass` components and connected heat-exchange boundaries.
-The bell design supplies geometry and gamma. Frustum areas follow its contour;
-gas recovery temperatures use local isentropic Mach numbers. Film transfer uses
-the Bartz area dependence `(Ae/A)^0.9`, with an authored exit reference
-coefficient. This is a reduced axial closure, not the full Bartz correlation.
-Axial conduction transfers heat between zones. The exposed outer surface
-radiates to the environment; the inner wall is heated by the gas rather than
-being counted as a second cold-space radiator. Total heating remains capped
-by the same authored fraction of jet power. The observer is passive: it does not yet feed wall heat
-loss back into the chamber solution. Its heat capacity, areas, recovery factor,
-film coefficient and mounting conductance require hardware calibration; the
-defaults are explicitly study assumptions, not measured Griffin properties.
+`NozzleWallThermal` estimates throat, middle and exit wall temperatures. Heat transfer
+follows Bartz' area dependence `(Ae/A)^0.9` from an authored exit coefficient; it is not
+the full correlation. Heat flows between the zones, and the outer surface radiates. Total
+heating is limited to an authored share of jet power. The wall does not cool the chamber
+gas. Its heat capacity, areas and coefficients are study assumptions.
 
-The opaque `thermal_metal.wesl` material interpolates the three wall temperatures
-at their actual local axial positions using the same nozzle length. It converts
-the resulting temperature to visible
-emission through the shared `blackbody_radiance.wesl` approximation of Planck's
-law and CIE 1931 quadrature (400--700 nm, 20 nm spacing,
-[CIE 2019 data](https://doi.org/10.25039/CIE.DS.xvudnb9b)). The shader interpolates
-temperature before the nonlinear conversion and multiplies by emissivity.
-`scripts/render/generate_blackbody_radiance.py` owns the spectral data and
-reproducibly generates piecewise Chebyshev coefficients for log(XYZ/T) in
-reciprocal temperature. The final interval extends to the Rayleigh--Jeans limit.
-Its float32 comparison requires relative XYZ error below 0.02% over 256--1e9 K
-and across interval boundaries. The explicit cutoff below 256 K omits less than
-4e-24 cd/m2 per XYZ component. There is no per-pixel wavelength loop or GPU
-lookup-resource lifetime. Temperature and emissivity retain the explicit GPU
-narrowing boundary; Modelica thermal state and diagnostics stay double precision.
-The reported `wall_temperature_k` is a heat-capacity weighted mean, not the
-hot-zone temperature. Cold metal stays dark. Hot metal can remain luminous
-after delivered thrust and plume light have reached zero. This is a surface
-emission model, not ray-traced indirect lighting or a combustion spectrum.
-
-Run `scenes/tests/nozzle_wall_thermal.usda` for native warm-up, shutdown,
-cooling, power bounds, independent stored-energy integration and the real GPU
-temperature/emissivity wires. Inspect a powered and cooling vehicle view as
-well: this mathematical fixture alone does not establish a convincing nozzle.
+`thermal_metal.wesl` interpolates the three temperatures and converts them with
+`blackbody_radiance.wesl`, Planck's law on the CIE 1931 observer
+([CIE 2019 data](https://doi.org/10.25039/CIE.DS.xvudnb9b)). That file is generated by
+`scripts/render/generate_blackbody_radiance.py`; do not edit it. Its error is below 0.02%
+from 256 K to 1e9 K, and it is zero below 256 K. `wall_temperature_k` is a mean, not the
+hottest zone. Hot metal can glow after the engine stops.
 
 ## Opaque occlusion
 
-The cylinder is a rasterization bound, not a gas surface. Testing its front face
-against the depth buffer does not stop a ray from integrating behind a leg
-inside the bound. Conversely, testing an inside-camera exit face can reject
-foreground gas because that face lies behind a solid object.
+`plume.wesl` is a [volume shader](50-usd-driven-visuals.md#what-a-volume-shader-is). It
+draws the far side of the cylinder without a depth test and stops each ray at the first
+solid surface, for each MSAA sample. Do not test the cylinder's own faces against depth:
+the front face lets the ray continue behind a leg, and the far face hides gas in front of
+one.
 
-`plume.wesl` is a volume shader ([What a volume shader is](50-usd-driven-visuals.md#what-a-volume-shader-is)).
-The renderer enables Bevy's native `DepthPrepass` on 3D views while a volume is drawn, including preview
-and alternate cameras. It retires only prepasses it supplied; explicit prepasses stay with their
-caller. Live uniform writes do not rescan the scene.
-
-The pipeline draws the far side of the bound, without depth test or depth writes. The shader uses one
-centre ray for each fragment. `solid_samples` gives the distance to the solid part for each covered MSAA
-sample. Station intervals stop at the farthest covered
-exit. Within each integration segment, the shader averages the exact visible
-length fractions over covered samples; the rasterizer still applies the
-proxy's coverage. The material field is evaluated once, with visibility in
-[0,1], rather than once for every sample. This is centre-ray antialiasing with
-sample-specific depth limits, not supersampling the gas field.
-
-`sample_index` would force per-sample invocation when its result affects
-output ([WGSL built-in contract](https://www.w3.org/TR/WGSL/#sample-index-builtin-value)).
-`sample_mask` preserves coverage and also works on backends that supply a
-single-bit invocation mask; the performance gain is backend-dependent. The
-fixed array covers Bevy's supported 1/2/4/8 sample modes. Reverse-Z clear depth
-does not invent an opaque surface. Perspective and orthographic rays use their
-native projections. Before the depth pass is available, the engine draws no
-volume.
-
-This clips against opaque and alpha-masked geometry in the native prepass. It does not implement
-transparent-surface extinction or ordered refractive volumes. Lens bloom can
-still spread light across a silhouette after compositing; it is distinct from
-integrating hidden gas.
+Clipping works against opaque and alpha-masked geometry, not transparent surfaces. No
+volume is drawn before the depth pass exists. Bloom can still cross a silhouette.
 
 ## Acceptance
 
-Run `rocket_engine_plume_defaults.usda` through the production editor scene
-runner. Its Rhai observer independently checks mass, stagnation energy,
-pressure-thrust separation, emissivity integration, similarity, flow scaling,
-transport and zero-flow darkness. Run `lander_plume_activity.usda` for the real
-valve/feed and shader-port boundary, `rcs_feed_starvation.usda` for both
-reactants, and the owning Twin's engine-out/depletion gates. Inspect powered,
-partial and idle main/RCS views in a windowed runtime and check GPU diagnostics.
-A numeric gate alone does not establish visual quality or flight accuracy.
+| Run | Covers |
+|---|---|
+| `rocket_engine_plume_defaults.usda` | mass, energy, thrust, emission budget, scaling, darkness at zero flow |
+| `lander_plume_activity.usda` | real valve, feed and shader ports |
+| `rcs_feed_starvation.usda` | loss of either reactant |
+| `nozzle_wall_thermal.usda` | warm-up, cooling, power limits, stored energy |
+| `scripts/api/test_plume_depth.py --output <dir> --quality high`, then `low` | occluders and a camera inside the plume |
+| `scripts/api/test_plume_field_contract.py --output <dir>` | GPU field, with a control that must fail |
+| `python3 scripts/render/generate_blackbody_radiance.py` | generated file against the reference |
 
-Run `scripts/api/test_plume_depth.py --output <directory> --quality high` and
-repeat with `--quality low`. The visible graphics fixture verifies front,
-embedded and rear occluders and an inside-volume camera in both projections.
-It disables bloom only to isolate geometric clipping in its pixel verdicts.
-
-Run `python3 scripts/render/generate_blackbody_radiance.py` to check generated
-source and the independent spectral reference, including a perturbed-coefficient
-negative control. Run `scripts/api/test_plume_field_contract.py --output <dir>`
-for native GPU spectral samples, radial normalization, support, phase wrapping
-and total-budget partitioning; it requires green/red/green pixel controls.
+Also look at main and RCS plumes at full, partial and zero thrust, and at a cooling
+nozzle, in a window. Numbers alone do not prove the picture or flight accuracy.

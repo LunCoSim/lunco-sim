@@ -82,7 +82,7 @@ pub fn configure_gizmo_overlay(mut store: ResMut<bevy::gizmos::config::GizmoConf
 /// Sync `PhysicsArrows` onto every rigid body when the global toggle
 /// flips on; remove it when the toggle flips off. Runs every frame
 /// but bails early when settings are stable AND no new bodies need
-/// marking — frame-discipline gate per `AGENTS.md` §7.1.
+/// marking — frame-discipline gate per `docs/architecture/42-ui-frame-discipline.md`.
 pub fn auto_mark_dynamic_bodies(
     settings: Res<DiagnosticVisualStore>,
     mut commands: Commands,

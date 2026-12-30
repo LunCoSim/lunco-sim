@@ -1,135 +1,94 @@
 ---
 name: luncosim-onboarding
-description: Help a new LunCoSim user or AI agent choose the right skill, understand the Twin/USD/Modelica/Rhai/SysML/Python boundaries, install or connect MCP, and start a source or installed build. Use for questions like “where do I start”, “what can LunCoSim do”, “how do skills work”, or “which format/tool should I use”.
+description: >
+  Start working with LunCoSim: choose the right skill and file format, set up a
+  terminal, tell the installed app, the checkout and the running binary apart, and take
+  a change from a worktree through a preview to a draft pull request. Use for "where do
+  I start", "what can LunCoSim do", "which format should I use", "which build am I
+  running", "invalid asset root", or a first contribution. Not for finding a crate
+  (repo-map) or checking whether a feature exists (capability-discovery).
 ---
 
-# LunCoSim onboarding and skill routing
+# Start with LunCoSim
 
-Use this auto-discoverable skill as the first stop for an unfamiliar LunCoSim
-request. The full cross-host router is [`../START-HERE.md`](../START-HERE.md);
-read it before choosing an implementation skill.
+1. State the outcome and choose one primary skill in [`../README.md`](../README.md).
+2. If you do not know whether the feature exists, begin with
+   [`capability-discovery`](../capability-discovery/SKILL.md).
+3. Choose the format that owns the fact (below).
+4. Make the smallest change, validate it, prove it in your own session, and end with
+   the [handoff](../README.md#handoff).
 
-1. State the requested outcome and inspect
-   [`capability-discovery`](../capability-discovery/SKILL.md) when the feature
-   is not already known.
-2. Choose exactly one primary runbook from [`../README.md`](../README.md).
-   Supporting skills are loaded only when that primary runbook defers to them.
-3. Read the owner/source and make the smallest authored change in the format
-   that owns the fact: USD for scene identity/topology/materials, Modelica for
-   continuous equations, Rhai for policy/sequencing/verdicts, SysML/KerML for
-   requirements and verification cases, and Rust for generic engine seams.
-4. Validate with the production binary or API surface named by the runbook.
-   `python3 scripts/validate_skills.py` checks this catalogue only; Python is
-   an optional LunCoSim integration, not a normal runtime requirement.
-5. Hand off owner, files, exact checks, runtime/visual evidence, limits, and
-   branch/commit. “Not found” must name the searched scope; it is not a claim
-   that the capability is impossible.
+For a first Twin, follow [Create your first Twin](../../docs/tutorials/00-create-a-twin.md).
 
-For MCP, install or run `@lunco/mcp-server` and point it at an already-running
-LunCoSim API. The server exposes the packaged skill catalog and Markdown
-resources, but it does not silently launch the simulator or replace the
-production binary. Set `LUNCOSIM_BIN` when the simulator is installed outside
-`PATH`; in a source checkout use the freshly built `target/debug/luncosim`.
+## Which format
+
+| Format | Use it for | Not for |
+|---|---|---|
+| `twin.toml` | Twin identity, default scene, the other Twins it uses | Equations, policy |
+| USD (`.usda`) | Parts, transforms, materials, physics, ports, connections | Equations, sequencing |
+| Modelica (`.mo`) | Every model with state or physical units | Scene traversal, policy |
+| Rhai (`.rhai`) | Missions, parameters, commands, tools, test verdicts | Models with state between steps |
+| SysML/KerML | Requirements, verification cases, system structure | Creating the scene |
+| Rust | Generic engine mechanisms | Anything the formats above can express |
+
+Python is optional. You do not need it to use or script LunCoSim.
 
 ## From checkout to review: the terminal workflow
 
-A contributor previews an asset change from the right checkout without touching
-the installed app. Follow this when a change needs runtime or visual evidence.
+### Know what you are looking at
 
-### The five things you may be looking at
+| Thing | Check its revision |
+|---|---|
+| Installed application (a release you use as a product) | `luncosim -V`; on Windows `& "$env:LOCALAPPDATA\luncosim\current\luncosim.exe" -V` |
+| Source checkout or worktree | `git rev-parse --short HEAD` and `git status --short` |
+| Running binary | `"$LUNCOSIM_BIN" -V` |
+| Asset root: `LUNCO_ASSET_ROOT` when set, otherwise found from the binary or the current directory | `echo "$LUNCO_ASSET_ROOT"` |
+| Twin: a folder with `twin.toml`, often its own repository | `git -C <twin> log -1 --oneline` |
 
-| Thing | What it is | Where it lives | Check its revision |
-|---|---|---|---|
-| Installed application | The packaged release (MSI/pkg/AppImage) you use as a product | Windows MSI payload: `%LOCALAPPDATA%\luncosim\current` (or the MSI-chosen dir, `current\` is live) | `& "$env:LOCALAPPDATA\luncosim\current\luncosim.exe" -V` |
-| Source checkout | The git clone or worktree you edit | your checkout, e.g. `C:\Users\salek\source\LunCoSim` | `git -C <checkout> rev-parse --short HEAD` and `git status --short` |
-| Running binary | The `luncosim` process you launch for evidence | `$env:LUNCOSIM_BIN` (installed on `PATH`, or `<checkout>\target\debug\luncosim.exe`) | `& $env:LUNCOSIM_BIN -V`; a live app also answers `GET /api/v1/instance` |
-| Shared asset root | Where scene, Modelica and UI assets are read from | `$env:LUNCO_ASSET_ROOT` when set, else resolved from the binary/current-directory ancestry (a checkout resolves `<checkout>\assets`); downloaded assets also live in the user cache `%LOCALAPPDATA%\lunco` | `echo $env:LUNCO_ASSET_ROOT`, `Test-Path`, and `ListDatasets` through the API |
-| Twin folders / repositories | A Twin is a folder with `twin.toml`, opened with `--twin`; repositories under the LunCoSim organisation hold them | Hyperdrive Twins table lists them; `git -C <twin> log -1 --oneline` where the folder is a repo | `git -C <twin> status --short`, `git -C <twin> log -1 --oneline` |
+`-V` prints the version, commit, a `-dirty` marker, profile and platform. If the commit
+differs from the checkout, it is not the same code, whatever the version says.
 
-`-V` prints version, commit, a `-dirty` marker, profile and platform, for example
-`luncosim 0.6.0-dev (0a4bf06e-dirty) debug windows/x86_64`. A binary and a
-checkout whose commits differ are **not** the same code, whatever the version
-prefix says.
-
-### Set the environment once per terminal
-
-```powershell
-# PowerShell
-$env:LUNCOSIM_BIN     = "C:\Users\salek\source\LunCoSim\target\debug\luncosim.exe"
-$env:LUNCO_ASSET_ROOT = "C:\Users\salek\source\LunCoSim\assets"
-```
+### Set up the terminal
 
 ```bash
-# bash
-export LUNCOSIM_BIN="${LUNCOSIM_BIN:-$PWD/target/debug/luncosim}"
+export LUNCOSIM_BIN="$PWD/target/debug/luncosim"
 export LUNCO_ASSET_ROOT="$PWD/assets"
 ```
 
-### Reuse or rebuild?
-
-- `& $env:LUNCOSIM_BIN -V` names the same commit as `git rev-parse --short HEAD`
-  and has no `-dirty` marker → **reuse it**.
-- A different commit or `-dirty` → **rebuild incrementally**:
-  `cargo build -p lunco-luncosim --bin luncosim -j 4`.
-- The installed app is for using the product; never test source changes with it.
-- Startup fails on assets, or a scene shows stale UI/models → check
-  `LUNCO_ASSET_ROOT` before rebuilding. A missing asset is not a code bug.
-- After changing the Modelica library, regenerate its index with the
-  `modelica_library_indexer` binary (see `repo-map`); that is a generator, not
-  part of the runtime.
-
-### Branch or worktree → preview → scoped diff → draft PR
-
 ```powershell
-cd C:\Users\salek\source\LunCoSim
-git worktree add ..\LunCoSim-wt-myfix -b my-fix
-cd ..\LunCoSim-wt-myfix
-cargo build -p lunco-luncosim --bin luncosim -j 4
 $env:LUNCOSIM_BIN     = "$PWD\target\debug\luncosim.exe"
 $env:LUNCO_ASSET_ROOT = "$PWD\assets"
-
-# Preview: launch your own session on a free port, then drive it.
-& $env:LUNCOSIM_BIN --api 4101
-# POST /api/commands with ExecuteCommand; CaptureScreenshot saves a PNG:
-# {"type":"ExecuteCommand","command":"CaptureScreenshot","params":{"save_to_file":true,"path":"preview.png"}}
 ```
 
-`luncosim --validate <path | twin folder>` pre-flight-checks assets without a
-window or GPU, so run it before launching.
+### Reuse or rebuild
 
-When the preview looks right:
+- Same commit and not `-dirty`: reuse the binary.
+- Otherwise: `cargo build -p lunco-luncosim --bin luncosim`.
+- Only Rhai, USD, Modelica, WESL or HTML/CSS changed: no rebuild. Reload through the API.
+- Never test a source change with the installed application.
+- The Modelica library changed: run `modelica_library_indexer`
+  ([repo-map](../repo-map/SKILL.md)).
 
-```powershell
-git diff --stat        # the change you mean to review
-git diff               # read it once, fully, before committing
-git add -A; git commit -m "…"
-git push -u origin my-fix
+### Worktree, preview, pull request
+
+```bash
+git worktree add ../my-fix -b my-fix && cd ../my-fix
+# set LUNCOSIM_BIN and LUNCO_ASSET_ROOT for this worktree, then build
+"$LUNCOSIM_BIN" --validate <file or Twin folder>
+"$LUNCOSIM_BIN" --api 4101
+curl -s http://127.0.0.1:4101/api/commands -H 'content-type: application/json' \
+  -d '{"type":"ExecuteCommand","command":"CaptureScreenshot","params":{"save_to_file":true,"path":"preview.png"}}'
+git diff                    # read all of it
+git add <files> && git commit -m "..." && git push -u origin my-fix
 gh pr create --draft --fill
 ```
 
-The runtime (`luncosim`), optional generators (`modelica_library_indexer`,
-`scripts/prebuild_modelica.py`) and the test scripts have separate roles:
-`scripts/run_scene_tests.sh` builds the production runner once and runs the
-authored scene tests (headless, graphics, editor); `scripts/api/*.py` drive a
-real session through `scripts/api/runtime.py`. Read
-[`../test-via-api/SKILL.md`](../test-via-api/SKILL.md) before writing an API test.
+A maintainer's agent lands verified work on `main` instead of opening a pull request
+([`AGENTS.md`](../../AGENTS.md)).
 
-### When the asset root is missing
+### "invalid asset root"
 
-A bogus `LUNCO_ASSET_ROOT` fails loudly at startup:
-
-```text
-luncosim startup failed: invalid asset root C:\Users\salek\definitely-missing-assets:
-io: The system cannot find the file specified. (os error 2)
-```
-
-Recover by removing the variable (a checkout binary then resolves its own
-`assets/`) or pointing it at a real asset directory:
-
-```powershell
-Remove-Item Env:\LUNCO_ASSET_ROOT
-# or: $env:LUNCO_ASSET_ROOT = "C:\Users\salek\source\LunCoSim\assets"
-```
-
-Never create an empty directory at the wrong path to silence it: the app would
-start with no assets and fail later, further from the cause.
+`LUNCO_ASSET_ROOT` points at a folder that does not exist. Unset it, so that a checkout
+binary finds its own `assets/`, or point it at a real asset folder. Do not create an
+empty folder there: the application then starts without assets and fails later, far from
+the cause.

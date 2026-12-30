@@ -14,8 +14,7 @@ occlusion. That is the reusable mechanism, and it is the only part that lives in
 Connectivity is **authored content over a generic kernel**.
 
 > If you find yourself about to add an `Antenna` component, a `link margin` field, or a
-> `lunco:comms:*` attribute to a Rust crate: don't. That existed once and was deleted.
-> Author it over the kernel below.
+> `lunco:comms:*` attribute to a Rust crate: don't. Author it over the kernel below.
 
 ## 2. The split
 
@@ -83,14 +82,12 @@ script and the API speaks on the wire. It is deterministic from the prim's asset
 composed path, so it is identical on every peer and stable across a reload.
 
 Names and classes are **labels, not identities**. `components/comms/ground_station.usda`
-authors `class = "earth"`, so a scene referencing it three times (Madrid, Goldstone,
-Canberra — `comms_demo.usda` does exactly this) once collapsed all three onto the
-key `"earth"`, last-write-wins: the graph showed one Earth node and no individual
-complex was addressable. Roles are shared by design; identities cannot be.
+authors `class = "earth"`, and a scene may reference it three times (Madrid, Goldstone,
+Canberra in `comms_demo.usda`). Keyed by role, those would collapse into one node.
+Roles are shared by design; identities cannot be.
 
-Role routing did not regress — `query("Links")` publishes `groups` (`class → [gid]`),
-and `links.rhai` accepts either, so `can_reach(rover, "earth")` still means "any Earth
-station".
+`query("Links")` publishes `groups` (`class → [gid]`), and `links.rhai` accepts either,
+so `can_reach(rover, "earth")` means "any Earth station".
 
 > A node with **no GID yet is skipped**, never given a fallback key. Identity is
 > minted in `PostUpdate`, and a runtime-spawned instance takes an extra frame
@@ -105,17 +102,19 @@ Every occlusion test runs in the **grid-absolute (BigSpace root) frame**, which 
 (the cell-aware chain walk) — **not** `GlobalTransform`, which is origin-RELATIVE and
 shifts by a whole cell whenever the floating origin moves.
 
-> An earlier `terrain_blocks` inverted a `GlobalTransform` here, so terrain occlusion
-> was silently wrong by the floating origin's grid offset: zero near the origin,
-> kilometres out at a site like the moonbase — and it also cast a ~1.7e6 m lunar
-> coordinate through f32. It was never noticed because nothing tested it. Same failure
-> family as the wheel-raycast bug `GridSpatialQuery` exists to prevent.
+> A `GlobalTransform` here gives terrain occlusion that is silently wrong by the
+> floating origin's grid offset: zero near the origin, kilometres out at a distant
+> site. It also casts a ~1.7e6 m lunar coordinate through f32.
 
 ### Cadence is a runtime parameter, not a build constant
 
 ```rust
-LinkConfig { interval_s: f64 }   // default 0.25 s (4 Hz)
+LinkConfig { interval_s: f64,       // default 0.25 s (4 Hz)
+             drop_debounce: u32 }   // default 3: recomputes before a drop is published
 ```
+A link that comes up is published at once. A link at the edge of occlusion would flicker,
+so a drop is published only after `drop_debounce` consecutive severed results.
+
 The whole sweep — terrain march included — is gated behind this. It does **not** run
 per physics tick. Retune live, from any client or language:
 
@@ -154,9 +153,8 @@ millions of empty metres.
 
 ### Occluders: authored geometry blocks sight-lines
 
-Terrain relief and celestial spheres were once the only things that could sever a link,
-so a wall, a habitat, a lander or a parked rover between two antennas did nothing. A box
-occluder closes that:
+A wall, a habitat, a lander or a parked rover blocks a link only when it carries a box
+occluder:
 
 ```usda
 def Cube "Body" ( prepend apiSchemas = ["PhysicsCollisionAPI", "LunCoOccluderAPI"] ) {
@@ -181,11 +179,10 @@ Three decisions worth keeping:
 - **Not a physics query.** Reading colliders would mean an avian `SpatialQuery` per node
   pair, in the f32 physics frame, against the full broadphase. This is `segment_hits_obb`
   — f64 arithmetic over a handful of authored prims, at the `LinkConfig` cadence, through
-  a read-only `Query`, so the system stays non-exclusive (see §7).
+  a read-only `Query`, so the system stays non-exclusive.
 - **The box is core UsdGeom `extent`.** No private size vocabulary: `extent` is "a three
   dimensional range measuring the geometric extent of the authored gprim in its own local
-  space", and every DCC already authors it. A `lunco:occluder:halfExtentsM` was drafted
-  and deleted — a second spelling of a standard attribute is free to disagree with the
+  space", and every DCC already authors it. A second spelling could disagree with the
   geometry it claims to bound. With no authored extent it falls back to the unit-cube
   convention (`scale/2`), which is how `props/wall.usda` is written.
 
@@ -200,16 +197,15 @@ ctx:     a, b (GIDs), name_a, name_b, class_a, class_b,
 returns: bool
 ```
 
-A pure boolean over precomputed geometry — no loops, no queries — so a rhai / Python /
-Luau policy stays trivial. With no hook registered, the builtin rule applies
+A pure boolean over precomputed geometry — no loops, no queries — so a policy script stays trivial. With no hook registered, the builtin rule applies
 (range ∧ elevation masks ∧ ¬occluded ∧ ¬terrain_blocked ∧ ¬occluder_blocked).
 
 The owner invokes this seam with an explicit simulation context. While a scene is
 being admitted, the route is its active generation and the phase is `Preparation`,
 with no elapsed clock. After commit, the route is the committed Twin generation and
 the phase is `Behavior`, stamped with the latest completed `SimTick` and `WorldTime`;
-there is no delta because the link sweep runs in `Update` and may follow zero or many
-fixed steps. A host with no mounted scene uses a core simulation route. The authored
+there is no delta, because the sweep has its own cadence. It runs before the
+`Simulation` cycle of a fixed step, and in `Update` only while the simulation is parked. A host with no mounted scene uses a core simulation route. The authored
 policy accepts only those owner phases. An installed policy fault or malformed return
 rejects that pair and emits a warning; only an absent optional hook selects the builtin
 verdict. The production `comms_demo` Rhai test checks both off-cycle rejection from
@@ -219,10 +215,8 @@ This is why occlusion in Rust does **not** make the feature un-scriptable: the k
 computes the `terrain_blocked` / `occluder_blocked` *facts*; the script decides what they
 *mean*.
 
-> The id is **`link.connected`**. It was documented as `comms.link.connected` in
-> `world_bridge.rs` and in the SS3 tutorial — registering that id silently no-ops (no
-> error, the builtin verdict just keeps applying), which is the worst failure mode there
-> is for someone following the docs.
+> The id is **`link.connected`**. Registering another id, such as `comms.link.connected`,
+> silently does nothing: no error, and the builtin verdict keeps applying.
 
 ## 5. Routing is scripted, not Rust
 
@@ -249,9 +243,8 @@ can_reach(from, station) // "can this rover talk home?"
 ```
 
 Every helper takes **either a GID or a class**: a GID means that node, a class means the
-group of nodes with that role. So `can_reach(find(".../Comms"), "earth")` reads the way
-it always did, while each DSN complex is separately addressable. Tune or replace any of
-this with no core rebuild.
+group of nodes with that role. So `can_reach(find(".../Comms"), "earth")` means any Earth
+station, and each DSN complex is separately addressable.
 
 ## 6. Authoring a link node in USD
 
@@ -308,8 +301,9 @@ The window draws from its own World, so the simulation sends it `LinkNode` and
 Reloading a scene with live physics is an ownership teardown. Scene entities and
 their Avian graph membership are retired while the outgoing entities still
 exist, then the complete scene subtree is reclaimed through fallible deferred
-operations. This removes the stale-island crash at its owner boundary; there is
-no debug-profile assertion suppression or reload-specific fallback.
+operations. A body that left its graph late would leave a stale solver island, which
+crashes; keep the order. See
+[scene lifecycle](61-scene-lifecycle-and-teardown.md).
 
 The same teardown path is used by `LoadScene`, `ClearScene`, and
 `RestartScene`, and the focused Avian regression suite covers live jointed-body

@@ -21,46 +21,45 @@ The camera system uses composable behavior components — each camera mode is it
 | `SpringArmCamera` | Vessel follow — rovers, astronauts, aircraft (via [`FollowAttitude`]) | Heading-lock / world-locked / full-attitude |
 | `OrbitCamera` | Celestial bodies, spacecraft | Ecliptic (star-fixed) |
 | `FreeFlightCamera` | Spectator / drone view | Absolute solar coordinates |
+| `SurfaceCamera` | Local view on a body's surface | Surface (east-north-up) axes |
 
-## Spring Arm Camera — The Smooth Follow Formula
+## Spring arm camera
 
-### What Works (commit dd3c330d)
+### Formula
+
+`spring_arm_system` (`lunco-avatar-camera/src/spring_arm.rs`):
 
 ```
-heading  = atan2(rover_fwd.x, rover_fwd.z)        // f64 precision
-final_yaw = heading + user_yaw
-desired_rot = Quat::from_euler(final_yaw, user_pitch, 0)
-tf.rotation = slerp(current_rot, desired_rot, alpha)  // alpha = 1 - e^(-60·dt)
-offset = tf.rotation * Vec3::BACK * distance
-desired_pos = target_pos + offset + Vec3::UP * vertical_offset
-tf.translation = desired_pos                          // snap, no lerp
+heading     = atan2(subject_fwd.x, subject_fwd.z)      // f64
+desired_rot = from_euler(YXZ, heading + user_yaw, user_pitch, 0)
+rotation    = ease_in_frame(rotation, ridden, frame, desired_rot, alpha)
+alpha       = 1 - e^(-rate · (1 - damping) · dt)       // camera_decay_alpha
+position    = subject + rotation · BACK · arm_length + up · vertical_offset
 ```
 
-**Key insight**: Position snaps directly to the desired offset. Rotation slerps smoothly toward the rover's heading. The smooth rotation creates the natural "swing-around" feel — no position smoothing needed.
+`CameraDefaults` holds the defaults: damping 0.1, `rotation_rate` 60,
+`position_rate` 30. The position follows the eased rotation directly; it is not
+smoothed a second time. The arm retracts to an obstruction at once and eases only
+outward (`resolve_camera_arm_length`). Easing happens inside the frame the camera
+rides (surface or orbital axes), so a turning frame does not leave the view behind.
 
-### What Doesn't Work (avoid these)
+### Avoid
 
-1. **Double smoothing** (smooth target position + smooth camera position) creates a second-order system that oscillates — the camera "moves forward then gets pulled back"
-2. **Spring-damper physics** (`F = -kx - cv`) overshoots the target, creating visible oscillation
-3. **Position lerp** amplifies residual jitter from the target — even 5% per frame accumulates
-4. **`look_at`** creates rotation jitter because the direction vector changes with each position update
-5. **Using raw target rotation** inherits physics solver jitter (60Hz noise from Avian3D)
-
-### Why This Formula Works
-
-| Step | Why It Matters |
-|---|---|
-| Extract heading as `atan2(fwd.x, fwd.z)` in f64 | Filters out roll/pitch jitter from physics — only the stable Y-axis heading is used |
-| `slerp` with `alpha = 1 - e^(-60·dt)` | ~1 frame of smoothing — tight follow without transmitting high-frequency physics noise |
-| Position snap (no lerp) | No accumulated error, no overshoot, no oscillation |
-| Offset from `tf.rotation` (smoothed) | Camera position follows the smoothed rotation, not the jittery target rotation |
+1. **Smoothing the target and the camera.** Two smoothers in series make a
+   second-order system that oscillates.
+2. **Spring-damper physics** (`F = -kx - cv`) overshoots the target.
+3. **Position lerp** amplifies residual jitter from the target.
+4. **`look_at`** adds rotation jitter, because the direction changes with every
+   position update.
+5. **The raw target rotation** in heading mode carries solver jitter in roll and
+   pitch; only the heading is stable.
 
 ### Physics Integration
 
 Camera systems run in `PostUpdate`, **after** `PhysicsSystems::Writeback` and **before** `TransformSystems::Propagate`. This ensures:
 - Transforms are read after physics has updated them
 - Camera changes propagate to rendering in the same frame
-- With `PhysicsInterpolationPlugin::interpolate_all()`, the rover's Transform is smoothly interpolated between physics steps, further reducing jitter
+- With `PhysicsInterpolationPlugin::interpolate_all()`, the rover's Transform is interpolated between physics steps
 
 ### Cross-Grid Transitions
 
@@ -73,5 +72,4 @@ When focusing a target on a different grid (e.g., Earth → Moon):
    `CellCoord`, and local `Transform` atomically; same-Grid updates use
    value-gated writes.
 4. Orbit entry stores the exact pre-orbit `(ChildOf, CellCoord, Transform)`
-   and restores it atomically. There is no second transition component or
-   camera-specific coordinate representation.
+   and restores it atomically.

@@ -1,320 +1,166 @@
 ---
 name: authoring-vessel-controllers
 description: >
-  Author vehicle controllers in LunCoSim so spacecraft, landers, rovers, and
-  drones can move, fly, drive, land, or accept pilot control. Use when adding or
-  debugging autopilot, GNC, guidance, waypoint following, thruster response,
-  manual takeover, a Modelica control model, a controller program prim, or the
-  wired `piloted` authority signal. This skill assigns control math to Modelica,
-  sequencing and events to Rhai, and structure, sensors, wiring, and authority
-  to USD. It covers the unwired-input failure mode, PortRegistry input ownership,
-  sensor-based feedback, and reuse of the closest production exemplar. The
-  shipped lander is an example, not the universal production contract.
+  Author or debug a vehicle controller in LunCoSim so a lander, spacecraft, rover or
+  drone flies, drives, lands, holds attitude or accepts a pilot. Use for autopilot, GNC,
+  guidance, waypoint following, thruster response, heading control, "the keyboard does
+  nothing", manual takeover, the `piloted` signal, a `Controls` scope, or a controller
+  whose input is not connected. For mission phases only use author-scenario; for wiring
+  power, thermal or propulsion, compose-multidomain-twin; for wheels and joints,
+  build-vehicle.
 ---
 
-# Authoring vessel controllers
+# Author vessel controllers
 
-Read [`luncosim-architecture`](../luncosim-architecture/SKILL.md) before
-adding a sensor, actuator, generated network, or custom USD field. This skill
-owns the vessel-controller recipe; the architecture skill owns the
-standard-schema and no-compatibility gate.
+| Layer | Language | Owns |
+|---|---|---|
+| Control law | Modelica | All control math: PID, schedules, mixing |
+| Sequence | Rhai | Phases, events, reactions. No control loop, no time stepping |
+| Structure and authority | USD | Sensors, wires, possession, `Controls` |
 
-A vessel that drives itself (a GNC, an autopilot) is built from **three layers,
-each in the language that fits it**. Never blur them.
+## 1. Start from a production exemplar
 
-| Layer | Language | Owns | Rule |
-|---|---|---|---|
-| **Control LAW** | **Modelica** (`.mo`) | the math: PID, schedules, mixing, τ=I·α | ALL control math lives here. Never compute a control law in rhai. |
-| **Logic / sequencing** | **rhai** (`.rhai`) | phases, events, mission steps, reactions | EVENT-DRIVEN only. No per-tick control loops, no time-stepping. |
-| **Structure / wiring / authority** | **USD** (`.usda`) | sensors, wires, possession, identity | Declarative. Sensors are referenced library prims; a wire is a native USD connection. |
+Search `assets/models/`, `assets/vessels/`, `assets/scenes/` and `assets/scenarios/` for a
+controller with its vehicle, scene and test. Read its declared inputs and outputs, its wires and
+the test. Reuse its authority, sensor, frame and actuation boundaries, and override vehicle facts
+in USD. Write a new `.mo` only when the equations or the interface are insufficient, never to
+rename the vehicle. A tutorial model can be too simple for production.
 
-The shipped lander is one reference implementation: `assets/models/Lander.mo`,
-`assets/scenarios/lander_subsystems.rhai`, `assets/vessels/landers/descent_lander.usda`
-(referenced by `assets/scenes/luncosim/lander_ops.usda`). For another vehicle,
-select the closest **production** controller, vehicle asset, composing scene,
-and test before authoring a new one. A tutorial model can clarify the idea while
-still being too simplified to serve as the production contract.
+Shipped lander: `assets/models/Lander.mo`, `assets/scenarios/lander_subsystems.rhai`,
+`assets/vessels/landers/descent_lander.usda`, used by `assets/scenes/luncosim/lander_ops.usda`.
 
-## Start with the closest production exemplar
+Before you debug equations, use `model_context`, `readiness_report`, `port_graph` and
+`wiring_plan` to check topology and endpoint types
+([guide](../../docs/scripting-guide.md#model-and-assembly-authoring-human-and-ai)).
 
-Before writing a new controller:
-
-1. Search `assets/models/`, `assets/vessels/`, `assets/components/`,
-   `assets/scenes/`, and `assets/scenarios/` for an existing controller and its
-   consumer.
-2. Read the model's declared inputs/outputs, the USD wires, and the scene test
-   that observes the behavior.
-3. Reuse the same authority, sensor, frame, and actuation boundaries. Override
-   vehicle facts in USD and controller tuning through the established input or
-   parameter contract.
-4. Add a new `.mo` only when the existing equation or public interface is
-   genuinely insufficient; do not fork a working controller for naming alone.
-
-This is a discovery rule, not a requirement to reuse one particular vehicle.
-
-For a new controller assembly, use the generic Rhai authoring checkpoint before
-debugging the equations: `model_context` reads the exact program/body tree,
-`readiness_report` checks the caller's topology, physicality, mount, connection,
-control, and runtime policy, and `port_graph`/`wiring_plan` validates the
-standard USD endpoint paths and types. Keep the controller's continuous law in
-Modelica and the phase/mission policy in Rhai; these facades only inspect and
-return dry typed USD plans. See the [model-authoring guide](../../docs/scripting-guide.md#model-and-assembly-authoring-human-and-ai).
-
-When propellant changes a hull's mass properties, connect the Modelica mass,
-body-local COM, and diagonal inertia outputs to the physical Avian `inputs:mass`,
-`inputs:com_x/y/z`, and `inputs:inertia_xx/yy/zz` through the document API.
-Controller inputs such as `controller_inertia_xx/yy/zz` consume separate wires;
-those inputs do not update the physical body. The live physical endpoint retains
-native f64 solver values through collider recomputation. Scalar inertia updates
-require an axis-aligned tensor and reject nonzero cross terms before commit;
-they cannot represent a coupled tensor update. Keep articulated appendages as
-their own bodies: the joint-island mass outputs are complete translational mass,
-not an assumed rigid assembly inertia. Verify live burn mass, COM, and inertia
-against `QueryPhysicsState` in the owning authored Rhai scene test. See the
-[lander mass-property contract](../../docs/architecture/lander-actuation-modelica.md#visualization-and-live-state).
-
-## 1. The control law → a Modelica model
-
-The model reads what the vessel **senses** and outputs force/torque. It is a PROGRAM,
-and a program is a prim: the vessel's own flight-control system is inseparable from the
-airframe, so the vessel prim applies `LunCoProgramAPI` and names the model in place —
-`uniform asset info:sourceAsset = @models/MyController.mo@`. Its `inputs:` ARE
-the vessel's control surface. A control law that is *bolted on* (a guidance component, a
-supervisory script) is a a `Scope` applying `LunCoProgramAPI` CHILD prim instead, so deleting the prim
-removes the behaviour. Ports are wired with native USD connections (§3).
-
-Because it drives a force on a body the client predicts, it must promise it steps fast
-enough for that: `uniform bool lunco:program:realtimeSafe = true`. Without the promise
-the wiring pass refuses it a `force_*`/`torque_*` port and says why.
+## 2. Write the control law
 
 ```modelica
 model MyController
-  input Real altitude, descent_rate;      // SENSED (wired from sensors, see §3)
-  input Real piloted = 0.0;               // authority gate (wired, see §4)
-  input Real external_throttle = 0.0;     // the pilot's stick (when piloted)
+  input Real altitude, descent_rate;      // sensed
+  input Real piloted = 0.0;               // authority, wired
+  input Real external_throttle = 0.0;     // the pilot's stick
   output Real force_y, throttle;
   Real gnc_throttle, cmd;
 equation
-  gnc_throttle = <your control law>;                 // math, DIRECT (no lag)
-  cmd = piloted*external_throttle + (1.0-piloted)*gnc_throttle;  // yield-to-pilot gate
+  gnc_throttle = <your control law>;
+  cmd = piloted*external_throttle + (1.0-piloted)*gnc_throttle;
   force_y = cmd * max_thrust;
 end MyController;
 ```
 
-**Gotchas that will waste hours if you don't know them:**
+- The vessel prim applies `LunCoProgramAPI` and names the model:
+  `uniform asset info:sourceAsset = @models/MyController.mo@`. A bolted-on law is a child `Scope`
+  with `LunCoProgramAPI`, so that deleting the prim removes the behaviour.
+- A program that drives a client-predicted body needs
+  `uniform bool lunco:program:realtimeSafe = true`. Without it the wiring pass refuses `force_*`
+  and `torque_*` ports.
+- **Keep the autonomous path direct.** A lag there can tumble the vehicle. Put a spool only on the
+  pilot's stick.
+- Filter in Modelica only when the filter is part of the controller.
+- A typed USD constant for a Modelica `parameter` is fixed at compile. An `input` needs a connection
+  or a runtime writer. The Modelica declaration decides which it is, not the USD spelling.
+- Check authored initial equations and connected t=0 values before motion. A start guess is not an
+  initialized state.
+- For limits outside the simulator, close the loop in OpenModelica; see
+  [models that drive a USD body](../author-modelica-system/SKILL.md#models-that-drive-a-usd-body).
 
-- Native physical outputs on a Modelica body are validated against the live
-  non-preview port owner. Do not declare a synthetic Modelica output to mirror
-  a native measurement: wire the registered native port directly, preserving its
-  type (for example native `position_y` is `double`).
-- External inputs retain qualified runtime slots and declaration defaults. Wire
-  physical producers explicitly; use `SetModelInput` for an authored override.
-  A filter belongs in Modelica only when its dynamics are part of the controller.
-- **Keep the control (GNC) path DIRECT — no spool.** A lag on the autonomous path makes
-  it sluggish and can tumble the vehicle. Spool only the pilot's stick.
-- Conditional expressions are checked compiler capabilities. Choose clamps and
-  selection expressions from the controller's physical contract.
+### Mass that changes
 
-For a rover route, the drivetrain and any continuous control law remain the
-actuator-side Modelica/USD contract. Both skid `RoverDrivetrain` and wheel-steered
-`RoverAckermannDrivetrain` consume `parameters:forward_yaw_offset` on the
-drivetrain prim to align guidance with the wheel travel frame. Navigation uses
-−Z forward by default; a body-local +X wheel heading requires −π/2. Derive the
-travel direction from the authored steering axis crossed with the wheel axle,
-and keep that frame parameter when switching drive laws. Verify waypoint
-arrival in the authored production route test with its actual axle frame.
-A scene-level Rhai route program reads
-the route's composed point prims, waits for generic sensor enter events, and
-publishes current named-port guidance through the shared bridge. The route is
-not stored on the rover. User possession controls the local `ControlLink`, HUD,
-and manual-input session; possession alone does not stop an enabled route
-program. The shared controller requests `ClaimControl` when the operator first
-presses a bound intent on a target owned by another session. The existing
-`control.authority.take` Rhai policy decides whether that handoff is allowed.
-After the claim, the target-scoped semantic edge reaches the route policy and
-the held port command is applied.
+Connect mass, body-local centre of mass and diagonal inertia to the body's `inputs:mass`,
+`inputs:com_x/y/z` and `inputs:inertia_xx/yy/zz`. `controller_inertia_*` inputs need their own wires
+and do not change the body. Scalar inertia needs an axis-aligned tensor; nonzero cross terms are
+rejected. Articulated parts stay separate bodies: the joint-island mass is the translational mass,
+not the inertia of a rigid assembly. Check with `QueryPhysicsState` during a burn. See
+[mass properties](../../docs/architecture/lander-actuation-modelica.md#visualization-and-live-state).
 
-Route editing resolves composed `LunCoProgramAPI` and `inputs:subject` bindings,
-including when the pointer context has no selected or possessed subject.
-Identity and hierarchy queries explicitly request `attrs: []`; omitted `attrs`
-reads every authored attribute. Discover programs through bounded, branch-local
-`QueryUsdPrims` batches: Rhai limits aggregate string bytes in nested values,
-so a whole CAD hierarchy level can exceed the limit even without attributes.
-Verify both a unique unpossessed route and ambiguity rejection, and exercise
-the active `scene_interaction` hook through native window input for UI acceptance.
+### Heading for a thrust-stabilized vehicle
 
-## 2. High-level logic → rhai, event-driven
+Reuse `LunCo.Sensors.AttitudeReference`: connect the target direction to `heading_target_body_x/y/z`,
+choose the forward face with `heading_forward_body_x/z`, and connect `heading_enable` to the
+guidance authority. Thrust tilt keeps priority, and a vertical target gives `heading_valid=0`. Connect
+the IMU yaw rate to `heading_rate_body_y` for `heading_ready`. `PositionPID3D.descent_enable` (default
+one) can inhibit descent. Run `scripts/api/test_attitude_heading.py --output <dir>`, then the vehicle's
+own descent and handoff tests.
 
-For a thrust-stabilized vehicle that also needs a heading, reuse
-`LunCo.Sensors.AttitudeReference`: connect an environment probe's target
-direction to `heading_target_body_x/y/z`, choose the forward face through
-`heading_forward_body_x/z`, and connect `heading_enable` to the guidance
-authority gate. The reference compares horizontal azimuths through the shared
-quaternion transform; thrust tilt retains recovery priority, and a vertical
-target reports `heading_valid=0`. Keep this continuous reference in Modelica.
-Run `scripts/api/test_attitude_heading.py --output <evidence-dir>` for signed,
-antipodal, tilted, vertical-target and disabled-authority witnesses, then run
-the vehicle's own descent and manual-handoff gates.
+### Rovers
 
-Connect measured IMU yaw rate to `heading_rate_body_y` to qualify
-`heading_ready`; author angle/rate limits on the reference. The optional
-`PositionPID3D.descent_enable` defaults to one and can express a mission's
-explicit descent-inhibit requirement. Griffin keeps it enabled: author the
-complete attached assembly Sun-aligned at the scene epoch and track heading
-while descending. Prove initial alignment, continued descent, manual release
-and contact handoff through the vehicle's runtime gates.
+- `RoverDrivetrain` and `RoverAckermannDrivetrain` read `parameters:forward_yaw_offset`. Navigation uses
+  −Z forward; a body-local +X heading needs −π/2. Take the direction from steering axis × wheel axle and
+  keep the parameter when you change the drive law.
+- `RoverCommandAuthority.mo` owns authority for both. `drive` and `brake` select direct program control,
+  `modelica_waypoint` selects guidance. Raw session `SetPorts` needs possession. Gate:
+  `modelica_drive_law`, plus real travel in the drivetrain's scene.
+- Keep navigation in double precision. Keep travel authority until the arrival circle is reached: a rover
+  that stopped outside it has not arrived. Prove slope arrival with the real sensor event.
 
-A `Scope` applying `LunCoProgramAPI` child prim on the vessel, naming a `.rhai` scenario
-(`uniform asset info:sourceAsset = @scenarios/my_supervisor.rhai@`), does
-supervision and sequencing — **never a control loop**. React to events; don't poll or
-step.
+## 3. Connect sensors
 
-```rhai
-fn on_event(me, evt, ctx) {
-    if evt.name == "lander_touchdown" { /* advance the mission */ }
-    if evt.name == "low_fuel" { notify_kind("Low fuel", "warn"); }
-}
-```
-
-- Phase timing comes from the mission sequencer (`wait`, `wait_for`, `wait_until`) or
-  from Modelica condition outputs connected to `LunCoEvent` prims, not `dt` counting:
-  `def LunCoEvent "LowFuel" { double inputs:trigger.connect = </Lander.outputs:low_fuel>; uniform token lunco:event:name = "lander_low_fuel"; uniform token lunco:event:severity = "warning" }`.
-- **Do not** write the vessel's command ports every tick from rhai. If you're tempted
-  to, the logic belongs in the model (math) or the wiring (authority).
-
-## 3. Sensors → USD library primitives, wired
-
-The controller reads SENSORS, not the god-view body. Sensors are reusable prims in
-`assets/vessels/sensors/` (`imu.usda`, `altimeter.usda`), referenced + mounted:
+A controller reads instruments, not the true body pose. Reference them from `assets/vessels/sensors/`:
 
 ```usda
 def "Altimeter" (prepend references = @../../vessels/sensors/altimeter.usda@</Altimeter>)
 { double3 xformOp:translate = (0, -3.3, 0); uniform token[] xformOpOrder = ["xformOp:translate"] }
+
+# on the consumer
+float inputs:altitude.connect = </Lander/Altimeter/Model.outputs:range_m>
 ```
 
-A wire is a native USD connection, authored on the prim that CONSUMES the value —
-`float inputs:descent_rate.connect = </Lander.outputs:velocity_y>`,
-`float inputs:altitude.connect = </Lander/Altimeter.outputs:range>`. Wired inputs are
-live (they reach the solver). Physical constants a model needs (mass, inertia) come from
-the body's own ports (`inputs:vehicle_mass.connect = </Lander.outputs:mass>`,
-`inputs:inertia_xx.connect = …`) — USD-derived, not magic numbers.
+- Connect native ports directly with their own type (`position_y` is `double`). Do not copy a native
+  measurement into a Modelica output.
+- Take mass and inertia from ports, never from a typed number.
+- Do not add a sensor registry, a world-frame force case or a fallback port.
 
-A **Modelica parameter** is authored as a typed USD constant and is placed in
-the compile-time parameter set by contract classification. A runtime Modelica
-`input` is a live signal and needs a native USD connection or an explicit
-runtime writer; do not infer its kind from the USD spelling alone.
+## 4. Sequence in Rhai
 
-Rust publishes only generic built-in observations. The sensor asset and USD
-connections identify placement and topology; Modelica performs filtering,
-frame conversion, navigation, and control. Do not add a semantic sensor
-registry, a world-coordinate force special case, or a fallback port when the
-parsed Modelica contract does not match the authored scene.
+A child `Scope` with `LunCoProgramAPI` names a `.rhai` supervisor:
 
-## 4. User possession → the `piloted` signal + `ControlLink`
+```rhai
+fn on_event(me, evt, ctx) {
+    if evt.name == "lander_touchdown" { /* advance the mission */ }
+    if evt.name == "lander_low_fuel" { notify_kind("Low fuel", "warn"); }
+}
+```
 
-**This is the key pattern. Do not build a bespoke gate.**
+- Time phases with `wait`, `wait_for` or `wait_until`, or with a model condition on an event prim:
+  `def LunCoEvent "LowFuel" { double inputs:trigger.connect = </Lander.outputs:low_fuel>; uniform token lunco:event:name = "lander_low_fuel"; uniform token lunco:event:severity = "warning" }`.
+- If you want to write command ports every tick, the logic belongs in the model or in the wiring.
 
-- **The GNC is INTERNAL** (part of the model). A local or remote user is an
-  external session that may possess the vessel; `SessionRegistry` and RBAC
-  (`may_take_control`) arbitrate those user sessions. An authored mission or
-  route program is scenario policy, not a possession session.
-- The internal controller **yields** to accepted operator inputs via the **`piloted`** port:
-  a read-only cosim port (`PILOTED_BACKEND`, `lunco-cosim/src/ports.rs`) that is `1.0`
-  when a session owns the vessel and `PortHolds` contains controller input on it,
-  else `0`. Selection/possession alone leaves GNC active. The first accepted
-  bound input selects manual authority; its neutral release retains that authority
-  until explicit control release. Authored program holds do not select manual mode.
-- Wire it (`float inputs:piloted.connect = </Lander.outputs:piloted>`) into the
-  model as the manual-input authority signal. Gate the pilot stick with it, then
-  combine manual input with authored program/autopilot inputs through the model's
-  explicit authority signals. Do not let a possession change replace or zero an
-  active program's enable, target, or speed inputs. Possession owns the manual
-  input claim; authored model policy owns the command mux.
-- When a bound local control intent arrives while another session owns the target,
-  the shared controller requests the existing generic `ClaimControl` transition.
-  The authored `control.authority.take` policy decides whether the local session can
-  take the endpoint; Rust does not special-case an autopilot role.
-- The pilot's stick reaches `external_throttle`/`pitch`/… through the vessel's
-  intent→port `Controls` scope (next section) when they possess. Camera-follow
-without taking control: `follow(entity)` (inserts a chase camera, no `ControlLink`).
+## 5. Yield to the pilot
 
-Scene replacement clears possession claims for outgoing USD prims at the shared
-`SceneTeardown` boundary. Because claims use stable `GlobalEntityId` values, a
-replacement projection may reuse an id without inheriting the previous scene's
-driver; persistent non-scene ids are not cleared by that sweep.
+Connect `inputs:piloted` to the vessel's own `outputs:piloted`. Do not build another gate or flag.
 
-`AcquireControl` and `ReleaseControlSource` are the single owner of the possession
-transaction: they validate the endpoint and local binding before changing
-`SessionRegistry` or `ControlLink`. A handoff releases prior claims for that
-session (except the selected target). Releasing possession removes the local
-control/camera binding and updates the manual-input authority; it does not stop
-an authored autopilot. The
-[control-release policy](../../docs/architecture/hook-policies.md#control-release)
-then parks a vessel that has a `brake` input. Wire-applied commands update host
-authority only and never bind a remote session to the local camera. Explicit
-endpoint lifecycle stops remain separate from possession release.
+- `piloted` is 1 when a session owns the vessel **and** a controller input holds a port. Possession alone
+  leaves the GNC active. The first bound input takes over, a neutral release keeps manual, and only
+  explicit release returns control. Program holds do not count as manual.
+- `AcquireControl` and `ReleaseControlSource` own the transaction. Release does not stop an autopilot; the
+  [control-release policy](../../docs/architecture/hook-policies.md#control-release) then parks a vessel
+  that has a `brake`. When another session owns the target, the first bound intent requests
+  `ClaimControl`, and `control.authority.take` decides.
+- Scene teardown clears possession of outgoing prims.
+- `AcquireControl { bind_camera: true }` hands the local operator a vehicle; with `false` the keyboard does
+  not move. `follow(entity)` gives a chase camera without control.
 
-### Guidance policy is separate from user possession
+### Route and mission programs
 
-A route or mission program publishes authored guidance through the vessel's
-generic named-port surface and the model's existing guidance/actuation
-contract. It does not call `AcquireControl` or claim a user session. Releasing
-possession leaves the program's input ports and enable state intact. The generic
-`route_follow` policy stops guidance on a pressed or pulsed non-`Action`
-`intent.edge` from its currently possessed subject; input from the free avatar
-or another unpossessed surface cannot stop it. `Action` remains the route
-toggle. Other authored autopilots should consume the same semantic edge
-contract to yield. When a mission also drives that subject, retire its driving
-branch on the operator route's `route_started` and `route_stopped` events.
-Subscribe to the running script host (`usd_path(me)` at the emitter), which
-can be the parent scope of the `LunCoProgramAPI` source prim. Retiring a mission
-must preserve a newly started operator program's guidance writes. Test the HUD
-handoff while mission guidance is active immediately after deployment, then
-verify it remains stopped across subsequent ticks and a scene reload.
+A program publishes guidance through named ports. It never claims a session and never sets `Position`,
+`LinearVelocity`, `ModelicaModel.inputs` or a private component.
 
-An attended deployment may explicitly hand the local operator to the new
-vehicle with `AcquireControl { bind_camera: true }`. A host-authority claim
-with `bind_camera: false` does not move local keyboard input to that vehicle.
-Keep this discrete operator handoff separate from publishing guidance.
-Do not set
-`Position`, `LinearVelocity`,
-`ModelicaModel.inputs`, or a private actuator component to make a scenario move;
-those bypass the authored input and model contracts.
+- `route_follow` stops on a pressed or pulsed non-`Action` `intent.edge` from its possessed subject;
+  `Action` toggles the route. Other autopilots should yield to the same event.
+- When a mission drives the same subject, retire its driving branch on `route_started` and `route_stopped`.
+  Subscribe to the emitting script host (`usd_path(me)`), which can be the parent of the program prim, and
+  keep the new program's writes. Test the handoff right after deployment and after a scene reload.
+- When you search for programs, pass `attrs: []`: omitted `attrs` reads every attribute. Use bounded
+  `QueryUsdPrims` batches, because one CAD level can exceed Rhai's value limit.
 
-## What makes an entity *active* — the intent→port `Controls` scope
+## 6. Make it drivable
 
-A vessel is **possessable + drivable** when it carries two things:
-
-1. **An actuation surface** — the command ports a pilot or AI writes. A rover gets
-   `throttle/steer/brake` from its composed USD/model network (the projection stamps
-   a separate `MobilityRoot` and `OutputPorts`); a cosim vessel gets its `.mo` inputs
-   (`external_throttle`, `pitch`, …). This surface is topology-derived; you don't
-   hand-write it.
-2. **A `Controls` scope** — the intent→port map (stage 2 of control), read into a
-   `lunco_control_core::ControlBinding`. Without it a vessel can be possessed but **keyboard
-   input does nothing** — `drive_from_bindings` skips a bindingless vessel. (API /
-   `set_input` / rhai can still drive it by port name — that path needs only the surface.)
-
-For desktop manual control, the workbench owns the UI-to-simulation focus
-boundary. A press resolved to the main 3D scene surrenders retained egui
-`TextEdit` focus before it publishes `EguiFocus`, so a possessed vessel can
-receive the shared input map after a perspective switch. Active text fields
-continue to capture keyboard input until that explicit scene press. The
-controller must consume this published focus state; it must not read raw keys
-again, clear focus itself, or add a vehicle-specific input path.
-
-The local `Embodiment` is a separate domain role. It also has an `InputPorts` surface and
-binding, but those ports are its free-flight embodiment and are not a vessel
-possession target. Click resolution and `AcquireControl` enforce this boundary by
-accepting a non-`Embodiment` input surface; `SceneCamera` is presentation metadata and
-does not participate in possession.
-
-Author the scope as a **child `references` arc** to the shared profile — the SAME arc
-kind the wheels use, so it composes through a spawn/reference. Root `subLayers` and
-`inherits` do not provide the required spawned control profile.
+A drivable vessel needs an **actuation surface** (rover `throttle/steer/brake`, or the model's inputs) and a
+**`Controls` scope**. Without `Controls` it can be possessed but **the keyboard does nothing**; the API and
+Rhai still work by port name.
 
 ```usda
-# on the vessel prim — a rover:
 def "Controls" (
     prepend references = @../control_profiles.usda@</RoverControls>   # lander: </LanderControls>
 )
@@ -322,94 +168,23 @@ def "Controls" (
 }
 ```
 
-- Profiles live in `assets/vessels/control_profiles.usda`: `RoverControls`
-  (forward/back→throttle, left/right→steer, brake→brake) and `LanderControls`
-  (forward/back→body pitch, left/right→body roll, yaw_left/right→body yaw,
-  thrust→external_throttle, release→release). The lander profile selects a
-  stable `orbit` camera: camera orientation never remaps these body axes.
-  W/S/A/D/Q/E and G are only the bundled `input_bindings` labels; help must
-  resolve the current settings rather than hardcoding those keys.
-  In the bundled lander mission, G writes the authored `release` input; the
-  scene Rhai program edge-detects it after touchdown and calls generic
-  `DetachJoint` for the authored dock. Keep that delivery policy in Rhai, not
-  in a vehicle-specific Rust port backend.
-  The path is relative to the vessel file (`@../../control_profiles.usda@` one dir deeper,
-  `@../../vessels/control_profiles.usda@` from a scene).
-- **Override one intent** by redefining that child locally over the reference:
-  `def "Controls" (references=…) { def "action" { uniform string lunco:port = "handbrake" } }`.
-- **A new control scheme** = new intents in the referenced profile (or authored inline) —
-  data, not Rust. The key→intent half is the shared leafwing `UserIntent` map, so a saved
-  keymap rebinds every vessel; you only choose what each intent *actuates* here.
-- The default P binding is the shared `pause` intent. The avatar hotkey toggles
-  `SetTimeTransport` from that intent; it is not a vehicle port or a raw-key
-  controller special case.
-- **Make an entity drivable at RUNTIME**: author the `Controls` child (and give it an
-  actuation surface) via the USD-op API on the new prim — it composes immediately and the
-  possessing avatar can drive it. No Rust, no restart. This is how you "build a new entity
-  and teach the avatar to control it."
+- Use a child `references` arc. Root `subLayers` and `inherits` do not survive a spawn.
+- Profiles are in `assets/vessels/control_profiles.usda`; the path is relative to the vessel file. The lander
+  profile keeps an orbit camera, so the camera never remaps body axes.
+- Override one intent by redefining its child:
+  `def "action" { uniform string lunco:port = "handbrake" }`. A new scheme is data, not Rust.
+- A vessel becomes drivable at runtime when you author `Controls` through document operations.
+- Help text reads current bindings; never hardcode keys. Pause (P by default) is the shared `pause` intent,
+  not a vehicle port.
+- For a discrete action use `intent_pulse(target, "release")` or `intent_edge(target, intent, edge)` and handle
+  `intent.edge` in Rhai. Trace it with the returned `id`:
+  [Ports and control](../compose-multidomain-twin/references/ports-and-control.md#trace-a-command).
+- If keys fail only in the window, click the 3D scene: an active text field keeps the keyboard. Do not read raw
+  keys in a controller.
 
-For discrete controls, use `intent_pulse(target, "release")` or
-`intent_edge(target, intent, edge)` from the control prelude. The runtime
-publishes one target-scoped `intent.edge` event for `pressed`, `released`, or
-`pulse`; consume it in the authored Rhai supervisor and let that policy drive
-the appropriate Modelica/port behavior. Do not emulate a pulse with two
-ordered held commands, and do not add a vehicle-specific Rust action path.
+## 7. Verify
 
-The helper returns the edge command `id`. Use it with
-`query("CausalTrace", #{target: target, correlation_id: edge.id})` to inspect
-the current authored binding, selected public port owner, connection/native
-joint admission, measured channels, and the edge's classified producer origin.
-Rhai-origin records include the owner cycle, generation, logical sequence, and
-the stable actor id when issued by a Twin scenario. Twin scenario helper calls
-omit `producer_id`; actorless application Rhai and API/direct typed callers
-supply a stable nonzero ID. External discrete edges include their committed
-scene generation, effective tick, and per-tick sequence; deterministic Rhai
-simulation edges have no external admission stamp. This is a diagnostic
-snapshot; an empty or pending stage means the path is incomplete. The bounded
-trace is not a session replay log.
-
-## The recipe (checklist)
-
-0. Complete the exemplar audit above and identify the actual controller,
-   vehicle, scene, and test owner before creating files.
-1. Write or reuse the control law as a `.mo` model: sensed inputs → force/torque; `min`/`max`
-   clamps; DIRECT control path; a `piloted` gate. Der-feed any tunable gain you want
-   Inspector-editable at sim-rate.
-2. Reference the sensors it needs from `assets/vessels/sensors/` and mount them.
-3. On the vessel prim: apply `LunCoProgramAPI`, name the model
-   (`uniform asset info:sourceAsset = @models/MyController.mo@`), promise
-   `uniform bool lunco:program:realtimeSafe = true`, author the connections (sensor +
-   body ports → model `inputs:`, incl. `inputs:piloted`, and model force/torque → the
-   body), and add a `Controls` child that `references` a profile (`</LanderControls>`)
-   so the pilot's intents reach the stick ports.
-4. Add a `Scope` applying `LunCoProgramAPI` child prim naming a `.rhai` supervisor for events/sequencing
-   (no control loop), with connected `LunCoEvent` children for model conditions.
-5. Verify: unpossessed or selected without input → the GNC flies it; first
-   accepted pilot input → manual flight (`piloted = 1`); neutral key release →
-   manual remains active; explicit control release → GNC resumes.
-
-## Anti-patterns
-
-- ❌ Control math in rhai — belongs in Modelica.
-- ❌ Per-tick rhai routing / an unconditional self-wire — clobbers the pilot; use the
-  `piloted` gate instead.
-- ❌ A separate per-model authority flag — `piloted` is the shared, wired signal.
-- ❌ Reading the god-view body pose — read sensors (altimeter, IMU) so it's a real GNC.
-- ❌ Magic constants (torque, mass) — wire them from the body's ports (inertia, mass).
-- ❌ Starting a new controller from a mission report or tutorial snippet without
-  reading the closest shipped production exemplar and its runtime test.
-- ❌ Forking a production controller only to rename the vehicle — keep reusable
-  equations and put vehicle-specific facts in USD-authorized parameters.
-
-Rover command authority is authored once in `RoverCommandAuthority.mo`, consumed
-by both shared drive laws. `drive`/`brake` select direct program control;
-`modelica_waypoint` selects program guidance. Raw session `SetPorts` commands
-require possession and remain inactive without it. Verify mode boundaries with
-`modelica_drive_law` and real travel with the matching drivetrain scene gate.
-Keep navigation inputs in double precision and preserve travel authority until
-the authored arrival circle is reached. Validate slope arrival through the real
-sensor event; a stopped rover outside the circle has not arrived.
-
-Fixed-step Modelica programs initialize through the same Rumoca Model Exchange
-host as adaptive programs. Verify authored initial equations and connected t=0
-observations before motion; a lowered start guess is not an initialized state.
+1. Without a pilot, or selected without input, the GNC flies.
+2. The first pilot input gives `piloted = 1`; releasing the key keeps manual.
+3. Explicit release returns control to the GNC.
+4. Mass, frames and arrival come from measured ports, in the vehicle's own scene test.

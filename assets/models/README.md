@@ -11,8 +11,8 @@ New reusable production models should normally live in
 
 The runtime parser intentionally supports the project subset of Modelica. Use a
 local type name inside the same package and a fully qualified name such as
-`LunCo.Electrical.Pin` across packages. A model that uses a package only through
-function calls must `import` those functions; see
+`LunCo.Electrical.Pin` across packages. Dotted function calls select their
+library; `import` a constant that you read from another package. See
 [how library packages load](../../skills/run-modelica/SKILL.md#which-library-packages-load).
 
 Do not copy assembly topology into a rover-level model. Reference component
@@ -104,6 +104,11 @@ the air density and speed of sound, the wind, and the rigid body's `quat_*` and
 names and axes of the rigid body's ports. The body's nose is its +Y. Lift, control
 surfaces, damping of a turning body and heating are not modelled.
 `assets/scenes/tests/atmosphere_aero.usda` is the gate.
+
+`LunCo/Effects/` has pictures of physical effects: entry shock layer, heat shield
+tile, clouds, vent puff, cold-wall fog and dust in vacuum. `LunCo/Mechanisms/` has
+`MotorTravel` (runs a joint's motor to its end and back and stops at an overload)
+and `RopeLength` (ropes that a platform hangs from).
 
 ## Library version and interface changes
 

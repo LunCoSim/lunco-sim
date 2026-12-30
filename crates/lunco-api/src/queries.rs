@@ -1242,7 +1242,7 @@ pub fn register_builtin_queries(registry: &mut ApiQueryRegistry) {
 ///
 /// The Bevy `AppTypeRegistry` is the single source of truth for
 /// reflected types — every domain plugin's GUI panel, observer, and
-/// (per AGENTS.md §4.1) UI command bindings rely on registration. We
+/// UI command bindings rely on registration. We
 /// can't gate sensitive surfaces by *not registering* them: that breaks
 /// the in-app dispatch path the GUI itself uses.
 ///

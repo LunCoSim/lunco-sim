@@ -1,4 +1,4 @@
-//! Keplerian propagation with an optional secular J2 term (doc 43 §2.2).
+//! Keplerian propagation with an optional secular J2 term (`docs/architecture/43-orbital-view.md`).
 //!
 //! Without a J2 value on the central body the orbit is pure two-body. With
 //! one, the node, the argument of periapsis and the mean anomaly drift at the

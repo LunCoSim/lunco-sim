@@ -2,25 +2,21 @@
 
 > **Try it live:** [**lunica.lunco.space**](https://lunica.lunco.space) — runs in the browser. Early preview build; expect rough edges.
 
-**Lunica** is the Modelica-focused subset of LunCoSim. It is a specialized workbench for engineering modeling, simulation, and analysis, focused entirely on the Modelica domain.
-
-## What it is
-
-- **Focused Workbench**: Ships only the Modelica modelling/simulation experience: code editor, schematic diagram, package browser, simulator, and plots.
-- **Cross-Platform**: Compiles to a single desktop binary (native) **and** to WebAssembly for the browser.
-- **Rumoca-Powered**: Uses the `rumoca` engine for parsing, DAE generation, and simulation.
+**Lunica** is the Modelica workbench of LunCoSim as an application of its own: code
+editor, schematic diagram, package browser, simulation and plots, without a 3D
+world. It runs on the desktop and in the browser and compiles models with
+Rumoca. `luncosim` contains the same workbench as its **Lunica** perspective.
 
 ## CLI Usage (Desktop)
 
 ```bash
-cargo run --bin lunica -- [FLAGS]
+cargo run -p lunco-modelica-ui --bin lunica -- [FLAGS]
 ```
-
-### Flags
 
 | Flag | Description |
 |---|---|
 | `--api [PORT]` | Enable the HTTP API server. Default port is 4101. |
+| `--no-ui` | Run without a window. Also `LUNCO_NO_UI=1`. |
 
 ## Web Usage (Wasm)
 
@@ -42,21 +38,20 @@ are present; indexed library examples and bundled LunCoSim demos remain
 available when no curated path matches.
 
 On desktop, install a source-library dataset through **Settings → Data &
-libraries**, or configure a local source root through **Settings → Modelica → Modelica
-settings…**.
+libraries**, or configure a local source root through **Settings → Modelica…**.
 Models can use the library as soon as its sources are parsed. The workbench then
 builds the editor index for the palette and the class search in the background;
-if that fails, the **Modelica settings** panel shows why and prepares it again. Both can
-also be generated directly for a configured source root:
-   ```bash
-   cargo run --release -p lunco-modelica-assets --bin modelica_library_indexer
-   ```
+if that fails, the **Modelica settings** panel shows why and prepares it again. To
+build both yourself for a configured source root:
+
+```bash
+cargo run --release -p lunco-modelica-assets --bin modelica_library_indexer
+```
 
 ### 2. Modeling & Simulation
-- **Edit**: Use the text or schematic editor to build models.
-- **Compile**: Click "Compile" to generate the DAE.
-- **Simulate**: Configure experiment bounds and run the solver.
-- **Analyze**: Plot variables in real-time or from results.
+
+Edit the model as text or as a diagram, compile it, set the experiment bounds and
+run it, then plot its variables live or from the results.
 
 The Modelica Workspace remains pinned in the center. Closing the last model
 returns to its start actions while the Twin Browser, Components palette and

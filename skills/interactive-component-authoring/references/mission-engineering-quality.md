@@ -1,11 +1,9 @@
 # Mission and engineering quality gates
 
-Use this reference when a Twin represents a mission, flight system, surface
-system, payload, habitat, or operations product. It is a tailored LunCoSim
-workflow informed by NASA and ECSS practice; it is not a claim that a Twin is
-flight certified. Tailor the depth of each gate to the model's purpose and
-fidelity, but do not omit ownership, provenance, interfaces, verification, or
-configuration evidence.
+Read this when a Twin represents a mission, flight or surface system, payload,
+habitat or operations product. It adapts NASA and ECSS practice; it does not make
+a Twin flight certified. Scale each gate to the model's purpose, but never omit
+ownership, provenance, interfaces, verification or configuration evidence.
 
 ## 1. Start with mission intent and operations
 
@@ -52,82 +50,52 @@ conditions it actually exercised.
 
 ### Physical materials and engineering properties
 
-For every component whose structural, pressure, thermal, electrical, mass, or
-contact behaviour depends on material, record a typed material selection and
-only the properties needed by the declared analysis. A reusable material record
-should distinguish alloy/product form/temper or composite layup and direction
-(for example AA6061-T6 and AA7075-T73 are different catalogue records, not one
-generic "aluminum" entry);
-include units, temperature/environment range, source/revision, applicability,
-and whether each value is reference data, a derived value, or a study
-assumption. Suitable properties may include density, elastic and shear
-moduli, Poisson ratio, yield/ultimate allowables, thermal expansion,
-conductivity, heat capacity, electrical resistivity, and optical surface
-properties. Composite overwraps require directional properties and layup or
-winding information; an isotropic generic "carbon fiber" value is not enough
-for structural sizing.
+When a part's structural, pressure, thermal, electrical, mass or contact behavior
+depends on its material, record a typed material selection and only the
+properties the declared analysis needs.
 
-Use one reusable typed material catalogue and typed component references to
-it. The intended engineering source is one SysML material package in the
-indexed source set; a component refers to the material definition by a typed
-SysML usage, not by a string name. Do not repeat a material's numeric
-properties in each component or maintain a second hand-edited table in
-Modelica. Modelica and other physics consumers should receive the same source
-values through a typed adapter, with units and applicability preserved until
-the domain boundary. Keep visual appearance in `UsdShade`, contact friction and
-restitution in `UsdPhysicsMaterialAPI`, and engineering constitutive properties
-in the material record; one must not be inferred from another. USD mass,
-collision, and model equations remain explicit owners of their respective
-runtime facts. If a shared cross-Twin SysML library or typed resolver is not
-available, keep one catalog source in the Twin and record the library/binding
-gap; do not invent an external-path resolver.
+**One source.** Keep one SysML material package in the Twin's indexed source set.
+A component refers to a definition by a typed usage, not by a name string. Do not
+repeat a property in each component or keep a second table in Modelica. A
+catalogue entry holds:
 
-Treat a material definition, its assignment to a component role, and the
-component's geometry/model parameters as separate typed facts. A catalogue
-entry should capture canonical grade and product form/temper (or composite
-layup and orientation), and give every property its unit, applicable
-temperature/environment, source identifier/revision, and status as sourced,
-derived, or assumed. Cite properties at the entry/property level; a general
-material citation is not evidence that a specific strength allowable applies
-to this product form, direction, process, temperature, or fluid exposure. Keep
-unselected candidates distinct from the selected material and never treat an
-assumption as a qualified design allowable. Modelica generation should map
-only the properties required by its constitutive equations from this source;
-unsupported property types or missing unit-preserving projections are explicit
-tool gaps, not invitations to copy constants into `.mo` files.
+- the grade with product form and temper (AA6061-T6 and AA7075-T73 are different
+  entries), or composite layup, orientation and directional properties. A generic
+  "carbon fiber" value is not enough for structural sizing;
+- each value with unit, temperature and environment range, source and revision,
+  and status `reference`, `derived` or `study-assumption`. A general citation is
+  not evidence for a specific strength allowable.
 
-For pressure vessels, model the external envelope separately from the actual
-pressure boundary. A COPV contract identifies liner and overwrap materials,
-MEOP and operating conditions, geometry, wall/layup definition, interfaces, and
-the qualification/design basis. Standards govern selection, analysis,
-qualification, and verification—not one universal alloy, operating pressure,
-or wall thickness. Source assumptions from an applicable spacecraft materials
-standard, pressure-vessel standard, material allowables, and compatible
-propellant/environment data; mark a study analog as such. Do not assign a
-flight material, proof/burst pressure, or liner/overwrap thickness when those
-inputs and qualified analysis are absent.
+Keep the definition, its assignment to a part, and the part's geometry as three
+separate facts. Keep unselected candidates apart from the selected material, and
+never treat an assumption as a qualified allowable.
 
-Current LunCoSim material handling is not yet a cross-domain engineering
-catalogue: `lunco-materials` is render/shader appearance intent, while
-`UsdPhysicsMaterialAPI` supplies contact behaviour; the component authoring
-contract explicitly notes that `physics:density` is not consumed. SysML can
-project typed literals and quantities, but a generic material-record resolver
-and shared SysML-to-Modelica/USD/physics binding are not established. Confirm
-the current API before use; if that binding is missing, record it as one generic
-feature gap rather than duplicating material data per subsystem.
+**Separate owners.** One must not be inferred from another:
 
-Treat a surface finish or coating as a separate typed selection layered on a
-substrate, not as a replacement material identity. One substrate may have
-different finishes on distinct exposed faces or regions, and one finish may
-be applied over different substrates. Record coating stack/order, thickness
-or areal mass, process, and environment limits when the design or analysis
-depends on them. Keep the finish's measured optical/thermal properties and
-their sources in engineering data. A renderer mapping may select a LunCo
-shader family and appearance parameters for that typed finish, but shader
-color, metallic, and roughness values do not establish solar absorptance,
-infrared emittance, coating thickness, or thermal performance. The typed
-finish-to-`UsdShade` mapping is a generic tooling gap until a supported
-resolver and scene projection are present.
+| Fact | Owner |
+|---|---|
+| Look | `UsdShade` (`lunco-materials`) |
+| Friction, restitution | `UsdPhysicsMaterialAPI` |
+| Collider density for automatic mass | authored `physics:density`, used only where no explicit `physics:mass` decides ([rule](../../author-usd-component/SKILL.md#physics-facets)) |
+| Engineering properties | the SysML record |
+
+**Pressure vessels.** Model the outer envelope apart from the pressure boundary. A
+COPV contract names liner and overwrap materials, MEOP and conditions, geometry,
+wall or layup, interfaces and the design basis. Without those inputs and a
+qualified analysis, assign no flight material, proof or burst pressure, or wall
+thickness.
+
+**Finishes.** A coating is a separate typed selection on a substrate. Different
+faces may have different finishes. Record stack, thickness or areal mass, process
+and limits when the analysis needs them. Shader color, metallic and roughness do
+not establish absorptance, emittance or thermal performance.
+
+**Known gap.** There is no generic material-record resolver, no shared
+SysML-to-Modelica/USD/physics material binding, and no finish-to-`UsdShade`
+mapping. SysML does project typed literals and quantities. Confirm the current
+API first; if the binding is still missing, keep one catalogue in the Twin and
+report one generic gap. Do not copy constants into `.mo` files or invent an
+external-path resolver.
 
 ## 3. Control interfaces before detail
 
@@ -211,8 +179,7 @@ runtime journal for USD changes, and commit only after the relevant gates pass.
 
 ## Sources and tailoring notes
 
-These are the primary references used to shape the gates above (accessed
-2026-09-15):
+Primary references for the gates above:
 
 - [NASA NPR 7123.1D — Systems Engineering Processes and Requirements](https://nodis3.gsfc.nasa.gov/displayDir.cfm?c=7123&s=1D&t=NPR): a systematic, quantifiable, repeatable lifecycle with requirements, interface, risk, configuration, verification, validation, and transition processes.
 - [NASA Systems Engineering Handbook](https://www.nasa.gov/reference/system-engineering-handbook/): requirements quality, product-tree decomposition, verification versus validation, technical reviews, and operational transition.

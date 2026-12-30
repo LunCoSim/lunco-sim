@@ -23,8 +23,8 @@ The controller acts as the **Human-Machine Interface (HMI)** layer, decoupling r
 ```
 lunco-controller/
   ├── UserIntent            — shared abstract action vocabulary (from lunco-control-core)
-  ├── ControlLink       — Component from lunco-control-core linking a producer to a target
-  └── lib.rs             — translation, authority, and input injection
+  ├── ControlLink           — Component from lunco-control-core linking a producer to a target
+  └── lib.rs                — translation, authority, and input injection
 ```
 
 The generic `InteractionControlSet` schedule boundary is owned by
@@ -177,4 +177,4 @@ shared time transport through the avatar's semantic intent state.
 ## See Also
 
 - `lunco-mobility` — Consumes the bound `SetPorts` inputs and projects them onto the authored actuator ports.
-- `lunco-core` — Defines standard `UserIntent` used for avatar navigation.
+- `lunco-control-core` — Defines `UserIntent`, `ControlLink` and `ControlBinding`.

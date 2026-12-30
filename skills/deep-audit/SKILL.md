@@ -1,109 +1,66 @@
 ---
 name: deep-audit
-description: Run a multi-domain audit of the workspace (USD compliance, performance, DRY/reinvention, legacy/shims, robotics-sim best practices, resilience, UX) with parallel read-only reviewers, then execute fixes as a no-shim migration plan. Use for periodic health audits or before large refactors.
+description: >
+  Audit the whole LunCoSim workspace or a large subsystem with parallel read-only
+  reviewers, then turn the findings into an ordered migration plan and execute it. Use
+  for "audit the codebase", "find legacy code, shims and duplicates", a periodic health
+  check of USD compliance, determinism, performance, resilience and UX, or before a large
+  refactor. For one diff or pull request use an ordinary code review; for splitting an
+  already known list of fixes, subagent-batches; for one slow scene,
+  performance-profiling.
 ---
 
-# Deep audit — multi-domain review → no-shim migration plan → batched execution
+# Deep audit
 
-Workflow for auditing the whole workspace or a subsystem and converting findings
-into an ordered, executable remediation plan.
+Three phases: parallel review, one report with a plan, batched execution.
 
-Reports live in `docs/reviews/`. A closed report is **deleted** once its findings land —
-git keeps it, and a stale report reads as an open problem list. A finding that will not be
-fixed soon graduates to its own `docs/reviews/open-<name>.md`, which stays.
+## Phase A: read-only review
 
-## Phase A — parallel read-only review
+1. Start one reviewer per domain, in parallel. Each prompt says: "Do NOT run cargo, builds or tests; do
+   not edit files." Each returns at most 30 findings as
+   `file:line | severity | dimension | defect | evidence` and a five-line verdict.
+2. Give each reviewer the open review files and tell them to report only new or still open defects, and to
+   mark each known issue fixed or open after reading the source.
+3. Verify a finding in the source before it enters the report.
 
-1. **One reviewer per domain, launched in parallel, all read-only.** Every prompt contains:
-   "Do NOT run cargo, builds, or tests; do not edit files." Reviewers return RAW structured
-   findings (`file:line | severity | dimension | defect | evidence`), max ~30, prioritized,
-   plus a 5-line maturity verdict — data for the coordinator, not prose for a human.
-2. **Dedup against prior reviews.** Every reviewer first skims `docs/reviews/*.md` (and
-   `git log -- docs/reviews/` for closed ones) and
-   reports only NEW or still-unfixed issues. Have reviewers explicitly re-verify known lore
-   (memory items, fixed-bug patterns) and mark each ✅ fixed / ❌ still open — verified-fixed
-   findings are as valuable as new ones.
-3. **The audit dimensions** (adjust per run, but these are the standing set):
-   - **USD compliance** — follow OpenUSD conventions, not parallel inventions: composition
-     arcs, defaultPrim, UsdPhysics/UsdGeom/UsdLux names with their real semantics.
-     **Minimize custom `lunco:` schema surface**: before declaring a new `lunco:` attribute,
-     check whether a USD-native concept already expresses it (kind, purpose, variants,
-     payloads, `doc`, existing applied APIs, physics schemas). Every `lunco:` attr that IS
-     authored must be declared in `schema.usda` (the staleness gate
-     `cargo run -p lunco-usd-authoring --example gen_schema -j 4 --` enforces generatedSchema sync).
-     Name-squatting check: places that adopt Pixar/Omniverse NAMES but diverge semantically.
-   - **Modelica/cosim conformance** — flattening, connect semantics, initialization,
-     events; master-algorithm honesty (declared ZOH/Jacobi contract vs. actual behavior);
-     input-strip coverage at EVERY source seam; solver claims in comments match the code.
-   - **Performance** — per-frame allocations, systems without run conditions/change
-     detection, O(n²)/full-set rebuilds, per-sample virtual dispatch in bake/solve inner
-     loops, main-thread work that belongs on `AsyncComputeTaskPool`, caches whose cap is
-     below the resident set (a defeated cache reads as "working" in a profile of an idle
-     scene — always check cap vs. resident bound), missing `AssetId` dedup on shared assets,
-     unconditional component writes that dirty change detection.
-   - **DRY / reinvented wheels** — hand-rolled code where a workspace dep or the openusd
-     fork already provides it (REUSE openusd — fix the FORK); duplicate numeric cores for
-     the same concept (two spline evaluators, two force laws); dead dependencies; a fix
-     applied to one of two parallel code paths (the OTHER path still has the bug — always
-     grep for the twin).
-   - **Legacy & shims** — dual APIs, back-compat aliases, "temporary" bridges, advertised
-     surfaces with no implementation, comments describing architecture that was never built
-     (the "cached DAE" lie pattern). The rule is ONE FORM: the migration plan must delete
-     the superseded path in the same phase that lands the new one.
-   - **Robotics-industry best practices** — fixed-timestep discipline, determinism
-     (peer-identical bakes/sums, no hash-order iteration into physics), frame safety
-     (grid-absolute vs render frame typed via `lunco_core::coords::{GridPos,RenderPos}` —
-     new pose-carrying APIs must use them), unit/precision hygiene (no f32 downcasts of
-     grid-absolute values), tire/terramechanics fidelity honestly stated, joint lifecycle
-     (attach in avian `Prepare`, born-disabled collision), readiness gating.
-   - **Resilience** — wedge states (in-flight flags with an early-return that never clears
-     them; every guard must fail visibly at its owning boundary), panics on malformed input (checked
-     arithmetic on header-controlled sizes), all-or-nothing loads (one bad asset must skip
-     +report, not stall the scene), infinite per-frame retries with no give-up, failures
-     that never reach the UI (`warn!` is not surfacing — trigger an Error-severity
-     `TelemetryEvent`; the StatusBus observer fans it to the status bar and Diagnostics).
-   - **UX for robotics engineers** — inspector derives from schema (never hardcodes),
-     disabled controls carry `on_disabled_hover_text` saying what would enable them, no
-     literal RGB (DesignTokens), change-driven panels, and the operate-and-observe set:
-     TF/frame gizmos, joint-state, CoM/inertia/forces gizmo, telemetry browser → plot.
-   - **Mission-modeling capability** — what system-level domains exist and at what fidelity
-     (power, thermal, comms/link budget, orbits, timelines-with-resources), measured
-     against STK/GMAT/Basilisk-class expectations; rank gaps with the cheapest credible
-     path (reuse: anise/hifitime, rhai over existing query substrate, pure asset changes).
+| Dimension | Look for |
+|---|---|
+| USD compliance | A `lunco:` attribute where USD has an owner; an authored attribute missing from `schema.usda`; standard names with other semantics; composition arcs and `defaultPrim` |
+| Modelica and co-simulation | Initialization, events, `connect` semantics; declared coupling against real behaviour; solver claims in comments |
+| Performance | Unconditional systems and writes that dirty change detection; full rebuilds; allocations per frame; heavy work on the main thread; a cache cap below the resident set, which looks healthy in an idle scene |
+| Duplication | Hand-written code that a dependency already has; two numeric cores for one concept; dead dependencies; a fix applied to one of two parallel paths, so search for the twin |
+| Legacy | Double APIs, aliases, "temporary" bridges, surfaces without an implementation, comments about code that was never built |
+| Determinism and frames | Hash or entity order that reaches physics; platform math in simulation state (`scripts/check_portable_math.sh`); poses that do not use `lunco_spatial::coords::{GridPos, RenderPos}`; `f32` narrowing of grid values; joint lifecycle; readiness gates |
+| Resilience | In-flight flags that an early return never clears; panics on malformed input; one bad asset that stalls a scene; endless retries; failures that only reach the log |
+| UX | Inspector values that are not from the schema; disabled controls without a reason; literal colours; missing frame, joint, inertia, force or telemetry views |
+| Mission capability | Power, thermal, comms, orbit and timeline fidelity against tools such as STK, GMAT and Basilisk, with the cheapest credible way to close each gap |
 
-## Phase B — the report
+## Phase B: report and plan
 
-One file: `docs/reviews/YYYY-MM-DD-<name>.md`. Findings tabulated per domain with stable
-IDs (U1…, P1…, T1…, C1…, A1…, X1…, M1…, W1…, S1…) — the IDs are how fix agents are tasked
-later, so keep them stable. End with the **migration plan**: ordered phases, each phase
-deleting the superseded form in the same phase (no shim survives a phase boundary), with a
-sequencing rationale (correctness before perf; change-granularity before profiling — idle
-churn drowns measurements; schema before inspector; substrate types before mechanical
-sweeps). Record execution state in the memory file as phases land.
+Write one file, `docs/reviews/YYYY-MM-DD-<name>.md`. Give each finding a stable id (U1, P1, X1), because fix
+tasks refer to it.
 
-## Phase C — batched execution
+End with ordered phases. Each phase deletes the old form in the same phase as the new one. Order: correctness
+before performance; change detection before profiling, because idle churn hides measurements; schema before
+inspector; shared types before wide sweeps.
 
-Follow `skills/subagent-batches` exactly: disjoint file lots, agents NEVER run cargo,
-and the coordinator runs focused checks with `-j 4` after the batches land. Run a
-broader suite only when the audit scope requires it; set
-`CARGO_PROFILE_TEST_STRIP=debuginfo` when large Bevy test binaries make disk usage
-material. Additional rules:
+Delete the report when its findings have landed; git keeps it. Move a finding that will stay open to its own
+`docs/reviews/open-<name>.md`.
 
-- **Attribute every test failure before fixing.** Preserve the working tree and rerun
-  the failing target when needed. Separate failures caused by the current change,
-  asset/test drift, and intentional negative fixtures before deciding code-fix versus
-  test-update.
-- **Substrate first, consumers fanned out.** For a cross-cutting type change, land the core
-  types yourself (Lot 0), then launch consumer lots in parallel against the new signatures;
-  compile breaks between lots are expected and resolved by the single end check.
-- **Cross-file handoffs are the coordinator's job.** Agents report edits they couldn't make
-  outside their lot (a caller in another lot's file, a cache-version bump); apply them
-  yourself between batches — never let one drop.
-- Findings discovered DURING execution go back into the report as an addendum section, not
-  into the void.
+## Phase C: execute
 
-## Definition of done
+Follow [`subagent-batches`](../subagent-batches/SKILL.md): separate file lots, and only the coordinator builds
+and tests.
 
-Every phase: checks cover the touched owners, failures are attributed and
-dispositioned, superseded forms are deleted, and the report is updated. Rerunning
-Phase A against a clean tree must not reproduce fixed findings.
+- **Attribute each failing test before you fix it**: this change, drifted asset or test, or an intentional
+  negative case.
+- **Shared types first.** Land the core types yourself, then start the consumer lots. Compile errors between
+  lots are resolved by the one check at the end.
+- **Apply every cross-lot handoff yourself.** Do not lose one.
+- Add defects found during execution to the report.
+- A defect in a dependency goes to its owner under the dependency rules in `AGENTS.md`; do not work around it.
+
+## Done
+
+Checks cover every touched owner, failures are explained, old forms are deleted, and the report is current. A
+second Phase A does not find the fixed defects again.

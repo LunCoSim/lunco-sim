@@ -14,7 +14,7 @@
   },
   "usdGeomValidators:EncapsulationChecker.InvalidNestedGprims": {
    "status": "to-fix",
-   "reason": "A shape is authored under another shape; the lint rule shape-under-shape reports the same. The wheel prims are the deviation recorded in docs/architecture/21-domain-usd.md; the other parts move under an Xform (P0.5 of 39-usd-native-migration-plan.md).",
+   "reason": "A shape is authored under another shape; the lint rule shape-under-shape reports the same. The wheel prims are the deviation recorded in docs/architecture/21-domain-usd.md; the other parts move under an Xform (docs/architecture/engineering-backlog-and-standards.md, section 5).",
    "findings": {
     "assets/components/cameras/inspection_head.usda": [
      "/InspectionHead/Sunshade"

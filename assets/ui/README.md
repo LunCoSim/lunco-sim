@@ -73,9 +73,11 @@ carry accessibility labels. Checkboxes, sliders, selects, menus, number and
 colour fields, tables, charts, diagrams and code editors are described in the
 architecture document. `tag:ui_show="state=ready"` shows an element only while
 a published value has that value. There is no DOM querying, JavaScript,
-browser-style event propagation, or rich dialogs. Simple authored viewport modals may
-use the runtime `modal`/`dismiss_action` contract; rich dialogs remain in the
-shared `lunco-ui::modal` egui host.
+or browser-style event propagation. Authored viewport modals use the
+`modal`/`dismiss_action` contract. Application dialogs are `ModalRequest`s in
+`lunco_ui::modal`, shown in turn by the shipped `dialog` system surface; a new
+dialog needs no HTML of its own
+([application dialogs](../../docs/architecture/runtime-authored-ui.md#application-dialogs)).
 
 ## Data and actions
 

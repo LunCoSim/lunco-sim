@@ -1,16 +1,13 @@
 ---
 name: author-modelica-system
 description: >
-  Author large Modelica system models in LunCoSim: a lunar factory, ISRU or
-  regolith plant, base logistics, a production line, warehouse or crew
-  operations, where hundreds of machines, vehicles, stores and people work in
-  steps. Use when writing or restructuring such a model, adding equipment,
-  breakdowns, power limits or people to it, moving decision logic into
-  Modelica, choosing between Modelica state machines and Rhai behaviour trees,
-  or when Rumoca rejects a discrete model that OpenModelica accepts. Covers
-  the LunCo.Process library (state machine engine, batch machine, buffer,
-  load and sensor), the one-step discipline, interfaces, ledgers, lunar power
-  and day/night, and verification against OpenModelica.
+  Write or restructure a large Modelica system model in LunCoSim: a lunar factory, ISRU
+  or regolith plant, base logistics, a production line, warehouse or crew operations
+  that works in steps. Use to add equipment, breakdowns, power limits, stores or people,
+  to choose between a Modelica state machine and a Rhai behaviour tree, to check a model
+  against OpenModelica, or when Rumoca rejects a discrete model that OpenModelica
+  accepts. Covers the LunCo.Process library. To run and sweep a model use run-modelica;
+  to wire it to a scene, compose-multidomain-twin.
 ---
 
 # Author whole-system Modelica models
@@ -20,13 +17,6 @@ previous step's facts. Written that way, hundreds of units compile quickly,
 contain no algebraic loops, and give the same trajectory in LunCoSim (Rumoca)
 as in OpenModelica, so sweeps and scenario comparisons can be trusted.
 
-This runbook owns **how to write** such models. To run, sweep and plot them,
-use [`run-modelica`](../run-modelica/SKILL.md). To wire them to USD bodies,
-scenes and other domains, use
-[`compose-multidomain-twin`](../compose-multidomain-twin/SKILL.md). For layer
-ownership in general, use
-[`rust-rhai-modelica-boundary`](../rust-rhai-modelica-boundary/SKILL.md).
-
 ## Read first
 
 - `assets/models/LunCo/Process/`: the shared engine and units. Start from
@@ -34,9 +24,9 @@ ownership in general, use
   oxygen store, a sensor, a solar array with a battery, and a crew, in about 70
   lines.
 - [`assets/models/README.md`](../../assets/models/README.md): the Modelica
-  subset LunCoSim parses, with fully qualified names across packages. A model
-  that uses a package only through function calls must import those functions;
-  see [how library packages load](../run-modelica/SKILL.md#which-library-packages-load).
+  subset LunCoSim parses. Use fully qualified names across packages, and import a
+  constant that you read from another package. See
+  [which library packages load](../run-modelica/SKILL.md#which-library-packages-load).
 - Your Twin's existing `.mo` files and `twin.toml` `[modelica] paths`. Extend
   what is there before you add a second engine.
 
@@ -181,7 +171,7 @@ end Packer;
   the version. Running scenes, bridges and Twins write those ports by name,
   so an unannounced change breaks them on the next reload. A Twin states the
   library version it was built against in `twin.toml`
-  (`[requires] "modelica.LunCo" = "1.0.0"`); opening it with an older or a
+  (`[requires] "modelica.LunCo" = "<version>"`); opening it with an older or a
   different-major library raises a `twin-requirement-unmet` warning.
 
 ## Ledgers and limits
@@ -262,6 +252,15 @@ Run the checks in this order. Each answers a different question.
 5. **Live:** attach the root to a USD program prim and read its telemetry from
    a Rhai test (see `compose-multidomain-twin`). A batch pass does not prove
    the scalar input surface.
+
+### Models that drive a USD body
+
+Close the loop outside the simulator too. Write a small check model that loads the Twin's own
+`.mo` files and adds a rigid body of its own; do not copy equations out of the Twin. Run it in
+OpenModelica with the simulator's fixed step, then with a higher-order method: the difference is
+the integration error of the step. Then sweep mass, wind, drag and thrust until the vehicle fails,
+and write the limits in the Twin's
+[`docs/MODEL.md`](../compose-multidomain-twin/SKILL.md#write-down-the-model-docsmodelmd).
 
 ## Gotchas
 

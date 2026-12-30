@@ -32,10 +32,10 @@ crates/workspace-hack/shipping_cargo.sh build --locked --release -p lunco-luncos
 Both flags of `cargo tree` are load-bearing. Absence is reported as `warning: nothing to print.` on
 **stdout with exit code 0** — not a non-zero exit — so a check that keys on the exit
 status passes unconditionally. And without `-e normal`, `-i` also walks dev- and
-build-dependencies, where wgpu legitimately appears in visual examples,
+build-dependencies, where wgpu legitimately appears (visual examples,
 dev-only `bevy_pbr`), reporting a regression that is not one.
 
-`naga` remains through `bevy_shader`, which owns WESL linking and shader-cache
+`naga` stays in the server through `bevy_shader`, which owns WESL linking and shader-cache
 preparation without a GPU. The headless asset plugin installs the native
 `ShaderLoader`; `ValidateAsset` uses the shared WESL syntax frontend. The windowed
 application passes its shader compiler to `luncosim --validate`. Source edits
@@ -50,7 +50,7 @@ tests workflow (`.github/workflows/tests.yml`, `checks` job) runs it once a nigh
 workflow runs it on a push or a pull request.
 
 **Goal:** a headless build (`--no-ui`, the wasm worker, every integration test) that does not link
-wgpu, naga, or `bevy_render` — achieved **without a single `#[cfg(feature = "render")]` inside domain
+wgpu or `bevy_render` — achieved **without a single `#[cfg(feature = "render")]` inside domain
 code.** The gate is *which plugins you add*, not conditional compilation sprinkled through the
 simulation.
 
@@ -238,6 +238,33 @@ completion event to associate an artifact with its admitted observation pose.
 Pending feed captures are scene owned. Artifact completion does not feed PNG
 size or worker timing into continuous physical equations.
 
+Camera HUDs draw in `lunco_theme::hud_window_frame` with one toolbar: source
+selection, resolution, Style for the image, `+` and `×`. Camera titles are
+in that toolbar rather than a second native title bar. Graph HUDs are runtime
+UI window surfaces with the same `+` and `×` controls.
+
+Live line-plot decimation uses the visible time interval and absolute-time
+buckets. Appending samples or sliding the time window preserves every completed
+interior bucket. The async cache keys include that interval; zooming/history
+selection changes sampling density explicitly. Phase-space trajectories retain
+their full ordered points. Pure decimation regressions compare shared intervals
+before and after append/scroll and preserve single-sample spikes.
+
+Camera capture admission requires the exact image-effects configuration and
+physical target dimensions to have rendered. A scene-owned render token is
+replaced when either changes, so a retired render frame cannot admit a new
+capture. `InspectCameraFeeds.views[].ready` exposes that boundary. Capturing
+before readiness rejects without creating a PNG. Feed targets explicitly admit
+GPU copy-source readback.
+
+Camera image capture rejects retained rendering failures from RuntimeDiagnostics,
+as well as an unpresented configuration. A completed frame alone cannot admit
+evidence while the renderer reports invalid output. The windowed production
+gate is `python3 scripts/api/test_camera_views.py --port <free-port>`; it runs
+the authored camera contract and inspects depth, repeatable noise, live reset
+and a stationary Sun in one view while another camera tilts. The explicit
+balanced preset bounds concurrent GPU allocations for this gate.
+
 ## Presentation health and performance evidence
 
 `lunco-render-recovery` owns native GPU failure and presentation-stop state.
@@ -291,7 +318,7 @@ core's source or dependency closure. This remains true when a GUI package is
 built in the same Cargo feature-unified invocation.
 
 The windowed `lunco-luncosim-ui` boundary owns `DefaultPlugins`, Bevy
-light/window features, the `LunCoRenderPlugin`, workbench, and render recovery. The scripted
+light/window features, the `LuncoRenderPlugin`, workbench, and render recovery. The scripted
 render-shadow policy is supplied by the application-edge render recovery and
 its owning UI/workbench crates; the default Rhai/world bridge does not depend
 on the render-recovery crate. Likewise, `lunco-usd-queries` disables
@@ -340,9 +367,7 @@ into retained class/cascade lists using reusable scratch storage. Both paths
 still publish the complete per-frame `ViewVisibility` union; directional
 marking borrows immutable retained membership through the deferred boundary.
 Inactive/retired views and disabled lights retire their cache. No shadow,
-frustum, layer, LOD or draw-admission policy is changed. See the
-[native visibility review](../reviews/native-visibility-2026-11-26.md) for
-relative attribution and the moving-Sun graphics qualification.
+frustum, layer, LOD or draw-admission policy is changed.
 
 The desktop host selects `PbrPlugin::use_gpu_instance_buffer_builder = false`
 for native CPU mesh-instance preparation. This bounds per-view preparation
@@ -350,8 +375,7 @@ overhead in the interactive scene workloads. Native GPU drawing, material
 shaders and shadow maps consume the prepared instance data. Windowed and
 offscreen hosts use the same plugin group. The render boundary derives effective
 preparation and camera-culling eligibility from the actual native builder and
-device support. The [source-matched comparison](../reviews/native-instance-builder-2026-10-25.md)
-records the measured scene tradeoffs and visual gates.
+device support.
 
 Material extraction runs before mesh extraction on the native render schedule.
 The CPU instance builder reads the current visible entity's material
@@ -397,11 +421,6 @@ without storage buffers retain their native owned dynamic-uniform array and
 offset contract. Phase order, batch admission, GPU preprocessing, native shader
 layout and render quality are unchanged. These hot-path ownership mechanisms
 require no scenario or Rhai policy hook.
-The [native CPU preparation review](../reviews/cpu-mesh-preparation-2026-11-26.md),
-[incremental extraction review](../reviews/cpu-mesh-extraction-2026-11-26.md)
-and [retained instance-buffer review](../reviews/cpu-mesh-retained-buffers-2026-11-26.md)
-record the relative sampled work and production visual gates.
-
 
 GPU-only output buffers allocate the shader array stride through
 `<[T; 1]>::SHADER_SIZE`, including alignment padding. Rust's native type layout
@@ -477,7 +496,7 @@ replacement while still inheriting it, and preserve instance appearance and
 private mesh edits. Synthetic point-instance children have no public entity
 identity; their handle binding is verified as a low-level component seam.
 The authored `primitive_mesh_sharing.rhai` gate checks actual reflected native
-mesh identity in the production sandbox, including unlike-dimension isolation.
+mesh identity in the production application, including unlike-dimension isolation.
 Sharing admits native renderer batching; performance improvement still requires
 a matched measurement rather than an asset-count inference.
 
@@ -667,6 +686,8 @@ retirements keep the native TLAS lifetime contract. The preparation system
 never encodes or submits an empty build. Ordinary raster-only meshes do not
 cause acceleration-structure construction.
 
+### Checking a new crate
+
 When adding a crate to the simulation core, check both sides before merging:
 
 ```sh
@@ -712,9 +733,9 @@ types and events in a small, UI-free crate), then add one adapter at each edge.
 Do not make the core depend on an application adapter merely to avoid a missing
 resource: a missing edge must fail loudly at the composition boundary.
 
-## The finding that makes this cheap
+## Which Bevy crates are render-free
 
-Bevy 0.20 separates shader assets and compilation from the renderer. Measured with `cargo tree -p <crate> --depth 1`:
+Bevy separates shader assets and compilation from the renderer. Check a crate with `cargo tree -p <crate> --depth 1`:
 
 | render-FREE — safe below the line | forces `bevy_render` → wgpu/naga |
 |---|---|
@@ -729,51 +750,28 @@ So a headless world can hold geometry, transforms, cameras, lights, visibility, 
 
 > **Rule: a domain crate may name `Mesh3d`. It may not name `MeshMaterial3d`.**
 
-That single rule is the whole architecture. It is checkable by `cargo tree`, so it cannot rot.
+`cargo tree` can check that rule.
 
 ## The shape
 
-Today, domain crates spawn geometry *and* bind its material in the same breath:
-
-```rust
-// crates/lunco-terrain-surface/src/stream_viz.rs — today
-commands.spawn((
-    Mesh3d(mesh),
-    MeshMaterial3d(materials.add(ShaderMaterial { .. })),   // ← forces bevy_pbr on the whole graph
-    Transform::from_translation(pos),
-));
-```
-
-Instead, the domain crate states *intent* and stops:
+The domain crate states *intent* and stops:
 
 ```rust
 // domain crate — render-free
 commands.spawn((
-    Mesh3d(mesh),                                    // bevy_mesh — free
-    TerrainTileVisual { mode, band_bucket, maps },   // a plain Component: our data, no bevy_pbr
+    Mesh3d(mesh),                 // bevy_mesh — free
+    PbrLook { .. },               // a plain Component: our data, no bevy_pbr
     Transform::from_translation(pos),
 ));
 ```
 
-and a render crate binds it:
-
-```rust
-// lunco-render — the only place that names a material
-fn bind_terrain_material(
-    trigger: On<Add, TerrainTileVisual>,
-    ...
-) { commands.entity(e).insert(MeshMaterial3d(materials.add(..))); }
-```
+`lunco-render-bevy` observes the intent and binds the material. It is the only crate that names one.
 
 Headless simply never adds `LuncoRenderPlugin`. No `#[cfg]` anywhere in the domain crates. The
 appearance components stay in the world either way — they are simulation-visible *intent*, which is
 also what makes them serializable to USD and replicable over the wire.
 
-This is the same move the codebase already made for panels (a trait-object registry, not an enum) and
-for materials (WESL-reflected, not a hardcoded table). It is not a new idea here — it is the existing
-doctrine applied to the last place that dodged it.
-
-## The three intents
+## The intents
 
 `lunco-render` (render-free) and `lunco-materials` (render-free) hold the whole vocabulary.
 `lunco-render-bevy` is the material-binding crate. `lunco-render-recovery` owns the
@@ -786,6 +784,9 @@ surface, but neither recovery nor the workbench is reachable from the headless s
 |---|---|---|---|
 | **`PbrLook`** | `lunco-render` | `MeshMaterial3d<StandardMaterial>` | a plain surface as data: colour, roughness, metallic, emissive, IOR, clearcoat, specular tint, `SurfaceAlpha::{Opaque,Mask,Blend,Add}`, and all five `Handle<Image>` texture channels (`bevy_image` is render-free) |
 | **`ProceduralSkybox`** | `lunco-render` | fullscreen background pass | a scene-owned marker that tells the render binder to use the accompanying shader look as a camera background without projecting a finite mesh |
+| **`ShaderLook`** | `lunco-materials` | `MeshMaterial3d<ShaderMaterial>` | a custom `.wesl` with an **open, user-defined parameter set** and typed `ShaderTexture` native/prepared sources; live inputs use predeclared `lunco-port-core` slots — see [shader-layers-and-params.md](shader-layers-and-params.md) |
+| **`SceneCamera`** | `lunco-render` | `Camera3d` + tonemapping + MSAA + bloom + Bevy `ClusterConfig` | the query filter for "which camera is the scene one?", so domain crates need no GPU stack to ask it; the render binder uses Bevy's single-cluster topology when no clusterable object exists and follows light lifecycle events |
+| **`WorldLabel`** | `lunco-render` | `Text2d` + font + colour | a spacecraft's *name* is simulation data; the glyphs are not |
 
 `PbrLook` states the **physics**, not one backend's parameterisation of it. IOR is the
 worked example: `PbrLook` carries `ior` (as does `UsdPreviewSurface`), while Bevy's
@@ -794,9 +795,6 @@ worked example: `PbrLook` carries `ior` (as does `UsdPreviewSurface`), while Bev
 and known nowhere else. A second backend would remap from the same `ior`. Carrying both
 would let a look reflect like diamond and refract like glass, and would need to persist a
 `reflectance` that USD has no attribute for.
-| **`ShaderLook`** | `lunco-materials` | `MeshMaterial3d<ShaderMaterial>` | a custom `.wesl` with an **open, user-defined parameter set** and typed `ShaderTexture` native/prepared sources; live inputs use predeclared `lunco-port-core` slots — see [shader-layers-and-params.md](shader-layers-and-params.md) |
-| **`SceneCamera`** | `lunco-render` | `Camera3d` + tonemapping + MSAA + bloom + Bevy `ClusterConfig` | because `Camera3d` was being used as the *query filter* for "which camera is the scene one?", which made domain crates link a GPU stack **merely to ask a question**; the render binder uses Bevy's single-cluster topology when no clusterable object exists and follows light lifecycle events |
-| **`WorldLabel`** | `lunco-render` | `Text2d` + font + colour | a spacecraft's *name* is simulation data; the glyphs are not |
 
 ### Shadow filtering ownership
 
@@ -832,19 +830,18 @@ settings table or default choice.
 | --- | --- | --- | --- | --- |
 | Low | 512 px · 1 · 20 m · 600 m | 512 px · 1 / 2 / 2 | Hardware2x2 | 15 / 32 MiB |
 | Balanced | 2048 px · 3 · 40 m · 1500 m | 1024 px · 1 / 4 / 4 | Gaussian | 208 / 256 MiB |
-| High | 4096 px · 4 · 30 m · 3000 m | 2048 px · 2 / 8 / 8 | Tent 3×3 | 1792 / 2048 MiB |
+| High | 4096 px · 4 · 30 m · 3000 m | 2048 px · 2 / 8 / 16 | Tent 3×3 | 1792 / 2048 MiB |
 
 Estimates cover the configured maximum caster counts and Depth32Float map textures;
-spot maps use the directional map size. The ceiling is a logical shadow-allocation
+all spot maps share at most
+`SPOT_SHADOW_LAYERS` (8) layers of the directional map size. The ceiling is a logical shadow-allocation
 limit, not a prediction of total GPU memory use. Scenes without shadow attributes use
 the selected Graphics profile, so Low, Balanced, and High keep their own far range and
 first-cascade bound.
 
-High also raises streamed terrain to depth 9 with a 1024-tile budget while keeping
-49 vertices per tile. Across the 1 km Apollo crop, a deepest-level tile spans about
-1.95 m and resolves the sampled surface at roughly 4 cm per interval. This supplies
-the 3–5 cm class of rover-scale geometry described in the lunar terrain research
-without increasing the terrain density or bake work in Balanced.
+High also raises streamed terrain to depth 9 with 65 vertices a side and a budget of 432
+tiles. Across a 1 km crop a deepest-level tile spans about 1.95 m, about 3 cm per
+interval, which is the scale of rover-size detail.
 
 `ProceduralSkybox` is a render-free scene intent owned by `lunco-render` that may accompany `ShaderLook` from `lunco-materials`.
 The USD projection reads the registered `LunCoProceduralSkyAPI` on its `Xform`
@@ -891,13 +888,11 @@ neutral material; the shader owner removes the invalid concrete binding and
 publishes a `RuntimeDiagnostics` error. Any recovery is an explicit USD/Rhai
 authoring decision, not a renderer fallback.
 
-### Two rules you must not break
+### Three rules you must not break
 
 1. **Identical looks share one material.** The binders cache by the look's *content*
    (`PbrLook::key()` / `ShaderLook::key()`, floats quantised to 1e-4 so a rounding error cannot mint a
-   second material). 6000 rocks that look alike cost **one** material and **one** bind group. The old
-   code preserved this by hand-threading a single `Handle` through the scatter loop — easy to forget,
-   and it *was* forgotten in one of the two rock paths. Now it cannot be.
+   second material). 6000 rocks that look alike cost **one** material and **one** bind group.
    **Corollary: never vary a look per-instance.** Bucket the value first (see the terrain LOD band and
    the rock radius buckets for the pattern), or you get a material and a draw call per instance.
 
@@ -909,14 +904,12 @@ authoring decision, not a renderer fallback.
 3. **An entity must never carry `PbrLook` and a shader material at once**, or the mesh **draws twice**.
    Taking the shader path must `remove::<PbrLook>()`, not merely replace the material.
 
-## What has no intent form — and moved bodily instead
+## What has no intent form
 
-Not everything visual is *appearance*. Three things had no honest intent representation and were
-**moved** into `lunco-render-bevy` rather than tortured into a component:
+Not everything visual is *appearance*. These live in `lunco-render-bevy` directly:
 
-- **`horizon_shade`** — a per-frame heightfield/sun **uniform feed** into the terrain shader (from
-  `lunco-environment`). Not a look; a data pump. The horizon **maths** stayed behind — it was already
-  render-free, and `lunco-luncosim` imports exactly that half.
+- **`horizon_shade`** — a per-frame heightfield/sun **uniform feed** into the terrain shader. It is
+  not a look. The horizon **maths** is render-free and stays in `lunco-environment`.
 - Camera binding realizes the bloom intent published by the environment owner.
 - **Terrain map source reconciliation** remains a render-free `ShaderLook` update in
   `lunco-terrain-surface`; this crate only turns that intent into a GPU material.
@@ -930,22 +923,15 @@ The terrain path rebuilds membership from the live LOD-tile query but reuses its
 per-terrain handle vectors and unique-material set; invalid-sun clears inspect
 before mutable access so already-clear assets are not marked modified again.
 
-Screenshots do **not** live there either.
-`CaptureScreenshot` needs `bevy_render`, and that dependency sat inside **`lunco-api`** behind a
-`render` feature that was **on by default**. So render-free was the *non-default* path, every consumer
-had to remember `default-features = false`, and **three forgot** (`lunco-doc-bevy`,
-`lunco-celestial`/the application lesson menu, `lunco-telemetry`) — each silently re-linking wgpu into the
-`--no-ui` server. **An unsafe default is a trap that fires forever.**
-
-The GPU half now lives in **`lunco-capture`**, and `lunco-api` has no `render` feature at
-all: it *cannot* link a renderer. Not `lunco-render-bevy`, because **`lunica` takes screenshots and has
-no 3D renderer** — it links `bevy_render` through egui but never adds `LuncoRenderPlugin`. The right
-home was the smallest crate for which "this binary can render *something*" is already true, and both
-GUI binaries already add it.
+Screenshots do **not** live there either. `CaptureScreenshot` needs `bevy_render`, so its GPU half
+lives in **`lunco-capture`**, and `lunco-api` has no `render` feature. It is not in
+`lunco-render-bevy`, because `lunica` takes screenshots but has no 3D renderer: it links `bevy_render`
+through egui and never adds `LuncoRenderPlugin`. Never make a render dependency a default feature:
+every consumer would then have to remember `default-features = false`.
 
 `lunco-api` keeps only the DISPATCH, because raw-PNG mode must defer the HTTP response until the capture
 lands and only the executor knows the correlation id. That deferral is now **generic**
-(`register_deferred_command::<T>()`), so the substrate no longer names a domain command. The owning
+(`register_deferred_command::<T>()`), so the substrate names no domain command. The owning
 handler is responsible for emitting exactly one completion event; the executor does not invent a
 result when that contract is violated.
 
@@ -956,68 +942,27 @@ workspace-query feature; it is enabled by the GUI host alongside `lunco-capture/
 
 ## Why this needs a machine, not vigilance
 
-The failure mode is **invisible to code review**. Cargo unifies features across the whole graph, so a
-single missing `default-features = false` anywhere silently re-links wgpu into every binary. It has
-already happened **twice in this repo**:
-
-1. `lunco-workspace` → `lunco-doc-bevy` (whose default `ui` feature pulls `bevy_egui`), putting egui +
-   winit + wgpu into the headless server. CI had even **rationalised the symptom** — a workflow
-   carried a comment explaining why Linux windowing headers were needed *"even for the headless
-   binary."* Nobody suspected the comma.
-2. `lunco-celestial` → the former render-enabled API package. The API is now
-   transport-free and no longer owns any render feature; native HTTP and browser
-   bindings are isolated in `lunco-api-transport`.
-
-And the last edge before that one was a **single billboard `Text2d` label on a spacecraft** — because
-`bevy_sprite_render` pulls `bevy_render`. Nobody would guess the server links a GPU driver because of a
-text label. **Only `cargo tree` sees any of this.**
+The failure is **invisible to code review**. Cargo unifies features across the whole graph, so a
+single missing `default-features = false` anywhere silently re-links wgpu into every
+binary. Typical causes are a default `ui` feature that pulls `bevy_egui`, and one `Text2d` label in a
+domain crate, because `bevy_sprite_render` pulls `bevy_render`. Only `cargo tree` shows either.
 
 Hence [`scripts/check_render_decoupling.sh`](../../scripts/check_render_decoupling.sh):
 it asserts the server links none of `wgpu`/`bevy_render`/`bevy_pbr`/`bevy_core_pipeline`/`egui`/`winit`/`bevy_input_focus`,
 and that `bevy_pbr` remains confined to the explicit render boundaries (`lunco-render-bevy`,
-`lunco-workbench`, the GUI application, and USD visual dev targets). The review's central lesson was
-*the craft is high, the enforcement is absent.* This is the enforcement.
+`lunco-workbench`, the GUI application, and USD visual dev targets).
 
 ## What this is not
 
 It is **not** a "headless renderer" or a second render path. `lunco-render-bevy` remains the only
-material binder using `bevy_pbr`, and the GUI build renders exactly as before. The one observable difference is that material
-binding happens in an observer, a frame-boundary after the spawn — if any code depended on the material
-existing in the same tick as the mesh, that was a latent ordering bug worth surfacing anyway.
+material binder using `bevy_pbr`. Material binding happens in an observer after the spawn, so no code may expect the material in the
+same tick as the mesh.
 
 The GUI is **not** feature-gated into the domain. Renderer/window selection is
 owned by the `lunco-luncosim` application shell, while
 `lunco-luncosim-core` contains no UI feature or renderer dependency. The
 renderer-independent domain composition is installed by
 `lunco-luncosim-simulation`; the simulation crates contain no GUI conditionals.
-
-Camera HUDs draw in `lunco_theme::hud_window_frame` with one toolbar: source
-selection, resolution, Style for the image, `+` and `×`. Camera titles are
-in that toolbar rather than a second native title bar. Graph HUDs are runtime
-UI window surfaces with the same `+` and `×` controls.
-
-Live line-plot decimation uses the visible time interval and absolute-time
-buckets. Appending samples or sliding the time window preserves every completed
-interior bucket. The async cache keys include that interval; zooming/history
-selection changes sampling density explicitly. Phase-space trajectories retain
-their full ordered points. Pure decimation regressions compare shared intervals
-before and after append/scroll and preserve single-sample spikes.
-
-Camera capture admission requires the exact image-effects configuration and
-physical target dimensions to have rendered. A scene-owned render token is
-replaced when either changes, so a retired render frame cannot admit a new
-capture. `InspectCameraFeeds.views[].ready` exposes that boundary. Capturing
-before readiness rejects without creating a PNG. Feed targets explicitly admit
-GPU copy-source readback.
-
-Camera image capture rejects retained rendering failures from RuntimeDiagnostics,
-as well as an unpresented configuration. A completed frame alone cannot admit
-evidence while the renderer reports invalid output. The windowed production
-gate is `python3 scripts/api/test_camera_views.py --port <free-port>`; it runs
-the authored camera contract and inspects depth, repeatable noise, live reset
-and a stationary Sun in one view while another camera tilts. The explicit
-balanced preset bounds concurrent GPU allocations for this gate.
-
 
 ## Directional shadow reference frames
 

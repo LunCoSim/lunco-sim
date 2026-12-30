@@ -33,7 +33,7 @@ GUI = `lunco_luncosim_ui::run_gui` composing the host-neutral substrate,
 ## Binaries
 
 `cargo run -p lunco-luncosim` runs the LunCoSim GUI (the `luncosim` bin in
-`src/bin/luncosim.rs`, which calls `lunco_luncosim::run()`). Its `test` and
+`src/bin/luncosim.rs`, which calls `lunco_luncosim::run()`). Its `test`, `test-twin` and
 `test-component` subcommands delegate to the production `lunco-scene-runner`
 package. The headless
 `luncosim-server` bin lives in the sibling `lunco-luncosim-server` crate and
@@ -60,6 +60,7 @@ launch with exit code 1; `luncosim --help` lists every option.
 |---|---|
 | `luncosim` | The windowed GUI app |
 | `luncosim test` | The headless runner for authored USD + Rhai scene tests (`scripts/run_scene_tests.sh`) |
+| `luncosim test-twin` | Run every verification that a Twin declares |
 | `luncosim test-component` | Select one manifest-owned component and run its declared USD/Rhai verification harness |
 
 For a long-running, render-free host, use `luncosim-server`. Add
@@ -80,29 +81,24 @@ and verification bindings, then delegates to the same deterministic runner as
 loading and observations through the typed USD authoring/query tools; the CLI
 does not duplicate component geometry or requirements.
 
-## Project Hierarchy
-
-`lunco-luncosim` serves as an **Integration Layer** (Level 5) in the project hierarchy.
-
-- **Level 1 (Foundation)**: `lunco-core`, `lunco-assets-core`
-- **Level 2 (Domain Logic)**: `lunco-celestial`, `lunco-mobility`, `lunco-usd-commands`
-- **Level 3 (Software)**: `lunco-hardware`, `lunco-controller`
-- **Level 4 (Workflow)**: `lunco-ui`, `lunco-workbench`
-- **Level 5 (Application)**: `lunco-luncosim-core`, `lunco-luncosim-simulation`, `lunco-luncosim` (this crate),
-  `luncosim`, `lunco-luncosim-server`
+The subcommands and options are listed in the
+[application guide](../../docs/apps/luncosim/README.md).
 
 ## Features
 
 - `ui` (default) — winit windowing backend, render-effect features, and every
   UI crate (egui workbench, material/blueprint editors, doc/theme/ui).
-- `api-transport` (default) — compiles the API contracts and native HTTP transport in.
+- `api-transport` (default) — compiles the API contracts in.
 - `networking` (opt-in) — multiplayer over WebTransport (lightyear). Enable it
   explicitly with `--features networking`; ordinary GUI and test runs do not
   bind multiplayer ports.
 - `server` — lean headless build: API + opt-in networking (`--host`), NO `ui`. Build with
   `--no-default-features --features server`. Celestial data is external and
   loaded through the runtime asset and dataset pipelines.
-- `recording`, `tracy`, `net-diag` — opt-in diagnostics/tools.
+- `transport-http` and `sysml` (default) — the native HTTP API and SysML v2 support.
+- `tracy`, `net-diag` — opt-in diagnostics.
+- `python`, `native-plugins`, `rhai-tls`, `updates`, `package-icons` — opt-in
+  integrations and packaging.
 
 The simulation-facing asset and component features (`mesh`/`light`/`window`)
 stay enabled in headless builds. Headless mode omits `RenderPlugin` and its

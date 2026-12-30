@@ -12,13 +12,14 @@ You'll write three kinds of files, all under `assets/`:
 - a **`.mo`** Modelica model — the lander's flight control law;
 - a few **`.rhai`** scripts — the mission logic and behaviours.
 
-Edit a file, reload the scene, watch it change. That's the whole loop. Let's go.
+Edit a file, reload the scene, watch it change. That's the whole loop. An agent
+authors the USD through the document commands instead of a text editor.
 
 Everything you create is prefixed `my_` so it sits alongside the shipped assets
 rather than on top of them. The finished article is already in the repo — peek at
 `assets/vessels/landers/descent_lander.usda` and `assets/scenes/luncosim/lander_ops.usda`
 whenever you want to see where this is heading, or play it from the Scenarios
-menu in the luncosim.
+menu.
 
 You can run your work at any point with:
 
@@ -77,7 +78,6 @@ def Xform "Mission"
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         color3f primvars:displayColor = (0.35, 0.33, 0.38)
         bool physics:collisionEnabled = true
-        float physics:friction = 1.0
     }
 
     def Camera "Embodiment" ( prepend apiSchemas = ["LunCoCameraAPI", "LunCoAvatarAPI"] )
@@ -147,6 +147,11 @@ model MyLander
   output Real torque_z;
   output Real throttle;                   // 0..1, how hard it's firing
 
+  // Facts that a mission can wait for, 0 or 1 (Step 6).
+  output Real low_fuel;
+  output Real depleted;
+  output Real touchdown;
+
   parameter Real torque_gain = 30000.0;    // N.m per unit of stick deflection
 
   Real m_prop(start = 2000.0);
@@ -179,6 +184,11 @@ equation
   torque_z = piloted * roll * torque_gain;    // roll  about Z
 
   der(m_prop) = -thrust / v_e;
+
+  low_fuel = if m_prop < 400.0 then 1.0 else 0.0;
+  depleted = if m_prop < 20.0 then 1.0 else 0.0;
+  touchdown = if altitude < rest_altitude + 0.5 and abs(descent_rate) < 0.05
+    then 1.0 else 0.0;
 end MyLander;
 ```
 
@@ -211,16 +221,8 @@ past about 45° and "pitch" starts meaning something other than what your hands
 expect. The shipped `Lander.mo` does it properly — it takes the body quaternion as
 an input and rotates body-frame torque into world before emitting it.
 
-Three things will trip you up if nobody warns you, so here they are:
-
-- **Write clamps and mode-switches as flat `if`s, `min`/`max`, or arithmetic —
-  never nested `if/else if`.** The gate above is a multiply-and-add for exactly this
-  reason. Chained `else if` doesn't translate reliably yet.
-- **Don't make decisions inside the model based on a wired-in input.** A line like
-  `when altitude < 0.2` won't see the live altitude. When you need a threshold like
-  that, detect it *outside* the model — Step 6 shows how.
-- **Never hard-code gravity.** `g` is an input for a reason; wire it, or your lander
-  misbehaves the moment it's somewhere else.
+**Never hard-code gravity.** `g` is an input for a reason; wire it, or your lander
+misbehaves the moment it's somewhere else.
 
 ---
 
@@ -241,7 +243,7 @@ rover you'll pull in at Step 7. Create `assets/vessels/landers/my_lander.usda`:
     metersPerUnit = 1
 )
 
-def Cylinder "MyLander" ( prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"] )
+def Cylinder "MyLander" ( prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI", "LunCoProgramAPI"] )
 {
     uniform token axis = "Y"
     double radius = 2.5
@@ -266,7 +268,8 @@ def Cylinder "MyLander" ( prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsC
     {
     }
 
-    # The altimeter: a downward range-finder that publishes a `range` port.
+    # The altimeter: a downward range-finder that publishes its distance as
+    # `Model.outputs:range_m`.
     # Slung below the rover it will carry, with a clear line to the ground.
     def "Altimeter" ( prepend references = @../sensors/altimeter.usda@</Altimeter> )
     {
@@ -424,7 +427,7 @@ further children of `MyLander`:
     {
         def Material "SolarWing_Mat"
         {
-            token outputs:surface.connect = </Lander/Looks/SolarWing_Mat/Surface.outputs:surface>
+            token outputs:surface.connect = </MyLander/Looks/SolarWing_Mat/Surface.outputs:surface>
 
             def Shader "Surface"
             {
@@ -449,7 +452,7 @@ further children of `MyLander`:
         double3 xformOp:rotateXYZ = (0, 0, -12.0)
         double3 xformOp:scale = (5.6, 0.06, 3.4)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-        rel material:binding = </Lander/Looks/SolarWing_Mat>
+        rel material:binding = </MyLander/Looks/SolarWing_Mat>
         bool physics:collisionEnabled = false
     }
     # Mirror it onto -X: negate the translate X and the rotate Z.
@@ -514,7 +517,7 @@ Add these lines to the `MyLander` prim (in `my_lander.usda`, not the scene):
     float inputs:vehicle_mass.connect = </MyLander.outputs:mass>
 
     # The altimeter tells it how high it is. A CROSS-PRIM edge: a different prim.
-    float inputs:altitude.connect = </MyLander/Altimeter.outputs:range>
+    float inputs:altitude.connect = </MyLander/Altimeter/Model.outputs:range_m>
 
     # AUTHORITY. `piloted` reads 1 after a possessing session's first controller input.
     # This is the line that makes the gate in Step 2 work.
@@ -559,7 +562,6 @@ fly — and the Inspector will let you drag it.
 Use the reusable `lunco://components/propulsion/rocket_engine_visual.usda`
 component at each engine. Position its `Exhaust` frame at the nozzle exit;
 it supplies a render-only expanding volume, materials and local light.
-Author the reference through the document tools used in Step 1.
 
 Instantiate `LunCo.Propulsion.PlumePhotometry` in the propulsion network. Feed
 it **delivered** thrust, propellant flow and effective Isp velocity, the nominal
@@ -598,12 +600,10 @@ wiring; windowed frames and clean GPU logs establish the rendered result.
 
 ## Step 6 — Warn about low fuel, and notice the landing
 
-We want a warning when propellant runs low. The fuel level (`m_prop`) is a signal
-the model already publishes — expose the condition as a 0/1 Modelica output and
-connect that signal to the event bus.
-
-Rather than poll fuel or encode physical thresholds in a script/runtime adapter,
-add `low_fuel` and `depleted` equations to the model, then add to `MyLander`:
+We want a warning when propellant runs low, and a fact that the mission can wait
+for when the lander stands. The model owns both conditions: `low_fuel`, `depleted`
+and `touchdown` from Step 2 are 0 or 1. A `LunCoEvent` puts each on the event bus.
+No script polls or repeats a threshold. Add to `MyLander`:
 
 ```usda
     def LunCoEvent "LowFuel"
@@ -621,24 +621,6 @@ add `low_fuel` and `depleted` equations to the model, then add to `MyLander`:
         uniform double lunco:event:qualificationTime = 0.0
     }
 
-    # The flight computer owns the landing predicates and exposes typed outputs.
-    # These three projections publish the only mission transition events.
-    def LunCoEvent "EngineCutoff"
-    {
-        double inputs:trigger.connect = </MyLander/GNC.outputs:landing_engine_cutoff_request>
-        uniform token lunco:event:name = "lander_engine_cutoff"
-        uniform token lunco:event:severity = "info"
-        uniform bool lunco:event:latched = true
-        uniform double lunco:event:qualificationTime = 0.0
-    }
-    def LunCoEvent "FlightHandoff"
-    {
-        double inputs:trigger.connect = </MyLander/GNC.outputs:landing_handoff_request>
-        uniform token lunco:event:name = "lander_flight_handoff"
-        uniform token lunco:event:severity = "info"
-        uniform bool lunco:event:latched = true
-        uniform double lunco:event:qualificationTime = 0.0
-    }
     def LunCoEvent "Touchdown"
     {
         double inputs:trigger.connect = </MyLander.outputs:touchdown>
@@ -654,14 +636,14 @@ add `low_fuel` and `depleted` equations to the model, then add to `MyLander`:
     }
 ```
 
-Read `LowFuel` as "when the authored `low_fuel` output becomes true, fire
-`lander_low_fuel`"; `Depleted` says the same for `depleted`. The landing events use
-the same explicit projection: the GNC requests the target-qualified engine cutoff
-and flight handoff, while `Lander.mo` publishes the physical settled-touchdown
-predicate. `latched = true` makes each transition a one-way mission fact, and
-`qualificationTime = 0.0` is explicit because the event schema requires it.
-Every event name, source port, and latch is authored; no script infers a transition
-from altitude, velocity, or a priority-ordered list of strings.
+Read `LowFuel` as "when `low_fuel` becomes 1, fire `lander_low_fuel`".
+`latched = true` makes touchdown a fact that happens once, also if the lander
+bounces. `qualificationTime = 0.0` is written out because the schema requires it.
+
+The shipped lander goes further: its flight computer also announces when it cuts the
+engine and hands control to the landing gear, and its touchdown wants all four legs
+loaded, an upright airframe and quiet struts. See `assets/models/Lander.mo` and
+`assets/scenes/luncosim/lander_ops.usda`.
 
 Now the supervisor. Create `assets/scenarios/my_mission/lander_supervisor.rhai`:
 
@@ -671,28 +653,17 @@ fn on_event(me, evt, ctx) {
         notify_kind("Lander low on fuel.", "warn");
     } else if evt.name == "lander_depleted" {
         notify_kind("Propellant depleted.", "warn");
-    } else if evt.name == "lander_engine_cutoff" {
-        notify_kind("Landing engine cutoff accepted.", "info");
-    } else if evt.name == "lander_flight_handoff" {
-        notify_kind("Landing gear has flight-control handoff.", "info");
     } else if evt.name == "lander_touchdown" {
         notify_kind("Touchdown.", "success");
     }
 }
 ```
 
-A prim can happily carry both a model and a script — the model does the flying, the
-script supervises. Note that the script never names `/Mission/Lander`: it resolves
-its own altimeter relative to itself, so it rides along into any scene.
+A prim can carry both a model and a script: the model does the flying, the script
+supervises. The script names no scene path, so it rides along into any scene.
 
 `notify(msg)` and `notify_kind(msg, kind)` pop a message onto the screen (`kind` is
 `info`, `success`, `warn`, or `error`). We'll use them all over the mission.
-
-Notice the ownership boundary: Modelica and the GNC own the physical and
-target-qualified predicates; USD `LunCoEvent` owns their explicit bus projection;
-Rhai only reacts to the named events. The mission can therefore wait for
-`lander_touchdown` without duplicating touchdown thresholds or creating a second
-state owner in a script.
 
 ---
 
@@ -722,17 +693,11 @@ Same pattern as the lander: a vehicle arrives by `references`, the scene supplie
 only its starting pose. `localPos0 = (0, -1.5, 0)` bolts the rover to the underside
 of the lander's tank — into the clearance the legs bought you in Step 3.
 
-The joint holds the two together through the descent. The scene's Rhai delivery
-policy breaks it with the generic `DetachJoint` command only after the explicit
-landing-transition join (engine cutoff, flight-control handoff, and physical
-touchdown). While possessing the lander, G writes the authored `release` input;
-the same scene policy edge-detects that command, accepts it only after touchdown,
-and reports a failed detach instead of silently retrying. That ordering is not
-cosmetic: cut the rover loose in flight and it falls from altitude; release before
-the GNC has handed control to the gear and it can still be under powered-flight authority.
-The rover drops the last metre onto the regolith and rolls away. The scene-owned
-route program that drives it is added separately in Step 10; the rover asset does
-not contain a mission or route.
+The joint holds the two together through the descent. The mission in Step 9 breaks
+it with the `DetachJoint` command, and only after touchdown: cut the rover loose in
+flight and it falls from altitude. It drops the last metre onto the ground. The
+route program that drives it belongs to the scene (Step 10); the rover asset has no
+mission and no route.
 
 ---
 
@@ -740,7 +705,7 @@ not contain a mission or route.
 
 The rover's job is to visit three spots. The reusable route-point asset at
 `assets/markers/route_point.usda` has a visible lifted dome and a separate
-ground-anchored trigger volume:
+ground-anchored trigger volume. In short:
 
 ```usda
 def Xform "RoutePoint" (
@@ -756,7 +721,7 @@ def Xform "RoutePoint" (
         float[] primvars:displayOpacity = [0.08]
         bool lunco:surface:additive = true
     }
-    def Sphere "Trigger" ( prepend apiSchemas = ["PhysicsCollisionAPI"] )
+    def Sphere "Trigger" ( prepend apiSchemas = ["PhysicsCollisionAPI", "LunCoTriggerZoneAPI"] )
     {
         double radius = 2.5
         token visibility = "invisible"
@@ -771,15 +736,7 @@ standard USD `radius` and collision properties for the non-solid Sensor
 footprint. Avian emits `SENSOR_ENTER`/`SENSOR_EXIT` with sensor and body identity;
 the non-empty `lunco:triggerZone` label also emits `enter:<zone>`/`exit:<zone>`. The
 scene-level route program consumes the named event, advances its route cursor,
-and emits `route_point_reached` for mission policy. No vessel-owned waypoint
-state or Rust waypoint projection is needed.
-
-For a visual review, use the authored `assets/scenes/tests/waypoint_visual.usda`
-companion with the production binary selected by `LUNCOSIM_BIN`. In a source
-checkout that is normally `target/debug/luncosim`; an installed GitHub build
-can be selected by its command or absolute path. It places the reusable dome
-around the parked six-wheel rover so the green annotation remains visible while
-the rover stays readable through it.
+and emits `route_point_reached` for the mission.
 
 Drop three markers into the scene:
 
@@ -858,13 +815,7 @@ fn task(me, ctx) {
             notify_kind("Powered descent - the GNC is flying the lander down.", "info");
         }),
 
-        // Join all three authored transition projections. They are independent
-        // event producers, so do not assume their arrival order.
-        par_all([
-            wait_for_from("lander_engine_cutoff", "/Mission/Lander/GNC"),
-            wait_for_from("lander_flight_handoff", "/Mission/Lander/GNC"),
-            wait_for_from("lander_touchdown", "/Mission/Lander"),
-        ]),
+        wait_for_from("lander_touchdown", "/Mission/Lander"),
         once(|m| notify_kind("Touchdown.", "success")),
 
         wait(1.5),                                     // brief settle (sim seconds)
@@ -929,12 +880,10 @@ prim references the reusable `scenarios/route_follow.rhai` source and names the
 subject with the typed `inputs:subject` relationship. The program reads the
 ordered route-point children, calls the generic navigation/port surface, and
 yields automatically because manual possession owns the subject's control
-authority. A different route or controller is another USD program instance and
-another Rhai source asset; no Rust autopilot type or behavior-tree fixture is
-required.
+authority. A different route is another program prim.
 
 Reload one more time. The lander flies down, the rover drops and drives the course
-on its own, the domes light up one by one — and the moment you click it, the rover is
+on its own — and the moment you click it, the rover is
 yours. Click the *lander* instead and you'll fly the lander, with the rover trundling
 along on autopilot behind you, exactly as it should.
 
@@ -972,11 +921,8 @@ or give each waypoint a time limit and fail the mission if it's missed.
   missing, or it names scene paths (`</Mission/Lander...>`) instead of asset-local
   ones (`</MyLander...>`), so nothing rebased through the reference.
 - A landing transition event never fires? Inspect the typed producer-to-consumer
-  chain: the GNC or `Lander.mo` output, its `LunCoEvent.inputs:trigger` connection,
-  the exact `lunco:event:name`, and the explicit `qualificationTime`. For
-  `lander_touchdown`, the physical predicate requires all four native leg contacts,
-  an upright airframe, quiet suspension, and low translational/angular speed; do
-  not replace that contract with an altitude or velocity poll in Rhai.
+  chain: the model's 0/1 output, the `LunCoEvent`'s `inputs:trigger` connection,
+  the exact `lunco:event:name`, and the explicit `qualificationTime`.
 - Physics goes berserk at touchdown, or a slung payload sinks into the floor? The
   carrier has no ground clearance. Its legs must hold the attachment point above the
   ground by more than the payload is tall.
@@ -987,16 +933,13 @@ or give each waypoint a time limit and fail the mission if it's missed.
   release control to return the stick to guidance.
 - A plume looks wrong? Inspect the physical station outputs, radiative estimate,
   shader interfaces and camera exposure before changing fuel tint.
-- A plume never appears at all? Check the `Shader` prim declares `float
-  inputs:throttle` — a parameter the shader does not declare is refused, and the
-  wire is reported as dangling.
-- A model line with `if … else if …`? Flatten it into separate single `if`s,
-  `min`/`max`, or arithmetic; chained `else if` doesn't translate cleanly.
+- A wire into a shader does nothing? A parameter that the `Shader` prim does not
+  declare is refused, and the wire is reported as dangling.
 - Need a model to *decide* something from a wired-in value? Put the condition and
   hysteresis in Modelica, then connect its 0/1 output to `LunCoEvent` (Step 6).
 - A waypoint never reaches? Check that the referenced marker has its standard
   `radius`, `PhysicsCollisionAPI`, `physics:collisionEnabled = true`, and
-  `lunco:triggerZone = "waypoint"`; the invisible ground-anchored `Trigger` sphere
+  its own `lunco:triggerZone` label; the invisible ground-anchored `Trigger` sphere
   supplies the Sensor footprint while the lifted `Dome` remains visual (Step 8).
 - Possessed the vehicle, and only the thrust binding does anything? Your model has no `pitch` /
   `roll` / `yaw` inputs, so the `Controls` profile is writing ports nobody reads.
@@ -1014,7 +957,7 @@ behind how scenarios are put together, see
 ## Related
 
 - **Play the interactive version**: the in-app *Lander & Rover Mission* lesson
-  (Scenarios menu in the luncosim) walks the same mission with on-screen coaching.
+  (**Scenarios → Tutorials**) walks the same mission with on-screen coaching.
   It watches the very events you emitted in Step 9 and turns them into a checklist.
 - **Next walkthrough**: [02 — Author your own controller](02-authoring-a-controller.md) — build the lander's GNC yourself.
 - **Then**: [03 — Cosim: when a model flies physics](03-cosim.md) — the wiring from Step 4, in depth.

@@ -10,14 +10,11 @@ per-twin scopes are **filtered views** over the same log — so a user can undo
 ## Architectural shape
 
 - **Entries** are immutable, identified by `(author, lamport)` pairs. Lamport
-  clocks give causal ordering without wall-clock dependence and align with `yrs`
-  CRDT ids `(client_id, clock)` for a future swap-in.
+  clocks give causal ordering without wall-clock dependence.
 - **Streams** are named sequences of entries with a composition policy
-  (Sequential / Layered / LastWriteWins). Branches and USD-style layers are both
-  Streams under different policies.
+  (`Sequential`).
 - **JournalState** is the projected state computed by replaying entries from one
-  or more streams under a Composition policy (lazy; foundation = Sequential
-  only).
+  or more streams (lazy).
 - **ChangeSets** are optional atomic groups (transaction-style undo units).
 - **Markers** are user-named milestones (Onshape Versions, git tags, SysML v2
   named Versions). **Branches** are mutable named refs to entries on a stream.
@@ -34,9 +31,9 @@ journal is generic; domains know nothing of it beyond that.
 
 ## Status
 
-Foundation: **in-memory, single `main` Sequential stream, single user**. The
-schema is shaped so multi-stream / multi-author / `Layered` USD composition /
-`yrs` CRDT backend slot in without API changes. The Bevy wrapper
+In memory, one `main` stream, `Composition::Sequential` only. In a networked
+session, entries of several authors are replicated and merged in one order
+(`lunco-networking-sync/src/journal_plane.rs`). The Bevy wrapper
 (`JournalResource` / `BevyJournalSink`) and lifecycle observers live in
 `lunco-doc-bevy`.
 

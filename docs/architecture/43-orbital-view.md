@@ -111,8 +111,10 @@ User-facing components describe physical intent:
   carries J2; the Moon does not, because low lunar orbits are dominated by
   mascons and Earth's pull rather than lunar J2. Short-period terms are not
   modeled, and TLE/SGP4 import is not part of this propagator;
-- `OrbitState` gives the same motion to a connected model; see below;
-- `LibrationAnchor` describes an Earth–Moon/Sun–body libration point;
+- `OrbitState` takes the same motion from a connected model (see
+  [Orbits owned by a model](#orbits-owned-by-a-model));
+- `LibrationAnchor` describes an Earth–Moon/Sun–body libration point.
+
 Natural bodies are evaluated from the shared `EphemerisResource`; moving scene
 objects use ordinary USD time-sampled transforms. A model's catalog and geometry
 do not make it a control target: possession follows its authored control surface,
@@ -235,8 +237,7 @@ When a body has no saved user pose, `FocusTarget` seeds the orbit direction
 from the camera's current region in the target's explicit inertial BigSpace
 grid. It does not use a fixed world-axis or Sun-facing arrival. The existing
 f64 frame conversion and atomic grid migration remain the only placement path;
-the arrival marker is consumed by the orbit writer once and cannot become a
-second transform writer.
+the orbit writer consumes the arrival marker once.
 
 The lunar `celestial-view` HUI shows a separate Focus mission site action while
 the Moon orbit is active and the scene has a valid lunar site anchor. It

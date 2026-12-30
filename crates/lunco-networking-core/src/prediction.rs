@@ -2561,7 +2561,7 @@ pub fn maintain_predicted_dynamic(
     }
 }
 
-/// Client Step 4 (`PREDICT_AND_SMOOTH` §5): mark every **remote raycast rover**
+/// Client: mark every **remote raycast rover**
 /// (a rover you don't possess and don't own) as
 /// [`crate::session::ContactPredictable`] — *eligible* for the same transient
 /// promotion as a free prop, so it **yields** the moment your owned rover shoves

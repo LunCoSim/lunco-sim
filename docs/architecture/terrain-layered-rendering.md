@@ -5,16 +5,9 @@
 > [`terrain-substrate.md`](terrain-substrate.md) (the height oracle) — this doc is
 > about what gets **drawn on** the surface, not how the surface is shaped.
 
-How LunCoSim renders **many layers on one terrain** — textures, scientific
-overlays (slope, minerals), a lat/lon graticule, and **time-dependent maps**
-(connectivity, illumination) — as a single extensible, live-tunable, USD-authored
-system, without a bespoke shader per layer.
-
-The renderer uses the unmodified Bevy Render package and its supported math
-feature layout. Physics retains enhanced determinism without enabling global
-scalar math, preserving the renderer's GPU ABI and native culling and shadows.
-See [the physics integration review](../reviews/upstream-only-physics-integration.md)
-for dependency feature selection and current runtime qualification.
+How LunCoSim draws layers on one terrain: the authored material, surface detail, the shadows of the
+Sun, analysis overlays, and imagery. The last sections separate what is built from what is only
+designed.
 
 ## Physical-scale surface detail
 
@@ -22,8 +15,8 @@ The canonical DEM material can combine georeferenced site rasters with optional
 repeatable material scans. `inputs:detail_albedo_map`, `inputs:detail_normal_map`
 and `inputs:detail_surface_map` are asset-typed `UsdShade` inputs. They use the
 shared `ShaderLook` roles `DetailAlbedo`, `DetailNormal` and `DetailSurface`,
-bound at 17/18, 19/20 and 21/22. Twelve sampled texture roles remain within the
-portable sixteen-texture limit. Their native raster samplers repeat and their
+bound at 17/18, 19/20 and 21/22. The
+[texture budget](shader-layers-and-params.md#what-a-browser-page-leaves-out) counts them. Their native raster samplers repeat and their
 mip chains preserve sRGB color, tangent normals and linear scalar semantics.
 
 `detail_tile_size_m` defines one repeat in terrain-local metres. Coordinates
@@ -100,24 +93,20 @@ filter every sub-DEM scale continuously instead of fading independent noise
 bands. Until the bake lands the surfaces render without detail; nothing waits
 for it.
 
-## Terrain material decision record (2026-09-21)
+## Terrain materials
 
-The current source inventory has one authored terrain appearance contract, one
-optional geometry stage, one explicit non-authored material, and one general-purpose
-regolith material. Runtime ownership matters here: USD selects the fragment
-source and may select the vertex source on the same Shader prim. The terrain
+USD selects the fragment source and may select the vertex source on the same Shader prim. The terrain
 runtime consumes that projected look; it does not choose a shader filename.
 
-| Path | Authoritative source | Current contract | Design defect to remove |
-|---|---|---|---|
-| Authored DEM fragment | `assets/shaders/terrain_layered.wesl` | The single canonical DEM material: authored albedo/layers, DEM relief, filtered detail, lunar photometry, and terrain self-shadow | None; this is the only production appearance implementation for authored DEMs. |
-| Streamed DEM vertex stage | `assets/shaders/terrain_geomorph.wesl` | Optional CDLOD morphing and crack-free edge stitching; no fragment entry point and no second material law | Its `Material` declaration is only the shared uniform ABI; all appearance remains in the fragment above. |
-| Explicit non-authored terrain material | `assets/shaders/terrain_shadow.wesl` | Plain authored/display albedo, scene PBR, and heightfield sun visibility | It may be selected by an authored Rhai/tool policy for a terrain with no authored material; Rust never installs it to hide a missing or invalid authored source. |
+| Path | Source | Contract |
+|---|---|---|
+| Authored DEM fragment | `assets/shaders/terrain_layered.wesl` | The one DEM material: authored albedo and layers, DEM relief, filtered detail, lunar photometry and terrain self-shadow |
+| Streamed DEM vertex stage | `assets/shaders/terrain_geomorph.wesl` | Optional CDLOD morphing and crack-free edge stitching. It has no fragment entry point; its `Material` declaration is only the shared uniform layout |
+| Explicit non-authored terrain material | `assets/shaders/terrain_shadow.wesl` | Plain albedo, scene PBR and heightfield Sun visibility. A Rhai or tool policy may select it; Rust never installs it to hide a missing or invalid source |
+| Diagnostic material | `assets/shaders/terrain_debug.wesl` | Slope and LOD depth. Its data never becomes branches or uniforms of the production material |
 
-`assets/shaders/regolith.wesl` is excluded from this inventory: it is the
-general `ShaderMaterial` for ordinary regolith meshes, not a terrain source
-selection. `assets/shaders/terrain_debug.wesl` is already the separate
-diagnostic material and must remain outside the production material contract.
+`assets/shaders/regolith.wesl` is the general material for ordinary regolith meshes, not a terrain
+source.
 
 ### USD stage authoring
 
@@ -268,7 +257,6 @@ ring tessellator accounts for the product fade's curvature. Keep
 the DEM appearance visibly distinct. See [the geometry contract](60-curvature-elevation-and-gravity.md)
 for ownership and sampling.
 
-
 The generated collar has two independent scene inputs: the DEM prim supplies
 the crop dimensions and local map images, while the celestial body's composed
 `UsdShade` binding selects the surface appearance. The collar clones the body's
@@ -362,63 +350,53 @@ the transition around corners. The rectangular outer boundary keeps the
 collar mesh and globe cutout watertight; this changes neither the DEM nor its
 physics surface.
 
-### Decision
+### Surface law
 
-The production target is one authored DEM appearance contract with one
-diagnostic replacement:
+A shared DEM base owns lunar albedo, DEM normal, authored-map presence,
+anti-aliased detail, roughness, and sun visibility. Streamed and static
+delivery may retain different vertex stages, but they must not choose
+different physical surface laws or distance-dependent colour/normal rules.
+When a heightfield is present, the engine marks the look with the explicit
+`terrain_geometry_on` source fact. The DEM mesh remains authoritative for
+geometry and collision, while a co-registered authored/derived DEM normal
+owns the measured normal band for visible lighting whenever it is present.
+The tile mesh normal is the geometric fallback for materials without that
+map; it must not be mixed into a mapped DEM's lighting law because its
+interpolation changes at a CDLOD boundary. Sub-DEM regolith (grain, clods
+and small craters) is shading-only detail from the repeatable detail roles.
+It does not modify height or collision, and its mipmaps filter every scale
+continuously. The layered material applies the detail tangent normal on top
+of the selected DEM-map normal, so raising the map weight to one preserves the
+detail while removing tile-normal interpolation from the landform band. Authored
+`inputs:roughness` owns the base roughness; the detail surface map carries
+the powder/clod roughness contrast.
+When USD supplies an illumination-bearing grayscale orthophoto, the native
+asset pipeline's `kind = "albedo"` bake removes its low-frequency source
+illumination, anchors local detail at a neutral regolith value, sRGB-encodes
+the linear material colour, and lets the texture loader decode it back to
+linear. The terrain shaders use that authored material directly at its
+weight; they do not apply an orthophoto transfer at runtime. `kind = "map"`
+remains an analysis/display product and is not a valid direct albedo input.
+The measured raster owns the colour frequencies it resolves. The repeatable
+detail surface multiplies it by tone relative to its own mean, so broad
+colour is unchanged and only sub-texel variation is added; its mipmaps
+filter colour and normals together. Relief normals,
+roughness, ambient occlusion, and photometry remain independent, so camera
+footprint or CDLOD replacement cannot introduce unrelated colour changes.
+The packed surface map's G channel is ambient occlusion and is sent to
+Bevy's `PbrInput.diffuse_occlusion`, where it modulates indirect diffuse
+light only. It must never be multiplied into base albedo: doing so turns a
+broad derived field into false colour patches and also darkens direct sun.
+Lunar powder materials use diffuse lunar scattering without an additional
+smooth dielectric GGX reflection. That separate lobe can dominate dark
+regolith at grazing angles and erase map contrast. The continuation blends
+the site's zero dielectric reflectance into the body's authored `reflectance`
+along with its photometry. The standard Moon material authors zero; the
+generic blueprint default remains 0.5 for other materials.
+Exposure remains authored camera/environment intent, independent of albedo.
 
-1. A shared DEM base owns lunar albedo, DEM normal, authored-map presence,
-   anti-aliased detail, roughness, and sun visibility. Streamed and static
-   delivery may retain different vertex stages, but they must not choose
-   different physical surface laws or distance-dependent colour/normal rules.
-   When a heightfield is present, the engine marks the look with the explicit
-   `terrain_geometry_on` source fact. The DEM mesh remains authoritative for
-   geometry and collision, while a co-registered authored/derived DEM normal
-   owns the measured normal band for visible lighting whenever it is present.
-   The tile mesh normal is the geometric fallback for materials without that
-   map; it must not be mixed into a mapped DEM's lighting law because its
-   interpolation changes at a CDLOD boundary. Sub-DEM regolith (grain, clods
-   and small craters) is shading-only detail from the repeatable detail roles.
-   It does not modify height or collision, and its mipmaps filter every scale
-   continuously. The layered material applies the detail tangent normal on top
-   of the selected DEM-map normal, so raising the map weight to one preserves the
-   detail while removing tile-normal interpolation from the landform band. Authored
-   `inputs:roughness` owns the base roughness; the detail surface map carries
-   the powder/clod roughness contrast.
-   When USD supplies an illumination-bearing grayscale orthophoto, the native
-   asset pipeline's `kind = "albedo"` bake removes its low-frequency source
-   illumination, anchors local detail at a neutral regolith value, sRGB-encodes
-   the linear material colour, and lets the texture loader decode it back to
-   linear. The terrain shaders use that authored material directly at its
-   weight; they do not apply an orthophoto transfer at runtime. `kind = "map"`
-   remains an analysis/display product and is not a valid direct albedo input.
-   The measured raster owns the colour frequencies it resolves. The repeatable
-   detail surface multiplies it by tone relative to its own mean, so broad
-   colour is unchanged and only sub-texel variation is added; its mipmaps
-   filter colour and normals together. Relief normals,
-   roughness, ambient occlusion, and photometry remain independent, so camera
-   footprint or CDLOD replacement cannot introduce unrelated colour changes.
-   The packed surface map's G channel is ambient occlusion and is sent to
-   Bevy's `PbrInput.diffuse_occlusion`, where it modulates indirect diffuse
-   light only. It must never be multiplied into base albedo: doing so turns a
-   broad derived field into false colour patches and also darkens direct sun.
-   Lunar powder materials use diffuse lunar scattering without an additional
-   smooth dielectric GGX reflection. That separate lobe can dominate dark
-   regolith at grazing angles and erase map contrast. The continuation blends
-   the site's zero dielectric reflectance into the body's authored `reflectance`
-   along with its photometry. The standard Moon material authors zero; the
-   generic blueprint default remains 0.5 for other materials.
-   Exposure remains authored camera/environment intent, independent of albedo.
-2. `terrain_debug.wesl` remains the only diagnostic replacement. LOD depth and
-   slope are analysis data, not branches or uniforms added to the production
-   material.
-3. `terrain_shadow.wesl` remains an explicit material for non-authored terrain.
-   A Rhai assembly or recovery policy may select it when that is the authored
-   scenario behavior. Rust never selects it automatically and never uses it to
-   hide missing or invalid authored source data.
-
-The existing `terrain_surface.wesl` and `lunar_brdf.wesl` modules remain the
-authoritative owners for shared procedural detail and lunar photometry. Heavy
+`terrain_surface.wesl` and `lunar_brdf.wesl` are the
+owners for shared procedural detail and lunar photometry. Heavy
 orthophoto decode/filter work belongs to the native
 `lunco-assets-processing` Rust asset processor. The
 authored Rhai assembly tools may select the resulting standard `albedo_map`,
@@ -526,7 +504,6 @@ horizon side to Bevy's native light on the GPU. Their live driver
 `scripts/api/test_sun_material_precision.py` exercises tiny crossings and the
 zero/positive authored-angle boundary while keeping material bindings resident.
 The High render gate invokes that driver after the initial-frame pixel check.
-
 
 Physical illumination is independent of the camera and GPU shadow cache.
 `LunCoEnvironmentProbeAPI.outputs:sun_visibility`, and a `LunCoSightLine`'s
@@ -699,8 +676,7 @@ selects the documented derived product or the base material inside the authored
 shader. A missing tile or map is not converted into a second Rust-selected
 visual material. An invalid shader stage is different: it is an authoring error,
 reported through `RuntimeDiagnostics`, and leaves the material unbound until an
-explicit USD/Rhai edit repairs or replaces it. Height, collider, streaming, and
-lighting/time ownership remain unchanged by this decision.
+explicit USD/Rhai edit repairs or replaces it.
 
 Filterable authored RGBA8/RGBA16 roles use `ShaderTexture` prepared-source requests.
 The native asset worker decodes and builds the full CPU mip chain before
@@ -714,33 +690,7 @@ validated anisotropy profile. Generated derived maps already supply complete
 native images. The render binder consumes these products without copying pixels;
 changing a terrain tile or camera does not rebuild the chain.
 
-The shared performance reference is the open High-quality Apollo target:
-200 FPS sustained, 5.0 ms p95 frame time. It is a budget to measure against,
-not a claim about this shader pass. The optimization checkout currently has no
-maintained DEM graphics fixture or settled near/middle/far capture set, so this
-design pass records the source-level decision and does not claim visual
-acceptance. A production capture must be added only when a repo-owned DEM
-fixture is available; the dirty external Summer Space School scene is not a
-safe substitute for a reproducible fixture.
-
-## The principle: one pipeline, not one shader per layer
-
-A slope overlay, a mineral map, an elevation ramp, and a comms-connectivity map
-look different but are the *same three decoupled pieces*:
-
-```
-layer = Data source  →  Transfer function  →  Blend
-        (a field)        (field → RGBA)        (over the base)
-```
-
-You never write "a slope shader" and "a mineral shader" and "a connectivity
-shader." You implement a **fixed, small set of transfer functions once**, and every
-scientific layer is a `(data source, transfer function, parameters)` triple. Adding
-temperature or illumination later is a data channel plus a colormap — no new code.
-
-This split is also what makes **real-time tuning free**: bake the *data* once (a
-texture), evaluate the *transfer* every frame from **uniforms**. Changing a critical
-slope angle, a colormap, or an opacity is a uniform write — instant, no re-bake.
+### Source selection for streamed tiles
 
 The streamed terrain material keeps its source selection explicit. USD-authored
 albedo, mineral, surface, and normal roles are projected once into
@@ -763,345 +713,56 @@ two views through one `ParamSet` and applies the collected tile-look changes
 after the terrain state pass. This preserves one authoritative terrain reader
 and one tile writer without allowing an ambiguous overlapping query.
 
-## Fields are data; render is one consumer
+## Analysis overlays
 
-The single most important rule: **an analysis layer's field is computed CPU-side as
-data, and rendering is one downstream consumer of it — never its definition.** A
-slope map is not "a shader that colours by `normal.y`"; it is a **`SurfaceField`** —
-`value_at(x, z) -> f32` (scalar or categorical), evaluated purely on the
-`SurfaceOracle`, headless, deterministic, content-keyed. Slope, aspect, elevation,
-AO, hazard, and connectivity are all `SurfaceField`s — the data-side parallel to the
-height channel's `HeightSource`.
+### A field is data; drawing it is one consumer
 
-This is the same relationship height already has: the mesh is the *shadow* of the
-oracle, not the source of truth. One field, many consumers:
+An analysis layer is computed on the CPU as a `SurfaceField` (`lunco-terrain-core`): a pure
+`value_at(x, z)` over the `SurfaceOracle`, headless and deterministic. The `TerrainField` query, a
+planner and the renderer read the same numbers. A shader may derive a geometric field such as slope
+again, but the Rust definition is the authority and the shader must match it.
 
-| Consumer | Uses the field for |
-|---|---|
-| **render** | materialise to overlay tiles (the tiled model) → transfer → colour |
-| **query** (API / rhai / MCP) | point / region sample — **headless, no GPU** |
-| **planner / cosim** | slope → traversability, hazard → no-go, connectivity → comms windows |
-| **USD** | a `lunco:layer = "field"` prim *describes* it → addressable / composable / replicated |
+Colour is a separate step. `TransferFn` maps a value to RGBA, with its parameters in uniforms. `hazard_from_slope`
+is the one definition of the hazard bands. Bake the data
+once and evaluate the colour every frame, so a changed angle, opacity or colour needs no new bake.
 
-Consequences that shape everything below:
+### Built
 
-- **Author the field once, in Rust, on the oracle** — not in WESL. It then runs
-  headless (the field exists with no renderer), is unit-testable and deterministic,
-  and bakes to tiles for the GPU. `derive.rs::slope_map` + the oracle's `normal_at`
-  are already exactly this; `query.rs` already returns `slope` for a point with no GPU.
-- **WESL only samples + colourises.** For a purely geometric field a shader *may*
-  re-derive it live (zero-bake), but the Rust stays authoritative — a determinism
-  contract like the tile bake, not a second definition.
-- **A field is a USD layer, describe-don't-store** — `{ field, params }`, no pixels;
-  any tool resolves it by prim path, queries it headless, or renders it. A dynamic
-  field (connectivity) adds only a time binding.
+- `SurfaceField` and `TransferFn`, and the `TerrainField` region query.
+- The diagnostic material for streamed terrain. `SetTerrainOverlay` changes only the fields it names;
+  the inspector shows the legend and sliders.
+- Runtime imagery drapes with a coverage mask; see
+  [doc 57](57-dem-georeferencing.md#runtime-imagery-drapes).
+- Routes and wheel marks as fragment strokes of the terrain material.
+- Picking of open DEM ground through `bevy_picking` and `GridSurfaceQuery`. It needs neither CPU mesh
+  vertices nor a click path per tool.
 
-So a slope "view" is the *last, optional* step: the field is real data first, useful
-to headless tools, the planner, cosim, and scripting whether or not anything draws it.
+A layer that changes how the ground looks under light belongs in the terrain material. A temporary
+diagnostic replaces the material, and a mark or label is its own geometry. Neither adds analysis
+branches to the production shader.
 
-## Two planes: shading vs annotation
+### Not built
 
-An "overlay" is composited in one of two places. Choosing the right plane per layer
-is the first design decision.
+These are designs. Check the source before you rely on one.
 
-| Plane | What it is | Belongs here | Mechanism |
-|---|---|---|---|
-| **1 — terrain material** | recolours the surface *per pixel*, lit + occlusion-correct, inside the terrain material's fragment stage | albedo/mosaic texture, mineral map, slope/AO/roughness, elevation ramp, connectivity coverage | a standard USD `UsdShade` material supplies the shader source and authored maps; the render-free `ShaderLook` reconciler adds only engine-derived map inputs |
-| **2 — diagnostic/annotation** | either temporarily replaces the terrain material for analysis, or marks it with surface strokes or independent geometry | slope/LOD diagnostics, lat/lon graticule, region/ROI boundaries, traverse paths, landing rings, coordinate labels | a separate authored diagnostic material for analysis; sparse fragment strokes for terrain routes; overlay meshes/labels for other annotations |
+- **A field as a USD layer** (`lunco:layer = "field"`), so that a tool can address it by prim path.
+- **Tiled overlays.** One texture per terrain and layer is blurred near the camera and does not scale
+  to many layers. The design keys the data by the terrain's `QuadCoord`: a missing tile is
+  transparent, alpha marks the edge of the coverage, and memory follows the resident terrain tiles.
+  External tiled geodata fits the same tree. Many layers need one `texture_2d_array` instead of a slot
+  per layer; see [texture roles](shader-layers-and-params.md#when-the-current-texture-roles-are-not-enough).
+- **Maps that change with time,** such as connectivity or illumination. Compute them off-thread at a
+  rate that follows the source, not the frame rate, and key them on the surface and a time bucket.
+  Reuse the horizon data and the [link kernel](49-connectivity-link-kernel.md) for line of sight; do not
+  march rays per cell. In a browser use a worker.
+- **Hand-drawn maps.** Reuse the terrain edit tools. Author one USD operation when the stroke ends,
+  not one per frame. A freeform painted raster is data and travels as an asset, not as parameters.
+- **A latitude/longitude graticule on terrain.** Take the projection from the DEM's GeoTIFF tags
+  (`lunco-geotiff`); polar sites need polar stereographic, because a flat approximation or an
+  equirectangular grid fails at the poles.
+- **Reading a layer's value under the pointer,** and a panel that lists, orders and fades the layers.
 
-Rule of thumb: **does the layer change how the ground *looks under light* (Plane 1),
-or is it a temporary diagnostic/marking tool (Plane 2)?** The terrain diagnostic is
-Plane 2 and swaps a separate material; the lat/lon grid is also Plane 2 but remains
-independent geometry. Neither adds analysis branches to the production shader.
-
-## Data sources — including dynamic, time-dependent ones
-
-A **data source** is a field sampled over the terrain with a **type** (scalar /
-categorical / vector) and a **refresh policy**:
-
-| Kind | Example | Refresh |
-|---|---|---|
-| **static baked** | slope, elevation, AO, hazard | bake once off-thread, content-addressed by `SurfaceOracle::surface_key` (like `derived_layers`) |
-| **authored raster** | mineral classification, FeO/TiO₂ abundance, NASA albedo mosaic | load a USD-referenced image once |
-| **runtime imagery** | dated Sentinel-2 NDVI / reflectance | selected by Rhai from the dataset catalog and draped on the overlay layer at runtime (`SetTerrainImagery`; see [doc 57](57-dem-georeferencing.md#runtime-imagery-drapes)) |
-| **in-shader derived** | slope = `acos(normal.y)` | a *render optimisation* of a geometric field — zero bake, but the field's authoritative definition stays the CPU `SurfaceField` (headless), which the shader must match |
-| **dynamic / sim-driven** | **connectivity, illumination-over-time, temperature** | recompute off-thread on a **cadence**, driven by sim time / ephemeris / observer state |
-| **manual / painted** | user-drawn regions, a custom hazard / no-go map, hand annotations | edited in-app via the **brush pipeline**; persisted as a USD layer — a sparse paint field or an authored raster (see *Manual maps*) |
-
-The dynamic kind is the only structural addition beyond a static texture stack: a
-`Dynamic { driver, cadence }` provider re-evaluates its data texture on a throttled
-cadence (the same async-bake + debounce machinery the horizon and derived-map bakes
-use, re-triggered by *time* instead of an oracle swap). Everything downstream —
-transfer, blend, legend, controls — is identical to a static layer.
-
-### Connectivity ≡ the horizon-shadow cache, generalised
-
-The sun-visibility `HorizonShadowCache` (an R8 "is the sun above the local horizon
-in direction D at time t" texture) **is already a dynamic, time-dependent coverage
-map.** A **connectivity map is the same computation with a comms target instead of
-the sun**: per terrain cell, is the relay satellite (position from the deterministic
-ephemeris) / Earth / a base station above the local horizon — the `HorizonMap`
-oracle already gives the skyline per direction — and within range/SNR at sim-time
-`t`? Output a coverage scalar `0..1` (or categorical connected / marginal / blocked).
-
-So connectivity, illumination-over-time, and Earth-visibility all reuse the existing
-**horizon oracle + ephemeris**, and connectivity specifically should **derive from
-the existing comms/connectivity substrate** (`comms-connectivity` design), not
-reimplement line-of-sight.
-
-### Determinism & caching for dynamic maps
-
-A dynamic map is keyed on `(surface_key, time-bucket, targets)` → content-addressable
-**per time bucket** → cacheable and **peer-deterministic**: at the same virtual
-sim-time every peer computes the identical map, so it replicates as spec+hash, never
-pixels (the ephemeris is deterministic). Cadence tracks how fast the *driver* moves
-(satellite motion), not the frame rate; scrubbing `lunco-time` updates the map on
-cadence (respecting pause ≠ speed-0). Aggregation variants fall out for free:
-instantaneous coverage, time-integrated ("% of a lunar day with comms"), or forecast
-("coverage over the next orbit") — all just how the provider reduces over time.
-
-## Tiled overlay layers — LOD, coverage, and memory in one move
-
-The naïve delivery — one full-terrain draped texture per layer — fails three ways at
-once: it can't match the terrain's sub-5 m *near* tessellation (blur), it can't express
-a layer that covers only part of the site, and N such textures blow the memory budget.
-**Tiling the overlay data the way the terrain is already tiled solves all three
-together** — the Cesium / planetary-renderer approach: an imagery quadtree over the
-terrain quadtree.
-
-Each layer's data is a **tile pyramid keyed by the terrain's `QuadCoord`.** A resident
-terrain tile at `(depth, x, z)` samples its layer's tile at the matching coord (or the
-nearest coarser ancestor the layer provides). Consequences:
-
-- **LOD parity — free.** The overlay tile's resolution tracks the terrain tile's
-  tessellation depth: crisp near, coarse far, refining as you move. No draped-texture
-  blur, no giant full-res texture.
-- **Partial coverage — intrinsic.** A terrain tile with *no* tile in a layer → that
-  layer contributes nothing there (transparent). **Missing tile = NoData — no separate
-  mask.** Ragged edges *within* a tile use a per-texel **alpha / coverage** channel in
-  the overlay tile. So: tile-presence = coarse coverage; per-texel alpha = fine coverage.
-- **Memory — view-bounded.** Overlay-tile residency = terrain-tile residency: stream a
-  layer's tiles with the terrain tiles that need them, evict on tile eviction. Memory
-  scales with `view × active layers`, not `full terrain × all layers`, and reuses the
-  terrain tile cache / OPFS / streaming machinery wholesale.
-- **Multimap — natural.** Each layer owns its pyramid, extent, max-depth, and CRS. A
-  landing-site mineral inset has tiles only there; a global map has them everywhere;
-  each contributes only where it has coverage. Different source resolutions → different
-  max pyramid depth per layer (a layer clamps / over-zooms to its finest tile beyond its
-  own resolution, exactly like the DEM over-zoom).
-
-The tile is the unit of **bake, cache, stream, and dirty** — identical to terrain tiles
-— so every data-source kind slots in per-tile: *derived* (slope/AO baked per tile),
-*authored* (sliced/resampled from a source raster into the tile), *painted* (the brush
-writes the tiles under its footprint, dirtying only those), *dynamic* (connectivity
-computed per tile per time-bucket, cached on `(tile, time-bucket)`). A simple small-site
-layer degenerates to a **one-tile pyramid** (a single draped texture at depth 0), so
-tiling never taxes the easy case.
-
-**External geodata** maps straight onto this: an external tiled source (WMTS / slippy)
-*is* a pyramid; an untiled GeoTIFF is reprojected + sliced into the terrain pyramid on
-ingest (the georef reprojection step). Either way the renderer only ever sees
-terrain-aligned tiles.
-
-## Efficiency & performance — design invariants
-
-- **Derive in-shader where the field is geometric** (slope/aspect from `normal`,
-  elevation from position): zero bake, per-pixel, no texture, no LOD mismatch. Reserve
-  baked/streamed tiles for data not recoverable from geometry (minerals, AO,
-  connectivity, paint).
-- **Connectivity reuses the baked horizon skyline, never a fresh ray-march.** Per cell:
-  `target_elevation(t) > horizon[azimuth]` — a LUT read off the existing `HorizonMap`,
-  on a coarse tile depth (coverage varies slowly), not per-pixel. A naïve per-cell
-  ray-march per target per time-bucket would be ~1 M marches per recompute.
-- **Dynamic-map recompute runs in the web worker on wasm**, not the AsyncCompute pool
-  (which degrades to the page main thread and would freeze the tab — the DEM-decode trap).
-- **One uniform-driven pipeline, not a permutation per active-layer-count / transfer.**
-  Branch on an `active_layers` uniform; keep all transfer/blend params in uniforms so a
-  tweak never mints a new material in the `(entity, mode, depth, band)` cache or triggers
-  a first-use pipeline compile (stutter).
-- **Paint writes partial tiles** — rasterize a stroke into the AABB of the tiles it
-  touches (`write_texture` on the dirty rect); never re-upload a whole layer.
-- **The graticule is a retained line mesh** rebuilt only on anchor/zoom change once it is
-  dense; per-frame gizmos stay fine only for a sparse grid.
-- **Layer residency is explicit** — a layer's tiles bake/upload only while it is visible;
-  toggling a layer off evicts its tiles.
-
-## Manual maps — drawing on the terrain
-
-A hand-drawn map is the **same edit pipeline the height brush already uses**
-(`terrain-substrate.md` → *Dynamic modification*), retargeted from the height channel
-to a data channel (raster paint) or to overlay geometry (vector annotation). Two forms:
-
-- **Raster paint (Plane 1).** A paintable data source. The brush — reusing
-  `raycast_surface` onto the oracle, the tool palette + arm gate, and the footprint
-  math — writes values into a **`SparsePaintField`**: a bounded sparse edit-raster of
-  touched cells, the paint analogue of the deferred `SparseEditField` for height. It
-  feeds any transfer (paint colours directly = Passthrough; paint a scalar "hazard
-  0–1" → Ramp). This is how a user hand-authors a custom no-go / region / hazard map.
-- **Vector annotation (Plane 2).** Click to drop vertices on the surface
-  (`raycast_surface` → oracle hit) → a waypoint / traverse route / ROI polygon, stored
-  as USD prims, drawn as gizmos / overlay mesh.
-
-Everything the height-edit story provides comes for free:
-
-| Editing need | Provided by |
-|---|---|
-| Undo / redo, history | the USD journal — revert the op |
-| Multiplayer sync | the stroke is a journaled + replicated `lunco:layer` op |
-| Permissions | layer-scoped RBAC on the terrain prim |
-| Non-destructive | edits ride the session/runtime layer over an untouched base |
-| Commit granularity | a paint drag edits the runtime texture live; authors **one** USD op on release (a click authors at once) — never per-frame |
-
-**Replication caveat.** Parametric strokes (a circular brush at centre/radius/value)
-replicate as a tiny **spec**, like the height brush. But **freeform per-pixel paint is
-genuine data** — it cannot be spec'd — so a painted layer ships as a bounded sparse
-raster / authored image asset (exactly like the mineral mosaic), not as parameters.
-Keep it sparse (touched cells only) and content-addressed.
-
-## Transfer functions — a fixed set, all uniforms
-
-The transfer maps `data → RGBA`, fully parameterised by uniforms (so tuning is
-instant). Four cover everything:
-
-| Transfer | Params (uniforms) | For |
-|---|---|---|
-| **Ramp** | colormap LUT (256×1), domain `[min,max]`, gamma | continuous scalars — elevation, abundance, coverage |
-| **Threshold / Classify** | stops, **critical value(s)**, discrete\|smooth | **slope hazard** (green < safe, amber < critical, red beyond), connectivity connected/marginal/blocked |
-| **Palette** | class → colour table | categorical — mineral classes |
-| **Passthrough** | — | an authored RGB mosaic, no remap |
-
-Concretely: **slope-hazard = slope data + Threshold (critical angle uniform)**;
-**minerals = classification raster + Palette**; **elevation = elevation data + Ramp**;
-**connectivity = coverage data + Ramp or Threshold (min-SNR uniform)**.
-
-Unify the slope-viz threshold with the sim's actual hazard classification
-(`hazard_from_slope`'s safe/cliff angles in `lunco-terrain-core/src/derive.rs`) so the
-coloured overlay shows *exactly* the hazard the rover planner uses — one source of
-truth, live-tunable for both.
-
-## Real-time parameter control — one param, three surfaces
-
-Every transfer/blend parameter is a **reflected uniform** on the dynamic
-`ShaderMaterial` (the `//!@`-annotated self-describing material, same path
-`terrain_debug.wesl` uses). Exposing a param as a reflected uniform gives, for free:
-
-- **Inspector** — a slider (critical angle, opacity, domain, colormap picker);
-- **Scripting / API** — query the shader's reflected parameters before setting a supported uniform on an entity with `SetObjectProperty`. Supply `entity_id`, `property` and the textual `value`.
-- **USD** — edit the authored shader input through its document to save a new default. Runtime uniform changes use the live material.
-
-Changing the value writes a uniform → instant, no re-bake. Changing the data channel
-swaps the sampled texture; changing the colormap swaps the LUT.
-
-## Legends
-
-Each transfer function *implies* a legend: Ramp → gradient bar + domain labels;
-Threshold → safe/caution/hazard bands with the live angle; Palette → mineral swatches
-+ class names. An egui legend panel reads the active layer's transfer function and
-re-renders as parameters change.
-
-## Extensibility — reuse the USD layer stack
-
-Layers ride the existing `TerrainLayerStack` (`lunco:layer` child prims, folded in
-prim order). Extend the `TerrainLayer` contribution kinds — today height_modifier /
-stamp / scatter / configure — with two rendering arms:
-
-- `texture_layer() -> Option<TextureLayer>` → folds into the **in-material** stack (Plane 1);
-- `overlay_layer() -> Option<OverlayLayer>` → spawns/updates an **on-top** entity (Plane 2).
-
-A new layer type = impl `TerrainLayer` + a parser, registered via
-`add_terrain_layer("<type>", parser)` — no changes to the build/scatter/regen
-systems. `Changed<TerrainLayerStack>` makes add / remove / reorder **live**, and the
-`LayerId` (USD prim path) is the addressable handle.
-
-**The material constraint & fix.** `ShaderMaterial` today has fixed named
-`#[texture(N)]` slots (height/albedo/mineral/surface/normal/shadow), already tight
-against WebGPU binding limits — it cannot grow one slot per dynamic layer. For an
-arbitrary-N in-material stack, replace the growing named slots with **one
-`texture_2d_array` binding + a per-layer uniform array** `[{ weight, blend_mode,
-transfer, params }; MAX_LAYERS]`, where — under the tiled model above — each array
-slice is *this tile's* overlay tile for that layer (small, view-resident), not a
-full-terrain texture. The fragment loops the active slices, generalising the current
-fixed `mix()` sequence. Fold order = array z-order; a slice with no resident tile is
-skipped (its layer is transparent here — intrinsic NoData).
-
-## Georeferencing — matching real lunar terrain
-
-Overlays that carry lat/lon (the graticule) or geographic data (minerals,
-connectivity) need a projection that matches the source data. Do **not** pick one
-arbitrarily — match the DEM's own CRS and the lunar cartographic standard, and store
-it in `TerrainGeoref`:
-
-- **Reference body:** a **sphere, R = 1737.4 km** (IAU mean lunar radius — the Moon
-  is mapped as a sphere, not an ellipsoid), in the **Mean Earth / Polar Axis (ME)**
-  body-fixed frame = `IAU_MOON`. Keep this consistent with the celestial body's frame
-  (`CelestialBody::radius_m`) so the surface DEM registers onto the globe correctly.
-- **Projection — read from the DEM, per site:**
-  - global / equatorial products (LOLA LDEM) → **Equirectangular** (simple cylindrical);
-  - **polar / Artemis south-pole sites** (Shackleton, Connecting Ridge) → **Polar
-    Stereographic** (the LOLA polar-DEM standard). Equirectangular and the flat
-    tangent-plane approximation both degenerate at the poles, so the site DEMs in play
-    need real polar stereographic.
-- `TerrainGeoref` should therefore carry: projection type
-  (`Equirectangular | PolarStereographic { south }`), centre lat/lon, reference
-  radius, scale / standard parallel, and implement **forward + inverse**. The DEM's
-  GeoTIFF tags already declare all of it — read them
-  (`lunco_geotiff` / `dem::read_geotiff_transform`), never restate them. The inverse
-  (XZ → lat/lon) is what both the graticule *and* the orbit→surface
-  `CompositeHeightSource` need, so implement it once here.
-
-## Coordinate grid — Plane 2
-
-A `TerrainGraticule` component + a system that steps integer lat/lon lines, maps them
-to XZ via `TerrainGeoref`, samples the `SurfaceOracle` for Y so the lines hug relief,
-and draws them with `Gizmos`. Per-viewer toggle, no material change, works in every
-shader mode.
-
-## Current status and next work
-
-Implemented: deterministic `SurfaceField` and `TransferFn` queries, the
-`TerrainField` region query, a separate streamed-CDLOD diagnostic material, live
-`SetTerrainOverlay` partial updates, and the inspector legend/sliders. The
-headless field is not yet addressable as a USD layer; production terrain materials
-are authored through standard USD `UsdShade` bindings and the same map-source
-reconciler serves static and streamed paths.
-Open DEM ground is picked through the same `bevy_picking` backend using the
-analytic `GridSurfaceQuery`; it does not retain CPU mesh vertices or require a
-separate click path per scene tool.
-
-Remaining work, in dependency order:
-
-1. Add the `lunco:layer = "field"` USD descriptor and tiled field materialisation.
-2. Add `TerrainGeoref` forward/inverse projection and the lat/lon graticule.
-3. Add a tiled overlay stack with terrain-LOD residency and NoData coverage.
-4. Add dynamic providers and illumination-over-time maps.
-5. Add manual raster and vector authoring on the existing edit-tool pipeline.
-
-## Resolved by the tiled model
-
-- **Overlay LOD parity** — overlay tiles refine with the terrain quadtree (was the
-  biggest technical gap).
-- **Coverage / NoData / partial maps** — missing tile = transparent; per-texel alpha for
-  ragged edges. No separate mask system.
-- **Memory for N layers** — view-bounded residency reusing terrain tile streaming.
-- **Multiple simultaneous overlays** — per-tile `texture_2d_array` slices.
-
-## Still open (designed-but-not-detailed / analyst-facing half)
-
-- **Tiled external geodata** — runtime imagery drapes one crop-sized texture per
-  terrain (see [doc 57](57-dem-georeferencing.md#runtime-imagery-drapes)); a product
-  finer than one texture across the crop still needs a georef-aware overlay tile pyramid.
-- **Data probe / readback** — hover/click reads the layer value ("slope 22°, anorthosite,
-  comms blocked") and highlights the legend. Extends `query.rs` (height/slope today) to
-  sample the active layers. Core analyst tool, not yet specced.
-- **Layer-manager UI** — the GIS "layers panel": list / toggle / opacity / reorder / solo
-  per layer, with legends. The stack + inspector exist; the management surface does not.
-- **Lit-vs-unlit diagnostic presentation** — analysis false-colour is usually **unlit**
-  (slope reads the same regardless of sun) in a separate diagnostic material; a
-  per-layer lit/unlit toggle and replacement policy need pinning down.
-- **Time-control UX + range integration** — a scrubber tied to dynamic maps, and the cost
-  model for "integrate coverage over an orbit / lunar day" (many time samples).
-- **Dynamic-map cadence** — fixed sim-time step vs adaptive driver-motion threshold
-  (satellite angular rate); likely the latter.
+## Inspecting terrain
 
 ### Mesh inspection
 
@@ -1151,9 +812,7 @@ The `derived` object reads `TerrainDerivedStatus` directly: `active`, `ready`,
 `total`, and `pending` describe optional surface/normal maps. Settled measurements
 require admitted per-view covers plus no pending stream or derived work and
 `derived.ready == derived.total`. These facts do not add a physics hold and do not
-prove the rendered image. Production evidence, including simultaneous main/feed
-views and every render pass, is tracked in
-[the camera terrain review](../reviews/2026-11-12-camera-terrain-architecture.md).
+prove the rendered image.
 
 `TerrainLodStatus` exposes admitted continuation sources, material values, native
 corners, and corner spokes in the active physics frame. `include_geometry: true`
@@ -1183,7 +842,6 @@ DEM prim with `RunScenarioAsset.target` set to that prim's entity. A scene-owned
 host supplies simulation query authorization. The scenario pages the complete
 native perimeter and compares it to the existing `TerrainHeights` mission
 query; visualization data does not become a second elevation oracle.
-
 
 Directional receiver raster bounds are a generic render-owner mechanism,
 [documented in render-decoupling](render-decoupling.md#directional-shadow-receiver-raster-bounds).

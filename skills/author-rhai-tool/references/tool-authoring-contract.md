@@ -1,38 +1,25 @@
-# Rhai tool authoring contract
+# Rhai tool contract
 
-This reference is for implementing or reviewing a tool library. It is not a
-replacement for the live Editor or API runbooks.
+Read this when you implement or review a planner, a report or an observer.
 
-## Function shapes
+## Planner
 
-Use explicit arguments. Rhai functions cannot read a top-level `let` from the
-caller or borrow another script's mutable state. Pass the document identity,
-paths, generation, parameters, and state explicitly.
-
-### Pure typed-operation planner
-
-An authoring planner should only construct data consumed by the existing
-`assembly_edit` command owner. It may call generic planner helpers such as
-`assembly_edit::rigid_body_plan`, `assembly_edit::revolute_joint_plan`,
-`assembly_builder::frame_plan`, or
-`assembly_builder::referenced_instance_targeted_plan`.
+Use the helpers that return operations: `assembly_edit::rigid_body_plan`, `assembly_edit::revolute_joint_plan`,
+`assembly_builder::frame_plan`, `assembly_builder::referenced_instance_targeted_plan`. Do not invent a private `UsdOp`
+form.
 
 ```rhai
 fn panel_plan(edit_target, parent_path, name, position, scale) {
     let ops = [];
     // Append only typed operations returned by generic helpers.
-    // Do not call cmd(), write files, or mutate ECS here.
     #{ ok: true, ops: ops, facts: #{ name: name, position: position, scale: scale } }
 }
 ```
 
-The exact operation map shape belongs to the existing generic helper. Do not
-invent a private `UsdOp` encoding when a helper already returns one. Reject
-malformed parameters before proposing a change. A plan that cannot express a
-needed operation should return a structured capability error or `()` rather
-than emitting a partially valid batch.
+Refuse bad parameters before you return a plan. If one needed operation cannot be expressed, return a structured error,
+not a part of the plan.
 
-The caller then applies the reviewed result to the inspected document:
+The caller applies it to the document it inspected:
 
 ```rhai
 let planned = component_builder::panel_plan("@root@", "/Lander", "SolarArray", [0.0, 2.0, 0.0], [1.0, 1.0, 1.0]);
@@ -41,13 +28,9 @@ if planned.ok {
 }
 ```
 
-The `doc_id`, target, and generation are not inferred by the tool. If the
-document changes between inspection and apply, the stale batch must fail
-atomically and the caller must inspect again.
+Running the same plan twice gives the same result, or the second run is refused because the part exists.
 
-### Read-only report/lint
-
-A report should query composed facts and return a stable structure such as:
+## Report or lint
 
 ```rhai
 #{
@@ -59,98 +42,45 @@ A report should query composed facts and return a stable structure such as:
 }
 ```
 
-It must distinguish these states:
+Keep these states apart:
 
-- absent: the required prim/attribute/port is not composed;
-- malformed: it exists but has the wrong type, value, frame, or topology;
-- pending: the runtime participant has not published its contract yet;
-- valid: the requirement is measured and satisfied;
-- assumption: the value is a Twin design choice, not a public fact.
+- absent: the prim, attribute or port is not there;
+- malformed: wrong type, value, frame or topology;
+- pending: the runtime participant has not published yet;
+- valid: measured and satisfied;
+- assumption: a design choice of the Twin, not a public fact.
 
-Never make `lint()` call a repair plan. A failing report is useful evidence for
-the next edit; a self-healing report makes a bad model impossible to audit.
+A lint never calls a repair plan. A model that repairs itself cannot be audited.
 
-### Runtime test observer
+## Observer
 
-An authored test under the Twin's `scenarios/tests/` should sample the live
-composed model in a bounded `on_tick` hook and finish with `report_verdict`.
-Use `t_present`, `t_range`, `t_rel`, `t_bounded`, `t_moved`, and the other shared
-assertions from `prelude/auto_tests.rhai`. Keep test state on `this`, and pass
-state explicitly to helpers that reduce a sample. A test must print enough
-rows to prove that it measured the intended prims/ports.
+Sample the live model in a bounded `on_tick` and end with `report_verdict`. Use the assertions of
+`prelude/auto_tests.rhai` (`t_present`, `t_range`, `t_rel`, `t_bounded`, `t_moved`). Print enough rows to show that it
+measured the intended prims. An observer never edits USD, clears contacts, clamps a pose or hides a missing port.
 
-Do not use a test observer to edit USD, clear contacts, clamp a pose, reseat a
-body, or hide a missing port. Those are model defects or capability gaps.
+## Edit transaction
 
-## Tool registration and scope
+1. `ListOpenDocuments`, `ResolveUsdTarget`, `InspectUsdDocument`: record document id, edit target and generation.
+2. Call the planner with them.
+3. Review the operations: duplicate paths, schemas, missing parents, visibility, reference scope.
+4. Apply one `assembly_edit::batch` or one proposal.
+5. Wait until the same generation is projected. Read the prims back and look at a screenshot.
+6. Save with `save_document` or `save_as_document`.
 
-`assets/scripting/tools/*.rhai` are standard `lunco://` libraries selected by
-the application source policy. A Twin's own `tools/*.rhai` files are scoped to
-the active Twin; its `twin.lifecycle` policy selects indexed tool files when
-the Twin mounts. `RegisterToolLibrary` hot-replaces an application or active
-Twin library and, with an active Twin, persists it under the Twin's `tools/`
-directory. The layered registry keeps those owners separate, so closing a
-Twin removes only its overlay and reveals the lower definition again.
-
-Use `ListToolLibraries` to see the current registry and `GetToolLibrary` to
-inspect one library's source, scope, generation, callable status, and
-diagnostics. Then call a tiny function in the same execution path that will
-consume it. A successful registration is preflighted against the production
-Rhai engine, while an already-created engine can still need its normal
-tool-generation maintenance rebuild for a replacement.
-
-For live work, this registration plus a real namespaced call is the tool's
-compile/callability check. Do not launch a separate binary in `--validate` mode
-and call that runtime evidence; parse-only validation can miss module binding,
-active-Twin scope, world access, or typed-command behavior.
-
-Registered tools are available as static module namespaces and are called as
-`name::function(...)`. A tool may also use Rhai's normal lazy import for a
-registered dependency: `import "other_tool" as other_tool;`. The resolver only
-looks up the tool registry; it never reads tool dependencies from the
-filesystem. `import` of ordinary source assets remains handled by the scoped
-asset resolver.
-
-## Live edit transaction
-
-For an Editor component or assembly:
-
-1. inspect `ListOpenDocuments`, `ResolveUsdTarget`, `InspectUsdDocument`, and
-   the focused preview; record the exact document id, edit target, and
-   generation;
-2. call the pure planner with those explicit identities;
-3. review the operation list for duplicate paths, invalid schemas, missing
-   parents, unintended visibility, and reference URI scope;
-4. apply one atomic `assembly_edit::batch` or proposal commit;
-5. wait for the same document generation to project, query the composed result,
-   and capture/inspect a screenshot;
-6. only after the visual and typed checkpoint passes, save the document through
-   `save_document` or `save_as_document`.
-
-For a separate component, save it as its own Twin file under `components/`,
-then reference it from the assembly. The assembly owns placement, mount
-datums, host-facing joints, variants, and cross-component connections; the
-component owns local geometry, mass/collision envelope, and its own internal
+A separate component is its own file under the Twin's `components/`. The assembly owns placement, mounts, joints to the
+host, variants and connections between components. The component owns its geometry, mass, collision envelope and internal
 requirements.
 
-## Generic capability-gap report
-
-When the typed owner is insufficient, record:
+## Report a missing capability
 
 ```text
-Capability: exact missing generic operation
-Evidence: command/query and returned error, plus source owner inspected
-Impact: what canonical USD/component workflow cannot be completed
-Proper owner: generic Rust typed USD/document/physics/projection layer
-Rejected workaround: the fake or unsafe alternative not used
+Capability: the exact generic operation that is missing
+Evidence: command or query, its answer, and the owning source you read
+Impact: what cannot be authored
+Owner: the generic Rust USD, document, physics or projection layer
+Rejected workaround: the fake or unsafe way you did not use
 ```
 
-In the current editor surface, known examples include creating variant sets
-and variant blocks, replacing/clearing a USD reference list, authoring
-`kind`/`defaultPrim` metadata through a typed op, and deleting an inherited
-prim rather than an authored prim in the target layer. The tool bridge also
-needs an atomic runtime compile/check result: registration should not leave a
-persisted library with an empty discovery surface and no compile diagnostic.
-Use the capability report when one of these blocks a real workflow; do not
-simulate it with duplicate hidden parts, raw USDA text, or a second authoring
-API.
+Known limit: no typed operation creates a variant set or a variant block. Reference lists (`SetReferenceArcs`), `kind`
+(`SetPrimKind`) and the default prim (`SetDefaultPrim`) can be authored. `RemovePrim` works on the target layer; hide an
+inherited prim with `SetActive`. Do not imitate a missing operation with hidden duplicate parts or raw USDA text.

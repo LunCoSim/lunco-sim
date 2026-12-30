@@ -8,7 +8,7 @@ whole solar system**. One immutable source supplies independently sampled physic
 visual and camera-navigation products. Physical support stays independent of camera
 position, graphics settings and visual worker completion.
 
-This doc is the design narrative. Per-crate quick-starts live in
+Per-crate quick-starts live in
 [`lunco-terrain-core`](../../crates/lunco-terrain-core/README.md),
 [`lunco-terrain-surface`](../../crates/lunco-terrain-surface/README.md), and
 [`lunco-terrain-globe`](../../crates/lunco-terrain-globe/README.md).
@@ -130,9 +130,6 @@ changes; input or lease changes retire that request. Deliberately requested,
 source-certified upward recovery from initial overlap remains possible while
 native props remain checked. Mounted cameras retain their authored pose; their
 terrain-local clearance is available in `TerrainLodStatus.camera_cover`.
-Runtime acceptance is tracked in
-[the camera terrain review](../reviews/2026-11-12-camera-terrain-architecture.md).
-
 ### Independent visual views and physical support
 
 The physics product chooses its authored collider lattice, filter and deterministic
@@ -388,6 +385,11 @@ being replaced. The visual and physics quad lattices share the core
 `Square::overlaps_aabb` spatial rule, while their resolution, bands, scheduling,
 and cache lifetimes remain independent.
 
+An offline pyramid of all tiles is not the default, because measured ground has no
+sparsity to exploit: on a 3200² DEM of 16 km at 5 m, every node down to depth 8 is
+above a 0.05 m error floor, which makes 87381 tiles and about 13 GB. The streamer
+bakes what a view needs and keeps it in the [disk cache](caching-and-precompute-strategy.md#3-size-limit-and-retention-native).
+
 ### Analytic detail and product fidelity
 
 Measured DEM heights and analytic modifiers form one source function. A crater
@@ -467,6 +469,10 @@ cheap single-valued surface.
 | **geometry** | insert discrete 3D gprims + their own colliders | placed on `composed.height_at`, streamed as assets | rock, habitat, **cave interior**, arch |
 
 - A **crater** is pure *height*.
+- A **rock** is pure *geometry* (a mesh + sphere collider sitting on the surface).
+- A **cave** is *carve* (punch the mouth) **+** *geometry* (insert the tube) **+**
+  optionally a little *height* (a raised collapse rim). Nothing in the pipeline is
+  cave-special-cased; a cave is "a layer prim that ticks two channels."
 
 The `rocks` geometry layer uses the composed terrain footprint as its default
 scope: its optional `lunco:layer:regionM` is a half-extent, and zero (the USD
@@ -476,10 +482,6 @@ authoritative rendering-quality profile applies the total instance cap. The
 sampler is one deterministic field for the layer, so coverage does not restart
 at tile boundaries or duplicate when the camera moves; shared meshes and
 visibility ranges provide the bounded presentation cost.
-- A **rock** is pure *geometry* (a mesh + sphere collider sitting on the surface).
-- A **cave** is *carve* (punch the mouth) **+** *geometry* (insert the tube) **+**
-  optionally a little *height* (a raised collapse rim). Nothing in the pipeline is
-  cave-special-cased; a cave is "a layer prim that ticks two channels."
 
 ### The representational boundary (why caves aren't height modifiers)
 
@@ -495,7 +497,8 @@ of terrain that genuinely *is* single-valued — the wrong trade. Instead:
   asset stack with a `drawMode=bounds` proxy and a native trimesh collider);
 - the **carve/mask channel is the single, well-defined seam** where the two meet.
 
-The one net-new mechanism a cave forces is the carve channel: the baker clips
+The carve channel is not connected yet: `lunco-terrain-core::carve` holds the pure
+`CarveField`, and no baker or collider reads it. The intended contract is that the baker clips
 tris inside the mask in both the visual mesh and the sampled collision mesh
 for that patch (bounded to mouth tiles). The inserted tube brings its own collider
 and takes over inside. Make the carve field a small composable **SDF** and "a
@@ -525,8 +528,8 @@ physics sampler, scheduling and support readiness do not consume camera metrics.
 
 ## Scale: orbit to rover, one abstraction
 
-The design scales to a full solar system *for the same reasons the crater fix
-works* — height-as-function, composition, error-driven detail, content-addressing.
+The same four ideas scale to a full solar system: height as a function, composition,
+error-driven detail and content addressing.
 
 - **The frame hierarchy absorbs the 1e11 m dynamic range.** The oracle is
   *always* evaluated in a tile-local / body-local frame (`big_space` i64 cell
@@ -534,8 +537,7 @@ works* — height-as-function, composition, error-driven detail, content-address
   sees `(x,z)` of ±tile/2, never 1.5e11 m — so f64→f32 stays sub-mm even at 1 AU.
   Scale lives in the frame stack, not in the math.
 
-- **Globe and surface are the *same* abstraction.** The locked "one LOD
-  continuum, two height scales" model *is* the oracle at planetary scale: the
+- **Globe and surface are the *same* abstraction.** This is the oracle at planetary scale: the
   **globe** (`lunco-terrain-globe` cube-sphere) is a radial `HeightSource`; the
   **surface** (`lunco-terrain-surface` DEM inset pinned to a georef'd lat/lon) is
   a tangent-plane `HeightSource` — and craters/carves/over-zoom are modifiers on
@@ -576,22 +578,14 @@ works* — height-as-function, composition, error-driven detail, content-address
 
 ## Alignment with the canonical USD Stage
 
-The networking branch made the openusd **live composed `Stage` the runtime source
-of truth** (server + client): one write path (`UsdOp → EditTarget → Stage`), one
-read path (extractors read a `StageView` over the live stage via the `UsdRead`
-trait), and `flatten → sdf::Data → ECS` demoted to a derived cache slated for
-deletion (*"remove flatten entirely, canonical only"*). ECS is a **projection
-membrane** — render / physics / cosim / **terrain** read Send ECS components, never
-the `!Send` Stage. See the [USD stage and layer contract](21-domain-usd.md).
-
-Terrain is **one more projection consumer** on that membrane, exactly like the
-policy-as-projection pattern in networking. This is not a parallel pipeline;
-it is three planes over the *one* Stage:
+The live composed USD stage is the source of truth; see the
+[USD stage and layer contract](21-domain-usd.md). ECS is a projection of it, and terrain is one
+consumer of that projection. It has three planes over the one stage:
 
 | Plane | Terrain content | Mechanism |
 |---|---|---|
 | **Authoring** (USD Stage) | terrain root + standard `UsdShade` material + `lunco:layer` child prims (dem / craters / carve / rocks) + georef / anchor | edits = `UsdOp` on an EditTarget; composition, reference-arc cascade, RBAC, journal, cross-peer sync all **free** from the canonical machinery |
-| **Projection membrane** (StageSink → ECS) | `TerrainLayerStack`, `TerrainGeoref`, `DemTerrainRequest` components on mounted scene roots | a terrain `UsdAttrProjection`; change-driven — only the prims that resynced re-project; `UsdPreviewOnly` terrain prims are examined without creating mission DEM requests |
+| **Projection membrane** (StageSink → ECS) | `TerrainLayerStack`, `TerrainGeoref`, `DemTerrainRequest` components on mounted scene roots | `bridge_usd_dem_terrain` in `lunco-usd-terrain`; change-driven — only the prims that changed re-project; `UsdPreviewOnly` terrain prims are examined without creating mission DEM requests |
 | **Derived runtime** (oracle → geometry) | `HeightSource` stack → CDLOD tiles + collider ring | sampled on demand; content-addressed via `lunco-precompute`; regen = an atomic activation unit |
 
 The mission physics-admission mirror reports the exact mounted DEM request or
@@ -609,28 +603,43 @@ app thread or rescan the live stage during edits.
 
 An Editor preview shares composed USD paths with the mounted scene, but it is
 not a terrain simulation participant. Its DEM does not build collider rings,
-publish analytic query sources, or hold the mission physics transport. An
-isolated preview that needs relief requires a separate render-only terrain
-realization and preview-grid camera demand.
+publish analytic query sources, or hold the mission physics transport.
 
-**Why this matches USD's dynamic nature:** terrain geometry is never authored or
-stored — it is a **pure deterministic projection** of the composed Stage. So every
-dynamic event — a layer edit, a session-layer override, a cross-peer journaled op,
-**adding a landing-site DEM via a `references` arc** (*"spawn = add reference arc →
-composes + instances + cascades free"*), a hot-reload — simply changes the
-projected spec; the oracle swaps and tiles / colliders re-bake lazily and
-atomically. There is nothing to invalidate by hand. The *composition* is USD layer
-composition; the *rendering* is its downstream shadow — describe-don't-store
-carried to its conclusion.
+### Open: an Editor preview shows no terrain relief
 
-**One remaining hard coupling:**
+A preview of a DEM scene shows the terrain prim and its shader look, but no relief. The shader is not
+the cause: the preview has no streamed geometry. `lunco-usd-terrain` skips terrain under
+`UsdPreviewOnly`, and `create_preview_session` and `create_preview_view` in
+`lunco-usd-viewport-runtime` make no `Grid`, so the preview camera has no frame in common with the
+terrain and cannot ask for detail. A solution must meet these conditions:
 
-- **Regen must be a physics-atomic activation unit, not despawn+rebuild.** The
-  collider ring already does the local half of this: on an oracle swap it marks
-  tiles **stale instead of despawning them**, keeps the old collider live while
-  the replacement bakes off-thread, and swaps the new `Collider` onto the same
-  entity — regen never opens a physics hole. Still open: the sim-time barrier
-  that makes the swap frame deterministic across networked peers.
+- **Its own spatial frame.** A private preview `Grid` holds the preview root and the preview camera.
+  It is independent of `ActivePhysicsFrame` and the mission grid, and exists before demand is
+  collected.
+- **A typed render-only terrain role.** It excludes static colliders, collider rings, physics holds,
+  physics poses and the terrain height, field and ray queries. A name or `UsdPreviewOnly` alone is not
+  that role.
+- **Demand from the visible preview camera,** not from the main viewport camera.
+- **Render layers.** Every generated tile takes the layer of its preview, so no tile appears in the
+  main window or in another preview.
+- **One path from USD to terrain.** Do not add a flat fallback mesh or another shader: it hides the
+  missing demand and makes a second geometry authority.
+- **Lighting stays in the preview.** Fixing exposure or shadows there must not change the physical
+  Sun or the terrain data.
+- **The preview session owns the lifetime.** Closing or recomposing the document retires its tiles
+  and jobs.
+- **A Rhai scene test** shows relief in the preview while the mission simulation keeps its colliders
+  and does not pause.
+
+Terrain geometry is never authored or stored. It is a pure deterministic projection of the composed
+stage. A layer edit, a session override, a journaled operation from a peer, a landing-site DEM added
+through a `references` arc, or a hot reload changes the projected specification; the oracle swaps, and
+tiles and colliders bake again. Nothing is invalidated by hand.
+
+**Regeneration must be atomic for physics, not despawn and rebuild.** On an oracle swap the
+collider ring marks tiles stale, keeps the old collider live while the replacement bakes off-thread,
+and swaps the new `Collider` onto the same entity, so no hole opens. Still open: the simulation-time
+barrier that makes the swap frame deterministic across networked peers.
 
 ## Dynamic modification: editing terrain with tools
 
@@ -641,8 +650,7 @@ into the composed `EditsLayer` modifier, and re-bake **only the tiles whose
 region the edit touches** (`TerrainDirty`). Doc-backed terrains carry
 `LiveRebuildExempt`: a USD edit confined to the terrain subtree
 (`edit_confined_to_exempt_subtree`) refreshes the terrain in place and never
-reloads the scene. The rest of this section records how the editing model maps
-onto the oracle.
+reloads the scene.
 
 A tool edit — dig a pit, raise a berm, flatten a pad, bore a skylight, drop a
 boulder — is **not a mutation of a mesh or a heightfield**. It is one more
@@ -690,7 +698,7 @@ carries the full rationale:
 - **One prim per edit** — affordable *because* USD holds only tiny parameter records
   (the oracle stores no geometry), so each edit is a prim addressable by path (its
   identity) and individually undoable, while the runtime folds them all into the single
-  `EditsLayer`. So "one layer vs. per-edit" was a false tension: **prim-per-edit is the
+  `EditsLayer`. **Prim-per-edit is the
   authoring tier; the one `EditsLayer` is the projection tier** — both at once.
 
 **The three channels absorb the full toolset.** Height edits (dig / raise / flatten)
@@ -698,7 +706,7 @@ are height modifiers; carve edits (tunnel, skylight, pit shaft) are carve/mask;
 place-object edits (rock, prefab, structure) are geometry gprims. One editing model,
 the same three contributions a static layer makes.
 
-**Hook status:**
+**Status:**
 
 - **Parametric brush edits** — built: `EditsLayer` is the generic
   radial-profile-over-placements modifier (`CraterField`'s shape generalised),
@@ -709,8 +717,7 @@ the same three contributions a static layer makes.
   collider rebuild and derived-map bake use their own source-keyed refresh rules.
   Error-driven visual detail auto-refines a sharp edit locally.
 - **Freeform sculpt** (arbitrary per-vertex Δ, not parametric) — still deferred:
-  a `SparseEditField` — a hashmap/edit-raster of touched cells, itself a
-  `HeightSource`. It stays bounded, composable, and content-addressable; a
+  a sparse raster of touched cells that is itself a `HeightSource`. It stays bounded, composable, and content-addressable; a
   *layer over* the base, never a replacement of it.
 
 ## Bounded rock scatter admission
@@ -728,109 +735,64 @@ unchanged content cannot cancel and hide a partially displayed field. A changed
 field replaces the fingerprint when its new queue is accepted. Refresh and scene
 teardown cancel queued work.
 
-## Current state & roadmap
+## What is built
 
-**As-built (works today):** DEM ingest + crop/resample; **the live-analytic
-oracle** — `SurfaceOracle` (`oracle.rs`: raster base + ordered analytic
-`HeightModifier`s, per-modifier content keys) retained as `DemHeightField` and
-sampled by the tile baker, the collider ring (through the
-`prepare_collider_heights` slope-limit + quantize firewall), the derived-layer
-texture bakes, the rock scatter, the `TerrainHeight` query, and **UI picking**
-(`raycast_surface`: the spawn ghost, footprint corner probes, and terrain brush
-march the oracle instead of physics colliders, so placement hugs the drawn
-ground even where no collider exists) — craters and runtime edits are analytic
-modifiers (`Craters`, `EditsLayer`), no longer raster stamps, so rim crispness
-is bounded by tile tessellation, not grid resolution; **the crater model** —
-octave-stratified overprint (same-scale
-craters overprint via min/max, scale-separated ones superpose, so small bowls
-survive inside large ones), power-law size-frequency population (2–60 m,
-exponent −1.8) with azimuth-lobed secondaries around large parents, and a
-degradation morph (fresh paraboloid → soft flat dish via `bowl_power` 2–6, rim
-decay), all band-limited per consumer; **error-driven CDLOD** —
-a persistent restricted cover using memoized `measure_node_geometry` per node
-(`TerrainNodeGeometry`). The existing vertex/interior probes provide both
-geometric error and a sampled height range. Selection measures nearest 3D
-camera distance to each node's square lifted by that range; the near-detail
-floor and retention band use the same distance. Camera poses are resolved in
-the terrain-local f64 frame through `lunco-spatial`'s shared-grid `big_space`
-conversion. Range factor comes from the canonical screen metric (`pixel_error`),
-and bounded deterministic split/merge edits retain an exact cover under the tile
-budget for each consumed view; **streaming** — off-thread tile bakes (budgeted per frame,
-bounded in flight) keeps a root fallback queued first while refined tiles
-publish, then orders selected work by screen-space benefit weighted toward the
-camera heading, with a reveal morph settling each child onto its parent's lattice,
-a content-addressed on-disk tile cache (`tile_cache`, keyed on the oracle's
-`surface_key`) so warm reloads stream instead of baking, and
-`TerrainStreamStatus` driving a status-bar progress indicator whose pending count
-includes selected meshes and the root fallback until `ShaderLookReady` confirms
-the shader layout and declared image dependencies; in-place image updates do not
-toggle that latch, and a cached edge-stitch material variant preserves it when
-its own shader and image dependencies are already ready; **the status mirror
-remains live while `pending > 0` even when `resident == wanted`, and presents
-that render-publication phase as an indeterminate preparation state rather than
-a completed tile bar**; **procedural USD DEM surfaces** keep their standard
-`UsdShade`/`PbrLook` intent on the terrain Xform before the asynchronous DEM mesh
-is assembled, so the render-free terrain crate never invents a material and a
-static surface cannot arrive black solely because geometry was late; **procedural
-over-zoom** — `Overzoom` in core (hashed craterlet bands ≤ 2 m on the lunar
-size-frequency shape + FBM micro-relief, Nyquist-gated per consumer via
-`SurfaceOracle::detail_limited`), **explicit opt-in** — an authored
-`lunco:layer = "overzoom"` prim is the sole source of synthetic detail; streamed CDLOD visual
-tiles (`stream_viz`) with vertex-morph geomorph via `ShaderMaterial`, tiles
-`NotShadowCaster` while remaining directional-shadow receivers (terrain
-self-shadow rides the horizon cache, while the cascade carries dynamic-object
-shadows onto the ground);
+- **The live analytic oracle.** `SurfaceOracle` (`oracle.rs`) is the raster base plus ordered analytic
+  `HeightModifier`s, each with its own content key, kept as `DemHeightField`. The tile baker, the
+  collider ring (through the `prepare_collider_heights` slope limit and quantize firewall), the
+  derived-map bakes, the rock scatter, the `TerrainHeight` query and picking (`raycast_surface`) all
+  sample it. Placement therefore hugs the drawn ground where no collider exists.
+- **Craters and edits as modifiers.** `Craters` and `EditsLayer` are analytic, so rim crispness is
+  bounded by tile tessellation, not by grid resolution. Craters of one scale overprint each other
+  through min/max, and craters of separate scales add up, so small bowls survive inside large ones.
+  The population follows a power law (2 to 60 m, exponent −1.8), with secondaries around large parents
+  and a degradation from fresh paraboloid to flat dish (`bowl_power` 2 to 6). All of it is
+  band-limited per consumer.
+- **Error-driven CDLOD.** A persistent restricted cover uses `measure_node_geometry` once per node
+  (`TerrainNodeGeometry`) for geometric error and height range. Selection measures the nearest 3D
+  camera distance to a node lifted by that range, in the terrain-local f64 frame, and `pixel_error`
+  sets the screen metric. Split and merge edits stay inside the tile budget of each view.
+- **Streaming.** Bakes run off-thread, with a budget per frame and a limit in flight. The root
+  fallback goes first, then the work with the largest screen-space benefit, weighted toward the
+  camera heading. Each child starts on its parent's lattice and settles. `tile_cache` keeps tiles on
+  disk, keyed on the oracle's `surface_key`.
+- **Stream status.** `TerrainStreamStatus` drives the progress indicator. Its pending count includes
+  meshes until `ShaderLookReady` confirms the shader and its images. While `pending > 0` it stays
+  active even when `resident == wanted`, and shows preparation instead of a finished bar.
+- **Material intent first.** A DEM prim keeps its `UsdShade`/`PbrLook` intent before its mesh exists,
+  so the terrain crate never invents a material and late geometry does not arrive black.
+- **Over-zoom.** `Overzoom` adds hashed craterlets (≤ 2 m) and fractal micro-relief, gated per
+  consumer by `SurfaceOracle::detail_limited`. It is opt-in: only an authored
+  `lunco:layer = "overzoom"` prim adds synthetic detail. It prepares the Poisson distribution once per
+  density group in a query and stores no random state between queries.
+- **Shadows.** Streamed tiles stay native directional-shadow casters and receivers; see
+  [shadow ownership](terrain-layered-rendering.md#shadow-ownership).
+- **The collider ring.** 3×3 physics tiles around each focus, with authored `colliderDepth` and
+  `colliderResolution` and `FIX_INTERNAL_EDGES`. A stale collider lives until its replacement lands on
+  the same entity. Residency is checked after every physics step, so a burst of fixed steps cannot
+  carry a body past its live tiles.
+- **Rocks.** Rock colliders are spheres at 0.6 times the visual radius of their size bucket.
+- **Placement and maps.** Tiles are anchored per `big_space` cell. `TerrainLayerStack` comes from the
+  `lunco:layer` child prims and `TerrainGeoref` from `lunco:anchor:*`. Surface and normal maps are
+  cached through `lunco-precompute`, keyed on the base heights and the modifier keys.
 
-Overzoom's band traversal prepares the Poisson distribution once for adjacent
-cells in the same density group. This query-local value retains the exact f64
-initial probability; independent cell hashes and the inverse-CDF operation order
-are unchanged. It stores no population or random state between queries.
+The bake (GeoTIFF decode, native crop, optional coarse preview, crater stamp, `HeightGrid`) is the pure
+`lunco-terrain-bake` crate, without Bevy or Avian. Native runs it in an `AsyncComputeTaskPool` task. In
+a browser that pool has no worker of its own, so the `dem_worker` Web Worker runs it over
+`lunco-worker-transport` and sends a coarse preview before the full grid. Only the collider and the
+Bevy mesh are made in `lunco-terrain-surface`.
 
-**the collider ring** (`collider_ring`) — 3×3 independently selected
-physics tiles around each focus, with authored `colliderDepth` and
-`colliderResolution`, `FIX_INTERNAL_EDGES`, baked off-thread with stale-swap on
-regen (old collider lives until the replacement lands on the same entity),
-and residency admission re-evaluated after every physics step so a burst of
-fixed cycles cannot carry a body past its live tiles;
-rock colliders are spheres at 0.6× the bucket-visual radius so physical contact
-matches the drawn rock;
-big_space per-tile anchoring; `TerrainLayerStack` composed from USD
-`lunco:layer` child prims; `CompositeHeightSource` (core, pure);
-`TerrainGeoref` parsed from `lunco:anchor:*`; derived surface/normal layers
-content-addressed through `lunco-precompute` (`derived_layers.rs`, keyed on
-base heights + the oracle's modifier content key); `TerrainHeight` scripting
-query.
+Terrain reads composed USD through the canonical stage. `UsdDataExt` in `lunco-usd-terrain`
+reads the raw authored layer for authoring only. Do not mix the two.
 
-The bake itself (GeoTIFF decode → native crop → optional coarse-preview resample
-→ crater stamp → `HeightGrid`) is the pure, bevy/avian-free `lunco-terrain-bake`
-crate, so
-the SAME code runs off-thread on both platforms: native inside an
-`AsyncComputeTaskPool` task; on wasm — where that pool degrades to the page's main
-thread and the ~40 MB decode + stamp froze the tab — dispatched to the `dem_worker`
-Web Worker over `lunco-worker-transport`, which decodes once then streams a coarse
-preview then the full grid (coarse-then-full progressive, applied via the live
-re-stamp swap). Only the avian collider + Bevy mesh derive stays in
-`lunco-terrain-surface`, where those types live.
+**Open:**
 
-> **Note on the USD read path:** terrain projects from the live canonical `Stage`
-> (`CanonicalStages` → `StageView`, read through `UsdRead`) — the cutover is done and
-> the flatten reader is gone. `UsdDataExt` still appears in `lunco-usd-terrain`, but
-> only for the *authoring* plane: a raw authored `sdf::Data` layer, deliberately
-> pre-composition. Two read planes, two traits; don't conflate them.
-
-**Remaining terrain extensions:**
-
-1. **Carve/mask channel** — the seam for caves/pits/skylights (baker clip +
-   heightfield→trimesh fallback on mouth tiles).
-2. **Canonical-Stage read migration** — move `bridge_usd_dem_terrain` + the layer parsers onto
-   `UsdRead`/`StageView`; replace the `AssetEvent<UsdStageAsset>` reload observer
-   with a terrain `UsdAttrProjection` off StageSink; make regen a physics-atomic
-   activation unit (see *Alignment* above).
-3. **Tile bake cache** — **partly done**: visual tile meshes are
-   content-addressed on disk (`tile_cache`, keyed on `SurfaceOracle::surface_key`
-   + tile coord), so a warm reload of the same composed surface streams instead
-   of baking. Shipping visual bakes as spec+hash across peers remains open. Physics and
-   visual meshes retain independent product identities and sampling contracts.
+1. **Carve channel** — connect it to the baker and the colliders, with a triangle mesh on mouth
+   tiles.
+2. **Regeneration across networked peers** — a simulation-time barrier for the collider swap.
+3. **Tiles shared between peers** — send the specification and its hash instead of baking on each
+   peer. Physics and visual meshes keep independent identities and sampling contracts.
+4. **Freeform sculpting** and **relief in Editor previews**, described above.
 
 [Cesium-for-Omniverse]: https://github.com/CesiumGS/cesium-omniverse
 

@@ -11,31 +11,19 @@ not pull in bevy or egui.
 
 ## The shape
 
-```text
-┌────────────────────┐        ┌───────────────────────┐
-│   Storage (trait)  │   ←    │   FileStorage         │  (native, this crate)
-│                    │        └───────────────────────┘
-│  read / write      │        ┌───────────────────────┐
-│  exists            │        │   OpfsStorage         │  (async, wasm)
-│  is_writable       │        └───────────────────────┘
-│  pick_open         │        ┌───────────────────────┐
-│  pick_save         │   ←    │   IdbStorage          │  (future, wasm)
-│  pick_folder       │        └───────────────────────┘
-└────────────────────┘        ┌───────────────────────┐
-          │                   │   HttpStorage         │  (future, remote)
-          ▼                   └───────────────────────┘
-    StorageHandle
-      · File(PathBuf)            — active today
-      · Memory(String)           — active today (tests)
-      · Fsa(token)               — feature-stub
-      · Idb { db, key }          — feature-stub
-      · Opfs(String)             — feature-stub
-      · Http(url)                — feature-stub
-```
+`Storage` is an async trait: `read`, `write`, `write_new`, `delete`,
+`entry_kind`, `ensure_directory`, `read_directory`. Each has a `*_sync` wrapper
+for native callers that are already off the UI thread.
 
-`OpfsStorage` uses inherent async methods rather than the `Send` trait, with
-File handles mapped into the browser's origin-private filesystem. The other
-declared handle variants are backend stubs.
+| Backend | Where |
+|---|---|
+| `FileStorage` | native files |
+| `OpfsStorage` | browser origin-private file system; inherent async methods, because its futures are not `Send` |
+
+`StorageHandle::File` and `::Memory` work. `Fsa`, `Idb`, `Opfs` and `Http` are
+declared handle variants without a `Storage` backend. File dialogs are not here:
+they are in `lunco-workbench-file-dialog`, so that this crate does not pull in
+`rfd`.
 
 ## Usage
 
@@ -107,15 +95,10 @@ use lunco_storage::{FileStorage, Storage, StorageHandle};
 let storage = FileStorage::new();
 let handle = StorageHandle::File("/tmp/hello.mo".into());
 
-storage.write(&handle, b"model Hello end Hello;")?;
-let bytes = storage.read(&handle)?;
+storage.write_sync(&handle, b"model Hello end Hello;")?;
+let bytes = storage.read_sync(&handle)?;
 assert_eq!(bytes, b"model Hello end Hello;");
 ```
-
-Pickers are synchronous on native (`rfd::FileDialog` blocks while the
-OS dialog is up — standard behaviour). When the wasm backend lands it
-will expose the same method signatures via a feature-gated async
-variant; consumer code flips one line.
 
 ## Where this fits
 
@@ -126,25 +109,6 @@ variant; consumer code flips one line.
 - **`lunco-workspace`**: Session state references documents and twins
   by `StorageHandle`, so a session can mix native files, remote twins,
   and OPFS-backed scratch docs in one window.
-- **`lunco-modelica-ui::ui::commands::on_save_as_document`**: Invokes
-  `FileStorage::pick_save` + `FileStorage::write`; the only native-ish
-  code is the backend choice.
+- **Change watching** is not here. The asset server watches files on native.
 
-## Design intent
-
-- **One trait, many backends.** Adding a backend never touches the
-  consumer. Feature-gated `StorageHandle` variants preserve exhaustive
-  matches across the transition.
-- **Sync where possible.** Reads and writes are synchronous because the
-  common case (small text files) completes in microseconds; a backend
-  that truly needs async (HTTP) can block on a short-lived executor
-  behind the trait.
-- **Pickers block the thread, not the app.** `rfd` blocks the calling
-  thread for the duration of the OS dialog. That's acceptable — the
-  user is looking at a modal — and saves us async-trait overhead.
-
-## Not yet
-
-- External-change watcher (`notify` on native, `storage` events on
-  web). Planned as `Storage::watch(handle) -> Stream<Event>`.
-- Transactions / multi-file atomic writes for future Twin-level saves.
+There is no transaction over several files.

@@ -5620,12 +5620,9 @@ mod force_law_tests {
 /// What it establishes:
 /// 1. **Physics + integration agree** in the gentle regime (the clamp inactive) —
 ///    the Rust law tracks the continuous reference to sub-cm.
-/// 2. **The fixed law settles** — no sustained limit-cycle (the dead-band / `.max(0)`
-///    bugs would ring forever).
-/// 3. **The bound is the fix** — on a hard landing the production law caps the
-///    force at `2·k·χ`, while the old `.max(0)` cliff lets it spike (the 27 kN-class
-///    transient the jitter work removed). The oracle is sensitive to that exact
-///    regression.
+/// 2. **The fixed law settles** — no sustained limit cycle.
+/// 3. **The force is bounded** — on a hard landing the production law caps the
+///    force at `2·k·χ`; a law without that bound spikes.
 #[cfg(test)]
 mod oracle {
     use super::*;

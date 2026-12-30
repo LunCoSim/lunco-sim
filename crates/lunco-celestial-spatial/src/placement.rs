@@ -1,5 +1,5 @@
-//! Site-anchored solar hierarchy + celestial-bound entity placement (doc 43
-//! §2.6).
+//! Site-anchored solar hierarchy + celestial-bound entity placement (see
+//! `docs/architecture/43-orbital-view.md`).
 //!
 //! **Site anchoring**: as soon as the projected scene root has a `SiteAnchor`,
 //! it becomes the scene's nested BigSpace grid and the active physics frame.

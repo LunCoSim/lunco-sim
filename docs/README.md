@@ -1,12 +1,9 @@
 # LunCoSim Documentation
 
-The authoritative home for LunCoSim architecture, design, and reference docs.
-
-**Looking for something specific?** Jump to [I want to…](#i-want-to) below.
 **New to LunCoSim?** Install it and take the first drive: [Try it](../README.md#try-it).
 **Going to change its code?** Follow the [reading order](#reading-order-for-newcomers).
-**An AI agent?** Read [`../AGENTS.md`](../AGENTS.md), then follow the
-[skill router](../skills/START-HERE.md) and the [full skill catalogue](../skills/README.md).
+**An AI agent?** Read [`../AGENTS.md`](../AGENTS.md), then choose a runbook in
+[`../skills/README.md`](../skills/README.md).
 
 ---
 
@@ -19,7 +16,7 @@ The authoritative home for LunCoSim architecture, design, and reference docs.
 | Find a Modelica model or USD part | [`component-index.md`](component-index.md) |
 | Call the app from code / curl / MCP | [`commands-reference.md`](commands-reference.md) — public commands, generated from the runtime schema |
 | Build a mission end-to-end | [`tutorials/`](tutorials/README.md) |
-| Write rhai behaviour | [`scripting-guide.md`](scripting-guide.md) · [`behaviour-trees.md`](behaviour-trees.md) |
+| Write rhai behaviour | [`scripting-guide.md`](scripting-guide.md) · [task trees](architecture/rhai-task-tree.md) |
 | Build or inspect a USD assembly with human/AI tools | [`architecture/48-assembly-editor.md`](architecture/48-assembly-editor.md) · [`scripting-guide.md#model-and-assembly-authoring-human-and-ai`](scripting-guide.md#model-and-assembly-authoring-human-and-ai) |
 | Build a rover or lander | [`architecture/55-building-vessels-rovers-and-landers.md`](architecture/55-building-vessels-rovers-and-landers.md) |
 | Build an application or Twin HTML/CSS surface | [`architecture/runtime-authored-ui.md`](architecture/runtime-authored-ui.md) · [`../skills/runtime-ui/SKILL.md`](../skills/runtime-ui/SKILL.md) |
@@ -29,9 +26,8 @@ The authoritative home for LunCoSim architecture, design, and reference docs.
 | Know the rules before writing code | [`principles.md`](principles.md) · [`../AGENTS.md`](../AGENTS.md) |
 | Do a task with an agent | [`../skills/README.md`](../skills/README.md) |
 | Check what's specced vs built | [`../specs/README.md`](../specs/README.md) |
-| Explore planned integrations and engineering priorities | [`architecture/engineering-backlog-and-standards.md`](architecture/engineering-backlog-and-standards.md) |
-| Know what's currently broken | [`reviews/`](reviews/) |
-| Track nightly changes | [`releases/`](releases/README.md) |
+| See planned integrations and engineering priorities | [`architecture/engineering-backlog-and-standards.md`](architecture/engineering-backlog-and-standards.md) |
+| See open problems and proposals | [`reviews/`](reviews/README.md) |
 
 ## Applications
 
@@ -40,43 +36,21 @@ main ones:
 
 | App | Purpose |
 |---|---|
-| [**luncosim**](apps/luncosim/README.md) | LunCoSim ground mobility and physics application (+ headless [server](apps/luncosim/OPS.md)) |
+| [**luncosim**](apps/luncosim/README.md) | The main application (+ headless [server](apps/luncosim/OPS.md)) |
 | [**lunica**](apps/lunica/README.md) | Modelica engineering workbench |
-| [**assets-manager**](apps/assets-manager/README.md) | Download and process workspace assets |
+| [**assets-manager**](apps/assets-manager/README.md) | Download and prepare external assets and a Twin's datasets |
 
 > `cargo run` alone is ambiguous — pick a target. See the apps index.
 
-## Skills (agents & contributors)
+## Skills
 
-Task-oriented runbooks in [`../skills/`](../skills/README.md). Start with the
-cross-host [`START-HERE.md`](../skills/START-HERE.md) router, then choose one
-primary skill for the outcome. Each runbook distils these docs into a recipe
-plus the project-specific traps. Point an agent — or yourself — at one before
-a hands-on task.
-
-The full catalogue with trigger phrases is in
-[`../skills/README.md`](../skills/README.md). The most-used entry points:
-
-| Skill | Use it when you want to… |
-|---|---|
-| [repo-map](../skills/repo-map/SKILL.md) | Get oriented — layout, which binary to run, where a feature lives |
-| [capability-discovery](../skills/capability-discovery/SKILL.md) | Check whether an existing feature, owner, or runtime entry point already exists |
-| [luncosim-onboarding](../skills/luncosim-onboarding/SKILL.md) | Start with the auto-discoverable cross-host route, format boundaries, MCP, and installed/source build rules |
-| [build-usd-scene](../skills/build-usd-scene/SKILL.md) | Author/edit the 3D world — load, spawn, place, tune |
-| [update-documents](../skills/update-documents/SKILL.md) | Keep canonical docs, agent guidance, and skills aligned |
-| [author-scenario](../skills/author-scenario/SKILL.md) | Write rhai behaviour — missions, waypoints, reactions |
-| [build-vehicle](../skills/build-vehicle/SKILL.md) | Build a rover from the mobility component library |
-| [authoring-vessel-controllers](../skills/authoring-vessel-controllers/SKILL.md) | Give a vessel a GNC / autopilot with manual handoff |
-| [compose-multidomain-twin](../skills/compose-multidomain-twin/SKILL.md) | Assemble USD + Modelica + cosim + rhai into a Twin |
-| [inspect-simulation](../skills/inspect-simulation/SKILL.md) | Observe a running sim — ports, variables, screenshots |
-| [test-via-api](../skills/test-via-api/SKILL.md) | Verify a change without asking a human to click |
-| [performance-profiling](../skills/performance-profiling/SKILL.md) | Diagnose FPS, physics timing, Builder stalls, or Tracy evidence without lowering quality |
-| [render-quality](../skills/render-quality/SKILL.md) | Diagnose terrain albedo, shadows, lighting, and fast color changes |
-| [mcp-integration](../skills/mcp-integration/SKILL.md) | Install/register MCP and read the portable skill bundle |
-| [networking-deployment](../skills/networking-deployment/SKILL.md) | Configure multiplayer, WebTransport, or headless deployment |
-| [packaged-builds](../skills/packaged-builds/SKILL.md) | Verify official desktop installers and Velopack updates |
-| [runtime-ui](../skills/runtime-ui/SKILL.md) | Author reloadable application or Twin HTML/CSS-like runtime surfaces |
-| [sysml-requirements](../skills/sysml-requirements/SKILL.md) | Author and verify Twin-owned SysML v2 requirements and verification cases |
+[`../skills/`](../skills/README.md) holds task runbooks for agents and
+contributors; its README is the full table. Most used:
+[repo-map](../skills/repo-map/SKILL.md) to find a binary or a crate,
+[capability-discovery](../skills/capability-discovery/SKILL.md) before you call a
+feature missing, [build-usd-scene](../skills/build-usd-scene/SKILL.md),
+[author-scenario](../skills/author-scenario/SKILL.md) and
+[test-via-api](../skills/test-via-api/SKILL.md).
 
 ## Documentation map
 
@@ -85,18 +59,16 @@ The full catalogue with trigger phrases is in
 | [`architecture/`](architecture/README.md) | The design narrative — how and why LunCoSim is shaped this way |
 | [`apps/`](apps/README.md) | Per-binary guides: flags, controls, workflows |
 | [`tutorials/`](tutorials/README.md) | Build-something-real walkthroughs (and how the in-app lessons work) |
-| [`reviews/`](reviews/) | Standing known issues (`open-*.md`) and dated audit reports |
+| [`reviews/`](reviews/README.md) | Open problems and proposals |
 | [`research/lunar-surface-rendering.md`](research/lunar-surface-rendering.md) | External research on lunar terrain data, reflectance, detail, and real-time rendering |
-| [`releases/`](releases/README.md) | Commit-derived nightly changelists and release-note snapshots |
-| [`numeric-experiments/`](numeric-experiments/README.md) | Solver/numerics investigations with reproducible setups |
+| [Which solver](architecture/25-experiments.md#which-solver) | Choosing a solver for an experiment |
 | [`../specs/`](../specs/README.md) | Feature contracts, with an Implemented/Partial/Not-built index |
 | `../crates/<crate>/README.md` | Per-crate quick-start — "how do I use this crate now" |
-| [`../skills/performance-profiling/SKILL.md`](../skills/performance-profiling/SKILL.md) | Performance profiling workflow and current handover |
 
 ## Reading order for newcomers
 
 1. [`architecture/00-overview.md`](architecture/00-overview.md) — what LunCoSim is, the three-tier model, crate layers
-2. [`principles.md`](principles.md) — how we work (TDD, plugin-first, interop, the documentation mandate)
+2. [`principles.md`](principles.md) — the design commitments
 3. [`architecture/01-ontology.md`](architecture/01-ontology.md) — vocabulary: Space System, Port, Connection, Typed Command
 4. [`architecture/10-document-system.md`](architecture/10-document-system.md) — the data model: Documents, DocumentOps, DocumentViews
 5. [`architecture/21-domain-usd.md`](architecture/21-domain-usd.md) — USD is the source of truth; ECS is a projection of it

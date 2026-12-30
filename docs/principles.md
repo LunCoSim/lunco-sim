@@ -1,85 +1,106 @@
-# LunCoSim Principles: Digital Twin of the Solar System
+# LunCoSim principles
 
-## Core Principles
+LunCoSim is a digital twin of the Solar System, built on open standards. These are
+the design commitments behind it. The daily working rules are in
+[`AGENTS.md`](../AGENTS.md).
 
-### I. Everything is a Hotswappable Plugin (Core Mandate)
-Every feature, from high-level flight software to low-level physics propagators, MUST be implemented as a modular, **hotswappable plugin**. We favor a decoupled architecture where any component can be replaced at runtime without restarting the simulation. This ensures our digital twin is as dynamic as the systems it models.
+## Core principles
 
-### II. TDD-First (Non-Negotiable)
-Test-Driven Development is our baseline. No feature code is written until a corresponding test exists and fails. This ensures our digital twin remains verifiable as complexity scales from a lunar base to the entire solar system.
+### I. Everything is a hotswappable plugin
 
-### III. USD as the Current Executable Source of Truth
-For the simulation that runs today, the composed USD document is authoritative for
-the executable scene structure: prim identity and hierarchy, physical schemas,
-program prims, ports, connections, and authored parameters. A Twin is a folder
-that contains USD, Modelica, Rhai, and configuration files, each in its native
-format; USD composition is the projection boundary that turns those artifacts
-into one running system.
+Every feature is a modular plugin that can be replaced without touching the
+others. Authored parts (USD, Modelica, Rhai, WESL, HTML) change while the
+simulation runs; Rust plugins are added and removed per application.
 
-SysML v2 is the portable source for logical system structure and requirements;
-the production runtime loads its indexed sources and exposes typed semantic
-reports and verification facts. It does not define executable scene topology
-or automatically project model elements into the scene. The composed **USD**
-stage owns executable prim identity, hierarchy, geometry, and physical facts;
-**Modelica** owns continuous equations and state; **Rhai** owns scenario policy,
-observations, and event orchestration; and **twin.toml** owns Twin configuration
-(paths and settings).
+### II. TDD-first (non-negotiable)
 
-**Interop principle:** Each domain file MUST use only that domain's standard syntax, with no LunCoSim-specific extensions. This guarantees that a SysML engineer can open our `.sysml` files in Cameo, a controls engineer can open our `.mo` files in Dymola, and a USD artist can open our `.usda` files in Omniverse — without lossy round-trips. Tool-specific configuration lives in separate tool-manifest files (`twin.toml`) that external tools are not expected to understand.
+No feature code is written until a test for it exists and fails.
 
-### IV. Mathematical Rigor with Modelica
-All complex physical and system dynamics (power, thermal, life support) are modeled using Modelica. Bevy acts as the "glue" that executes these models, while Modelica ensures the mathematical integrity of the simulation.
+### III. USD is the executable source of truth
 
-### V. Multi-Engine Physics Integration
-We leverage multiple physics engines (e.g., Avian3D for local interaction, custom orbital mechanics for spaceflight) and orchestrate them through Bevy. The architecture must allow seamless handoffs between local and global physics contexts.
+The composed USD stage is authoritative for the scene that runs: prim identity
+and hierarchy, geometry, physics, program prims, ports, connections and authored
+parameters. A Twin is a folder of USD, Modelica, Rhai, SysML and configuration
+files, each in its native format; USD composition joins them into one system.
 
-### VI. Human-Centric UI/UX
-Despite the technical depth, the user experience is paramount. Our UI must be intuitive, high-performance, and designed for clarity in managing vast amounts of telemetry and system data.
+- **Modelica** owns continuous equations and state.
+- **Rhai** owns policy, observations and events.
+- **SysML v2** owns requirements and logical structure. It never defines or
+  changes the executable scene by itself.
+- **`twin.toml`** owns the Twin's configuration.
 
-### VII. Extensibility & Open Standards
-The simulator is built to be extended. We prioritize open standards (USD,
-Modelica, and SysML) so researchers and engineers can
-plug in their own models and missions without a Rust rebuild for authored policy.
+**Interop.** Each file uses only the standard syntax of its format, so a `.sysml`
+file opens in Cameo, a `.mo` file in Dymola and a `.usda` file in Omniverse.
+Tool-specific configuration goes into `twin.toml`, which other tools do not read.
 
-### VIII. Headless-First Architecture (Non-Negotiable)
-The simulation core MUST be runnable in a headless environment (no GPU, no windowing). Rendering and windowing systems must be strictly decoupled from the physical simulation. This enables high-speed automated validation, Monte Carlo analysis, and oracle-based TDD across thousands of nodes without graphical overhead.
+### IV. Mathematical rigor with Modelica
 
-### IX. Authority of the Engineering Ontology
-All simulated entities, signal flows, and architectural layers MUST adhere to the definitions set forth in the [Engineering Ontology](architecture/01-ontology.md). Terminology drift between specifications and implementation is a principle violation.
+Physical and system dynamics (power, thermal, life support) are Modelica models.
+Bevy runs them; it does not replace them.
 
-### X. Everything is a Tunable Parameter (Core Mandate)
-Hardcoded magic numbers are considered technical debt. All visual offsets, colors, physics thresholds, and system constants MUST be exposed as tunable parameters via Bevy Resources or Components. This enables fine-grained control for researchers and allows AI agents to explore the simulation's design space without re-compiling.
+### V. Multi-engine physics
 
-### XI. Responsive UI Mandate (Non-Blocking)
-The user interface MUST remain responsive at all times. Heavy calculations, including celestial trajectory sampling, terrain mesh generation, and physics collider building, MUST be offloaded to background threads using Bevy's `AsyncComputeTaskPool` or similar non-blocking patterns. Synchronous blocking of the main thread for heavy computations is a principle violation.
+Avian solves local contact and joints; orbital models solve spaceflight. The
+architecture must allow a handoff between the local and the orbital context.
 
-### XII. Documentation & RustDoc Mandate (Core Mandate)
-Undocumented code is considered technical debt. All modules, functions, structs, and enums MUST be documented using Rust's built-in documentation system (`///` and `//!`). Documentation must be concise and prioritize **system maintenance** for both human developers and future AI agents. It should focus on the "why" of the design, providing the necessary context for long-term architectural continuity and AI-assisted maintenance.
+### VI. Human-centric UI
 
-## Technical Standards
+The UI must stay clear and fast, also with a large amount of telemetry.
 
-### Bevy ECS Architecture
-- **Systems** must be pure and modular.
-- **Resources** are used for global state (e.g., Time, Solar System Constants).
-- **Plugins** are the primary unit of modularity.
+### VII. Extensibility and open standards
 
-### State Persistence
-- Persistent executable state must be representable in the Twin's USD layers,
-  Modelica sources, Rhai sources, and manifest-owned settings. SysML sources
-  author logical structure and requirements; any mapping from that structure
-  into executable USD topology must be explicit and must not replace the
-  composed USD scene contract implicitly.
+Researchers add their own models and missions in USD, Modelica and SysML, with
+authored policy and no Rust rebuild.
 
-### Quality Gates
-- 100% test coverage for math and logic modules.
-- Performance benchmarks required for all physics and rendering updates.
+### VIII. Headless-first (non-negotiable)
 
-### Data Precision
-- **Physics**: All physical magnitudes, dimensions, and spatial vectors (forces, torques, axes) MUST use `f64` (double precision) to ensure simulation stability and accuracy at planetary scales.
-- **Avian 0.8 precision TODO (approved 2026-10-21)**: The native rigid-body solver uses f32 internally; world positions remain f64. This migration accepts that engine contract to use upstream CCD, contact recycling, and lifecycle fixes. Authored parameters, domain calculations, signals, and persistence retain their existing f64 contracts. TODO: evaluate and address the solver precision boundary against measured local-frame joint, contact, and long-duration accuracy requirements. Conversions must be explicit; widening native results does not restore lost precision.
-- **Signals & Control**: Every exchanged signal value — a control command, an actuator setpoint, a sensor reading — is one `Port` carrying `f64`, matching the FMI/SSP scalar-exchange contract. Command arguments COULD use `f32` (single precision) to optimize for memory and bandwidth in high-frequency messaging.
+The simulation core must run without a GPU or a window. Rendering and windowing
+stay decoupled from the simulation, for automated validation and Monte Carlo runs.
 
-## Governance
-These Principles supersede all ad-hoc development decisions. Any change requires a formal amendment and a migration plan for existing models.
+### IX. The engineering ontology has authority
 
-**Version**: 0.6.0 | **Ratified**: 2026-03-29 | **Project**: LunCoSim
+Entities, signals and layers use the terms of the
+[engineering ontology](architecture/01-ontology.md).
+
+### X. Everything is a tunable parameter
+
+Offsets, colors, thresholds and constants are parameters in their owner's
+setting, resource or component, never magic numbers in code.
+
+### XI. Responsive UI
+
+Heavy work, such as trajectory sampling, terrain meshes and collider building,
+runs off the main thread. Blocking the UI is a violation.
+
+### XII. Documentation
+
+Modules, functions, structs and enums carry Rust doc comments. They are short and
+say why the design is as it is, for the next person or agent who maintains it.
+
+## Technical standards
+
+### State persistence
+
+Persistent state of a Twin lives in its USD layers, Modelica and Rhai sources and
+the settings in its manifest.
+
+### Quality gates
+
+- Full test coverage of math and logic modules.
+- Performance measurements for physics and rendering changes.
+
+### Data precision
+
+- **Physics.** Magnitudes, dimensions and spatial vectors are `f64`.
+- **Solver limit.** Avian 0.8's rigid-body solver is `f32` inside; world positions
+  stay `f64`. Authored parameters, domain calculations, signals and saved values
+  also stay `f64`. Conversions at that boundary are explicit, and widening a
+  solver result does not bring precision back. Open: measure the boundary against
+  the accuracy that joints, contacts and long runs need.
+- **Signals and control.** Every exchanged signal is one `Port` carrying `f64`, as
+  in FMI/SSP. Command arguments may be `f32` where message size matters.
+
+## Changing a principle
+
+These principles win over ad-hoc decisions. A change to one is made here, together
+with a plan for the existing models that it affects.

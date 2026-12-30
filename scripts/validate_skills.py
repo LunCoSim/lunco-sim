@@ -157,7 +157,7 @@ def validate(root: Path) -> list[str]:
             if f"{name}/SKILL.md" not in indexed_targets:
                 errors.append(f"{name}: missing entry in skills/README.md")
 
-    markdown_files = [readme, skills_dir / "START-HERE.md", *skill_paths]
+    markdown_files = [readme, *sorted(skills_dir.glob("*/**/*.md"))]
     for path in markdown_files:
         if not path.is_file():
             errors.append(f"{path.relative_to(root)} is missing")

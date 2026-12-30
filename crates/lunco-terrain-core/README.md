@@ -12,7 +12,7 @@ share one selection algorithm instead of duplicating it.
 
 | Module | Role |
 |--------|------|
-| `quadtree` | CDLOD quadtree selection over an abstract square region: distance-range refinement from a fixed canonical screen metric (view-independent → deterministic across peers), 3D-Tiles geometric error, and CDLOD geomorph bands. `select_3d` takes eye-height so altitude coarsens LOD. |
+| `quadtree` | CDLOD quadtree selection over an abstract square region: distance-range refinement from a fixed canonical screen metric (view-independent → deterministic across peers), 3D-Tiles geometric error, and CDLOD geomorph bands. `focus_distance` includes the eye height, so altitude coarsens LOD. |
 | `tile` | uniform planar tile-grid math: world↔tile mapping, the resident ring of tiles around a focus (the physics-collider-ring substrate). |
 | `source` | the `HeightSource` trait (`height_at` as a pure function of position) + `normal_at`, a deterministic analytic FBM source for bring-up / tests, and **`CompositeHeightSource`** — a reusable blend from a finite site source to a caller-supplied globe source. |
 

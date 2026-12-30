@@ -1,5 +1,7 @@
 # Pivot camera
 
+> Status: Active · Audience: contributors and Twin authors using design and planning views
+
 The pivot camera is the interactive mode for design and planning views: the view turns around a point
 on the ground, as in a city builder. The Rust core does the per-frame work. Rhai decides where to go
 and what the mouse means.
@@ -27,9 +29,8 @@ and distance, so the view comes back down where the ground allows. `pivot_camera
 editor gate.
 
 `PivotCamera` is one of the mutually exclusive camera modes on the local avatar. Adding it removes
-free flight, orbit, spring arm and surface. Adding any of them removes it, and the avatar
-initialiser never gives a pivot avatar free flight. That also holds in the frame an avatar appears:
-the initialiser checks for a chosen mode again when its default is applied.
+free flight, orbit, spring arm and surface. Adding any of them removes it. The avatar's default
+free flight never replaces a mode that was already chosen.
 
 ## Rhai
 

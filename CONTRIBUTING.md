@@ -15,7 +15,7 @@ this file is the front door.
 
 ## Get set up
 
-Clone and build — see the README's **[Fast Track](README.md#-fast-track)** for
+Clone and build — see **[Build from source](docs/apps/README.md#build-from-source)** for
 the exact commands for `luncosim` (the simulator) and `lunica` (the Modelica
 workbench).
 

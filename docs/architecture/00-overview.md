@@ -3,144 +3,102 @@
 > Status: Active · Audience: everyone — canonical entry point for architecture decisions
 >
 > **LunCo: virtual universe to design real space missions.**
-> This is the canonical starting point for all architectural decisions.
 
-## 1. What LunCo is: The CONOPS Platform
+## 1. What LunCo is
 
-LunCo is not a game, nor is it a simple physics simulator. It is a **System-Level Robotics Co-Simulation Platform** designed for **Concept of Operations (CONOPS)** development.
+LunCo is a **system-level co-simulation platform** for **concept of operations
+(CONOPS)** work. It simulates the system of systems, not one isolated physics
+problem:
 
-While traditional simulators focus on isolated physics (how a wheel turns), **LunCo focus on the System-of-Systems**:
-- **Behavioral Integrity**: How power, thermal, and software subsystems interact (Modelica/ROM).
-- **Structural Integrity**: How the mission adheres to the engineering blueprint (SysML v2).
-- **Visual & Scene Composition**: How complex environments are assembled from modular parts (OpenUSD).
-- **Operational Integrity**: How multiple human and robotic agents collaborate in real-time (WebTransport).
+- **Behaviour**: how power, thermal, mechanical and control subsystems interact (Modelica, FMI 3).
+- **Requirements and structure**: how the mission meets its engineering blueprint (SysML v2).
+- **Scene composition**: how complex environments are assembled from parts (OpenUSD).
+- **Operations**: how several people and programs work in one running simulation (WebTransport).
 
 ## 2. The Architectural Tiers
 
-LunCo is organized in three distinct tiers, ensuring that the **blueprint** (Documents) always drives the **execution** (Runtime).
+The **blueprint** (Documents) drives the **execution** (Runtime).
 
 ```
-┌──────────────────────────────────────────────────────────────────────┐
-│                     TIER 3: Views  (Collaboration)                  │
-│  Scene tree · 3D viewport · Diagram editor · Code editor · Plots     │
-│  Mission timeline · Property editors · Telemetry Dashboards          │
-└────────────────────────────────┬─────────────────────────────────────┘
-                                 │ observes + emits ops
-                                 ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│            TIER 2: Runtime  (CONOPS Projection)                      │
-│  Live entity world · Physics solver · Modelica stepper · USD stage   │
-│       Environment providers · Cosim propagation · Rendering          │
-└────────────────────────────────┬─────────────────────────────────────┘
-                                 │ projected from
-                                 ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│           TIER 1: Documents  (Authority / Source of Truth)           │
-│  USD composition · Modelica models · SysML structure · Mission events│
-│         Connections · Environment configuration · Assets             │
-└──────────────────────────────────────────────────────────────────────┘
+TIER 3  Views      scene tree · 3D viewport · diagrams · code editors · plots · telemetry
+          │ observe, and send typed commands / document ops
+          ▼
+TIER 2  Runtime    ECS world · Avian physics · Modelica and FMU steppers · mounted USD stage
+          │        environment providers · co-simulation wires · rendering
+          │ projected from
+          ▼
+TIER 1  Documents  USD · Modelica · SysML · Rhai · Twin manifest        (source of truth)
 ```
 
-- **Tier 1: Documents** are the authoritative source of truth. They are the "Digital Twin" blueprints that exist independently of the simulation.
-- **Tier 2: Runtime** is a high-fidelity projection of those documents. It is the execution engine where co-simulation happens across multiple domains.
-- **Tier 3: Views** are the collaborative windows into the digital universe. Edits made here are synchronised across all participants and saved back to the authoritative Tier 1 documents.
+- **Documents** are the durable source of truth and exist without a running simulation.
+- **Runtime** is a projection of the documents plus simulation state. It is transient.
+- **Views** never own domain state. An edit becomes a document op; a live
+  interaction becomes a typed command.
 
-## 3. Native Collaboration
+## 3. Collaboration
 
-Collaboration is not an "add-on" feature; it is a **native architectural requirement**. 
-- **CRDT-based Edits**: Every modification to a document (Modelica code, USD scene, SysML structure) is an operation replicated across the network via CRDTs.
-- **State Synchronisation**: The Bevy ECS runtime is transparently replicated, allowing multiple users to see, drive, and inspect the same mission state simultaneously.
-- **Authority Management**: Roles (Observer, Operator, Admin) define who can possess vessels or mutate mission parameters.
+- Authored edits are typed document ops in the Twin journal. Peers exchange
+  journal entries and merge them by entry identity
+  ([18](18-unified-journal-and-history.md)). There is no CRDT backend.
+- The host is authoritative for simulation state. It replicates poses and
+  velocities; clients predict the vessel they control
+  ([sync architecture](../../crates/lunco-networking/SYNC_ARCHITECTURE.md)).
+- Session roles are `Owner`, `Operator`, `Observer` and `AiAgent`.
+- Users join and leave while the shared simulation keeps running.
 
 ## 4. The Composition Layer (OpenUSD)
 
-**OpenUSD is our composition format, not our simulation engine.** 
-We use USD to describe **what the world looks like** and how its hierarchy is structured. We then "hook" simulation behaviors into this hierarchy:
-- A USD Prim represents a component.
-- A `lunco:model` attribute on that Prim points to a Modelica behavioral model.
-- A `lunco:port` attribute defines where software or power connections attach.
+**OpenUSD is the composition format, not the simulation engine.** It states what
+exists and how it is structured; other owners give it behaviour:
 
-This separation allows for seamless interoperability with NVIDIA Omniverse and other industrial 3D tools while maintaining engineering rigor.
+- A prim represents a component. Standard schemas state geometry, materials, mass and joints.
+- A program prim binds a Modelica model, a Rhai script or an FMU to that component.
+- `inputs:` / `outputs:` attributes are ports, and an attribute connection is a wire.
+
+A composed stage is inert: reading it starts nothing. Scenes stay readable in
+other USD tools. See [21](21-domain-usd.md) and [54](54-electrical-domain-and-modelica-libraries.md).
 
 ## 5. Crate Layering
 
+[`crates-index.md`](../crates-index.md) lists every crate. The layers are:
+
 ```
-Apps (luncosim, luncosim-server, lunica)
-   │
-   ├── Networking (lunco-networking, replication, auth) ← Native Layer 2b
-   │
-   ├── Domain crates (Documents + Co-Simulation)
-   │     lunco-modelica-core   lunco-usd-commands   lunco-cosim   lunco-celestial
-   │     lunco-environment   lunco-camera-core/runtime/celestial   lunco-avatar   ...
-   │     lunco-interaction-core  lunco-input-core  lunco-controller
-   │     lunco-scripting-bridge-core ← interpreter-free reflected world mechanism
-   │     lunco-scripting   ← language-neutral lifecycle + Python backend
-   │     lunco-scripting-rhai-world ← Rhai world runtime and policy substrate
-   │     lunco-scripting-rhai-runtime ← Rhai commands, tools, timelines, assets
-   │          │
-   │          ▼
-   ├── UI adapters
-   │     lunco-ui         ← general UI: HTML surfaces, styling, input, dialogs;
-   │                        depends on no Domain crate
-   │     lunco-avatar-ui  ← optional egui presentation over avatar contracts
-   │                        (status, overlays, settings; no runtime edge)
-   │     lunco-input-ui   ← optional egui input-state overlay
-   │          │
-   │          ▼
-   ├── Framework layer
-   │     lunco-workbench-core ← renderer-independent UI contracts and state
-   │     lunco-workbench-widgets ← shell-independent reusable egui controls
-   │     lunco-workbench-guided-ui ← optional authored guided HUD/coach presentation
-   │     lunco-workbench  ← canonical UI scaffold, docking, perspectives, File menu
-   │     lunco-workbench-browser ← optional Twin/Files navigation feature (shell-free)
-   │     lunco-doc        ← Authority, diagnostics substrate, CRUD foundation
-   │     lunco-doc-bevy   ← Bevy bridge: DocumentDiagnostics, open/new document
-   │          │
-   │          ▼
-   ├── Session / Twin layer
-   │     lunco-workspace  ← editor session (open Twins + active doc/perspective)
-   │     lunco-twin       ← Twin filesystem container + document-kind registry
-   │     lunco-storage    ← I/O backend (read/write only)
-   │          │
-   │          ▼
-   ├── lunco-core         ← stable ECS engine contracts and command runtime
-   ├── lunco-core-runtime ← schedules, pacing, gates, and synchronization helpers
-   ├── lunco-exposure-core← typed renderer-independent exposure storage
-   ├── lunco-command-contracts ← pure Mutation<P>/ack/rejection/session contracts
-   ├── lunco-spatial      ← BigSpace shell, f64 coordinate conversion, and spatial invariants
-   └── lunco-core-session ← session, authority, and prediction layer above core
+Apps            luncosim · luncosim-server · lunica
+Networking      lunco-networking (transport) · -sync (replication) · -core (prediction state)
+UI adapters     lunco-*-ui · lunco-ui (HTML surfaces, styling, input, dialogs)
+Domains         lunco-modelica-* · lunco-usd-* · lunco-sysml* · lunco-fmi · lunco-cosim
+                lunco-environment · lunco-celestial* · lunco-mobility · lunco-avatar* · lunco-scripting*
+Framework       lunco-workbench* · lunco-doc · lunco-doc-bevy
+Session / Twin  lunco-workspace · lunco-twin · lunco-storage
+Core            lunco-core · lunco-core-runtime · lunco-core-session · lunco-command-contracts
+                lunco-spatial · lunco-exposure-core
 ```
 
-Arrows point at dependencies, and two edges deserve calling out explicitly:
+An upper layer may depend on a lower one. Two edges matter most:
 
-- **The Framework layer sits above the Session layer**, not below it —
-  `lunco-workbench` depends on `lunco-twin` and `lunco-workspace` (it wraps the
-  session as `WorkspaceResource`, and mounts Twins from the File menu).
-  Applications that need the Twin/Files side browser add
-  `lunco-workbench-browser`; the browser does not pull the shell or asset-provisioning
-  dependency.
-- **`lunco-ui` and the domain crates never depend on each other.** Domain
-  crates publish typed data and accept typed commands;
-  `scripts/check_ui_boundary.sh` checks both directions. The `lunco-*-ui`
-  crates are the adapters between them while their panels still use egui:
-  `lunco-avatar-ui` owns Avatar-specific egui presentation over
-  `lunco-embodiment-core` and `lunco-avatar-policy`; it does not depend on the
-  headless-safe `lunco-avatar` implementation. UI and domain state meet below
-  Apps only through these explicit adapters.
+- **The Framework layer sits above the Session layer.** `lunco-workbench`
+  depends on `lunco-twin` and `lunco-workspace`. The Twin/Files browser is the
+  separate `lunco-workbench-browser` crate.
+- **`lunco-ui` and the domain crates never depend on each other.** Domain crates
+  publish typed data and accept typed commands. The `lunco-*-ui` crates adapt
+  one to the other. `scripts/check_ui_boundary.sh` enforces both directions; the
+  rule is in [11 § 11](11-workbench.md).
 
-## 6. Strategic Roadmap Orientation
+The simulation runs without a window or GPU. Domain crates state appearance
+intent, and only `lunco-render-bevy` names `bevy_pbr`
+([render decoupling](render-decoupling.md)).
 
-We are moving from a **Sandbox** (physics validation) toward a **Mission Stack**:
-1. **Core Co-Sim (Built)**: USD + Modelica + Physics integration.
-2. **Native Collab (Built/Active)**: WebTransport + Replication (`lunco-networking` landed, RBAC policy substrate in place).
-3. **Scripting (Built)**: interpreter-neutral bridge mechanism plus separate language/runtime and query boundaries (`lunco-scripting-bridge-core`, `lunco-scripting`, `lunco-scripting-rhai-world`, `lunco-scripting-rhai-runtime`, `lunco-scripting-rhai`, `lunco-tools-rhai`). Spatial, time, and USD bridge adapters remain domain-specific edges.
-4. **Experiments (Built)**: parameter sweeps + parallel runs (`lunco-experiments`).
-5. **Mission Timeline (Planned)**: Scheduling, event graphs, and automated CONOPS rehearsal.
-6. **HIL/SIL (Planned)**: Hardware/Software-in-the-loop validation for physical flight controllers.
-7. **AI Integration (Planned)**: Agent-driven simulation for autonomous mission analysis.
+## 6. Built and planned
+
+Built: USD + Modelica + FMU + Avian co-simulation, Rhai scripting, multiplayer,
+experiments and parameter sweeps, SysML requirements and verification, terrain
+and orbital scenes, the browser build.
+
+Planned work and its priorities are in
+[`engineering-backlog-and-standards.md`](engineering-backlog-and-standards.md).
 
 ## 7. Reading order for newcomers
 
-The canonical newcomer reading order lives in **[`docs/README.md` → Reading order for newcomers](../README.md#reading-order-for-newcomers)** — follow it there (kept in one place so the paths don't diverge).
-
-From this doc, the natural next reads are `01-ontology.md` (vocabulary), `10-document-system.md` (data model), then `12-api.md` (driving the sim). Note: `14-simulation-layers.md` is a design doc for a layer that is **largely not yet implemented** — read it as intent, not current behaviour.
+Follow [`docs/README.md` → Reading order for newcomers](../README.md#reading-order-for-newcomers).
+[`14-simulation-layers.md`](14-simulation-layers.md) is a design document for a
+layer that is largely not built; read it as intent.

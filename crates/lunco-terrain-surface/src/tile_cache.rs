@@ -1,5 +1,5 @@
 //! Content-addressed **tile mesh bake cache** — `lunco-precompute` Substrate B
-//! applied to the CDLOD tile bakes (terrain-substrate roadmap #6).
+//! applied to the CDLOD tile bakes (see `docs/architecture/caching-and-precompute-strategy.md`).
 //!
 //! A tile's geometry is a pure function of `(composed surface, quad node, mesh
 //! resolution)`, so it is cacheable across runs and — because the key derives

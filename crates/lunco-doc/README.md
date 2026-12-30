@@ -11,8 +11,8 @@ provide concrete implementations; apps compose them inside a Twin.
 **Dependencies.** Not dependency-free: it uses `lunco-command-contracts`
 for the `Mutation` / `Ack` / `Reject` envelope and `lunco-id` for operation
 and document identities. It also uses `bevy_reflect` (so `DocumentId`
-derives `Reflect`) and `serde` / `serde_json` (stable disk + wire formats —
-journal entries, save/restore, `status_json`, and lunco-api command payloads).
+derives `Reflect`) and `serde` / `serde_json` (stable disk and wire formats:
+journal entries, save/restore and API command payloads).
 The document engine therefore remains independent from the Bevy ECS/runtime
 crate; applications add the runtime integration separately.
 
@@ -29,7 +29,7 @@ tracked by the Twin and edited externally. See
 | Type | Role |
 |------|------|
 | [`DocumentId`] | Stable `u64` identifier for a Document (derives `Reflect`) |
-| [`DocumentOp`] | Marker trait — every Op type implements it |
+| [`DocumentOp`] | Marker trait of every op type; requires `Serialize` + `DeserializeOwned` |
 | [`Document`] | Per-domain trait: `id`, `generation`, `apply(op) -> inverse` |
 | [`DocumentHost<D>`] | Wraps a Document + grouped undo/redo history, op-id dedup, recorder |
 | [`DocumentError`] | Fallible-apply error type (`ValidationFailed` / `ReadOnly` / `Internal`) |
@@ -45,7 +45,7 @@ tracked by the Twin and edited externally. See
 | [`DomainEngine`] | In-process owner of a domain's parser session; projects docs into a UI `Index`. Modelica + USD impl today |
 | [`RefIndex`] | Workspace-wide cross-document reference table (defines / dependents) for rename + dangling-ref validation |
 | `CompileState` / `Diagnostic` / `DiagnosticSeverity` | Unified diagnostics vocabulary |
-| [`DocDiagnostics`] / `status_json` | One doc's compile state + diagnostics; canonical status JSON shape (data-only, no Bevy) |
+| [`DocDiagnostics`] | One doc's compile state + diagnostics (data-only, no Bevy) |
 | [`OpRecorder`] | Auto-bridge seam — installed on a host, records every apply/undo/redo `(forward, inverse)` pair into external history (Twin journal) with provenance |
 
 The Bevy `Resource` that stores `DocDiagnostics` per `DocumentId`
@@ -58,7 +58,7 @@ use lunco_doc::{Document, DocumentOp, DocumentHost, DocumentError, DocumentId, M
 
 struct Counter { id: DocumentId, value: i32, generation: u64 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 enum CounterOp { Inc(i32) }
 impl DocumentOp for CounterOp {}
 
@@ -103,82 +103,24 @@ assert_eq!(host.document().value, 5);
 5. **Validate eagerly.** Reject bad ops at `apply` entry; don't partially
    mutate then rollback.
 
-## What this crate does NOT do (yet)
+## What this crate does NOT do
 
-- **Generic op serialization.** The identity + envelope types (`DocumentId`,
-  `SymbolPath`, `DocumentOrigin`, `NodeId`, `SymbolRef`, `Mutation`) *do* derive
-  `serde` now — used for the journal, `status_json`, and command payloads. What's
-  still absent is a `Serialize`/`Deserialize` bound on the `DocumentOp` trait
-  itself; concrete domain ops opt in as needed.
-- **Bevy integration.** `DocumentHost` is a plain struct, not a
-  `Component`. Apps that need ECS integration wrap it themselves.
-- **Change notification beyond generation.** A generation bump is the
-  only signal. Fine-grained events may be added later (Bevy Events or
-  callbacks) if panels need them.
-- **Cross-document transactions.** An op applies to one Document.
-  Transactions across multiple Documents are handled at a higher level
-  (Twin transaction stack in `lunco-twin`, planned).
-- **Save / load.** Serialization to disk is the concern of `lunco-twin`
-  and each domain crate, not of `lunco-doc`.
-- **Built-in `TextDocument` / `BinaryDocument`.** Intentionally absent.
-  Domain crates define their own concrete types (`ModelicaDocument`,
-  `UsdDocument`, ...). A generic text or binary type would be
-  speculative until a real caller needs it.
-- **File references and endpoints.** Out of scope — `lunco-doc` is
-  about *ops on structured artifacts*, not arbitrary files or remote
-  resources. See `10-document-system.md` § 2a.
+- **Bevy integration.** `DocumentHost` is a plain struct, not a `Component`.
+  `lunco-doc-bevy` has the resources and events.
+- **Change notification beyond generation.** A generation bump is the only
+  signal.
+- **Transactions across documents.** An op applies to one document.
+- **Save / load.** This is the concern of each domain crate.
+- **A generic text or binary document.** Domain crates define concrete types
+  (`ModelicaDocument`, `UsdDocument`).
+- **File references and endpoints.** See `10-document-system.md` § 2a.
 
-## Forward compatibility: live sync (Nucleus, Yjs, CRDT)
-
-The `apply` / undo / redo loop today assumes a single authoritative
-order — correct for local editing. The trait is kept minimal so that
-collaborative extensions (Omniverse Nucleus for USD, Yjs for text,
-CRDT-style merge for structured ops) can be added additively when
-the time comes:
-
-- Local ops stay the same — `apply` is unchanged.
-- Remote ops arrive via a future `apply_remote` / `merge` path.
-- Stable ids on structural ops + commutativity hooks enable CRDT
-  semantics without rewriting domain code.
-- Binary live-sync (streaming texture updates) will live behind a
-  *different* trait — we won't stretch `Document` to cover opaque
-  blobs with weak op semantics.
-
-We're not building any of this now. We're ensuring the design
-doesn't foreclose it.
-
-## Why not `undo` / `yrs` / `automerge`?
-
-We evaluated the obvious Rust candidates ([`undo`](https://docs.rs/undo/)
-for local history; [`yrs`](https://docs.rs/yrs) and
-[`automerge`](https://docs.rs/automerge/) for CRDT-based collab) and
-kept our own `DocumentHost`. Core reason: our ops are **pure enum
-values** (serializable, replayable, network-transportable), and
-`apply` returns the **inverse op as data** computed in one pass by
-domain logic. `undo::Edit` puts methods on the command object (hostile
-to serialization); `yrs` / `automerge` operate on JSON-like blobs
-(no typed domain ops like `AddConnection { from, to }`).
-
-Revisit only for live document merging or a document type that needs
-CRDT-backed text editing; those are separate from typed document operations.
+Undo is our own because ops are plain data: they are stored, replayed and sent
+to peers, and `apply` returns the inverse op as data. The `undo` crate puts
+methods on command objects, and `yrs` / `automerge` have no typed domain ops.
 
 ## Tests
 
 ```bash
 cargo test -p lunco-doc
-```
-
-6 unit tests + 1 doctest cover: apply, grouped undo/redo, generation,
-error-on-invalid-op, op-id deduplication, and document identity.
-
-## Crate graph
-
-```
-lunco-doc            ← this crate (deps: lunco-core, bevy_reflect, serde)
-   ▲
-   │ used by
-   ├── lunco-twin    ← Twin container, DocumentRegistry, manifest
-   ├── lunco-ui      ← DocumentView<D> trait + widgets
-   └── domain crates (lunco-modelica-core, lunco-usd-commands, ...) — each defines
-                     its own Document + Op types
 ```

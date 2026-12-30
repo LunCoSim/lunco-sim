@@ -1,26 +1,20 @@
-# 25 — Experiments — Spec
+# 25 — Experiments
 
-> Status: Active · Audience: contributors running parameter sweeps & batch simulations
->
-> **TL;DR.** `lunco-experiments` runs a model many times over swept parameters
-> and collects results — the engine behind lunica's batch/sweep runs. Parallel
-> execution is [§ Parallel execution](#parallel-execution) below.
+> Status: Active · Audience: contributors working on batch runs, parameter sweeps, or how a run picks its class and bounds
 
-**Implemented.** `lunco-experiments` shipped — `Experiment`, `RunResult`,
-`RunStatus`, `ExperimentRegistry`, `ExperimentRunner` (trait), `ExperimentsPlugin`,
-with `lunco-modelica-runner` providing the `ModelicaRunner` backend,
-`lunco-modelica-worker` providing the stateful worker engine, and
-`lunco-modelica-execution` providing host lifecycle and transport.
-Owner: lunica/modelica.
-Related: `13-twin-and-workflow.md`, `14-simulation-layers.md`, `22-domain-cosim.md`, `30-wasm-web-worker.md`.
+An experiment is one batch run of a model with its own parameters, bounds and
+trajectory. `lunco-experiments` holds the backend-agnostic types and registry;
+`lunco-modelica-runner` runs them on Rumoca. Live co-simulation is separate: it
+uses persistent participant sessions ([22](22-domain-cosim.md)).
 
-## Goal
-
-The experiments framework supports:
-
-1. Running a model from `t_start` to `t_end` as fast as possible through batch "Fast Run" execution. Live co-simulation uses its own persistent participant sessions.
-2. Treating each run as a first-class artifact with its own parameters, bounds, and trajectory.
-3. Comparing trajectories from multiple runs on a shared plot.
+| Crate | Owns |
+|---|---|
+| `lunco-experiments` | `Experiment`, `RunResult`, `RunBounds`, `ExperimentRegistry`, `ExperimentOrigins`, the `ExperimentRunner` trait, solver registry, settings, artifact envelope. No Modelica or Rumoca dependency |
+| `lunco-experiments-ui` | Shared view state: `ExperimentVisibility`, `PlotPanelStates`, `ActivePlot`, trajectory cache |
+| `lunco-modelica-runner` | `ModelicaRunner`: bounded scheduling, compile admission, typed run values, run-bound resolution |
+| `lunco-modelica-core::sim_target` | Pure rules for class and bounds |
+| `lunco-modelica-worker`, `lunco-modelica-execution` | Worker engine; native launch and browser transport |
+| `lunco-modelica-ui`, `lunco-viz` | Panels and the shared plot renderer |
 
 ## Headless scenario batches from Python
 
@@ -80,283 +74,100 @@ velocity change against the applied impulse over a fixed number of ticks.
 Run the multi-process check with
 `python3 -m scripts.api.test_batch --ports 45642 45643 --output target/batch-check`.
 
-## Rationale
+## Which class and which bounds
 
-### Why two run modes
-Live cosim drives 3D viz, possession, and twin coupling at wall-clock pace. That's the right model for inspection and physics-in-the-loop work. It is the wrong model for parametric study, regression checks, and "what changes if I bump this constant?" — those need batch execution that finishes in seconds, not minutes. Rumoca's `simulate()` is already this. Lunica just hasn't surfaced it.
+`sim_target` answers both questions for every surface (Fast Run, the setup
+panel, `RunExperiment`, `QueryExperimentBounds`). Call it; do not match class
+names or fold bounds at a call site, because copies of these rules drift apart
+and run the wrong class.
 
-### Why experiments as a first-class object
-Dymola and OMEdit treat results as `.mat` files keyed by model name; comparison happens by opening multiple files. Wolfram SystemModeler and Simulink-SDI treat each run as a named entity with its own parameters. The latter scales better for iterative engineering work because (a) the user doesn't manage filenames, (b) parameter overrides live next to results, (c) the comparison UI is the default view rather than a side door.
+**Class.** An explicit request goes through `resolve_requested_class`: an exact
+qualified or document-relative name, or a bare name that is unique in the
+document. Unknown and ambiguous names are errors that carry the matches. Without
+a request, the drilled-in class wins; otherwise the candidates of
+`ModelicaIndex::simulation_candidates`, best tier first:
 
-### Why backend-agnostic
-Today the only experiment execution backend is Rumoca. The crate boundary should not assume that. An FMU-backed experiment, codegen, hardware-in-the-loop, and remote workers are all plausible v2+ extensions. Runtime FMI 3 Co-Simulation import is separate from this batch backend. Putting `Experiment` and `RunResult` in a backend-agnostic crate keeps the door open without committing to any of those.
+| Tier | Class |
+|---|---|
+| 0 | has an `experiment(...)` annotation |
+| 1 | top level: not used as a component elsewhere in the document |
+| 2 | used as a component |
 
-### Immutable compilation and run values
-The runner admits scalar parameters and inputs through Rumoca simulation options
-after one clean compile. A sweep therefore reuses the same compiled artifact without
-mutating authored source or reflattening every point. Unsupported bindings are
-reported as run errors at the runner boundary.
+Connectors, records, types, functions, packages and `partial` classes are never
+candidates. `simulation_preferred_count() == 1` skips the picker; more than one
+opens it, or rejects an API request.
 
-### Why the Web Worker uses postMessage, not SAB
-The wasm host has no COOP/COEP headers and the worker is intentionally a separate wasm instance (see `30-wasm-web-worker.md`). Adding SAB requires header changes and nightly atomics. Cancellation latency of <100 ms via message polling is acceptable for human-driven Fast Runs.
-
-## Crate layout
-
-```
-lunco-experiments/        (backend-agnostic)
-  Experiment, RunResult, RunBounds, ParamValue, ParamPath
-  ExperimentRegistry  (Resource, presentation-grouped history)
-  ExperimentOrigins   (Resource, immutable runtime admission attribution)
-  ExperimentRunner    (trait)
-  messages: RunRequested, RunProgress, RunCompleted, RunFailed, RunCancelled, ExperimentRemoved
-
-lunco-experiments-ui/     (backend-agnostic view state)
-  ExperimentVisibility, PlotPanelStates, ActivePlot
-  ExperimentsViewModel and change-gated trajectory cache
-
-lunco-modelica-compiler/
-  ModelicaCompiler and source-root admission
-
-lunco-modelica-core/
-  document and compiler-engine lifecycle synchronization
-
-lunco-modelica-runner/
-  ModelicaRunner: ExperimentRunner
-  bounded scheduling, shared worker compile admission and typed simulation-option overrides
-  shared native/browser batch execution and run-bound resolution
-
-lunco-modelica-worker/
-  stateful Modelica worker engine and live co-simulation bridge
-  native worker loop, command dispatch, and worker-local caches
-
-lunco-modelica-execution/
-  native worker launch and wasm WebWorkerTransport
-  typed callback installation for the runner's wasm dispatch seam
-
-lunco-modelica-ui/
-  Run buttons + experiment table + bounds inline UI
-
-lunco-modelica-execution/src/bin/lunica_worker.rs
-  + WireMessage::RunFast / CancelRun
-  + WireResult::RunUpdate
-  MSL/compile readiness gate extended
-
-lunco-twin/, lunco-twin-journal/      Twin ownership and definition journal
-lunco-cosim/                          Live co-simulation lifecycle
-lunco-modelica-ui/                   Modelica experiment adapters and panel
-lunco-viz/                            Shared multi-series trajectory renderer
-lunco-viz-core/                       Render-free visualization identifiers
-```
-
-`lunco-modelica-runner` depends on `lunco-experiments` and
-`lunco-modelica-compiler`;
-`lunco-modelica-execution` composes the runner and worker engine with platform
-transport. The generic
-`lunco-experiments` package does not depend on either Modelica package or
-`rumoca-*`.
-
-### Why a new crate (vs. inside lunco-twin)
-`lunco-twin` today is folder + manifest + file classification. It has no simulation deps. Pulling rumoca-sim deps in to host experiments would expand its scope significantly. A sibling crate keeps lunco-twin lean and lets future twin work (possession, scenarios) compose with experiments rather than nesting under them.
-
-## Data shapes
-
-```rust
-pub struct ExperimentId(Uuid);
-
-pub struct Experiment {
-    pub id: ExperimentId,
-    pub twin_id: TwinId,
-    pub model_ref: ModelRef,            // opaque to lunco-experiments
-    pub name: String,                   // auto: "<model> — N", user-editable
-    pub overrides: BTreeMap<ParamPath, ParamValue>,
-    pub inputs: BTreeMap<ParamPath, ParamValue>,
-    pub bounds: RunBounds,
-    pub status: RunStatus,
-    pub result: Option<Arc<RunResult>>,
-    pub created_at: SystemTime,
-    pub color_hint: u8,
-}
-
-pub struct RunBounds {
-    pub t_start: f64,
-    pub t_end: f64,
-    pub dt: Option<f64>,                // output interval; None -> derived grid
-    pub n_intervals: Option<u32>,        // output interval count; wins over dt
-    pub tolerance: Option<f64>,
-    pub solver: Option<SolverId>,        // registered solver demand
-    pub h0: Option<f64>,                 // solver initial step hint
-}
-
-pub enum RunStatus {
-    Pending,
-    Queued,
-    Running { t_current: f64 },
-    Done { wall_time_ms: u64 },
-    Failed { error: String },
-    Cancelled,
-}
-
-pub struct RunResult {
-    pub times: Vec<f64>,
-    pub series: BTreeMap<String, Vec<f64>>,   // dotted Modelica path -> samples
-    pub meta: RunMeta,
-}
-
-pub struct ParamPath(pub String);             // "rocket.engine.thrust"
-
-pub enum ParamValue {
-    Real(f64),
-    Int(i64),
-    Bool(bool),
-    String(String),
-    Enum(String),                              // enumeration literal name
-    RealArray(Vec<f64>),
-}
-```
-
-The registry retains each trajectory through one immutable `Arc<RunResult>`.
-Readers clone the Arc to capture the exact completed result without copying
-its series. Result storage admits only validated complete trajectories.
-`RunMeta.variable_metadata` retains backend-owned units and descriptions under
-exact series names in an immutable Arc. The Modelica adapter supplies Rumoca's
-checked output metadata with each completed batch result.
-The browser worker build identity includes the experiment's serialized types,
-so stale page/worker pairs fail their handshake before decoding result payloads.
-Graphs and `GetExperimentResult` read these retained facts, including after
-the source document changes. They never infer a run's units from the current draft.
-Complete trajectories enter the registry through `set_complete_result`, which
-validates finite, nondecreasing times, matching series/metadata lengths, finite
-series values, and the configured scalar-value budget. Equal event timestamps
-remain valid. Failed runs publish their diagnostic without a trajectory.
-
-`lunco-experiments` owns the persisted Bevy `ExperimentSettings` section
-(`experiments`). Its `result_limits` defaults to 8,000,000 scalar values and
-256 MiB of artifact bytes. `RunResultLimits` is also available to Bevy-free
-hosts. Zero limits and dimension overflow are errors. The completed-run channel uses the scalar limit captured in its immutable
-source and pending handle at run admission; later settings edits do not alter
-that result boundary. The artifact loader validates against its read admission
-limits; optional invalid artifacts emit a diagnostic without
-publishing their trajectory as a successful result.
-
-Each native run and browser `RunFast` request carries those captured limits.
-Batch execution lowers once, admits the actual `SolveModel.visible_names`
-dimensions against the maintained output-grid iterator, then passes that model
-to `simulate_solve_model`. The scoped solver budget checks every central
-visible-sample append, including additional event samples, and reserves storage
-fallibly before changing column lengths. The recorded time vector shares the
-same boundary. Budget failure is a terminal Failed update and
-releases the scheduler slot; nested solves restore the caller's budget.
-Completed trajectories retain Rumoca's requested output grid and additional
-event samples, including distinct pre/post values at equal timestamps. The
-adapter moves those columns into the retained result without copying or
-resampling them. Plot presentation may decimate its own view.
-
-Registry: `BTreeMap<TwinId, Vec<Experiment>>` retains at most 20 terminal runs per presentation group, evicting the oldest terminal row. Pending, queued, and running rows are retained. Removal publishes `ExperimentRemoved` so source attribution and plot selections retire together.
-
-### Runtime attribution and retained history
-
-`ExperimentOrigins` owns the origin of each registered UUID. Local work records
-`PinnedDocumentRuntimeOwner`; replicated work records the exact connection and
-scene lifetime. Registration and definition replay validate row and origin
-together. A conflicting origin or execution definition is rejected before
-mutation. An identical `Create` is a no-op and preserves later presentation
-edits, status, and results. Bounds, overrides, inputs, and class references may
-change only while a row is `Pending` and has no result; API/UI admission marks
-the row `Queued` before dispatching its immutable job. Identical bounds or
-parameter replay remains a no-op in every state. Names and colors are
-presentation metadata and may change independently of execution history.
-
-`PendingRun` captures the origin alongside its handle. Progress, completion,
-failure, and cancellation messages carry that immutable origin, and consumers
-validate it before changing the registry or publishing plots and playback.
-Retained rows do not regain runtime ownership when another Twin becomes active.
-Closing or removing their owner retires unfinished work and its receivers;
-explicit deletion and bounded history eviction also remove origin records.
-
-### Why BTreeMap for overrides and series
-Deterministic ordering for display, plot legend stability, and reproducible result hashes. Cost is negligible at the volumes involved.
-
-## Runner trait
-
-```rust
-pub trait ExperimentRunner: Send + Sync {
-    type Source: Send + 'static;
-    fn run_fast(&self, exp: &Experiment, source: Self::Source) -> RunHandle;
-}
-
-pub struct RunHandle {
-    pub progress_rx: crossbeam_channel::Receiver<RunUpdate>,
-    pub run_id: ExperimentId,
-    pub cancel: Box<dyn Fn() + Send + Sync>,
-}
-
-pub enum RunUpdate {
-    Progress { t_current: f64 },
-    Completed(RunResult),
-    Failed { error: String },
-    Cancelled,
-}
-```
-
-Fast Runs use the bounded scheduler and `experiments.max_parallel` setting described in [Parallel execution](#parallel-execution).
+**Bounds** belong to the resolved class. `resolve_bounds` takes the draft, then
+the current AST's `experiment(...)` annotation (usable only with a `StopTime`),
+then `DEFAULT_STOP_TIME` (1 s). `QueryExperimentBounds` reports which one applied:
+`draft_override`, `annotation` or `fallback_1s`.
 
 ### Bounds admission
 
-`lunco-modelica-core::sim_target::validate_run_bounds` validates the output
-grid before UI/API registration, scheduler admission, or solver allocation.
-The horizon must be finite and strictly increasing, and explicit `dt`,
-`tolerance`, and `h0` must be finite and positive. Explicit interval counts
-must be positive and at most the existing `SAMPLE_CAP` of 200,000 intervals
-(200,001 inclusive points). An interval must advance time at the requested
-endpoints. Invalid or over-limit requests return the owning diagnostic; the
-runner never substitutes or enlarges an explicit interval.
+`sim_target::validate_run_bounds` checks the output grid before registration,
+scheduling and solver allocation, and again at the native/wasm execution boundary.
 
-The current AST annotation reader is fallible. `Interval=0` means omitted
-spacing; other invalid values fail visibly. A used `NumberOfIntervals` must
-be a finite positive integer within the same limit. An explicit annotation
-`Interval` takes precedence, so an unused count is ignored. Absent spacing
-uses the Modelica default of 500 intervals. `RunExperiment` returns rejection
-without inserting an experiment, and direct runner callers receive a terminal
-`Failed` update. The shared native/wasm execution boundary validates again
-before invoking the solver.
+- The horizon is finite and strictly increasing. Explicit `dt`, `tolerance` and
+  `h0` are finite and positive.
+- Interval counts are 1 to `SAMPLE_CAP` (200,000 intervals, 200,001 points), and
+  an interval must advance time at both endpoints.
+- `Interval=0` means omitted. An explicit `Interval` wins over
+  `NumberOfIntervals`, whose value is then ignored. With neither, the grid has
+  500 intervals.
+- Invalid or over-limit values return the owner's diagnostic. The runner never
+  substitutes or enlarges an explicit interval. `RunExperiment` then inserts no
+  experiment, and a direct runner caller gets a terminal `Failed`.
 
-## Web Worker protocol
+### Which solver
 
-`lunica_worker.rs` consumes the immutable admitted source through the transport-owned envelope:
+| Solver | Use |
+|---|---|
+| `bdf` | default for stiff systems. **Not deterministic**: results can differ between computers, so do not compare them exactly |
+| `rk45` | non-stiff systems; the same bits on every computer |
 
-```rust
-WireMessage::RunFast {
-    run_id: ExperimentId,
-    model_name: String,
-    source: String,
-    filename: String,
-    extras: Vec<(String, String)>,
-    overrides: BTreeMap<ParamPath, ParamValue>,
-    inputs: BTreeMap<ParamPath, ParamValue>,
-    bounds: RunBounds,
-    result_limits: RunResultLimits,
-}
-WireMessage::CancelRun { run_id: ExperimentId }
+The tolerance is `1e-6` by default. The output interval is independent of the
+solver's steps. Read the compiler or solver report before you change the
+tolerance: the same failure time in two runs does not prove a defect in either.
 
-WireResult::RunUpdate { run_id: ExperimentId, update: RunUpdate }
-```
+## Data and results
 
-Encoding: bincode, same as existing messages. Progress throttled to ~10 Hz wall clock. Cancellation polled between solver steps.
+- `RunBounds`: `t_start`, `t_end`, `dt`, `n_intervals` (wins over `dt`),
+  `tolerance`, `solver` (a registered `SolverId`; refused when it cannot serve
+  the model), `h0`.
+- `ParamValue`: `Real`, `Int`, `Bool`, `String`, `Enum`, `RealArray`.
+  Overrides and inputs are separate `BTreeMap`s, ordered for stable display and
+  reproducible hashes.
+- `RunStatus`: `Pending`, `Queued`, `Running`, `Done`, `Failed`, `Cancelled`.
+- `RunResult`: times, one series per dotted Modelica path, and `RunMeta` with the
+  backend's units and descriptions. Readers share one immutable
+  `Arc<RunResult>`. Graphs and `GetExperimentResult` read the retained units, so a
+  later edit of the source never relabels an old run.
 
-### Why reuse the worker instead of spawning a sim worker
-Compiler and DAE state already live in this worker. A second worker would duplicate compile cache, double the WASM bundle, and require routing logic. The trade-off is that other worker commands queue behind a long Fast Run, which is managed via UI busy indicators.
+`set_complete_result` admits only a complete trajectory: finite nondecreasing
+times (equal event times are valid), matching lengths, finite values, and a value
+count within the budget. A failed run publishes its diagnostic without a
+trajectory. Pre- and post-event samples at one time are both kept; only a plot
+may decimate its own view.
 
-## UI
+The `experiments` settings section holds `max_parallel` and `result_limits`:
+8,000,000 scalar values and 256 MiB of artifact bytes by default. Zero limits and
+dimension overflow are errors. A run captures its limits at admission, so a later
+settings change does not alter it.
 
-### Build / model toolbar
+### Registry and origin
 
-```
-[ Interactive ▶ ]   [ Fast ⏩  0 → 10s, dt=auto ⚙ ]
-```
+`ExperimentRegistry` keeps at most 20 terminal runs per presentation group and
+evicts the oldest terminal row; unfinished rows stay. Removal publishes
+`ExperimentRemoved`, which retires origin records and plot selections together.
 
-Bounds beside the Fast button reflect the current document AST annotation; when no
-annotation provides a horizon, the documented run-bound defaults are used.
-Inline-editable. Gear opens override editor.
+`ExperimentOrigins` records who owns each run: a `PinnedDocumentRuntimeOwner`, or
+the exact replicated connection and scene lifetime. Every progress and result
+message carries that origin, and consumers check it before they change the
+registry, plots or playback. A conflicting origin or definition is rejected before
+mutation. An identical `Create` changes nothing. Bounds, overrides, inputs and
+class may change only while a row is `Pending` without a result; name and colour
+may change at any time. Closing the owner ends unfinished work, and a retained row
+never regains runtime ownership.
 
 ### Experiments panel
 
@@ -446,111 +257,61 @@ the directory and file; existing symlinks cannot route optional reads or writes
 outside the admitted root. This is a confinement check at preparation, not a
 race-free guarantee against concurrent hostile filesystem replacement.
 
-Desktop and server feature closures enable the same artifact service.
-
-Verify the pure codec, compiler contribution CID, bounded directory iterator
-and asynchronous route seams, then run `modelica_artifact_history.rhai` in two
-fresh owned sessions with active Twins: prepare seed with `CreateTwin` around
-an API-authored entry scene, then run the Twin-owned seed gate and verify its
-UUID artifact is durable before restart. Closing a scratch source cancels live
-work and retains completed results under the experiment history owner. Prepare
-restore with `OpenTwin`, including a corrupt optional neighbor, then run
-the same class name from changed source and compare CIDs and values.
-
-## Future enhancements
-
-- Parameter sweep grid UI
-- Diff metrics (RMS, max-error)
-- Solver picker UI
-- Variable include/exclude UI
-- Archiving live co-simulation sessions as experiment artifacts
-- Override of inherited / expression-bound / array / record parameters
+Desktop and server builds enable the same artifact service. Production gate:
+`modelica_artifact_history.rhai`, run in two fresh sessions with active Twins.
+The first creates a Twin (`CreateTwin`) and seeds a run. Check that its UUID
+artifact is on disk before the restart. The second opens it (`OpenTwin`) beside
+a corrupt optional neighbour, runs the same class name from changed source, and
+compares CIDs and values.
 
 ## Parallel execution
 
-A sweep runs many points at once, bounded by one scheduler. Two things carry
-most of the win, and both already exist — do not rebuild them.
+**Compile once, run many.** Batch and live compilation share one Rumoca actor,
+the admitted source roots and the bounded artifact cache. `admit_compile_roots`
+queues the strict AST dependencies before a run is registered. The runner then
+applies overrides and inputs through Rumoca simulation options
+(`apply_run_values`), without changing the source or compiling again for each
+point. Unsupported bindings are run errors.
 
-**Compile once, sweep many.** Native `lunco-modelica-runner` submits typed
-`CompileBatch` requests to the Modelica worker's single Rumoca actor. Batch and
-live compilation share admitted source roots and the bounded compiled-artifact
-cache, keyed by exact target, document URI, source bytes, and library generation.
-Before registering an experiment, the UI adapter queues its strict AST
-dependencies through `admit_compile_roots`. The worker waits for ordered source-root
-commits before dispatching the immutable batch compile. The artifact carries the exact
-participating-source CID captured before user overlays are cleared. The runner
-applies `SimOptions::param_overrides` and `initial_inputs` (`apply_run_values`)
-without mutating the DAE or reflattening per run. Browser batches compile in the
-Modelica Web Worker.
+**One bounded scheduler.** `run_fast` takes an immutable job (source, URI,
+siblings, runtime owner), queues it, and `pump_scheduler` starts jobs while fewer
+than `max_parallel` run. A terminal update frees the slot. Results are routed by
+`run_id` and origin.
 
-**Per-run demux.** Results route by exact `run_id` and admitted origin — native: one `crossbeam` channel
-per `RunHandle`, drained by `drain_pending_handles`; wasm: the `RUN_SENDERS`
-map in `worker_transport.rs`, forwarded by `forward_run_update`. Cancel is
-per-run (native `AtomicBool`, wasm `CancelRun{run_id}`).
-
-Replicated experiment definitions are replayed after the authenticated inbox is
-drained. Run status is applied after that replay so a same-frame definition and
-status cannot race their ownership admission.
-
-### One bounded scheduler, one platform-specific spawn
-
-`RunnerState` holds `{max_parallel, in_flight: HashSet, pending: VecDeque<QueuedJob>}`.
-`run_fast` snapshots a `QueuedJob`, pushes it to `pending`, and calls
-`pump_scheduler`, which starts jobs while `in_flight < max_parallel` — outside
-the lock. On a terminal update `finish_run` frees the slot and re-pumps.
-Cancellation withdraws queued jobs immediately. Each job owns the immutable
-source text, document URI, extras, and exact typed runtime owner captured
-at admission; execution never looks up a mutable class-name source map.
-`TwinClosed` cancels the owner's queued and executing runs and unloads its
-source roots through the compiler FIFO. Cancelled runs cannot publish completed
-results. User overlays are released after compilation; immutable cache reuse is
-fenced by source content and library generation. The panel shows
-"⏳ Queued"; the Run button queues rather than disabling.
-
-Native solves install a scoped thread-local cancellation guard backed by the
-admitted run flag. The pinned Rumoca solver and evaluator crates check
-that flag at evaluation and simulation-driver boundaries. An executing numerical
-kernel returns before its next checkpoint; cancellation prevents trajectory
-publication and worker exit releases the scheduling slot.
-
-Native thread admission is fallible. A worker panic becomes a terminal
-`RunFailed` diagnostic, and its completion guard releases the scheduler slot
-on every exit. A poisoned compiler fails subsequent compilation visibly.
-The handle drain distinguishes a connected empty channel from a disconnected
-worker: disconnect without a terminal result fails and retires the handle;
-disconnect after completion or cancellation preserves that terminal result.
-Poisoned scheduler state rejects queued and newly submitted runs with terminal
-failures. The poison guard is used only to cancel and drain pending work; the
-mutex stays poisoned and scheduling does not resume.
-
-Spawning is the **only** `#[cfg]` split:
-
-| | Native | Wasm |
+| | Native | Browser |
 |---|---|---|
-| Primitive | fallible `std::thread::Builder::spawn` per run (fresh rumoca thread-locals) | persistent `WorkerPool`, reused across runs |
-| Cap | `max_parallel`, default `available_parallelism() - 1` clamped `1..=4` | `max_parallel` clamped `1..=8` (`MAX_WORKERS = 8`) |
-| Note | — | worker 0 is primary (source roots, MSL); Fast Runs prefer a free worker without live models |
+| Runs on | one named thread per run | persistent worker pool, at most `MAX_WORKERS` (8) |
+| Default cap | processors - 1, clamped to 1..=4 | the same; each worker is a full wasm instance with its own library copy |
+| Compile | the Modelica worker's Rumoca actor | the same Web Worker |
 
-**Rayon does not oversubscribe.** Rumoca compiles on the one global Rayon
-pool of the process, which every concurrent compile and the physics engine's
-contact solver share, so it self-bounds.
-`lunco_modelica_compiler::start_compiler_threads` starts that pool with
-`available_parallelism() - 2` threads, at least two. `ModelicaExecutionPlugin`
-calls it before the first physics step, and a new `ModelicaCompiler` calls it
-for every other program: whoever uses the pool first decides its stack size, and deep library
-classes need Rumoca's 16 MB stacks. Keep `max_parallel` modest anyway — each
-native run also carries orchestration and result buffers.
+In the browser, worker 0 is the primary, and Fast Runs prefer a free worker
+without live models ([30](30-wasm-web-worker.md)). A new cap there needs a page
+reload to resize the pool.
 
-### Known limits
+**Failure and cancellation.** Cancelling withdraws a queued job at once. A running
+job checks its flag between solver steps; Rumoca has no cancellation hook inside a
+compile or a numerical kernel, so that call returns first. A cancelled run
+publishes no result. A worker panic, or a channel that closes without a terminal
+result, becomes `Failed` and releases the slot. Poisoned scheduler state rejects
+queued and new runs; scheduling does not resume.
 
-- **Cold-sweep cache race** — two cache-miss runs of the same model can compile
-  the same DAE concurrently. Harmless double work; dedup is optional.
-- **The cap is global**, not per-model — one `max_parallel` across all sweeps.
-- **Memory** — N concurrent runs hold N result buffers and N DAE clones; on
-  wasm each worker also holds an MSL copy. The 20-run registry cap bounds
-  retained results.
-- **Changing the cap at runtime on wasm needs a page reload** to resize the
-  fixed worker pool. The retained source-library envelope seeds spawned workers.
+**Compiler threads.** Rumoca compiles on the process-wide Rayon pool, which every
+compile and the physics contact solver share.
+`lunco_modelica_compiler::start_compiler_threads` starts it with processors - 2
+threads (at least two) before the first physics step. Whoever uses the pool first
+fixes its stack size, and deep library classes need Rumoca's 16 MB stacks.
 
-Experiment definition edits are recorded by the Modelica journal adapter through
-`lunco-twin-journal`. Live co-simulation retains its separate participant lifecycle.
+**Limits.** Two cache-miss runs of one model can compile it twice; this is
+harmless. The cap is global, not per model. N concurrent runs hold N result
+buffers and N copies of the equations.
+
+## Not built
+
+- A sweep-grid editor, difference metrics (RMS, maximum error), and
+  include/exclude of variables.
+- Archiving live co-simulation as an experiment.
+- Overrides of inherited, expression-bound, array or record parameters.
+- A USD scene as a run target of the registry. Use the Python batch above.
+- Stop conditions other than time, such as "until landing".
+- The resolved class and settings stored as one re-runnable object with the result.
+- Named run configurations that are separate from the model.
