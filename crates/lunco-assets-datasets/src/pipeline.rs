@@ -273,10 +273,7 @@ impl PipelineConfig {
 /// Hash bytes without exposing machine-local source paths in artifact identity.
 pub fn digest(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    data_encoding::HEXLOWER.encode(&Sha256::digest(bytes))
 }
 
 /// The authored declaration identity, including the processor version.
@@ -502,13 +499,7 @@ pub fn input_digests(
                     ),
                 )
             })?;
-            Ok((
-                id.clone(),
-                hash.finalize()
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect(),
-            ))
+            Ok((id.clone(), data_encoding::HEXLOWER.encode(&hash.finalize())))
         })
         .collect()
 }

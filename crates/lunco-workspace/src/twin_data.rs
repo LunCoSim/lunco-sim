@@ -57,10 +57,7 @@ fn save(root: &Path, name: &str, json: &str) -> Result<(), String> {
         return Err("Twin data is limited to 1 MiB".into());
     }
     serde_json::from_str::<serde_json::Value>(json).map_err(|e| format!("Not JSON: {e}"))?;
-    // Write beside the document and rename, so a crash never leaves half a file.
-    let staged = path.with_extension("json.tmp");
-    lunco_storage::write_file_sync(&staged, json.as_bytes()).map_err(|e| e.to_string())?;
-    std::fs::rename(&staged, &path).map_err(|e| e.to_string())
+    lunco_storage::write_file_sync(&path, json.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// The stored document, or `None` when nothing was saved under this name.

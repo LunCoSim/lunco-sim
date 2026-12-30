@@ -7,7 +7,6 @@ description = "Pure Modelica parsing, AST extraction, source normalization, and 
 
 [dependencies]
 lunco-assets-path = { path = "../lunco-assets-path" }
-anyhow = { workspace = true }
 lunco-hooks = { path = "../lunco-hooks" }
 rumoca-compile = { workspace = true }
 rumoca-core = { workspace = true }

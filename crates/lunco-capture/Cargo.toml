@@ -13,7 +13,6 @@ api = [
     "dep:lunco-api",
     "dep:lunco-api-core",
     "dep:lunco-luncosim-core",
-    "dep:lunco-port-core",
     "dep:lunco-usd-bevy-scene",
 ]
 
@@ -33,7 +32,6 @@ lunco-api-core = { path = "../lunco-api-core", optional = true }
 lunco-core = { path = "../lunco-core" }
 lunco-luncosim-core = { path = "../lunco-luncosim-core", optional = true }
 lunco-command-contracts = { path = "../lunco-command-contracts" }
-lunco-port-core = { path = "../lunco-port-core", optional = true }
 lunco-render = { path = "../lunco-render" }
 lunco-status-core = { path = "../lunco-status-core" }
 lunco-storage = { path = "../lunco-storage" }

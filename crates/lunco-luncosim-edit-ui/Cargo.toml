@@ -31,13 +31,10 @@ openusd = { workspace = true }
 bevy_egui = { workspace = true, features = ["render"] }
 lunco-theme = { path = "../lunco-theme" }
 lunco-workbench = { path = "../lunco-workbench" }
-lunco-workbench-perf-ui = { path = "../lunco-workbench-perf-ui" }
-lunco-workbench-browser = { path = "../lunco-workbench-browser" }
 lunco-workbench-core = { path = "../lunco-workbench-core" }
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-ui = { path = "../lunco-ui" }
 lunco-exposure-core = { path = "../lunco-exposure-core" }
-lunco-workbench-widgets = { path = "../lunco-workbench-widgets" }
 lunco-workbench-help-ui = { path = "../lunco-workbench-help-ui" }
 lunco-canvas = { path = "../lunco-canvas" }
 serde = { workspace = true }
@@ -77,7 +74,6 @@ lunco-usd-commands = { path = "../lunco-usd-commands" }
 lunco-usd-core = { path = "../lunco-usd-core" }
 lunco-usd-document = { path = "../lunco-usd-document" }
 lunco-usd-viewport-core = { path = "../lunco-usd-viewport-core" }
-lunco-usd-viewport-runtime = { path = "../lunco-usd-viewport-runtime" }
 lunco-usd-ui = { path = "../lunco-usd-ui" }
 lunco-workspace = { path = "../lunco-workspace" }
 lunco-usd-sim-core = { path = "../lunco-usd-sim-core" }

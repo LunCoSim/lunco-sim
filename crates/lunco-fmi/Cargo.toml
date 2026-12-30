@@ -18,7 +18,6 @@ lunco-engineering-values = { path = "../lunco-engineering-values" }
 lunco-hash = { path = "../lunco-hash" }
 lunco-storage = { path = "../lunco-storage" }
 crossbeam-channel.workspace = true
-serde.workspace = true
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

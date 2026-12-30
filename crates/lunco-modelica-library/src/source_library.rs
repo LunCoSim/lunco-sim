@@ -310,7 +310,7 @@ fn read_parsed_bundle_file()
     else {
         return Ok(None);
     };
-    let mut decoder = ruzstd::StreamingDecoder::new(std::io::BufReader::new(file))
+    let mut decoder = ruzstd::decoding::StreamingDecoder::new(std::io::BufReader::new(file))
         .map_err(|e| format!("zstd decoder: {e}"))?;
     let documents = bincode::serde::decode_from_std_read::<
         Vec<lunco_modelica_ast::resource_uri::SourceFileSnapshot>,
@@ -337,8 +337,8 @@ fn read_parsed_bundle_file()
 #[cfg(target_arch = "wasm32")]
 pub fn decompress_parsed_bundle(compressed: &[u8]) -> Result<Vec<u8>, String> {
     use std::io::Read as _;
-    let mut decoder =
-        ruzstd::StreamingDecoder::new(compressed).map_err(|e| format!("zstd decoder: {e}"))?;
+    let mut decoder = ruzstd::decoding::StreamingDecoder::new(compressed)
+        .map_err(|e| format!("zstd decoder: {e}"))?;
     let mut out = Vec::new();
     decoder
         .read_to_end(&mut out)

@@ -334,7 +334,8 @@ transform-gizmo-bevy = { version = "0.9.0", default-features = false, features =
 chrono = "0.4.45"
 num_cpus = "1.17"
 futures-lite = "2.6"
-resvg = "0.47"
+# No text support: SVG images are drawn without fonts.
+resvg = { version = "0.47", default-features = false, features = ["raster-images"] }
 usvg = { version = "0.47", default-features = false }
 # default-features off keeps the Lunica wasm worker lean (image's defaults
 # pull ~a dozen codecs); we ship only what consumers declare — png (screenshot
@@ -349,7 +350,6 @@ draco-gltf = { version = "=0.4.0", default-features = false, features = ["write"
 # DECODE; one workspace pin is what keeps writer and readers on the same wire
 # format used by the terrain baker and geotiff tag layer.
 tiff = "0.11"
-smallvec = "1.13"
 # Native Rust USD composition and generated standard-schema views.
 # Exact versions keep the pre-1.0 core and schema APIs aligned.
 openusd = "=0.8.0"
@@ -414,6 +414,8 @@ serde_ignored = "0.1.14"
 serde_json = "1.0"
 url = "2.5.8"
 percent-encoding = "2.3.2"
+data-encoding = "2.11"
+strsim = "0.11.1"
 anyhow = "1.0"
 # Pure-Rust embedded scripting engine. Chosen over Luau/mlua because mlua only
 # reaches wasm via `wasm32-unknown-emscripten`; rhai compiles cleanly to
@@ -428,7 +430,7 @@ rhai = { version = "1.25.1", features = ["sync", "serde", "metadata"] }
 toml = "1.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 indexmap = { version = "2.14", features = ["serde"] }
-smol_str = { version = "0.3", features = ["serde"] }
+smol_str = { version = "0.2", features = ["serde"] }
 crossbeam-channel = "0.5"
 crossbeam-queue = "0.3"
 bevy_transform_interpolation = "0.6.0"
@@ -467,7 +469,7 @@ ureq = { version = "3.4.2", default-features = false }
 # with `config::standard()`.
 bincode = { version = "2", features = ["serde"] }
 tar = "0.4"
-zstd = "0.13"
+zstd = "0.14"
 rayon = "1"
 linked-hash-map = "0.5.6"
 base64 = "0.22"
@@ -686,6 +688,348 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
+# Panels, parsers, importers and command handlers run once or on a user action, so
+# a shipped engine compiles them for size. Anything that works in every frame or
+# computes simulation state keeps `opt-level = 3`.
+[profile.release.package.accesskit_atspi_common]
+opt-level = "s"
+
+[profile.release.package.accesskit_unix]
+opt-level = "s"
+
+[profile.release.package.askama_parser]
+opt-level = "s"
+
+[profile.release.package.axum]
+opt-level = "s"
+
+[profile.release.package.cssparser]
+opt-level = "s"
+
+[profile.release.package.htmd]
+opt-level = "s"
+
+[profile.release.package.html5ever]
+opt-level = "s"
+
+[profile.release.package.hyper]
+opt-level = "s"
+
+[profile.release.package.lunco-api]
+opt-level = "s"
+
+[profile.release.package.lunco-api-client]
+opt-level = "s"
+
+[profile.release.package.lunco-api-codec]
+opt-level = "s"
+
+[profile.release.package.lunco-api-contracts]
+opt-level = "s"
+
+[profile.release.package.lunco-api-core]
+opt-level = "s"
+
+[profile.release.package.lunco-api-transport]
+opt-level = "s"
+
+[profile.release.package.lunco-assets]
+opt-level = "s"
+
+[profile.release.package.lunco-assets-catalog]
+opt-level = "s"
+
+[profile.release.package.lunco-assets-core]
+opt-level = "s"
+
+[profile.release.package.lunco-assets-datasets]
+opt-level = "s"
+
+[profile.release.package.lunco-assets-download]
+opt-level = "s"
+
+[profile.release.package.lunco-assets-path]
+opt-level = "s"
+
+[profile.release.package.lunco-assets-processing]
+opt-level = "s"
+
+[profile.release.package.lunco-assets-runtime]
+opt-level = "s"
+
+[profile.release.package.lunco-assets-transport]
+opt-level = "s"
+
+[profile.release.package.lunco-avatar-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-doc-bevy]
+opt-level = "s"
+
+[profile.release.package.lunco-experiments]
+opt-level = "s"
+
+[profile.release.package.lunco-experiments-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-geotiff]
+opt-level = "s"
+
+[profile.release.package.lunco-hardware]
+opt-level = "s"
+
+[profile.release.package.lunco-input-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-lint]
+opt-level = "s"
+
+[profile.release.package.lunco-luncosim-edit-core]
+opt-level = "s"
+
+[profile.release.package.lunco-luncosim-edit-gizmo-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-luncosim-edit-inspector-core]
+opt-level = "s"
+
+[profile.release.package.lunco-luncosim-edit-inspector-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-luncosim-edit-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-luncosim-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-modelica-api]
+opt-level = "s"
+
+[profile.release.package.lunco-modelica-assets]
+opt-level = "s"
+
+[profile.release.package.lunco-modelica-ast]
+opt-level = "s"
+
+[profile.release.package.lunco-modelica-document]
+opt-level = "s"
+
+[profile.release.package.lunco-modelica-icon-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-modelica-index]
+opt-level = "s"
+
+[profile.release.package.lunco-modelica-library]
+opt-level = "s"
+
+[profile.release.package.lunco-modelica-source-roots]
+opt-level = "s"
+
+[profile.release.package.lunco-modelica-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-rhai-repl]
+opt-level = "s"
+
+[profile.release.package.lunco-scene-authoring]
+opt-level = "s"
+
+[profile.release.package.lunco-scene-catalog]
+opt-level = "s"
+
+[profile.release.package.lunco-scene-commands]
+opt-level = "s"
+
+[profile.release.package.lunco-scene-queries]
+opt-level = "s"
+
+[profile.release.package.lunco-scene-runner]
+opt-level = "s"
+
+[profile.release.package.lunco-scene-validation]
+opt-level = "s"
+
+[profile.release.package.lunco-scripting-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-settings]
+opt-level = "s"
+
+[profile.release.package.lunco-storage]
+opt-level = "s"
+
+[profile.release.package.lunco-sysml]
+opt-level = "s"
+
+[profile.release.package.lunco-sysml-ast]
+opt-level = "s"
+
+[profile.release.package.lunco-sysml-ir]
+opt-level = "s"
+
+[profile.release.package.lunco-sysml-modelica]
+opt-level = "s"
+
+[profile.release.package.lunco-sysml-report]
+opt-level = "s"
+
+[profile.release.package.lunco-sysml-rhai]
+opt-level = "s"
+
+[profile.release.package.lunco-sysml-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-theme]
+opt-level = "s"
+
+[profile.release.package.lunco-tools]
+opt-level = "s"
+
+[profile.release.package.lunco-tools-bevy]
+opt-level = "s"
+
+[profile.release.package.lunco-tools-rhai]
+opt-level = "s"
+
+[profile.release.package.lunco-twin]
+opt-level = "s"
+
+[profile.release.package.lunco-twin-journal]
+opt-level = "s"
+
+[profile.release.package.lunco-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-updater]
+opt-level = "s"
+
+[profile.release.package.lunco-usd-authoring]
+opt-level = "s"
+
+[profile.release.package.lunco-usd-avian-lint]
+opt-level = "s"
+
+[profile.release.package.lunco-usd-commands]
+opt-level = "s"
+
+[profile.release.package.lunco-usd-document]
+opt-level = "s"
+
+[profile.release.package.lunco-usd-prim-tree-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-usd-queries]
+opt-level = "s"
+
+[profile.release.package.lunco-usd-sim-authoring]
+opt-level = "s"
+
+[profile.release.package.lunco-usd-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-usd-viewport-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-workbench]
+opt-level = "s"
+
+[profile.release.package.lunco-workbench-browser]
+opt-level = "s"
+
+[profile.release.package.lunco-workbench-core]
+opt-level = "s"
+
+[profile.release.package.lunco-workbench-datasets-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-workbench-file-dialog]
+opt-level = "s"
+
+[profile.release.package.lunco-workbench-file-ops]
+opt-level = "s"
+
+[profile.release.package.lunco-workbench-guided-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-workbench-help-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-workbench-layout]
+opt-level = "s"
+
+[profile.release.package.lunco-workbench-perf-ui]
+opt-level = "s"
+
+[profile.release.package.lunco-workbench-state]
+opt-level = "s"
+
+[profile.release.package.lunco-workbench-text-editor]
+opt-level = "s"
+
+[profile.release.package.lunco-workbench-widgets]
+opt-level = "s"
+
+[profile.release.package.lunco-workbench-window]
+opt-level = "s"
+
+[profile.release.package.lunco-workspace]
+opt-level = "s"
+
+[profile.release.package.lunco-workspace-api]
+opt-level = "s"
+
+[profile.release.package.minijinja]
+opt-level = "s"
+
+[profile.release.package.quick-xml]
+opt-level = "s"
+
+[profile.release.package.resvg]
+opt-level = "s"
+
+[profile.release.package.rfd]
+opt-level = "s"
+
+[profile.release.package.rumoca-phase-codegen]
+opt-level = "s"
+
+[profile.release.package.rustls]
+opt-level = "s"
+
+[profile.release.package.serde_json]
+opt-level = "s"
+
+[profile.release.package.sysmlv2-syntax]
+opt-level = "s"
+
+[profile.release.package.toml]
+opt-level = "s"
+
+[profile.release.package.toml_edit]
+opt-level = "s"
+
+[profile.release.package.ureq]
+opt-level = "s"
+
+[profile.release.package.usvg]
+opt-level = "s"
+
+[profile.release.package.velopack]
+opt-level = "s"
+
+[profile.release.package.x11rb]
+opt-level = "s"
+
+[profile.release.package.zbus]
+opt-level = "s"
+
+[profile.release.package.zip]
+opt-level = "s"
+
+[profile.release.package.zvariant]
+opt-level = "s"
+
 # Wasm web build: optimise for download/compile-in-browser size. Used by
 # `scripts/build_web.sh` and `scripts/build_rover.sh` via `--profile
 # web-release`. Output lands in `target/wasm32-unknown-unknown/web-release/`.
@@ -738,24 +1082,27 @@ strip = "none"
 # - pbr: retained uniforms and shadow layers (also with morphing ground), maps of spot lights by need, the air of a planet before every surface
 # - solari: the path tracer with media, local lights and air
 # - a11y, ui, ui_widgets, winit: AccessKit 0.25, the release egui 0.37 uses
+# - asset, world_serialization: the RON reader is a feature, left out here: LunCoSim has no `.meta` or `.scn.ron` files
 # - reflect_derive: one compiled copy of the methods of a reflected type
 # - render, tasks, winit: a browser page with threads, and one whose tab is hidden
-bevy_a11y = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff030670e2e54aa2bbbcfbb5" }
-bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff030670e2e54aa2bbbcfbb5" }
-bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff030670e2e54aa2bbbcfbb5" }
-bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff030670e2e54aa2bbbcfbb5" }
-bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff030670e2e54aa2bbbcfbb5" }
-bevy_reflect_derive = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff030670e2e54aa2bbbcfbb5" }
-bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff030670e2e54aa2bbbcfbb5" }
-bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff030670e2e54aa2bbbcfbb5" }
-bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff030670e2e54aa2bbbcfbb5" }
-bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff030670e2e54aa2bbbcfbb5" }
-bevy_tasks = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff030670e2e54aa2bbbcfbb5" }
-bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff030670e2e54aa2bbbcfbb5" }
-bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff030670e2e54aa2bbbcfbb5" }
-bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff030670e2e54aa2bbbcfbb5" }
-bevy_ui_widgets = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff030670e2e54aa2bbbcfbb5" }
-bevy_winit = { git = "https://github.com/LunCoSim/bevy", rev = "b02cf55aa1c186f9ff030670e2e54aa2bbbcfbb5" }
+bevy_a11y = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_asset = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_world_serialization = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_reflect_derive = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_tasks = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_ui_widgets = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
+bevy_winit = { git = "https://github.com/LunCoSim/bevy", rev = "53b2e94c231044783ed300b33e429ee4b1fd04d6" }
 # egui 0.37, whose handles of dropped files may cross threads in a browser.
 bevy_egui = { git = "https://github.com/LunCoSim/bevy_egui", rev = "6e4db5e74b54a3622a1470e2bc36616679839e1e" }
 # `TaffyTree` resolves `calc()` lengths through a caller-supplied function.

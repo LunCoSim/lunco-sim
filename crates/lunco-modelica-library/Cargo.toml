@@ -15,12 +15,11 @@ lunco-doc = { path = "../lunco-doc" }
 lunco-modelica-index = { path = "../lunco-modelica-index" }
 lunco-settings = { path = "../lunco-settings" }
 rumoca-compile.workspace = true
-rumoca-core.workspace = true
 web-time.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 bincode.workspace = true
-ruzstd = "0.7"
+ruzstd = "0.8"
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

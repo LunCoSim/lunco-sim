@@ -800,8 +800,8 @@ pub fn unpack_tar_zst(
     bundle: &[u8],
     capacity_hint: usize,
 ) -> Result<HashMap<PathBuf, Vec<u8>>, String> {
-    let decoder =
-        ruzstd::StreamingDecoder::new(bundle).map_err(|e| format!("zstd decoder: {e}"))?;
+    let decoder = ruzstd::decoding::StreamingDecoder::new(bundle)
+        .map_err(|e| format!("zstd decoder: {e}"))?;
     let mut archive = tar::Archive::new(decoder);
     let mut out: HashMap<PathBuf, Vec<u8>> = HashMap::with_capacity(capacity_hint);
     for entry in archive.entries().map_err(|e| format!("tar entries: {e}"))? {

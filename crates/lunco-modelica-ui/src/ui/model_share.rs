@@ -9,6 +9,7 @@
 //! touch UI surfaces (console, the `CreateNewScratchModel` command) and a
 //! workbench event. A `--no-ui` server doesn't install this.
 
+use bevy::clipboard::Clipboard;
 use bevy::prelude::*;
 use lunco_core::{on_command, register_commands};
 use lunco_workbench_file_ops::CopyShareLink;
@@ -60,35 +61,19 @@ fn on_copy_share_link(trigger: On<CopyShareLink>, mut commands: Commands) {
             }
             return;
         };
-        copy_to_clipboard(&url);
+        let length = url.len();
+        copy_to_clipboard(&mut world.resource_mut::<Clipboard>(), url);
         if let Some(mut console) = world.get_resource_mut::<lunco_ui::log::LogBuffer>() {
-            console.info(format!(
-                "Share link copied to clipboard ({} chars)",
-                url.len()
-            ));
+            console.info(format!("Share link copied to clipboard ({length} chars)"));
         }
     });
 }
 
-/// Copy `text` to the OS clipboard (native, via `arboard`).
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn copy_to_clipboard(text: &str) {
-    match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(text.to_string())) {
-        Ok(()) => {}
-        Err(e) => bevy::log::warn!("[model_share] clipboard write failed: {e}"),
+/// Put `text` on the clipboard of the OS or the browser.
+pub(crate) fn copy_to_clipboard(clipboard: &mut Clipboard, text: String) {
+    if let Err(error) = clipboard.set_text(text) {
+        warn!("The clipboard was not written: {error:?}");
     }
-}
-
-/// Copy `text` to the browser clipboard (`navigator.clipboard.writeText`).
-/// Fire-and-forget: in a real user gesture (a menu click) the browser
-/// grants the write without a prompt.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn copy_to_clipboard(text: &str) {
-    let Some(win) = web_sys::window() else { return };
-    let promise = win.navigator().clipboard().write_text(text);
-    wasm_bindgen_futures::spawn_local(async move {
-        let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
-    });
 }
 
 /// Read a shared model out of the current page URL fragment, if present.

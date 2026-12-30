@@ -21,7 +21,8 @@ Every video made for LunCo is made in [LunCoSim/lunco-video](https://github.com/
 simulation Twin and not in this repository. A take that only checks a change, a bug report or a test needs none of this: go to section 2.
 
 1. **Find it:** `../lunco-video` beside this checkout, beside the Twins, or in `LUNCO_VIDEO`. Not there:
-   `git clone https://github.com/LunCoSim/lunco-video.git` beside the Twins. Read its `AGENTS.md`.
+   `git clone https://github.com/LunCoSim/lunco-video.git` beside the Twins. Read its `AGENTS.md`. The repository is
+   private: cloning needs a GitHub account of the LunCo team. A rented machine gets the files of one film, never the repository.
 2. **Ask the person** in one message what you do not know: what the film shows and for whom, a new film or one of `tools/film.py list`, and
    **where to render: on this computer or on a rented Vast.ai machine.** `tools/film.py plan FILM` gives time and cost for both; add your
    advice. Rented suits 4K, long films and a busy computer. This computer suits drafts and trials, and is the only place for a private Twin.

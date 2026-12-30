@@ -552,7 +552,7 @@ impl CachedTwinSummary {
 
     /// Lowercase immutable revision identity used by the cache resolver.
     pub fn revision_text(&self) -> String {
-        hex_bytes(&self.revision)
+        data_encoding::HEXLOWER.encode(&self.revision)
     }
 }
 
@@ -693,8 +693,8 @@ pub struct AssetServeTasks(pub Vec<(SessionId, Task<Vec<AssetChunkMsg>>)>);
 /// Immutable revision cache root: `<cache_dir>/scenarios/<hex id>/<hex revision>/`.
 pub fn scenario_cache_root(scenario_id: &[u8; 16], revision: &[u8; 32]) -> PathBuf {
     lunco_assets_core::scenarios_dir()
-        .join(hex_bytes(scenario_id))
-        .join(hex_bytes(revision))
+        .join(data_encoding::HEXLOWER.encode(scenario_id))
+        .join(data_encoding::HEXLOWER.encode(revision))
 }
 
 /// A safe *relative* `PathBuf` from a `/`-separated manifest asset path,
@@ -713,14 +713,6 @@ pub fn safe_rel_path(rel: &str) -> Option<PathBuf> {
 /// [`scenario_cache_root`], traversal-guarded via [`safe_rel_path`].
 fn scenario_asset_path(scenario_id: &[u8; 16], revision: &[u8; 32], rel: &str) -> Option<PathBuf> {
     Some(scenario_cache_root(scenario_id, revision).join(safe_rel_path(rel)?))
-}
-
-fn hex_bytes(b: &[u8]) -> String {
-    let mut s = String::with_capacity(b.len() * 2);
-    for byte in b {
-        s.push_str(&format!("{byte:02x}"));
-    }
-    s
 }
 
 // ── Client: request ──────────────────────────────────────────────────────────
@@ -963,19 +955,11 @@ async fn read_revision_index(
 }
 
 fn parse_hex<const N: usize>(value: &str) -> Option<[u8; N]> {
-    if value.len() != N * 2
-        || !value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return None;
-    }
-    let mut bytes = [0; N];
-    for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
-        bytes[index] =
-            ((pair[0] as char).to_digit(16)? * 16 + (pair[1] as char).to_digit(16)?) as u8;
-    }
-    Some(bytes)
+    data_encoding::HEXLOWER
+        .decode(value.as_bytes())
+        .ok()?
+        .try_into()
+        .ok()
 }
 
 fn record_admission(handle: &StorageHandle) -> Option<CacheAdmission> {
@@ -2072,7 +2056,7 @@ mod tests {
             scenario_cache_root(&id, &old_revision).join(catalog_record_name(&admission)),
             scenario_cache_root(&id, &next_revision).join(catalog_record_name(&admission))
         );
-        assert_eq!(hex_bytes(&[0, 0xff]), "00ff");
+        assert_eq!(data_encoding::HEXLOWER.encode(&[0, 0xff]), "00ff");
     }
 
     #[test]

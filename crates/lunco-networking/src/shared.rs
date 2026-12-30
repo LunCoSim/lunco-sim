@@ -34,16 +34,11 @@ fn parse_netcode_key(value: &str) -> Result<[u8; 32], String> {
             value.len()
         ));
     }
-    let mut key = [0u8; 32];
-    for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
-        let high = (pair[0] as char)
-            .to_digit(16)
-            .ok_or_else(|| format!("invalid hex at byte {index}"))?;
-        let low = (pair[1] as char)
-            .to_digit(16)
-            .ok_or_else(|| format!("invalid hex at byte {index}"))?;
-        key[index] = ((high << 4) | low) as u8;
-    }
+    let key: [u8; 32] = data_encoding::HEXLOWER_PERMISSIVE
+        .decode(value.as_bytes())
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| format!("{ENV_NETCODE_KEY} contains a non-hex character"))?;
     if key == [0; 32] {
         return Err(format!("{ENV_NETCODE_KEY} must not be all zeroes"));
     }

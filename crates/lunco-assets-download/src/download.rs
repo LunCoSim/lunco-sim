@@ -731,7 +731,7 @@ struct DurablePrefix {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn hex_digest(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    data_encoding::HEXLOWER.encode(bytes)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

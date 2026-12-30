@@ -6,7 +6,6 @@ license.workspace = true
 description = "Modelica experiment scheduling and shared run execution"
 
 [dependencies]
-lunco-core = { path = "../lunco-core" }
 lunco-core-session = { path = "../lunco-core-session" }
 bevy.workspace = true
 crossbeam-channel.workspace = true
@@ -23,7 +22,6 @@ lunco-workspace = { path = "../lunco-workspace" }
 rumoca-compile.workspace = true
 rumoca-sim.workspace = true
 rumoca-solver.workspace = true
-rumoca-eval-solve.workspace = true
 web-time.workspace = true
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
