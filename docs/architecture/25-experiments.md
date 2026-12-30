@@ -89,7 +89,7 @@ Live cosim drives 3D viz, possession, and twin coupling at wall-clock pace. That
 Dymola and OMEdit treat results as `.mat` files keyed by model name; comparison happens by opening multiple files. Wolfram SystemModeler and Simulink-SDI treat each run as a named entity with its own parameters. The latter scales better for iterative engineering work because (a) the user doesn't manage filenames, (b) parameter overrides live next to results, (c) the comparison UI is the default view rather than a side door.
 
 ### Why backend-agnostic
-Today the only experiment execution backend is rumoca + diffsol. The crate boundary should not assume that. An FMU-backed experiment, codegen, hardware-in-the-loop, and remote workers are all plausible v2+ extensions. Runtime FMI 3 Co-Simulation import is separate from this batch backend. Putting `Experiment` and `RunResult` in a backend-agnostic crate keeps the door open without committing to any of those.
+Today the only experiment execution backend is Rumoca. The crate boundary should not assume that. An FMU-backed experiment, codegen, hardware-in-the-loop, and remote workers are all plausible v2+ extensions. Runtime FMI 3 Co-Simulation import is separate from this batch backend. Putting `Experiment` and `RunResult` in a backend-agnostic crate keeps the door open without committing to any of those.
 
 ### Immutable compilation and run values
 The runner admits scalar parameters and inputs through Rumoca simulation options
@@ -531,11 +531,15 @@ Spawning is the **only** `#[cfg]` split:
 | Cap | `max_parallel`, default `available_parallelism() - 1` clamped `1..=4` | `max_parallel` clamped `1..=8` (`MAX_WORKERS = 8`) |
 | Note | — | worker 0 is primary (source roots, MSL); Fast Runs prefer a free worker without live models |
 
-**Rayon does not oversubscribe.** rumoca uses one process-wide global rayon
-pool (`available_parallelism() - 2`) shared by every concurrent compile, so it
-self-bounds. Keep `max_parallel` modest anyway — each native run also carries
-orchestration and result buffers. If profiling ever shows compile contention,
-pre-initialise rayon's global pool from the app; do not patch rumoca.
+**Rayon does not oversubscribe.** Rumoca compiles on the one global Rayon
+pool of the process, which every concurrent compile and the physics engine's
+contact solver share, so it self-bounds.
+`lunco_modelica_compiler::start_compiler_threads` starts that pool with
+`available_parallelism() - 2` threads, at least two. `ModelicaExecutionPlugin`
+calls it before the first physics step, and a new `ModelicaCompiler` calls it
+for every other program: whoever uses the pool first decides its stack size, and deep library
+classes need Rumoca's 16 MB stacks. Keep `max_parallel` modest anyway — each
+native run also carries orchestration and result buffers.
 
 ### Known limits
 

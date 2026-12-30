@@ -72,6 +72,7 @@ impl Plugin for ModelicaExecutionPlugin {
 
         #[cfg(not(target_arch = "wasm32"))]
         {
+            lunco_modelica_compiler::start_compiler_threads();
             app.init_resource::<lunco_modelica_worker::worker::ModelicaArtifactDiskLimits>();
             let disk_limits = *app
                 .world()

@@ -91,7 +91,7 @@ fn reflectance_of(luma, lumas, walls) {
     for i in 1..walls.len() {
         if luma >= lumas[i - 1] && luma <= lumas[i] {
             let share = (luma - lumas[i - 1]) / (lumas[i] - lumas[i - 1]);
-            return walls[i - 1] * 2.0 ** share;
+            return walls[i - 1] * pow(2.0, share);
         }
     }
     ()

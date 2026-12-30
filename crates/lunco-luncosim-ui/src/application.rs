@@ -2167,7 +2167,7 @@ fn default_plugins_with_profile(
             ..default()
         })
         .set(bevy::log::LogPlugin {
-            // Quieten third-party noise (rumoca JIT + diffsol per-step).
+            // Quieten third-party noise (Cranelift).
             filter: lunco_luncosim_core::default_log_filter(),
             custom_layer: |_app| Some(Box::new(lunco_luncosim_core::log_record::RecordLayer)),
             fmt_layer: |_app| {

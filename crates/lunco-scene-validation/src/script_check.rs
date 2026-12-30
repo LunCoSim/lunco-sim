@@ -10,6 +10,9 @@
 //! Only a call whose callee is certain without running is judged. Method calls,
 //! function pointers, computed import paths, imports and namespaces of the tool
 //! registry, and names that the script itself tests with `is_def_fn` are not.
+//!
+//! The deprecated operators `**` and `**=` are warnings: they work, but their
+//! last digit depends on the computer.
 
 use crate::validate::ValidationReport;
 use lunco_usd_bevy_stage::UsdRead;
@@ -104,23 +107,76 @@ fn is_rhai(identifier: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("rhai"))
 }
 
-/// What a run of one Rhai file would refuse. `identifier` is the asset address
-/// of the file; its relative imports start there.
+/// What the check of one Rhai file finds.
+#[derive(Default)]
+struct Findings {
+    /// What a run would refuse.
+    errors: Vec<String>,
+    /// What runs, and should be written in another way.
+    warnings: Vec<String>,
+}
+
+/// Check one Rhai file. `identifier` is the asset address of the file; its
+/// relative imports start there.
 fn problems(
     file: &Path,
     identifier: &str,
     twin: Option<&Path>,
     functions: &ScriptFunctions,
-) -> Vec<String> {
+) -> Findings {
     let ast = match crate::validate::read_native_text_bounded(file)
         .and_then(|text| crate::validate::compile_rhai(&text))
     {
         Ok(ast) => ast,
-        Err(error) => return vec![error],
+        Err(error) => {
+            return Findings {
+                errors: vec![error],
+                ..Findings::default()
+            };
+        }
     };
-    unknown_calls(&ast, functions, |path| {
-        imported_functions(path, identifier, twin, functions)
-    })
+    Findings {
+        errors: unknown_calls(&ast, functions, |path| {
+            imported_functions(path, identifier, twin, functions)
+        }),
+        warnings: power_operators(&ast),
+    }
+}
+
+/// The uses of `**` and `**=`. Rhai calculates them with the C library of the
+/// computer and never looks for a registered function, so only `pow` gives the
+/// same bits everywhere.
+fn power_operators(ast: &rhai::AST) -> Vec<String> {
+    let mut found = BTreeSet::new();
+    ast.walk(&mut |path: &[rhai::ASTNode]| {
+        match path.last() {
+            Some(rhai::ASTNode::Stmt(rhai::Stmt::FnCall(call, position)))
+            | Some(rhai::ASTNode::Expr(rhai::Expr::FnCall(call, position)))
+                if call.is_operator_call() && call.name.as_str() == "**" =>
+            {
+                found.insert((*position, "**"));
+            }
+            Some(rhai::ASTNode::Stmt(rhai::Stmt::Assignment(assignment)))
+                if assignment
+                    .0
+                    .get_op_assignment_info()
+                    .is_some_and(|(.., syntax)| syntax == "**") =>
+            {
+                found.insert((assignment.0.position(), "**="));
+            }
+            _ => {}
+        }
+        true
+    });
+    found
+        .into_iter()
+        .map(|(position, operator)| {
+            format!(
+                "rhai: `{operator}` is deprecated, because its last digit depends on the \
+                 computer; use `pow(x, y)` ({position})"
+            )
+        })
+        .collect()
 }
 
 /// The functions of the module that `import path` binds in the script
@@ -285,7 +341,7 @@ pub(crate) fn check_reports(
     twin: Option<&Path>,
     functions: &ScriptFunctions,
 ) {
-    let mut known: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+    let mut known: BTreeMap<PathBuf, Findings> = BTreeMap::new();
     for report in reports.iter_mut() {
         for script in std::mem::take(&mut report.scripts) {
             let file = match crate::validate::native_asset_file(&script, twin) {
@@ -299,12 +355,14 @@ pub(crate) fn check_reports(
                 .entry(file.clone())
                 .or_insert_with(|| problems(&file, &script, twin, functions));
             if report.kind == "rhai" {
-                report.warnings.extend(found.iter().cloned());
+                report
+                    .warnings
+                    .extend(found.errors.iter().chain(&found.warnings).cloned());
             } else {
                 let shown = shown(&file, twin);
-                report
-                    .errors
-                    .extend(found.iter().map(|error| format!("script {shown}: {error}")));
+                let named = |finding: &String| format!("script {shown}: {finding}");
+                report.errors.extend(found.errors.iter().map(named));
+                report.warnings.extend(found.warnings.iter().map(named));
             }
         }
         report.ok = report.errors.is_empty();
@@ -330,6 +388,7 @@ pub(crate) fn check_files(
             );
             let shown = shown(&file, Some(root));
             problems(&file, &identifier, Some(root), functions)
+                .errors
                 .into_iter()
                 .map(move |error| format!("script {shown}: {error}"))
         })
@@ -431,6 +490,24 @@ mod tests {
             );
         }
         assert_eq!(found.len(), 6, "{found:?}");
+    }
+
+    #[test]
+    fn the_power_operators_are_deprecated_and_pow_is_not() {
+        let ast = crate::validate::compile_rhai(
+            "// 2 ** 3 in a comment\n\
+             fn on_start(me, ctx) {\n\
+                 let area = me.radius ** 2;\n\
+                 area **= 0.5;\n\
+                 area *= pow(me.radius, 2) * 3;\n\
+                 print(\"a ** b\");\n\
+             }\n",
+        )
+        .unwrap();
+        let found = power_operators(&ast);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].contains("`**` is deprecated") && found[0].contains("(line 3, "));
+        assert!(found[1].contains("`**=` is deprecated") && found[1].contains("(line 4, "));
     }
 
     #[test]

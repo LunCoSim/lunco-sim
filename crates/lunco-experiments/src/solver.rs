@@ -69,7 +69,7 @@ pub struct SolverCaps {
     /// An adaptive implicit backend owns its own step sequence and its cost per
     /// macro-step is unbounded — `docs/architecture/28-modelica-realtime-physics.md`
     /// §1 names that as the anti-goal, and it was MEASURED: resolving live
-    /// islands to the diffsol/BDF path stalled the worker so hard that only one
+    /// islands to the BDF path stalled the worker so hard that only one
     /// of three models finished compiling in 30 s of sim time, with no error.
     pub usable_live: bool,
     /// Integrates on a step sequence fixed by the caller, with no internal

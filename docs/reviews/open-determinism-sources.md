@@ -92,7 +92,7 @@ Modelica and Rhai use `libm`, and Avian does under
 
 | # | Place | What can differ | Owner | Wanted contract |
 |---|---|---|---|---|
-| C1 | Rumoca `crates/rumoca-solver-diffsol/src/lib.rs:16-21` | the BDF solver uses `faer`, which chooses its vector instructions at run time | Rumoca | BDF stays outside exact comparison. LunCoSim registers it as not usable live (`crates/lunco-modelica-solver/src/solver_backends.rs:26`) |
+| C1 | Rumoca BDF solver, registered in `crates/lunco-modelica-solver/src/solver_backends.rs` | its results have not been compared between computers | `lunco-modelica-solver` | one recorded BDF run is replayed on a second processor type; then BDF is registered as deterministic |
 | C2 | Windows, macOS and ARM | the reference has been replayed on Linux x86_64 only | release acceptance | one replay of `multi_rover_stress_8` on each |
 
 ## D. Identity, clock and random values

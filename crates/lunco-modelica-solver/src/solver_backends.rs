@@ -29,10 +29,9 @@ pub fn ensure_builtin_solvers() {
                 // unbounded, so it must not be driven by the frame loop.
                 usable_live: false,
                 fixed_step: false,
-                // NOT deterministic across computers: its linear algebra
-                // (`faer`) picks vector instructions by processor, so the last
-                // digits of a result depend on where it ran. Never compare
-                // its results exactly or let them steer the shared simulation.
+                // NOT stated as deterministic across computers: no recorded
+                // reference has been replayed with it. Never compare its
+                // results exactly or let them steer the shared simulation.
                 deterministic: false,
             },
             // Highest-ranked implicit backend: rumoca's own default, and the

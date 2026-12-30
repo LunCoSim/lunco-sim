@@ -573,6 +573,7 @@ fn nested_array_mut<'a>(
                 each_flags: Vec::new(),
                 final_flags: Vec::new(),
                 redeclare_flags: Vec::new(),
+                binding: None,
                 span: Span::DUMMY,
             });
             class.annotation.len() - 1

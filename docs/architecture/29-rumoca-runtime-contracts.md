@@ -392,13 +392,12 @@ that consumer and its negative cases.
 
 ## Ownership review
 
-All Rumoca dependencies pin one commit of the branch `fix/portable-math` of
-[LunCoSim/rumoca](https://github.com/LunCoSim/rumoca): upstream
-[CogniPilot/rumoca](https://github.com/CogniPilot/rumoca) `main` at `141e54b`
-and one change, which gives a model the same bits on every computer
-([determinism](62-deterministic-runtime-and-async-boundaries.md)). The
-elementary Real functions have one owner, `rumoca-core::real_math`; sparse
-systems use the scalar factorization, and state selection a scalar SVD. The session validates its
+All Rumoca dependencies pin one commit of upstream
+[CogniPilot/rumoca](https://github.com/CogniPilot/rumoca) `main`, `19543773b`.
+A model has the same bits on every computer
+([determinism](62-deterministic-runtime-and-async-boundaries.md)): the
+elementary Real functions have one owner, `rumoca-core::real_math`, and
+Rumoca's own kernels factorize matrices. The session validates its
 class map once per revision, and `class_declaration_uri_query` returns the
 document that declares an exact class name. `lunco-modelica-ast` resolves every
 lexical and imported type through that query, so a lookup does not depend on the

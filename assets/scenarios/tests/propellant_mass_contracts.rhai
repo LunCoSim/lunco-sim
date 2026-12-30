@@ -24,7 +24,7 @@ fn on_tick(me, params) {
     let checks=[];
     for row in 0..result.times.len() {
         let t=result.times[row];let fuel=max(0.0,1000.0*(1.0-t));
-        let oxidizer=max(0.0,1000.0*(1.0-t)**2);
+        let oxidizer=max(0.0,1000.0*pow(1.0-t,2));
         // Contrived fixture stations; no species-group reduction is reused.
         let loads=[#{mass:2000.0,p:[0.2,0.1,-0.3]},
             #{mass:fuel/2.0,p:[0.85,1.39,0.0]},#{mass:fuel/2.0,p:[-0.85,1.39,0.0]},
@@ -36,7 +36,7 @@ fn on_tick(me, params) {
         let dry=[4625.0,6250.0,4625.0];
         for i in 0..3 {
             let inertia=dry[i];
-            for load in loads {for j in 0..3 {if j!=i {inertia+=load.mass*(load.p[j]-com[j])**2;}}}
+            for load in loads {for j in 0..3 {if j!=i {inertia+=load.mass*pow(load.p[j]-com[j],2);}}}
             expected.push(inertia);
         }
         let cases=[#{name:"distributed",expected:expected},

@@ -73,7 +73,8 @@ Math means domain equations in Modelica; Rust still owns numerical operations
 that are part of a real-time engine invariant or a generic projection.
 
 Use Rhai's standard scalar math where it already provides the operation
-(`PI`, `acos`, `sqrt`, trigonometry, and finite checks). Keep the runtime's
+(`PI`, `acos`, `sqrt`, `pow(x, y)`, trigonometry, and finite checks); the
+operators `**` and `**=` are deprecated. Keep the runtime's
 native engineering convention at `f64`; an explicit renderer/presentation
 lowering is the normal `f32` boundary. Avian 0.8 also uses internal f32 state;
 the user accepted that explicit native boundary for the 2026-10-21 migration.

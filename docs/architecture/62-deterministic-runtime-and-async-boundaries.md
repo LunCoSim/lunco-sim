@@ -1764,12 +1764,14 @@ The whole-simulation guarantee remains open because:
    reference with a C mathematics library whose every answer is one unit off in
    the last place.
    Compiled Modelica, its constant folding and its interpreters use the same
-   functions through `rumoca-core::real_math`, and Rhai's functions and its
-   operator `**` do through the feature `portable_math` of our Rhai fork. Linear solves on the live path use
+   functions through `rumoca-core::real_math`, and scripts do through the
+   functions that `lunco-hooks-rhai` registers in place of Rhai's own. Rhai's
+   operators `**` and `**=` cannot be replaced and are deprecated: a script
+   writes `pow(x, y)`. Linear solves on the live path use
    scalar kernels in a fixed order, never ones chosen by the processor's vector
    width. The promise holds for solvers registered as `deterministic` in
-   `lunco-modelica-solver`: RK45 and fixed RK4. BDF is not deterministic across
-   computers and is registered so, and as not usable live; a solver added later
+   `lunco-modelica-solver`: RK45 and fixed RK4. BDF is registered as not
+   deterministic, because no recorded reference covers it, and as not usable live; a solver added later
    states its own answer there. The scene-test
    runner decodes that file into typed records at the
    `--determinism-reference PATH` process boundary and exposes one requested

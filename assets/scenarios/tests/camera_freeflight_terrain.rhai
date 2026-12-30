@@ -34,7 +34,7 @@ fn on_start(me, params) {
     for tile in status.contacts {
         if tile.source != this.source { continue; }
         support_present = support_present || tile.ready;
-        let side = 2.0 * params.source_half_extent_m / (2.0 ** tile.depth.to_float());
+        let side = 2.0 * params.source_half_extent_m / pow(2.0, tile.depth);
         let x0 = -params.source_half_extent_m + tile.x.to_float() * side;
         let z0 = -params.source_half_extent_m + tile.z.to_float() * side;
         let p = camera.position_local_m;
