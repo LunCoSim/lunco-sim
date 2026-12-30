@@ -59,6 +59,12 @@ easing endpoints are cell-local. `EasedRecenterPlugin` splits such an entity
 before BigSpace does and moves the endpoints into the new cell with the sample.
 The next tick then restores the solved pose, and a crossing costs no motion.
 
+The easing plugin writes the `Transform` of every body that has endpoints, and
+a written `Transform` counts as a move for BigSpace and for every other reader.
+`rest_unmoved_bodies` therefore releases the endpoints of each body that ends
+the fixed step where it started: static ground, terrain tiles and parked bodies
+cost no propagation. Both Worlds run it in `FixedLast`.
+
 The application admits BigSpace's propagation schedule sets from spatial input
 changes rather than running the full hierarchy pass on every stable frame.
 `LocalFloatingOrigin::is_local_origin_unchanged` describes the result of its

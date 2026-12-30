@@ -301,3 +301,57 @@ fn queued_fixed_cycles_do_not_extrapolate_the_render_pose() {
         );
     }
 }
+
+/// A body that does not move keeps its `Transform` change tick, so nothing
+/// below it is recomputed. A moving body beside it is still eased.
+#[test]
+fn a_body_at_rest_is_not_marked_as_moved() {
+    #[derive(Resource, Default)]
+    struct Marked(Vec<Entity>);
+
+    let mut app = make_app();
+    let grid = shell(&mut app);
+    let mut body = |kind: RigidBody, x: f32, speed: f32| {
+        app.world_mut()
+            .spawn((
+                kind,
+                Collider::cuboid(1.0, 1.0, 1.0),
+                LinearVelocity(Vec3::new(speed, 0.0, 0.0)),
+                CellCoord::ZERO,
+                Transform::from_xyz(x, 0.0, 0.0),
+                GlobalTransform::default(),
+                ChildOf(grid),
+            ))
+            .id()
+    };
+    let ground = body(RigidBody::Static, 0.0, 0.0);
+    let parked = body(RigidBody::Dynamic, 10.0, 0.0);
+    let moving = body(RigidBody::Dynamic, 20.0, 4.0);
+    app.init_resource::<Marked>().add_systems(
+        Last,
+        |bodies: Query<Entity, (With<RigidBody>, Changed<Transform>)>,
+         mut marked: ResMut<Marked>| marked.0.extend(&bodies),
+    );
+    for _ in 0..20 {
+        app.update();
+    }
+    app.world_mut().resource_mut::<Marked>().0.clear();
+    for _ in 0..20 {
+        app.update();
+    }
+
+    let marked = &app.world().resource::<Marked>().0;
+    assert!(
+        !marked.contains(&ground),
+        "a static body was marked as moved"
+    );
+    assert!(
+        !marked.contains(&parked),
+        "a parked body was marked as moved"
+    );
+    let eased = marked.iter().filter(|entity| **entity == moving).count();
+    assert!(
+        eased >= 19,
+        "the moving body was eased in {eased} of 20 frames"
+    );
+}

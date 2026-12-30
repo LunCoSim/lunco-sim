@@ -26,7 +26,11 @@ impl Plugin for PhysicsPresentationPlugin {
             .register_required_components::<RigidBody, NonlinearRotationEasing>()
             .add_systems(
                 FixedLast,
-                validate_physics_presentation_endpoints
+                (
+                    validate_physics_presentation_endpoints,
+                    crate::rest_unmoved_bodies::<With<RigidBody>>,
+                )
+                    .chain()
                     .after(bevy_transform_interpolation::TransformEasingSystems::UpdateEnd),
             )
             .add_systems(
