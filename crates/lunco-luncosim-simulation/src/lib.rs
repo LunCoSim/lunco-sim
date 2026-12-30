@@ -7,7 +7,9 @@
 
 mod frame_schedules;
 mod physics_presentation;
+mod resting_bodies;
 pub use frame_schedules::install_frame_schedule_executors;
+pub use resting_bodies::rest_unmoved_bodies;
 mod wheel_support;
 
 use avian3d::prelude::PhysicsPlugins;

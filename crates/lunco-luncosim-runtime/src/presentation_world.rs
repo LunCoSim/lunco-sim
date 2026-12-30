@@ -65,7 +65,7 @@ use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use bevy_transform_interpolation::prelude::{TransformInterpolation, TransformInterpolationPlugin};
 use bevy_transform_interpolation::{
-    RotationEasingState, ScaleEasingState, TransformEasingSystems, TranslationEasingState,
+    RotationEasingState, TransformEasingSystems, TranslationEasingState,
 };
 use big_space::prelude::{CellCoord, Grid};
 use lunco_core::SceneResource as _;
@@ -2786,32 +2786,6 @@ fn set_mirrored_pose(transform: &mut Mut<Transform>, (translation, rotation): (V
     }
 }
 
-/// Release the easing endpoints of a body that did not move in this step. The
-/// easing writes the `Transform` of every body that has endpoints, in each step
-/// and in each frame, and a written `Transform` counts as a move.
-fn rest_unmoved_bodies(
-    mut bodies: Query<
-        (
-            &mut TranslationEasingState,
-            &mut RotationEasingState,
-            &mut ScaleEasingState,
-        ),
-        With<MirroredBody>,
-    >,
-) {
-    for (mut translation, mut rotation, mut scale) in &mut bodies {
-        if translation.start == translation.end {
-            (translation.start, translation.end) = (None, None);
-        }
-        if rotation.start == rotation.end {
-            (rotation.start, rotation.end) = (None, None);
-        }
-        if scale.start == scale.end {
-            (scale.start, scale.end) = (None, None);
-        }
-    }
-}
-
 /// Compose every mirrored body's posed grid pose in the mirrored frame and
 /// record the largest distance from its mirrored position.
 fn check_mirrored_poses(
@@ -3064,7 +3038,8 @@ impl Plugin for PresentationPlugin {
             )
             .add_systems(
                 FixedLast,
-                rest_unmoved_bodies.after(TransformEasingSystems::UpdateEnd),
+                lunco_luncosim_simulation::rest_unmoved_bodies::<With<MirroredBody>>
+                    .after(TransformEasingSystems::UpdateEnd),
             )
             // While a recording holds the simulation clock, each update presents
             // the latest snapshot exactly, before the fixed loop: easing starts

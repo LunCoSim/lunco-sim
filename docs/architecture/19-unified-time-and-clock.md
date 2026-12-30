@@ -413,6 +413,7 @@ tick. No render read consumes or discards queued simulation duration.
 The physical easing consumer reads the snapshot's fraction directly. Native
 interpolation retains endpoint capture, change invalidation and FixedFirst
 restore; its public nonlinear-easing markers select the application consumer.
+A body that ends a tick where it started has no endpoints until it moves again.
 The sample's simulation seconds, MET, and Julian date use the same
 `MissionClock` mapping as `WorldTime`.
 
