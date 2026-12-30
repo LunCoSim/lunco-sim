@@ -90,12 +90,6 @@ impl RuntimeUiSurface {
         }
     }
 
-    /// Whether this retained surface covers scene labels in its layout rectangle.
-    /// Modal roots cover their viewport. Other viewport roots are transparent
-    /// containers; their visible controls cover labels individually.
-    pub fn occludes_scene_labels(&self) -> bool {
-        self.modal || !matches!(self.placement, RuntimeUiPlacement::Viewport)
-    }
     pub(crate) fn from_definition(
         definition: &RuntimeUiSurfaceDefinition,
         template: Handle<HtmlTemplate>,
@@ -224,6 +218,50 @@ impl RuntimeUiSurface {
     /// Return the last resolved outer rectangle, if placement has completed.
     pub fn applied_rect(&self) -> Option<egui::Rect> {
         self.applied_placement.map(|placement| placement.rect)
+    }
+}
+
+/// The parts of the retained surfaces that paint something. A surface reserves a
+/// rectangle for all it may show; most of it can be empty.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct PaintedSurfaces<'w, 's> {
+    roots: Query<'w, 's, Entity, With<RuntimeUiSurface>>,
+    nodes: Query<
+        'w,
+        's,
+        (
+            &'static ComputedNode,
+            &'static UiGlobalTransform,
+            &'static InheritedVisibility,
+            Option<&'static BackgroundColor>,
+            Has<ImageNode>,
+            Has<Text>,
+            Option<&'static Children>,
+        ),
+    >,
+}
+
+impl PaintedSurfaces<'_, '_> {
+    /// The rectangle of each outermost painted node, in retained-UI points.
+    pub fn rects(&self) -> Vec<egui::Rect> {
+        let mut rects = Vec::new();
+        let mut open: Vec<Entity> = self.roots.iter().collect();
+        while let Some(entity) = open.pop() {
+            let Ok((node, transform, visibility, background, image, text, children)) =
+                self.nodes.get(entity)
+            else {
+                continue;
+            };
+            if !visibility.get() {
+                continue;
+            }
+            if image || text || background.is_some_and(|color| color.0.alpha() > 0.0) {
+                rects.extend(runtime_ui_input_rect(node, transform));
+            } else {
+                open.extend(children.into_iter().flatten().copied());
+            }
+        }
+        rects
     }
 }
 

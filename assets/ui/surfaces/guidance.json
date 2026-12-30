@@ -47,6 +47,7 @@
       "template": "ui/guidance_panel.html",
       "stylesheet": "ui/guidance.css",
       "interactive": true,
+      "interface": "full",
       "collections": [
         {
           "source": "rows",

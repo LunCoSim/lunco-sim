@@ -35,6 +35,7 @@ fn task(me, ctx) {
                 |view| shows(view, "All tools") && !shows(view, "File")),
             ui_see("twin-navigation", "the navigation panel is hidden", |view| is_empty(view)),
             ui_see("camera-status", "the camera status is hidden", |view| is_empty(view)),
+            ui_see("tutorial_guidance", "the instructions are hidden", |view| is_empty(view)),
         ]),
         ui_step("driving", [
             ui_press_label("visitor", "Drive a rover"),
