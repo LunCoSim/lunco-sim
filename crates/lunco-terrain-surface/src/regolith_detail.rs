@@ -252,7 +252,8 @@ fn detail_image(res: usize, (data, mip_levels): (Vec<u8>, u32), format: TextureF
         },
         TextureDimension::D2,
         format,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        // Only the GPU reads the texels, so no copy stays in main memory.
+        RenderAssetUsages::RENDER_WORLD,
     );
     image.data = Some(data);
     image.texture_descriptor.mip_level_count = mip_levels;
