@@ -107,7 +107,8 @@ sha256 = "..."  # integrity of the download
 [earth.process]
 kind = "texture"
 target_resolution = [4096, 2048]
-output = "textures/earth.png"
+compression = "bc7"
+output = "textures/earth.ktx2"
 
 [moon]
 name = "Moon Color Map (NASA CGI Moon Kit)"
@@ -117,7 +118,8 @@ dest = "textures/moon_source.tif"
 [moon.process]
 kind = "texture"
 target_resolution = [4096, 2048]
-output = "textures/moon.png"
+compression = "bc7"
+output = "textures/moon.ktx2"
 ```
 
 ```toml

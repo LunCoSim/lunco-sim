@@ -85,6 +85,7 @@ lunco-geotiff = { path = "../lunco-geotiff" }
 # `bevy_pbr`) moved to `lunco-render-bevy` on 2026-07-13, so this crate's dep
 # graph no longer reaches wgpu. Keep it that way — do not add `bevy_pbr` here.
 lunco-materials = { path = "../lunco-materials" }
+lunco-texture = { path = "../lunco-texture" }
 lunco-settings = { path = "../lunco-settings" }
 # M3 spawn: avian heightfield collider + big_space anchoring + cross-platform
 # byte I/O for the DEM asset (FileStorage native / WebStorage web).

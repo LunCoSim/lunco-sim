@@ -17,10 +17,11 @@ use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
 use lunco_core_runtime::async_work::ExternalWorkPermit;
 use lunco_core_runtime::{AsyncWorkAdmission, AsyncWorkKey, AsyncWorkKind, AsyncWorkPriority};
-use lunco_materials::{RegolithDetail, Rgba8MipMode, rgba8_mip_chain};
+use lunco_materials::RegolithDetail;
 use lunco_terrain_core::{
     REGOLITH_DETAIL_REVISION, RegolithDetailMaps, RegolithDetailSpec, bake_regolith_detail,
 };
+use lunco_texture::{Rgba8MipMode, rgba8_mip_chain};
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
 /// The published bake identity and its in-flight replacement.

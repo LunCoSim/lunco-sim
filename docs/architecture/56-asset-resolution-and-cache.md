@@ -678,7 +678,8 @@ belongs to in a domain sub-table:
 ```toml
 [earth.process]
 target_resolution = [4096, 2048]
-output = "textures/earth.png"
+compression = "bc7"
+output = "textures/earth.ktx2"
 
 [earth.body]
 naif_id = 399
@@ -735,8 +736,8 @@ third-party tools see a material instead of a Rust constant; and one logical
 asset identity reaches genuinely derived outputs.
 
 The stock maps are global-cache datasets, not release payloads. A Twin may read
-`lunco://textures/earth.png`, `lunco://textures/moon.png` and
-`lunco://textures/stars.png` from that cache
+`lunco://textures/earth.ktx2`, `lunco://textures/moon.ktx2` and
+`lunco://textures/stars.ktx2` from that cache
 without owning duplicate bytes. `lunar_color` follows the same rule: it is
 declared but not downloaded until a consumer needs it.
 

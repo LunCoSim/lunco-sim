@@ -298,7 +298,7 @@ holds no texels.
 Albedo, Mineral and ContinuationAlbedo filter in linear light; Surface and
 ContinuationSurface average scalar channels; Normal averages and renormalizes
 vectors. Requests select linear/trilinear sampling and the validated terrain
-anisotropy profile. Height, ShadowCache and SurfaceAnnotations retain their
+anisotropy profile. BC7 images are unpacked for a device that reads no BC blocks. Height, ShadowCache and SurfaceAnnotations retain their
 dedicated native-image access contracts. Compressed chains, arrays and other
 formats retain their native layouts. Invalid RGBA8 pixels fail the asset load.
 The shared `rgba8_mip_chain` evaluates the exact sRGB decode transfer once for

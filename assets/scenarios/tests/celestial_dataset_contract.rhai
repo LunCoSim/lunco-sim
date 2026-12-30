@@ -70,10 +70,10 @@ fn on_tick(me, ctx) {
     checks.push(t_true(moon != () && metadata_body_id(moon) == 301,
         "moon imagery must declare NAIF 301 in its dataset metadata"));
     checks.push(t_true(earth != () && earth.processed == true
-        && earth.artifact_uri == "lunco://textures/earth.png",
+        && earth.artifact_uri == "lunco://textures/earth.ktx2",
         "earth must expose its processed logical artifact URI"));
     checks.push(t_true(moon != () && moon.processed == true
-        && moon.artifact_uri == "lunco://textures/moon.png",
+        && moon.artifact_uri == "lunco://textures/moon.ktx2",
         "moon must expose its processed logical artifact URI"));
     checks.push(t_true(this.clock_command_ok,
         "SetCelestialClock must accept the 100000x celestial rate"));

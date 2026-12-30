@@ -50,7 +50,8 @@ use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
 use lunco_core_runtime::async_work::ExternalWorkPermit;
 use lunco_core_runtime::{AsyncWorkAdmission, AsyncWorkKey, AsyncWorkKind, AsyncWorkPriority};
-use lunco_materials::{ParamValue, Rgba8MipMode, ShaderLook, TextureLayer, rgba8_mip_chain};
+use lunco_materials::{ParamValue, ShaderLook, TextureLayer};
+use lunco_texture::{Rgba8MipMode, rgba8_mip_chain};
 // `wgpu-types`, not `bevy::render` — these are plain POD texture descriptors
 // (`bevy_image` itself takes them from here) and carry no pipeline, no wgpu device,
 // no naga. `bevy::render::render_resource` merely re-exports them, and importing it
@@ -724,7 +725,7 @@ struct DerivedMaps {
 }
 
 /// [`DerivedMaps`] with the full mip chain prebuilt for each map (`(data,
-/// level_count)` per [`lunco_materials::rgba8_mip_chain`]). Built INSIDE the
+/// level_count)` per [`lunco_texture::rgba8_mip_chain`]). Built INSIDE the
 /// async bake body —
 /// mipping the RGBA8 maps on the main thread after the off-thread bake was a
 /// per-publish `Update` spike — so [`finish_derived_bakes`] only wraps the
@@ -1662,7 +1663,7 @@ fn update_derived_status(
 /// trilinear/anisotropic filtering — these carry the roughness/AO scalars,
 /// an encoded normal, and the albedo scalar, and are sampled out to the horizon.
 /// Takes the PREBUILT chain (`(data, level_count)` from
-/// [`lunco_materials::rgba8_mip_chain`],
+/// [`lunco_texture::rgba8_mip_chain`],
 /// run in the bake task) — this only wraps it in an `Image`.
 pub(crate) fn data_texture(
     res: usize,
