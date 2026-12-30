@@ -598,9 +598,7 @@ fn refresh_live_input_maps(
 mod tests {
     use super::*;
     use bevy::input::InputPlugin;
-    use leafwing_input_manager::prelude::{
-        ActionState, Buttonlike, DualAxislike, InputManagerPlugin, MouseMove,
-    };
+    use leafwing_input_manager::prelude::{ActionState, Buttonlike, DualAxislike, MouseMove};
 
     fn test_bindings() -> InputBindingsSettings {
         InputBindingsSettings::from_json(
@@ -636,7 +634,7 @@ mod tests {
         app.add_plugins((
             bevy::time::TimePlugin,
             InputPlugin,
-            InputManagerPlugin::<UserIntent>::default(),
+            lunco_control_core::LunCoControlPlugin,
         ));
         let entity = app
             .world_mut()
@@ -677,7 +675,7 @@ mod tests {
         app.add_plugins((
             bevy::time::TimePlugin,
             InputPlugin,
-            InputManagerPlugin::<UserIntent>::default(),
+            lunco_control_core::LunCoControlPlugin,
         ));
         let entity = app
             .world_mut()
@@ -743,7 +741,7 @@ mod tests {
         app.add_plugins((
             bevy::time::TimePlugin,
             InputPlugin,
-            InputManagerPlugin::<UserIntent>::default(),
+            lunco_control_core::LunCoControlPlugin,
         ));
         let entity = app
             .world_mut()

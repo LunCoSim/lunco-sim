@@ -48,6 +48,14 @@ Key repeat is not a renewal protocol. The controller samples that semantic state
 on the fixed boundary; UI capture gates control without becoming a second
 physical keyboard-state owner.
 
+Each controlled entity has one semantic state, written once per host frame. A
+fixed step asks it only what is held (`pressed`); `just_pressed` and
+`just_released` describe the host frame, so read those in a frame schedule, never
+in a fixed one. `Update` resolves the bindings only in a frame in which a key, a
+button, pointer travel, scroll, a gamepad or an `InputMap` changed. Between
+changes the state keeps its value, so nothing else may write it and expect the
+devices to overwrite that on the next frame.
+
 The low-level composition regression checks the schedule dependency, one native
 press/release without repeats, 480 varying-duration host frames and more than
 500 fixed ticks. Headful acceptance uses `InjectWindowInput` with ordinary

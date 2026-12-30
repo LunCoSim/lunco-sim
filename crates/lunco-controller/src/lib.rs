@@ -3110,13 +3110,12 @@ mod tests {
     #[test]
     fn diagonal_keyboard_intents_keep_both_axes_active() {
         use bevy::input::InputPlugin;
-        use leafwing_input_manager::prelude::InputManagerPlugin;
 
         let mut app = App::new();
         app.add_plugins((
             bevy::time::TimePlugin,
             InputPlugin,
-            InputManagerPlugin::<UserIntent>::default(),
+            lunco_control_core::LunCoControlPlugin,
         ));
         let entity = app
             .world_mut()
@@ -3191,13 +3190,12 @@ mod tests {
     #[test]
     fn possessed_avatar_keyboard_drives_the_authored_vessel() {
         use bevy::input::InputPlugin;
-        use leafwing_input_manager::prelude::InputManagerPlugin;
 
         let mut app = App::new();
         app.add_plugins((
             bevy::time::TimePlugin,
             InputPlugin,
-            InputManagerPlugin::<UserIntent>::default(),
+            lunco_control_core::LunCoControlPlugin,
         ));
         app.insert_resource(lunco_core_session::NetworkRole::Host)
             .insert_resource(lunco_core_session::LocalSession(
@@ -3544,13 +3542,12 @@ mod tests {
     #[test]
     fn shift_composes_with_both_vertical_movement_intents() {
         use bevy::input::InputPlugin;
-        use leafwing_input_manager::prelude::InputManagerPlugin;
 
         let mut app = App::new();
         app.add_plugins((
             bevy::time::TimePlugin,
             InputPlugin,
-            InputManagerPlugin::<UserIntent>::default(),
+            lunco_control_core::LunCoControlPlugin,
         ));
         let entity = app
             .world_mut()

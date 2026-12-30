@@ -8,6 +8,7 @@
 //! in `lunco-core`, so changes to control policy do not rebuild that high-fanout
 //! crate.
 
+use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
 use leafwing_input_manager::prelude::*;
 use lunco_core::GlobalEntityId;
@@ -741,25 +742,83 @@ pub fn ensure_control_plugin(app: &mut App) {
     }
 }
 
+/// Whether anything the semantic intents are resolved from differs from the
+/// previous frame. Resolving compares every pair of bindings for clashes, and the
+/// same devices and bindings always resolve to the same intents, so a held key
+/// or an untouched keyboard keeps the state it already has.
+fn intent_inputs_changed(
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    scroll: Res<AccumulatedMouseScroll>,
+    gamepads: Query<(), Changed<Gamepad>>,
+    mut disconnected: RemovedComponents<Gamepad>,
+    surfaces: Query<(), Or<(Changed<InputMap<UserIntent>>, Added<IntentState>)>>,
+    mut previous: Local<(Vec2, Vec2)>,
+) -> bool {
+    let travel = (motion.delta, scroll.delta);
+    let travelled = std::mem::replace(&mut *previous, travel) != travel;
+    let lost_gamepad = disconnected.read().count() > 0;
+    travelled
+        || lost_gamepad
+        || keys.is_changed()
+        || buttons.is_changed()
+        || !gamepads.is_empty()
+        || !surfaces.is_empty()
+}
+
 impl Plugin for LunCoControlPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(InputManagerPlugin::<UserIntent>::default())
-            // The shared store must be empty before physical sources populate
-            // it. Resource conflicts alone do not order reset before unification.
-            .configure_sets(
-                PreUpdate,
-                leafwing_input_manager::plugin::InputManagerSystem::Tick
-                    .before(leafwing_input_manager::plugin::InputManagerSystem::Unify),
+        use leafwing_input_manager::{
+            plugin::{CentralInputStorePlugin, InputManagerSystem},
+            systems::{
+                clear_central_input_store, release_on_input_map_removed, update_action_state,
+            },
+        };
+
+        // Leafwing's client installation keeps a second action state for fixed
+        // steps and resolves every binding again to fill it. Fixed-step readers
+        // here sample only what is held, which one state answers at any cadence.
+        // Its server installation is the type registrations and the per-frame
+        // tick; the systems that read this World's devices are added beside it.
+        app.add_plugins((
+            CentralInputStorePlugin,
+            InputManagerPlugin::<UserIntent>::server(),
+        ))
+        // The shared store must be empty before physical sources populate
+        // it. Resource conflicts alone do not order reset before unification.
+        .configure_sets(
+            PreUpdate,
+            (
+                InputManagerSystem::Tick,
+                InputManagerSystem::Unify,
+                InputManagerSystem::Update,
             )
-            .init_resource::<EguiFocus>()
-            .init_resource::<RetainedUiKeyboard>()
-            .init_resource::<CausalTrace>()
-            .init_resource::<SimulationInputOrderAllocator>()
-            .add_systems(lunco_core::SceneTeardown, reset_simulation_input_order)
-            .register_type::<UserIntent>()
-            .register_type::<SemanticIntentEdgeKind>()
-            .register_type::<SemanticIntentEdge>()
-            .register_type::<IntentAnalogState>();
+                .chain(),
+        )
+        .configure_sets(
+            PreUpdate,
+            InputManagerSystem::Update.before(bevy::picking::PickingSystems::Hover),
+        )
+        .add_systems(
+            PreUpdate,
+            (
+                clear_central_input_store.in_set(InputManagerSystem::Tick),
+                update_action_state::<UserIntent>
+                    .in_set(InputManagerSystem::Update)
+                    .run_if(intent_inputs_changed),
+            ),
+        )
+        .add_systems(PostUpdate, release_on_input_map_removed::<UserIntent>)
+        .init_resource::<EguiFocus>()
+        .init_resource::<RetainedUiKeyboard>()
+        .init_resource::<CausalTrace>()
+        .init_resource::<SimulationInputOrderAllocator>()
+        .add_systems(lunco_core::SceneTeardown, reset_simulation_input_order)
+        .register_type::<UserIntent>()
+        .register_type::<SemanticIntentEdgeKind>()
+        .register_type::<SemanticIntentEdge>()
+        .register_type::<IntentAnalogState>();
     }
 }
 
@@ -861,6 +920,80 @@ mod tests {
         let observed = app.world().resource::<Observed>();
         assert!(observed.ticks > 500);
         assert_eq!(observed.lost, 0);
+    }
+
+    #[test]
+    fn intents_are_resolved_only_when_a_device_or_a_binding_changes() {
+        use bevy::input::{InputPlugin, mouse::MouseMotion};
+        use leafwing_input_manager::prelude::{
+            ActionState, DualAxislikeChord, InputMap, MouseMove,
+        };
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, InputPlugin, LunCoControlPlugin));
+        let map = |key| {
+            let mut map = InputMap::default();
+            map.insert(UserIntent::MoveForward, key);
+            map.insert_dual_axis(
+                UserIntent::Look,
+                DualAxislikeChord::new(MouseButton::Right, MouseMove::default()),
+            );
+            map
+        };
+        let entity = app
+            .world_mut()
+            .spawn((ActionState::<UserIntent>::default(), map(KeyCode::KeyW)))
+            .id();
+        fn state(app: &App, entity: Entity) -> &ActionState<UserIntent> {
+            app.world().get::<ActionState<UserIntent>>(entity).unwrap()
+        }
+        app.update();
+
+        // An edge lasts one frame, and what is held stays held without being
+        // resolved again: a release written behind the devices' back survives.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        app.update();
+        assert!(state(&app, entity).just_pressed(&UserIntent::MoveForward));
+        app.update();
+        assert!(state(&app, entity).pressed(&UserIntent::MoveForward));
+        assert!(!state(&app, entity).just_pressed(&UserIntent::MoveForward));
+        app.world_mut()
+            .get_mut::<ActionState<UserIntent>>(entity)
+            .unwrap()
+            .release(&UserIntent::MoveForward);
+        app.update();
+        assert!(!state(&app, entity).pressed(&UserIntent::MoveForward));
+
+        // A new binding is resolved against the keys already down.
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(map(KeyCode::KeyW));
+        app.update();
+        assert!(state(&app, entity).pressed(&UserIntent::MoveForward));
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(map(KeyCode::KeyE));
+        app.update();
+        assert!(!state(&app, entity).pressed(&UserIntent::MoveForward));
+
+        // Pointer travel ends with the frame in which the pointer stops.
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.world_mut()
+            .resource_mut::<Messages<MouseMotion>>()
+            .write(MouseMotion {
+                delta: Vec2::new(4.0, -2.0),
+            });
+        app.update();
+        assert_eq!(
+            state(&app, entity).axis_pair(&UserIntent::Look),
+            Vec2::new(4.0, -2.0)
+        );
+        app.update();
+        assert_eq!(state(&app, entity).axis_pair(&UserIntent::Look), Vec2::ZERO);
     }
 
     #[test]
@@ -1048,7 +1181,7 @@ mod cancel_intent_tests {
         assert!(super::keyboard_input_captured(Some(&egui_focus), None));
     }
     use bevy::prelude::*;
-    use leafwing_input_manager::prelude::{ActionState, InputManagerPlugin, InputMap};
+    use leafwing_input_manager::prelude::{ActionState, InputMap};
 
     #[derive(Resource, Default)]
     struct ObservedCancel(bool);
@@ -1063,9 +1196,8 @@ mod cancel_intent_tests {
         app.add_plugins((
             bevy::time::TimePlugin,
             bevy::input::InputPlugin,
-            InputManagerPlugin::<UserIntent>::default(),
+            super::LunCoControlPlugin,
         ))
-        .init_resource::<EguiFocus>()
         .init_resource::<ObservedCancel>()
         .add_systems(Update, observe_cancel);
 
