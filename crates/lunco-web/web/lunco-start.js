@@ -82,14 +82,22 @@ async function followServer(screen, join) {
     await followScene(screen, async () => (await request('NetworkStatus')).scene_admitted);
 }
 
+/** The picture of the page's own start, unless the link opens something else. */
+export function startPicture(picture) {
+    const query = new URL(location.href).searchParams;
+    return ['scene', 'connect', 'workspace', 'open'].some((key) => query.has(key)) ? undefined : picture ?? undefined;
+}
+
 /**
  * Join the deploy's server, or load its default scene.
  *
  * `scenes.json` is a plain file next to the wasm, written by
  * scripts/build_web.sh and editable after a deploy. A page with `connect` gets
  * its scene and files from that server; `default` is for one without. A deploy
- * without the file (e.g. lunica) opens nothing. Shape:
+ * without the file (e.g. lunica) opens nothing. `"interface": "simple"` offers
+ * a new user only the scene, until they ask for all tools. Shape:
  *   { "connect": ":5888",
+ *     "interface": "simple",
  *     "default": "lunco://twins/moonbase/moonbase_scene.usda",
  *     "scenes": [ { "name": "Moonbase",
  *                   "path": "lunco://twins/moonbase/moonbase_scene.usda" } ] }
@@ -115,6 +123,7 @@ export async function openStart(screen) {
     const response = await fetch('./scenes.json', { cache: 'no-cache' });
     if (!response.ok) return;                             // no config for this deploy
     const config = await response.json();
+    if (config.interface === 'simple') await request('OfferSimpleInterface');
     if (config.connect) {
         // ":5888" is a port on the host that serves this page.
         return join(config.connect.startsWith(':') ? location.hostname + config.connect : config.connect);

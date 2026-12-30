@@ -76,6 +76,7 @@
       "stylesheet": "ui/plots.css",
       "interactive": true,
       "gate": "interactive_scene_view",
+      "interface": "full",
       "draggable": true,
       "resizable": true,
       "resize_min_size": [

@@ -458,6 +458,9 @@ fn publish_bar(world: &mut World) {
         .get_resource::<lunco_workbench_window::WindowMaximized>()
         .is_some_and(|window| window.0);
     let shown = !crate::layout_render::is_clean_capture(world);
+    let simple = world
+        .resource::<crate::simple_interface::SimpleInterface>()
+        .shown();
     // The system draws the buttons on macOS, and the browser owns its window.
     let window_buttons = !cfg!(any(target_os = "macos", target_arch = "wasm32"));
 
@@ -472,6 +475,7 @@ fn publish_bar(world: &mut World) {
             title.as_str()
         },
     );
+    bar.property("simple", simple);
     bar.property("paused", paused);
     bar.property("maximized", maximized);
     bar.property("window_buttons", window_buttons);

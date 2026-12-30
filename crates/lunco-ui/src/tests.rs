@@ -1794,6 +1794,7 @@ fn a_picture_shows_the_surfaces_that_its_take_asks_for() {
             twin_authored,
             perspective: perspective.as_ref(),
             gate: Some("closed"),
+            interface: None,
         };
         runtime_ui_visibility_allows(rules, None, Some(&gates))
     };
@@ -1817,6 +1818,7 @@ fn a_picture_shows_the_surfaces_that_its_take_asks_for() {
             twin_authored: true,
             perspective: None,
             gate: None,
+            interface: None,
         };
         runtime_ui_visibility_allows(rules, None, Some(&gates))
     };
@@ -1826,6 +1828,28 @@ fn a_picture_shows_the_surfaces_that_its_take_asks_for() {
         RuntimeUiAudience::Scene,
         RuntimeUiSurfaceOwner::System
     ));
+}
+
+#[test]
+fn a_surface_of_one_interface_is_hidden_in_the_other() {
+    use RuntimeUiInterface::{Full, Simple};
+    let shown = |surface, interface| {
+        let gates = RuntimeUiGates {
+            interface,
+            ..Default::default()
+        };
+        let rules = SurfaceRules {
+            owner: RuntimeUiSurfaceOwner::Workspace,
+            twin_authored: false,
+            perspective: None,
+            gate: None,
+            interface: surface,
+        };
+        runtime_ui_visibility_allows(rules, None, Some(&gates))
+    };
+    assert!(shown(None, Full) && shown(None, Simple));
+    assert!(shown(Some(Full), Full) && !shown(Some(Full), Simple));
+    assert!(shown(Some(Simple), Simple) && !shown(Some(Simple), Full));
 }
 
 #[test]

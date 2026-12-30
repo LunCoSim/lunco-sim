@@ -277,6 +277,10 @@ fn view(menu: &mut MenuRows, world: &World) {
     menu.menu(PERSPECTIVES, "Perspectives", |menu| {
         perspectives(menu, world);
     });
+    menu.item("simple", "Simple interface", |ctx| {
+        ctx.trigger(crate::simple_interface::ShowSimpleInterface { simple: true });
+    })
+    .hint("Show only the scene and a few controls, without menus and tabs");
     menu.item("reset_layout", "Reset Layout", |ctx| {
         ctx.trigger(ResetWorkspaceLayout {});
     })

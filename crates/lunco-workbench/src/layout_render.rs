@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// Whether the network session could not start, or was lost.
+fn session_failed(world: &World) -> bool {
+    world
+        .get_resource::<lunco_core_session::NetStatus>()
+        .and_then(crate::network::state)
+        .is_some_and(|(tone, _)| tone == crate::network::NetTone::Failed)
+}
+
 /// Whether the offline recorder takes pictures now and the interface is to stay
 /// out of them.
 pub(super) fn is_clean_capture(world: &World) -> bool {
@@ -140,9 +148,15 @@ pub(super) fn render_layout(
         needs_full_backdrop.then_some(theme.colors.mantle),
     );
 
-    // The title bar, `ui/menu_bar.html`, stands above the dock.
+    // The title bar, `ui/menu_bar.html`, stands above the dock. The simple
+    // interface leaves the whole window to the scene.
+    let simple = world
+        .resource::<crate::simple_interface::SimpleInterface>()
+        .shown();
     let mut body = ctx.viewport_rect();
-    body.min.y += theme.spacing.titlebar_height;
+    if !simple {
+        body.min.y += theme.spacing.titlebar_height;
+    }
     let mut viewport_ui = egui::Ui::new(
         ctx.clone(),
         egui::Id::unique("lunco_workbench_viewport"),
@@ -174,6 +188,9 @@ pub(super) fn render_layout(
                     .and_then(|workspace| workspace.active_twin)
                     .map(|twin| twin.raw()),
             );
+    // The simple interface has the strip only while it says that the session
+    // is broken.
+    let show_status_bar = show_status_bar && (!simple || session_failed(world));
     if show_status_bar {
         egui::Panel::bottom("lunco_workbench_status_bar")
             .frame(egui::Frame::NONE.fill(status_surface_fill))

@@ -180,7 +180,23 @@ stage_twins() {
     fi
     local default_entry=""
     [ -z "$default_path" ] || default_entry="$(printf '"default":"%s",' "$default_path")"
-    printf '{%s%s"scenes":[%s]}\n' "$connect_entry" "$default_entry" "$entries" > "$dist/scenes.json"
+
+    # A new user begins with the scene and a few controls; LC_INTERFACE=full
+    # offers every tool from the start.
+    local interface="${LC_INTERFACE:-simple}" interface_entry=""
+    [ "$interface" = full ] || interface_entry="$(printf '"interface":"%s",' "$interface")"
+    printf '{%s%s%s"scenes":[%s]}\n' "$connect_entry" "$interface_entry" "$default_entry" "$entries" > "$dist/scenes.json"
+
+    # The picture behind the loading steps shows the scene that the page opens:
+    # LC_PICTURE names it, and the demo scene has one of its own.
+    local picture="${LC_PICTURE:-}"
+    [ -n "$picture" ] || [ -n "$entries" ] || picture="$PROJECT_DIR/crates/lunco-web/web/pictures/crater_cup.webp"
+    local shown=null
+    if [ -n "$picture" ]; then
+        cp "$picture" "$dist/start.webp"
+        shown="'./start.webp'"
+    fi
+    sed -i "s|picture: startPicture(__LC_PICTURE__)|picture: startPicture($shown)|" "$dist/index.html"
     info "Wrote scenes.json (server: $connect; default scene: ${default_path:-none})"
 }
 
@@ -587,9 +603,13 @@ generate_bindings() {
     #   LC_TWIN_NAME=moonbase            dist name under assets/twins/
     #   LC_TWIN_SCENE=moonbase_scene.usda   scene file within the twin
     #   LC_TWIN_EXTRA="lab=lab.usda=/path/lab;…"  extra non-default scenes
+    #   LC_INTERFACE=full                every tool from the start (default: simple)
+    #   LC_PICTURE=/path/to/scene.webp   shown while the page opens its scene
     # Or edit dist/luncosim/scenes.json after the build.
     if [ "$binary" = "luncosim" ]; then
         stage_twins "$dist_dir"
+    else
+        sed -i "s|picture: startPicture(__LC_PICTURE__)|picture: startPicture(null)|" "$dist_dir/index.html"
     fi
 
     # Show output size

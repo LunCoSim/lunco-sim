@@ -364,7 +364,9 @@ pub(crate) fn avatar_escape_possession(
     }
     for (entity, intent) in q_avatar.iter() {
         if intent.just_pressed(&UserIntent::Cancel) {
-            commands.trigger(ReleaseControlSource { source: entity });
+            commands.trigger(ReleaseControlSource {
+                source: Some(entity),
+            });
         }
     }
 }

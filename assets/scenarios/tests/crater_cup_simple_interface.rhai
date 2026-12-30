@@ -1,0 +1,56 @@
+// @timing presentation
+// The simple interface: the scene, one button that drives a rover and leaves it,
+// and one that brings every tool. The menus, the navigation panel and the camera
+// status belong to the full interface only.
+// Run on the open Crater Cup demo with `RunScenarioAsset`.
+const TEST_SCENE = "scenes/luncosim/crater_cup.usda";
+const BAR = "workbench_menu_bar";
+
+fn simulation_dependencies(me, ctx) {
+    #{modelica_entities: [], entity_reads: [], entity_writes: [],
+      query_reads: ["GetReadiness", "NetworkStatus"], required_inputs: []}
+}
+
+fn shows(view, label) {
+    let button = ui_labelled(view, "button", label);
+    button != () && button.visible
+}
+fn is_empty(view) { ui_visible(view).is_empty() }
+fn driven() { all_of_type("rover").filter(|rover| is_controlled(rover.id)) }
+
+fn task(me, ctx) {
+    seq([
+        wait_until(|m| query("GetReadiness").ready),
+        ui_step("every tool", [
+            ui_do("ShowSimpleInterface", #{simple: false}),
+            ui_see("twin-navigation", "the navigation panel shows", |view| shows(view, "Drive")),
+            ui_see(BAR, "the menus show, without the way out of the simple interface",
+                |view| shows(view, "File") && !shows(view, "All tools")),
+            ui_see("visitor", "the first steps are hidden", |view| is_empty(view)),
+        ]),
+        ui_step("the simple interface", [
+            ui_do("ShowSimpleInterface", #{simple: true}),
+            ui_see("visitor", "one button drives a rover", |view| shows(view, "Drive a rover")),
+            ui_see(BAR, "the menus make place for one button",
+                |view| shows(view, "All tools") && !shows(view, "File")),
+            ui_see("twin-navigation", "the navigation panel is hidden", |view| is_empty(view)),
+            ui_see("camera-status", "the camera status is hidden", |view| is_empty(view)),
+        ]),
+        ui_step("driving", [
+            ui_press_label("visitor", "Drive a rover"),
+            wait_until(|m| !driven().is_empty()),
+            once(|m| { this.ui_check(driven().len() == 1, "one rover is driven: " + driven().map(|r| r.name)); }),
+            ui_press_label("visitor", "Leave the rover"),
+            wait_until(|m| driven().is_empty()),
+            ui_see("visitor", "the button drives again", |view| shows(view, "Drive a rover")),
+        ]),
+        ui_step("every tool again", [
+            // An offer never undoes the user's choice.
+            ui_press_label(BAR, "All tools"),
+            ui_do("OfferSimpleInterface", #{}),
+            ui_pause(30),
+            ui_see(BAR, "the menus stay", |view| shows(view, "File") && !shows(view, "All tools")),
+        ]),
+        ui_finish("CRATER CUP SIMPLE INTERFACE", "CRATER_CUP_SIMPLE_INTERFACE"),
+    ])
+}

@@ -82,6 +82,7 @@ mod recent_events;
 mod render;
 mod resource_preview;
 mod shell_menus;
+mod simple_interface;
 mod tab_menu;
 mod twin_settings;
 mod ui_refresh;
@@ -101,6 +102,7 @@ pub mod theme_command;
 pub use interface_scale::SetInterfaceScale;
 pub use menu_bar::{ChooseMenuEntry, InspectMenus};
 pub use recent_events::PostRecentEvent;
+pub use simple_interface::{OfferSimpleInterface, ShowSimpleInterface, SimpleInterface};
 pub use tab_menu::ChooseTabMenuItem;
 
 /// Desired pixel widths for the side / right dock panes. Read each
@@ -974,6 +976,7 @@ impl Plugin for WorkbenchPlugin {
                 tab_menu::install,
                 menu_bar::install,
                 shell_menus::install,
+                simple_interface::install,
                 network::install,
             ))
             .init_resource::<PendingPanelFocus>()

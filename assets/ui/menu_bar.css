@@ -12,6 +12,22 @@
   background-color: var(--dock-background);
 }
 
+/* The way out of the simple interface. */
+#bar-tools {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  height: 32px;
+  align-items: center;
+  padding: 0px 14px;
+  border-width: 1px;
+  border-color: var(--button-border);
+  border-radius: 16px;
+  background-color: var(--panel-background);
+}
+#bar-tools:hover, #bar-tools:focus { border-color: var(--accent-color); }
+#bar-tools text { font-size: var(--font-button); color: var(--text-color); -bevy-line-break: no-wrap; }
+
 #bar-left, #bar-right, #bar-menus, #bar-tabs, #bar-pickers, .bar-window {
   display: flex;
   flex-shrink: 0;

@@ -75,7 +75,9 @@ pub(crate) fn on_move_avatar_to_camera(
     if explicit {
         entity.try_insert(CameraPoseMode::Interactive);
     }
-    commands.trigger(ReleaseControlSource { source: avatar });
+    commands.trigger(ReleaseControlSource {
+        source: Some(avatar),
+    });
     commands.trigger(RequestLocalEmbodimentView);
     Ok(Ack::default())
 }
