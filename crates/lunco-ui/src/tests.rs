@@ -96,6 +96,8 @@ fn authored_data_source_publication_is_twin_scoped_typed_and_key_safe() {
     manifest_state.scopes.insert(
         Some(TwinId::new(41)),
         Ok(Some(RuntimeUiManifest {
+            mode: Default::default(),
+            keep: Vec::new(),
             _kind: lunco_twin::DocumentRole::RuntimeUi.kind().to_owned(),
             parts: Vec::new(),
             surfaces: vec![definition],
