@@ -385,7 +385,10 @@ pub(super) fn render_layout(
         }
     }
 
-    render_floating_panels(ctx, layout, world, theme, presentation_bounds);
+    // The simple interface has no panels over the scene.
+    if !simple {
+        render_floating_panels(ctx, layout, world, theme, presentation_bounds);
+    }
 
     // ── Empty-viewport placeholder ──────────────────────────────────
     // Drawn last so it sits on top of the (empty) 3D framebuffer. Only

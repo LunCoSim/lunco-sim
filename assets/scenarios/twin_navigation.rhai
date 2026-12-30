@@ -235,16 +235,17 @@ fn drive(vehicle) {
     this.plan=false;
     this.say("Driving "+this.name_of(vehicle)+". "+input_hint("cancel")+" leaves it.");
 }
-// The rover nearest to the middle of the view that nobody drives, or ().
+// The vehicle on wheels nearest to the middle of the view that nobody drives, or ().
 fn nearest_free_rover() {
     let held=query("NetworkStatus").control.map(|c| c.gid);
+    let free=[];
+    for e in list_entities() {
+        if e.control_bound && e.pos!=() && !held.contains(e.id) && this.order_kind(e.id)!=() {free.push(e);}
+    }
+    if free.is_empty() {return ();}
     let view=pivot_camera();
-    let free=|e| e.type=="rover" && !held.contains(e.id);
-    let rover=if view==() {
-        let rovers=list_entities().filter(free);
-        if rovers.is_empty() {()} else {rovers[0]}
-    } else {nearest_where(view.goal.pivot,free)};
-    if rover==() {()} else {rover.id}
+    if view==() {return free[0].id;}
+    min_by(free,|e| vlen(vsub(e.pos,view.goal.pivot))).id
 }
 // Possession ended (the cancel key, the vehicle's own panel or another program): the view goes back to where it was.
 fn released() {
