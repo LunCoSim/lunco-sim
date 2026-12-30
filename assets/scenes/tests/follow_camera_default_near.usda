@@ -12,9 +12,4 @@ over "FollowCameraVehicleOverlap"
     {
         float2 clippingRange = None
     }
-
-    over "Scenario"
-    {
-        custom double lunco:param:fits_at_wall = 0
-    }
 }

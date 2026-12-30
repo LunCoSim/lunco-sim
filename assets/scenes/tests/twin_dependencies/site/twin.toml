@@ -8,6 +8,15 @@ default_scene = "runner.usda"
 # Never loaded: validation reports the name it uses without declaring it.
 scenes = ["undeclared.usda"]
 
+# `LanderTank` uses a class of the file beside it. `Undeclared` names no
+# dependency: the scene asks for it and gets an error.
+[modelica]
+paths = []
+externals = [
+    { name = "Lander", path = "twin://lander/models" },
+    { name = "Undeclared", path = "twin://motor/models" },
+]
+
 # Two Twins this scene uses. `griffin` calls another Twin `engine`: a name
 # belongs to the Twin that declares it.
 [[dependencies]]

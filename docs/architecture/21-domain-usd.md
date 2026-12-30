@@ -478,7 +478,7 @@ complete inactive Bevy `Camera3d` pipeline (see [`17-view-and-intent.md §6`](17
 | Attribute | Meaning |
 |---|---|
 | `float focalLength`, `float verticalAperture` | vertical FOV = `2·atan(verticalAperture / (2·focalLength))` |
-| `float2 clippingRange` | near / far planes |
+| `float2 clippingRange` | near / far planes; without it an avatar camera is drawn from at most 0.1 m, other cameras from USD's fallback of 1 unit |
 | `token projection` | `perspective` (default) or `orthographic` |
 | `float fStop`, `float focusDistance` | depth of field: an `fStop` above 0 opens the lens (0, the schema's fallback, is a pinhole) and `focusDistance` (stage units) is the plane that stays sharp |
 | `double3 lunco:cameraLookAt` (`LunCoCameraAPI`) | aim the camera at this point (parent-local); overrides authored rotation |

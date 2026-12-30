@@ -8,10 +8,11 @@
 
 def Xform "VertexShadowAlignment" (
     kind = "assembly"
-    prepend apiSchemas = ["LunCoEpochAPI"]
+    prepend apiSchemas = ["LunCoEpochAPI", "LunCoAtmosphereAPI"]
 )
 {
     double lunco:time:epochJd = 2461302.91528
+    bool lunco:atmosphere:enabled = false
     def Scope "Test" (
         prepend apiSchemas = ["LunCoProgramAPI"]
     )

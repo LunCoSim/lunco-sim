@@ -2632,6 +2632,51 @@ mod tests {
         );
     }
 
+    /// Hiding the body's prim and showing it again both run the reconciler
+    /// while the camera stands still, so the globe goes and comes back.
+    #[test]
+    fn hiding_and_showing_a_body_prim_both_wake_its_globe() {
+        #[derive(Resource, Default)]
+        struct Runs(u32);
+
+        let mut app = App::new();
+        app.init_resource::<GlobeLodBudget>()
+            .init_resource::<SceneViewport>()
+            .init_resource::<Runs>()
+            .add_systems(
+                Update,
+                (|mut runs: ResMut<Runs>| runs.0 += 1).run_if(globe_lod_update_due),
+            );
+        let prim = app.world_mut().spawn(InheritedVisibility::VISIBLE).id();
+        app.world_mut().spawn(GlobeLod {
+            radius_m: 1.0,
+            surface_grid: Entity::PLACEHOLDER,
+            look: lunco_materials::ShaderLook::new("shaders/blueprint.wesl"),
+            authored_look_source: Some(prim),
+            res: 8,
+            max_lod: 1,
+            lod_distance_factor: 1.0,
+        });
+        let runs = |app: &mut App| {
+            app.update();
+            app.world().resource::<Runs>().0
+        };
+        runs(&mut app);
+        let resting = runs(&mut app);
+        assert_eq!(runs(&mut app), resting, "nothing changed");
+        for (shown, state) in [(false, "hidden"), (true, "shown again")] {
+            let before = runs(&mut app);
+            *app.world_mut()
+                .get_mut::<InheritedVisibility>(prim)
+                .expect("the prim is live") = if shown {
+                InheritedVisibility::VISIBLE
+            } else {
+                InheritedVisibility::HIDDEN
+            };
+            assert_eq!(runs(&mut app), before + 1, "the body's prim is {state}");
+        }
+    }
+
     #[test]
     fn a_missing_refined_branch_requires_a_coarse_cover() {
         let body = Entity::PLACEHOLDER;

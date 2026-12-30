@@ -1,101 +1,149 @@
 // @timing presentation
-// Near-ground movement crosses a native render-origin cell in both directions.
+// Near-ground movement crosses a grid cell border in both directions, and goes
+// far enough each way for the render origin to recenter on the camera.
+// The window owns the camera's terrain cover and the drawn frame, so both are
+// requested from it.
 import "lunco://scripting/tests/lib/terrain_camera.rhai" as terrain_camera;
-const TEST_KIND = "graphics";
+const TEST_KIND = "editor";
+const AVATAR = "/CameraRebaseTerrain/Avatar";
+const START_S = 60.0;
+// More than twice the origin's reach, so a leg recenters it wherever it starts.
+const TRAVEL_M = 150.0;
+const TRAVEL_S = 30.0;
+// RENDER_ORIGIN_REACH_M, and what the camera travels before a slow frame ends.
+const ORIGIN_REACH_M = 64.0;
+const ORIGIN_SLACK_M = 16.0;
+const SETTLE_S = 15.0;
+const MAXIMUM_DRIFT_M = 0.02;
 
-fn simulation_dependencies(me, params) {
-    #{ modelica_entities: [], entity_reads: [params.avatar_id], entity_writes: [],
-       query_reads: ["TerrainLodStatus", "SceneCameraAudit"], required_inputs: [] }
+fn simulation_dependencies(me, ctx) {
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: [], required_inputs: [] }
 }
 
-fn render_position(camera) {
-    let result = ();
-    for row in query("SceneCameraAudit", #{}).candidates {
-        if row.entity == camera {
-            if result != () { throw "rebase camera identity is ambiguous"; }
-            result = row.world_translation;
-        }
-    }
-    if result == () { throw "rebase camera has no native transform"; }
-    result
-}
-
-fn on_start(me, params) {
-    let status = query("TerrainLodStatus", #{});
-    this.camera = status.viewport_camera;
-    let view = terrain_camera::main_cover(status, this.camera, ());
-    if view == () || !view.ready { throw "rebase gate requires its settled camera cover"; }
-    this.source = view.source;
-    this.avatar = params.avatar_id;
-    this.start = view.position_local_m;
-    this.previous = this.start;
-    this.previous_render = render_position(this.camera);
-    this.minimum_clearance = view.clearance_m;
-    this.maximum_drift = 0.0;
-    this.jumped = false;
-    this.phase = 0;
-    this.done = false;
+fn on_start(me, ctx) {
+    this.avatar = find_path(AVATAR);
+    this.reads = ();
+    this.phase = "settle";
+    this.checks = [];
     this.started = clock_snapshot().wall_elapsed_s;
-    this.checks = [t_true(abs(view.clearance_m - params.clearance_m)
-        <= params.clearance_tolerance_m, "rebase starts at camera-scale clearance")];
-    cmd("SimulateIntent", #{intent: "right", held: true, target: this.avatar});
 }
 
-fn on_tick(me, params) {
-    if this.done { return; }
-    let status = query("TerrainLodStatus", #{});
-    let view = terrain_camera::main_cover(status, this.camera, this.source);
-    if view == () { throw "rebase gate lost its exact output/source"; }
-    let p = view.position_local_m;
-    let rendered = render_position(this.camera);
-    this.jumped = this.jumped
-        || abs((rendered[0] - this.previous_render[0]) - (p[0] - this.previous[0])) > 1000.0;
-    this.previous = p;
-    this.previous_render = rendered;
-    this.minimum_clearance = min(this.minimum_clearance, view.clearance_m);
-    this.maximum_drift = max(this.maximum_drift, abs(p[1] - this.start[1]));
-    let elapsed = clock_snapshot().wall_elapsed_s - this.started;
-    if this.phase == 0 {
-        if elapsed < 2.0 { return; }
-        cmd("SimulateIntent", #{intent: "right", held: false, target: this.avatar});
-        this.checks.push(t_true(p[0] - this.start[0] > 10.0,
-            "near-ground camera moves across the positive cell boundary"));
-        this.checks.push(t_true(this.jumped, "native render origin rebases during positive travel"));
-        this.turn = p;
-        this.jumped = false;
-        this.phase = 1;
-        this.started = clock_snapshot().wall_elapsed_s;
-        cmd("SimulateIntent", #{intent: "left", held: true, target: this.avatar});
-        return;
+// The camera's cover and its drawn position, or `()` while an answer is pending.
+fn observe() {
+    if this.reads == () {
+        this.reads = #{
+            status: request_query("TerrainLodStatus", #{}),
+            drawn: request_query("ReadPresentationComponent",
+                #{ paths: [AVATAR], component: "GlobalTransform", drawn: false })
+        };
+        return ();
     }
-    if this.phase == 1 {
-        if elapsed < 2.0 { return; }
-        cmd("SimulateIntent", #{intent: "left", held: false, target: this.avatar});
-        this.checks.push(t_true(this.turn[0] - p[0] > 10.0,
-            "near-ground camera moves across the negative cell boundary"));
-        this.checks.push(t_true(this.jumped, "native render origin rebases during negative travel"));
-        this.phase = 2;
-        this.started = clock_snapshot().wall_elapsed_s;
-        return;
-    }
-    if !view.ready || status.stream.pending != 0 {
-        if elapsed <= 15.0 { return; }
-    }
-    this.checks.push(t_true(this.minimum_clearance >= params.clearance_m - params.clearance_tolerance_m,
-        "both rebases preserve source clearance"));
-    this.checks.push(t_true(this.maximum_drift <= params.maximum_lateral_altitude_drift_m,
-        "both rebases preserve the declared lateral altitude bound"));
-    this.checks.push(t_true(view.ready && status.stream.pending == 0,
-        "the latest camera cover settles after both rebases"));
-    this.done = true;
-    print("rebase start=" + this.start + " turn=" + this.turn + " end=" + p
-        + " minimum_clearance_m=" + this.minimum_clearance + " maximum_drift_m=" + this.maximum_drift);
+    let status = query_answer(this.reads.status);
+    let drawn = query_answer(this.reads.drawn);
+    if status.status == "pending" || drawn.status == "pending" { return (); }
+    this.reads = ();
+    if status.ok != true { throw "the window did not answer TerrainLodStatus: " + status; }
+    status = status.data;
+    let view = terrain_camera::main_cover(status, status.viewport_camera, ());
+    let affine = if drawn.ok == true { drawn.data[AVATAR] } else { () };
+    if view == () || affine == () { return (); }
+    #{ status: status, view: view, drawn_x: affine[9] }
+}
+
+fn hold(intent, held) {
+    let result = cmd("SimulateIntent", #{ intent: intent, held: held, target: this.avatar });
+    if result == () || result.ok != true { throw intent + " was rejected: " + result; }
+}
+
+fn begin(phase) {
+    this.phase = phase;
+    this.jumped = false;
+    this.leg_start = this.previous.view.position_local_m[0];
+    this.started = clock_snapshot().wall_elapsed_s;
+}
+
+// Whether the leg is over: the camera has gone the distance, or the time is up.
+fn leg_over(now, sign, elapsed) {
+    (now.view.position_local_m[0] - this.leg_start) * sign >= TRAVEL_M || elapsed > TRAVEL_S
+}
+
+fn end_leg(now, direction) {
+    let travelled = (now.view.position_local_m[0] - this.leg_start) * direction.sign;
+    this.checks += [
+        t_true(travelled >= TRAVEL_M,
+            "near-ground camera crosses the " + direction.name + " cell border: " + travelled + " m"),
+        t_true(this.jumped, "the render origin recenters during " + direction.name + " travel")];
+}
+
+fn finish() {
+    this.phase = "done";
     report_verdict(this.checks, "CAMERA TERRAIN REBASE", "CAMERA_TERRAIN_REBASE");
 }
 
-fn on_stop(me, params) {
+fn on_tick(me, ctx) {
+    if this.phase == "done" { return; }
+    let elapsed = clock_snapshot().wall_elapsed_s - this.started;
+    if this.phase == "settle" && elapsed > START_S {
+        this.checks.push(t_true(false, "the camera cover settles within " + START_S + " s"));
+        this.finish();
+        return;
+    }
+    let now = this.observe();
+    if now == () { return; }
+    let view = now.view;
+    let settled = view.ready && now.status.stream.pending == 0;
+    if this.phase == "settle" {
+        if !settled { return; }
+        // The camera may rest on its envelope, and never inside it.
+        this.floor = view.collision_radius_m + view.collision_skin_m;
+        this.tolerance = max(0.005, 4.0 * get(this.avatar, "CameraCollisionEnvelope.sweep_tolerance_m"));
+        this.checks.push(t_true(abs(view.clearance_m - this.floor) <= this.tolerance,
+            "rebase starts at camera-scale clearance: " + view.clearance_m));
+        this.start = view.position_local_m;
+        this.minimum = view.clearance_m;
+        this.drift = 0.0;
+        this.farthest = abs(now.drawn_x);
+        this.previous = now;
+        this.begin("positive");
+        this.hold("right", true);
+        return;
+    }
+    let step = view.position_local_m[0] - this.previous.view.position_local_m[0];
+    this.jumped = this.jumped || abs((now.drawn_x - this.previous.drawn_x) - step) > ORIGIN_REACH_M / 2.0;
+    this.farthest = max(this.farthest, abs(now.drawn_x));
+    this.previous = now;
+    this.minimum = min(this.minimum, view.clearance_m);
+    this.drift = max(this.drift, abs(view.position_local_m[1] - this.start[1]));
+    if this.phase == "positive" {
+        if !this.leg_over(now, 1.0, elapsed) { return; }
+        this.hold("right", false);
+        this.end_leg(now, #{ name: "positive", sign: 1.0 });
+        this.begin("negative");
+        this.hold("left", true);
+        return;
+    }
+    if this.phase == "negative" {
+        if !this.leg_over(now, -1.0, elapsed) { return; }
+        this.hold("left", false);
+        this.end_leg(now, #{ name: "negative", sign: -1.0 });
+        this.begin("rest");
+        return;
+    }
+    if !settled && elapsed <= SETTLE_S { return; }
+    this.checks += [
+        t_true(this.minimum >= this.floor - this.tolerance,
+            "both rebases preserve source clearance: " + this.minimum),
+        t_true(this.drift <= MAXIMUM_DRIFT_M,
+            "both rebases preserve the lateral altitude bound: " + this.drift),
+        t_true(this.farthest <= ORIGIN_REACH_M + ORIGIN_SLACK_M,
+            "the camera is always drawn near the render origin: " + this.farthest + " m"),
+        t_true(settled, "the latest camera cover settles after both rebases")];
+    this.finish();
+}
+
+fn on_stop(me, ctx) {
     if this.avatar == () { return; }
     for intent in ["right", "left"] {
-        cmd("SimulateIntent", #{intent: intent, held: false, target: this.avatar});
+        cmd("SimulateIntent", #{ intent: intent, held: false, target: this.avatar });
     }
 }

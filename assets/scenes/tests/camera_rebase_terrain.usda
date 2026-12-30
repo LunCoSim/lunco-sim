@@ -10,6 +10,13 @@ def Xform "CameraRebaseTerrain" (
     prepend references = @lunco://scenes/tests/camera_flat_terrain.usda@</CameraFlatTerrain>
 )
 {
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/camera_terrain_rebase.rhai@
+    }
     over "Terrain"
     {
         over "DEM"

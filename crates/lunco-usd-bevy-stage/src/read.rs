@@ -217,10 +217,10 @@ pub trait UsdRead {
         None
     }
 
-    /// Whether a composed attribute has an authored default or time-sample
-    /// opinion in any contributing layer. This deliberately inspects the
-    /// authored prim stack rather than the resolved value, because a schema
-    /// fallback must not be mistaken for a scene override.
+    /// Whether a layer authors a value for the composed attribute (OpenUSD
+    /// `UsdAttribute::HasAuthoredValue`). A schema fallback is not a value a
+    /// scene authored, and neither is a block (`= None`), which returns the
+    /// attribute to that fallback.
     fn has_authored_attribute(&self, _prim: &SdfPath, _name: &str) -> bool {
         false
     }
@@ -1692,7 +1692,7 @@ impl UsdRead for StageView<'_> {
             .expect("validated USD path")
             .attribute(name)
             .resolve_info()
-            .map(|info| info.has_authored_value_opinion())
+            .map(|info| info.has_authored_value())
             .unwrap_or(false)
     }
 
@@ -2600,6 +2600,31 @@ mod asset_identifier_tests {
                 lunco_assets_core::asset_path::AssetReference::Native(identifier)
             ])
         );
+    }
+
+    /// A block unsets the weaker value, so neither reader reports it as authored.
+    #[test]
+    fn a_blocked_value_is_not_authored() {
+        let recipe = lunco_usd_compose::recipe::StageRecipe::from_source(
+            "camera.usda",
+            "#usda 1.0\ndef Camera \"Set\" { float2 clippingRange = (2, 9) }\n\
+             def Camera \"Blocked\" (prepend references = </Set>) { float2 clippingRange = None }\n",
+        );
+        let plan = crate::UsdStageProjectionPlan::from_recipe(&recipe).unwrap();
+        let live = crate::canonical::CanonicalStage::from_recipe(&recipe).unwrap();
+        for (path, authored) in [("/Set", true), ("/Blocked", false)] {
+            let prim = SdfPath::new(path).unwrap();
+            assert_eq!(
+                UsdRead::has_authored_attribute(&plan, &prim, "clippingRange"),
+                authored,
+                "prepared {path}"
+            );
+            assert_eq!(
+                UsdRead::has_authored_attribute(&live.view(), &prim, "clippingRange"),
+                authored,
+                "live {path}"
+            );
+        }
     }
 
     #[test]
