@@ -20,13 +20,13 @@ rg -n "^ *(model|function|block|connector) " assets/models/LunCo   # Modelica cl
 | Package | Classes to start from |
 |---|---|
 | `Actuation` | `WrenchAllocator` splits a body force and torque over any set of bounded actuators; `SignedTorqueAllocator` over paired one-sided ones |
-| `Aerodynamics` | `SlenderBodyDrag`: drag of a long body at any angle, from a Mach table and cross-flow; `tableValue` |
+| `Aerodynamics` | `SlenderBodyDrag`: drag of a long body at any angle, from a Mach table and cross-flow, and damping when it turns; `ControlSurfaces`: torque and force of fins or flaps; `tableValue` |
 | `Atmosphere` | `standardAtmosphere1976`, `speedOfSound1976` (-5 to 120 km); `marsAtmosphere`, `marsSpeedOfSound` (0 to 60 km); `windPowerLaw`. A height outside the range stops the run |
 | `Comms` | `CommsLink` (Friis budget and telemetry queue), `Transmitter`, `AntennaGain`, `BoundedDataStore`, `DataBuffer` |
 | `Effects` | State that the volume shaders draw; no force on anything. `EntryShockLayer`, `HeatShieldTile`, `CloudGrowth`, `GroundCloud`, `VentPuff`, `ColdWallFog`, `VacuumDust` |
 | `Electrical` | `Pin`, `Battery`, `SolarPanel`, `SolarChargeController`, `DCMotor`, `RegulatedLoad`, `EquipmentLoad`, `OnboardComputer`, `CameraPayload`, `HeadlightController`, `IdealVoltageSource` |
 | `Flight` | `PlanetFixedFlight`: a point mass in axes that turn with the planet |
-| `GNC` | `PoweredDescentGuidance`, `GravityTurnGuidance`, `PositionPID3D`, `PropellantLimitedHop`, `LanderNavigation`, `LanderPID`, `ThrusterMapper`; `PIDAxis` and `AccelerationLimiter` as blocks |
+| `GNC` | `GatedLandingGuidance` (braking burn, gate, descent, cutoff), `PoweredDescentGuidance`, `GravityTurnGuidance`, `PositionPID3D`, `PropellantLimitedHop`, `LanderNavigation`, `LanderPID`, `ThrusterMapper`; `PIDAxis` and `AccelerationLimiter` as blocks |
 | `Geometry` | `Segment3D`, `CoincidentPointTranslation3D`: relations for design constraints |
 | `Interfaces` | `PrecisionBoundary` between `double` and `float` ports |
 | `Manipulation` | `RoboticHandController` |
@@ -36,7 +36,7 @@ rg -n "^ *(model|function|block|connector) " assets/models/LunCo   # Modelica cl
 | `Orbits` | `SecularOrbit` (closed form with J2 drift), `OrbitDynamics` (integrated), `EarthOrbitForces`, `FixedStepOrbit`; `gravity`, `stateFromElements`, `elementsFromState`, `sunPosition`, `moonPosition` |
 | `Pointing` | `AntennaTracker`, `SunTracker`, `SunAcquisition`, `DishPattern`, `ReactionWheel`, `ServoAxis`, `RateIntegrator` |
 | `Process` | Units that work in steps: `StateMachine`, `BatchMachine`, `Buffer`, `StepLoad`, `SampledSensor`; `Examples.RegolithOxygenPlant` |
-| `Propulsion` | `PropellantTank`, `PressureFedValve`, `PressureFedCombustionChamber`, `CombustionChamber`, `Turbopump`, `BellNozzle`, `NozzleWallThermal`, `RCSJet`, `RCSThruster`, `RCSFlowAggregator`, `PropellantStatus`; `PlumePhotometry` and `PlumeSurfaceInteraction` for what is seen |
+| `Propulsion` | `PropellantTank`, `PressureFedValve`, `PressureFedCombustionChamber`, `CombustionChamber`, `GimballedCluster` (a stage's engines as one force), `Turbopump`, `BellNozzle`, `NozzleWallThermal`, `RCSJet`, `RCSThruster`, `RCSFlowAggregator`, `PropellantStatus`; `PlumePhotometry` and `PlumeSurfaceInteraction` for what is seen |
 | `Sensors` | `IMUSensor`, `Altimeter`, `AttitudeReference`, `StarTracker`, `SunSensor`, `TouchdownSensor`, `EncoderSensor`, `ThermalSensor`, `ElectricalSensor`, `PowerEnergyMeter`, `FilteredSignal`, `FilteredDerivative`, `FrameVectorTransform`; `SoilProbe` is an Arduino soil probe |
 | `Soil` | `WaterBucket` or `LayeredColumn` for stored water, `DripEmitter`, `WateringDose`, `MoistureSensor` |
 | `Storage` | `CryoTank`, `MassMemory` |

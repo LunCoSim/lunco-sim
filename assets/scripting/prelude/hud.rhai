@@ -84,6 +84,37 @@ fn objectives_hud(hud, list)   { cmd("SetObjectives", #{ hud: hud, text: __objec
 fn clear_objectives()          { cmd("SetObjectives", #{ text: "" }) }
 fn clear_objectives(hud)       { objectives_hud(hud, []) }
 
+/// A number as text with `digits` decimals, always all of them, so a value on a
+/// panel keeps its width: `fixed_text(1.5, 2)` is "1.50". `()` gives "-".
+/// `digits` is 0 to 9. A number too large to round this way, or not a number, is
+/// shown as it is.
+fn fixed_text(value, digits) {
+    if value == () { return "-"; }
+    if digits < 0 || digits > 9 { throw "fixed_text takes 0 to 9 digits, not " + digits; }
+    let scale = 1;
+    for i in 0..digits { scale *= 10; }
+    let scaled = (value * 1.0).abs() * scale;
+    if !(scaled < 9.0e15) { return "" + value; }
+    let units = scaled.round().to_int();
+    let text = "" + units / scale;
+    if digits > 0 {
+        let part = "" + units % scale;
+        while part.len() < digits { part = "0" + part; }
+        text += "." + part;
+    }
+    if value < 0.0 && units > 0 { "-" + text } else { text }
+}
+
+/// Seconds since liftoff, or since any other zero, as "T+01:02:03"; before it,
+/// "T-00:00:10". Whole seconds, cut off. `()` gives "-".
+fn mission_clock(seconds) {
+    if seconds == () { return "-"; }
+    let whole = (seconds * 1.0).abs().floor().to_int();
+    let two = |n| if n < 10 { "0" + n } else { "" + n };
+    (if seconds < 0.0 { "T-" } else { "T+" })
+        + two.call(whole / 3600) + ":" + two.call(whole / 60 % 60) + ":" + two.call(whole % 60)
+}
+
 /// Replace the guided HUD action row. Each `actions` entry has `id`, `label`,
 /// and `enabled`; button presses dispatch the id to one registered one-arg
 /// Rhai tool hook. An empty list removes the row.

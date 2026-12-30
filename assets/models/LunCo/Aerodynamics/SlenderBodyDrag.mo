@@ -11,6 +11,7 @@ model SlenderBodyDrag "Drag of a slender body: a Mach table along it, cross-flow
   parameter Real side_area(unit = "m2") = diameter*length "Area shown broadside to the flow; add fins and flaps here";
   parameter Real crossflow_drag = 0.7 "Drag coefficient of the hull broadside: a smooth cylinder above a Reynolds number of 3.5e6 (Roshko 1961, J. Fluid Mech. 10, 345). 1.2 below 2e5";
   parameter Real pressure_centre(unit = "m") = 0.0 "Centre of the cross-flow pressure, ahead of the centre of mass along the nose. Default: at the centre of mass, assumption";
+  parameter Real turning_damping = 1.0 "Factor on the torque that slows a turning body; 0 leaves it out";
   // The axial drag table: five rows of Mach number and drag coefficient, with
   // straight lines between them and the end values outside. Default: a stage that
   // descends engines first, read by eye to about 0.05 from the curve "Super Heavy
@@ -40,6 +41,9 @@ model SlenderBodyDrag "Drag of a slender body: a Mach table along it, cross-flow
   input Real velocity_x(unit = "m/s") = 0.0 "Velocity of the centre of mass in world axes: the rigid body's velocity_x";
   input Real velocity_y(unit = "m/s") = 0.0;
   input Real velocity_z(unit = "m/s") = 0.0;
+  input Real rate_x(unit = "rad/s") = 0.0 "Turning rate in world axes: the rigid body's angular velocity. Left at zero, turning costs nothing";
+  input Real rate_y(unit = "rad/s") = 0.0;
+  input Real rate_z(unit = "rad/s") = 0.0;
   input Real wind_x(unit = "m/s") = 0.0 "Wind at the reference height in world axes, the way the air moves";
   input Real wind_y(unit = "m/s") = 0.0;
   input Real wind_z(unit = "m/s") = 0.0;
@@ -54,6 +58,8 @@ model SlenderBodyDrag "Drag of a slender body: a Mach table along it, cross-flow
   output Real airspeed(unit = "m/s") "Speed through the air";
   output Real mach "Speed through the air over the speed of sound";
   output Real dynamic_pressure(unit = "Pa");
+  output Real dynamic_pressure_along(unit = "Pa") "Of the flow along the nose alone: what grid fins work in";
+  output Real dynamic_pressure_across(unit = "Pa") "Of the flow across the body alone: what the flaps of a body that falls broadside work in";
   output Real angle_of_attack(unit = "deg") "Between the nose and the motion through the air: 0 nose first, 180 tail first. Without meaning while the air stands still against the body";
 protected
   constant Real pi = 3.141592653589793;
@@ -69,9 +75,11 @@ protected
   Real axial_resistance "Axial force per speed along the nose, N.s/m";
   Real cross_resistance "Cross-flow force per speed across the body, N.s/m";
   Real cross_x, cross_y, cross_z "Cross-flow force, N";
+  Real damping "Torque per turning rate across the nose, N.m.s";
+  Real roll_rate "Turning rate about the nose, rad/s";
 equation
-  assert(diameter > 0.0 and length > 0.0 and side_area >= 0.0 and crossflow_drag >= 0.0,
-    "SlenderBodyDrag requires a positive diameter and length, and a nonnegative side area and cross-flow drag coefficient");
+  assert(diameter > 0.0 and length > 0.0 and side_area >= 0.0 and crossflow_drag >= 0.0 and turning_damping >= 0.0,
+    "SlenderBodyDrag requires a positive diameter and length, and a nonnegative side area, cross-flow drag coefficient and turning damping");
   assert(mach_1 < mach_2 and mach_2 < mach_3 and mach_3 < mach_4 and mach_4 < mach_5,
     "SlenderBodyDrag requires rising Mach numbers in its axial drag table");
   assert(noEvent(density >= 0.0 and sound_speed > 0.0),
@@ -94,6 +102,8 @@ equation
   across_y = air_y - along*nose_y;
   across_z = air_z - along*nose_z;
   across = sqrt(across_x^2 + across_y^2 + across_z^2 + still);
+  dynamic_pressure_along = 0.5*density*along^2;
+  dynamic_pressure_across = 0.5*density*across^2;
   angle_of_attack = atan2(across, along)*180/pi;
 
   axial_drag = LunCo.Aerodynamics.tableValue({mach_1, mach_2, mach_3, mach_4, mach_5},
@@ -108,7 +118,14 @@ equation
   force_z = -axial_resistance*along*nose_z + cross_z;
   // The axial force acts along the hull's axis, through the centre of mass. The
   // cross-flow force acts pressure_centre ahead of it: torque = arm x force.
-  torque_x = pressure_centre*(nose_y*cross_z - nose_z*cross_y);
-  torque_y = pressure_centre*(nose_z*cross_x - nose_x*cross_z);
-  torque_z = pressure_centre*(nose_x*cross_y - nose_y*cross_x);
+  // The ends of a turning hull move through the air sideways, and the cross-flow on
+  // them slows the turning. For a hull that flies broadside the sum over its length is
+  // density*crossflow_drag*diameter*length^3/12*speed. At a small angle to the flow it
+  // is smaller; a quarter of it at every angle, and a twentieth of that about the nose,
+  // is an estimate.
+  damping = turning_damping*0.25*density*crossflow_drag*diameter*length^3/12*airspeed;
+  roll_rate = rate_x*nose_x + rate_y*nose_y + rate_z*nose_z;
+  torque_x = pressure_centre*(nose_y*cross_z - nose_z*cross_y) - damping*(rate_x - 0.95*roll_rate*nose_x);
+  torque_y = pressure_centre*(nose_z*cross_x - nose_x*cross_z) - damping*(rate_y - 0.95*roll_rate*nose_y);
+  torque_z = pressure_centre*(nose_x*cross_y - nose_y*cross_x) - damping*(rate_z - 0.95*roll_rate*nose_z);
 end SlenderBodyDrag;

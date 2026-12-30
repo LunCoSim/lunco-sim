@@ -1,0 +1,51 @@
+#usda 1.0
+(
+    defaultPrim = "StageParts"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "StageParts" (
+    doc = "The engine cluster, the control surfaces and the damping of a turning hull against numbers worked out by hand, and the script helpers that show such numbers."
+)
+{
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def Scope "Cluster" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Propulsion/Examples/ClusterBurn.mo@
+        custom double outputs:thrust = 0.0
+        custom double outputs:out_thrust = 0.0
+        custom double outputs:out_gimbal_deg = 0.0
+        custom double outputs:out_torque_x = 0.0
+        custom double outputs:out_torque_y = 0.0
+        custom double outputs:out_torque_z = 0.0
+        custom double outputs:dry_thrust = 0.0
+        custom double outputs:dry_propellant = 0.0
+        custom double outputs:burnt = 0.0
+        custom double outputs:burnt_by_impulse = 0.0
+        custom double outputs:mass_gap = 0.0
+    }
+    def Scope "Steering" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Aerodynamics/Examples/SteeringCases.mo@
+        custom double outputs:worst = 1.0
+        custom double outputs:no_air = 1.0
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/stage_parts.rhai@
+    }
+}

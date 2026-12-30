@@ -12,5 +12,8 @@ equations that can be checked. A number typed into a script is neither.</p>
 <p>Nothing here runs per frame: a nozzle's shape does not change while the engine burns.
 These are design quantities, evaluated from their inputs — which is also why the shape
 math does not belong in a rhai actuator ticking 25 times a second.</p>
+
+<p><code>GimballedCluster</code> is the other kind: all of a stage's engines as one force
+while they burn, with start-up, throttle, gimbal, engines that fail, propellant and mass.</p>
 </html>"));
 end Propulsion;

@@ -10,6 +10,7 @@ Turbopump
 PressureFedValve
 CombustionChamber
 PressureFedCombustionChamber
+GimballedCluster
 PropellantStatus
 supersonicExitMach
 freeJetExitState

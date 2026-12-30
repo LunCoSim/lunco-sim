@@ -29,6 +29,10 @@ rename the vehicle. A tutorial model can be too simple for production.
 Shipped lander: `assets/models/Lander.mo`, `assets/scenarios/lander_subsystems.rhai`,
 `assets/vessels/landers/descent_lander.usda`, used by `assets/scenes/luncosim/lander_ops.usda`.
 
+For a rocket stage that lands on its own, start from the library: `LunCo.GNC.GatedLandingGuidance` (braking burn,
+gate, descent, cutoff), `LunCo.Propulsion.GimballedCluster` (its engines) and `LunCo.Aerodynamics.ControlSurfaces`
+(fins and flaps in air). `assets/models/LunCo/GNC/Examples/LanderInFlight.mo` wires guidance and engines together.
+
 Before you debug equations, use `model_context`, `readiness_report`, `port_graph` and
 `wiring_plan` to check topology and endpoint types
 ([guide](../../docs/scripting-guide.md#model-and-assembly-authoring-human-and-ai)).
