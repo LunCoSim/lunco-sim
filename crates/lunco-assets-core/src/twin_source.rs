@@ -489,16 +489,9 @@ impl TwinRootRegistry {
         self.roots.get(self.authority(address, false)?)
     }
 
-    /// Drop every mount that is neither opened itself nor used by an opened
-    /// one, and return their authorities.
-    fn retire_unused(&mut self) -> Vec<String> {
+    /// These mounts and every one that they use, directly or in turn.
+    fn used_from(&self, mut pending: Vec<String>) -> HashSet<String> {
         let mut used = HashSet::new();
-        let mut pending = self
-            .roots
-            .iter()
-            .filter(|(_, mount)| mount.opened)
-            .map(|(authority, _)| authority.clone())
-            .collect::<Vec<_>>();
         while let Some(authority) = pending.pop() {
             if let Some(mount) = self.roots.get(&authority)
                 && used.insert(authority)
@@ -506,6 +499,19 @@ impl TwinRootRegistry {
                 pending.extend(mount.dependencies.values().cloned());
             }
         }
+        used
+    }
+
+    /// Drop every mount that is neither opened itself nor used by an opened
+    /// one, and return their authorities.
+    fn retire_unused(&mut self) -> Vec<String> {
+        let used = self.used_from(
+            self.roots
+                .iter()
+                .filter(|(_, mount)| mount.opened)
+                .map(|(authority, _)| authority.clone())
+                .collect(),
+        );
         let retired = self
             .roots
             .keys()
@@ -892,6 +898,19 @@ impl TwinRoots {
             .checked_add(1)
             .ok_or(TwinRootsError::RegistryExhausted)?;
         Ok(failed)
+    }
+
+    /// Whether the mount `owner` is `authority` or uses it, directly or through
+    /// another dependency.
+    pub fn uses(&self, owner: &str, authority: &str) -> Result<bool, TwinRootsError> {
+        self.registry
+            .read()
+            .map(|registry| {
+                registry
+                    .used_from(vec![owner.to_owned()])
+                    .contains(authority)
+            })
+            .map_err(|_| TwinRootsError::RegistryPoisoned)
     }
 
     /// The name of the Twin that owns `file` when it is mounted only because an
@@ -2043,6 +2062,13 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(roots.dependency_authorities().unwrap().contains(&used));
+        let in_turn = roots
+            .authority_for_address(&format!("{authority}+lander+engine"))
+            .unwrap()
+            .unwrap();
+        assert!(roots.uses(&authority, &used).unwrap());
+        assert!(roots.uses(&authority, &in_turn).unwrap());
+        assert!(!roots.uses(&used, &authority).unwrap());
 
         // An authored name binds to the live mount of the dependency.
         let origin = bevy::asset::AssetPath::from_path_buf(Path::new(&authority).join("a.usda"))

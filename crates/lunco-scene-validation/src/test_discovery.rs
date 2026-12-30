@@ -351,6 +351,13 @@ fn classify_scene_programs(
         )
         .map_err(|error| format!("{scene_path:?}: invalid test source {source_asset}: {error}"))?;
         let source_id = lunco_assets_core::asset_path::anchor_of(&source_path);
+        // A script of a Twin that this one uses is part of the scene, not its
+        // test. Discovery does not mount the Twins in use.
+        if lunco_assets_core::parse_twin_uri(&source_id).is_some_and(|(authority, _)| {
+            authority.contains(lunco_assets_path::TWIN_DEPENDENCY_SEPARATOR)
+        }) {
+            continue;
+        }
         let source_root = lunco_assets_core::parse_twin_uri(&source_id)
             .map(|(authority, _)| {
                 roots

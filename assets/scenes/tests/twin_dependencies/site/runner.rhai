@@ -20,6 +20,12 @@ fn on_start(me, ctx) {
     this.write = cmd("WriteUsdLayer", #{ path: "twin://uuid-2f6c1c0e6d0e4a539f0a7f3f4c1e9b21/lander.usda",
         text: "#usda 1.0\n(\n    defaultPrim = \"Lander\"\n)\n\ndef Xform \"Lander\"\n{\n}\n" });
     this.done = false;
+    this.crew = ();
+    emit("CREW_CALL", ());
+}
+
+fn on_event(me, evt, ctx) {
+    if evt.name == "CREW_ANSWER" { this.crew = evt.value; }
 }
 
 fn composed(path) { find_path(path) >= 0 }
@@ -32,6 +38,7 @@ fn on_tick(me, ctx) {
     if this.done { return; }
     this.ticks += 1;
     let late = this.ticks > TIMEOUT_TICKS;
+    if this.crew == () && !late { emit("CREW_CALL", ()); }
     if this.write.status == "pending" && !late {
         this.write = command_result(this.write.id);
         return;
@@ -58,6 +65,7 @@ fn on_tick(me, ctx) {
         t_true(tank != () && tank.propellant > 299.0 && tank.propellant <= 300.0,
             "a model of another Twin runs: " + tank),
         t_true(lander::landed_mass_kg() == 500, "a script imports a tool of another Twin"),
+        t_true(this.crew == 450, "a script of another Twin runs in this scene: " + this.crew),
         t_true(findings.len() == 3
             && reported(findings, "twin-dependency-missing", "gone")
             && reported(findings, "twin-dependency-wrong-uuid", "impostor")

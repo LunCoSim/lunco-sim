@@ -97,7 +97,7 @@ its centre; use `output_projection = "orthographic"` for a wide ENU-aligned regi
 | `texture` | an image | resized PNG |
 | `timeseries` | CSV or JSON table | JSON series with units, gaps and source, or daily totals ([contract](../../docs/architecture/asset-processing.md#time-series)) |
 | `gltf` | `.glb` | normalised `.glb`; a source with `EXT_texture_webp` is rejected |
-| `pipeline` | several sources | ordered steps with declared artifacts |
+| `pipeline` | several sources | ordered steps with declared artifacts; with `steps = []`, prepared files from several addresses in one folder |
 
 **Fine map inside a coarse map, one window.** Pin both sources with `sha256`. Prepare each with a
 `dem` step on the same grid, the better one with `voids = "keep"`, and join them with `dem_merge`
