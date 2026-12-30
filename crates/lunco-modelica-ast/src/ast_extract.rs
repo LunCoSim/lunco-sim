@@ -435,7 +435,7 @@ pub fn numeric_of(expr: &Expression) -> Option<f64> {
 }
 
 // ---------------------------------------------------------------------------
-// Structural extractors (spec 033 P1 follow-up — describe_model coverage)
+// Structural extractors for describe_model
 // ---------------------------------------------------------------------------
 //
 // These walk a *specific* class in the AST rather than merging across all

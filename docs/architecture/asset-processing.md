@@ -344,10 +344,10 @@ shared machine cache because they are compiler- and platform-specific outputs.
 For example, a Twin may replace the default policy with a targeted rule:
 
 ```rhai
-fn griffin_cache_policy(facts) {
+fn pad_cache_policy(facts) {
     if facts.scope == "twin"
         && facts.artifact_kind == "processed_asset"
-        && facts.logical_id == "cache/textures/griffin_landing_pad.png" {
+        && facts.logical_id == "cache/textures/landing_pad.png" {
         return #{ action: "rebuild", reason: "refresh the pad presentation bake" };
     }
     if facts.cache_hit {
@@ -411,12 +411,10 @@ preparation. A source that
 exceeds its budget fails preparation with the decoder error; zero, negative and
 non-integer values fail configuration. There is no unlimited retry.
 
-Large scientific rasters may require both an output buffer and temporary decoder
-storage. Griffin's 530,934,146-byte LOLA source explicitly uses
-the Twin setting `assets.texture_decode_max_bytes = 1073741824` (1 GiB), `color_space = "linear"`, and
-`target_resolution = [16384, 8192]` to preserve 16-bit elevation samples within
-the renderer's texture dimension limit. This is a decoder budget, not a cap on
-all later resampling or application allocations.
+Large scientific rasters may need both an output buffer and temporary decoder storage. For
+example, a Twin can set `assets.texture_decode_max_bytes = 1073741824` (1 GiB) for a large 16-bit
+elevation source, and use `color_space = "linear"` with a `target_resolution` inside the
+renderer's texture limit. The budget covers the decoder, not later resampling or other allocations.
 
 ### WESL image steps
 
@@ -462,7 +460,7 @@ lookup tables and physical preprocessing. No second solver is implemented.
 
 An `external` step declares `program`, a string-array `args`, positive
 `timeout_s`, explicit `tool_version`, and optional string-table `env`.
-Whole arguments/environment values `{input}`, `{output}` or `{declared_id}`
+Whole arguments/environment values `{input}`, `{output}` or the id of a declared input in braces
 resolve to snapshot/scratch paths. Arguments are passed literally without a
 shell. The child receives only the declared environment; dependencies and tool
 version belong to the recipe. Logs are captured and a bounded tail accompanies
@@ -523,7 +521,7 @@ Rhai verdicts through the production application, including failed processing,
 code changes, artifact integrity and cold-cache terrain admission. The native
 shader and Modelica feature paths must be exercised when changing their adapters.
 
-The existing provisioning dialog presents source verification separately from
+The provisioning dialog presents source verification separately from
 artifact preparation. Source facts (`inputs`, `inputs_ready` in `ListDatasets`)
 are captured on admission/download/processing workers and committed with the
 operation's existing progress channel. UI/query reads never hash files. Rhai
@@ -586,8 +584,7 @@ Browser, server and windowless runs use their regular artifact paths.
 The production `test_download_policies.rhai` gate covers startup selection,
 Twin exclusion, progress, failure and completion.
 
-Scene requirements and admission
--------------------------------
+## Scene requirements and admission
 
 USD composition owns scene dependency facts. The dataset scope resolver binds
 both composed and runtime dependency references to the current asset mount.

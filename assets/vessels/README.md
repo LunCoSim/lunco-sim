@@ -45,20 +45,19 @@ to check the composed material targets, landing contact materials and hub offset
 
 `rovers/variants/rover_easy.usda`, `rover_medium.usda`, and `rover_awful.usda`
 share one rocker-bogie chassis, mass, center of mass, inertia, and suspension.
-They vary tire friction and motor stall torque. Standard versus Hauler keeps
+They vary tire friction and the drive current limit. Standard versus Hauler keeps
 motor torque fixed and changes tire friction; Explorer changes both. The
 Rover Variants lesson explains the comparison and does not claim a center-of-
 mass difference.
 
-| Profile | Tire | Friction coefficient | Motor stall torque |
+| Profile | Tire | Drive current limit | Torque at the axle |
 |---|---|---:|---:|
-| Explorer LT | Cleated | 1.8 | 0.9 N·m |
-| Standard | Worn | 1.0 | 0.4 N·m |
-| Hauler | Bald | 0.8 | 0.4 N·m |
+| Explorer LT | Cleated | 60 A | 119 N·m |
+| Standard | Worn | 36 A | 71 N·m |
+| Hauler | Bald | 36 A | 71 N·m |
 
-The shared gearbox ratio and efficiency map those shaft stall values to about
-153 N·m (Explorer) and 68 N·m (Standard and Hauler) at the axle. Tire friction
-is authored on each wheel's tire variant; torque is authored on each motor.
+Tire friction is authored in `components/mobility/tires/*.usda`; the values are in
+[drivetrain and motor network](rovers/README.md#5-drivetrain-and-motor-network).
 
 `rover_solar.usda` is a power-system profile. `rover_stress.usda` is an internal
 stress-matrix fixture, not a user vehicle. `differential_rig.usda` is a test rig,

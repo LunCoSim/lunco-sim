@@ -1,203 +1,111 @@
 # 60 — Clean architecture and USD standards
 
-> Status: Active · Audience: contributors building reusable LunCoSim assets, models, projections, and tools
+> Status: Active · Audience: contributors building reusable assets, models, projections and tools
+>
+> Who owns what, and when a custom USD schema is allowed.
 
-This is the implementation boundary for new LunCoSim features. It records the
-decisions that keep a mission assembled from USD, equations in Modelica, rigid
-body behavior in Avian, policy in Rhai, and generic mechanisms in Rust. It is
-also the standard-schema gate: a custom LunCo field is justified only when USD
-has no semantic owner for it.
+## 1. Ownership
 
-## 1. Ownership is the architecture
-
-| Concern | Authoritative representation | What Rust may do |
+| Concern | Owner | Rust's part |
 |---|---|---|
-| Prim identity, composition, hierarchy, frames, topology, parameters, connections, material assignment | Composed USD stage | Project it and maintain derived caches |
-| Geometry, transforms, cameras, visibility and purpose | `UsdGeom` | Read standard schema and render/project it |
-| Materials and connectable graphs | `UsdShade` | Evaluate the authored graph or expose it to a renderer |
-| Lights and shadows | `UsdLux` | Apply standard light and shadow schemas |
-| Bodies, mass, collision, joints, limits and drives | `UsdPhysics` and the maintained PhysX schema where required | Build Avian entities and apply the authored mechanics |
-| Continuous equations, state, filters, controllers, fuel, hydraulics and physical networks | Modelica source or a generated Modelica source | Compile, bind, step and expose generic ports |
-| Raw rigid-body observations and force/torque realization | Avian | Publish generic observations and generic actuator ports |
-| Mission phases, events, objectives and sequencing | Rhai or behaviour trees | Run the policy mechanism; never own continuous control math |
-| Engine scheduling, projection, storage and transport | Rust | Implement generic mechanisms, never one vessel or sensor's semantics |
+| identity, composition, hierarchy, frames, parameters, connections, materials | composed USD stage | project it; keep derived caches |
+| bodies, mass, collision, joints, limits, drives | `UsdPhysics`, and PhysX schemas where needed | build Avian entities |
+| equations and state: filters, controllers, fuel, hydraulics, networks | Modelica | compile, bind, step, expose ports |
+| raw body observations; applying force and torque | Avian | generic observation and actuator ports |
+| phases, events, objectives, policy | Rhai, behavior trees | run the policy |
+| scheduling, projection, storage, transport | Rust | generic mechanisms, never one vessel's meaning |
 
-The ECS is a projection of USD, not a second authored scene. `SimConnection`,
-compiled wiring, runtime port samples, and entity IDs are derived state. A
-feature that writes those caches directly instead of authoring USD escapes save,
-journal, undo, replication, and deterministic reconstruction.
+**The ECS is a projection of USD, not a second scene.** Writing a derived cache, such as
+`SimConnection` or port samples, instead of authoring USD loses save, journal, undo,
+replication and repeatable reconstruction.
 
 ## 2. Standard-schema gate
 
-Use the existing standard before creating a `LunCo*API` or `lunco:*` property:
+Use the standard before you add a `LunCo*API` or `lunco:*` property:
 
-| Concept | Canonical schema or mechanism |
+| Concept | Standard |
 |---|---|
-| Units and transforms | Layer `upAxis`, `metersPerUnit`, `UsdGeom.Xformable` |
-| Descriptions and asset identity | USD `doc`, `kind`, `Usd.ModelAPI`, `assetInfo`, and `displayName` metadata |
-| Geometry, grouping and visibility | `UsdGeom` typed prims, `Imageable`, `purpose`, `visibility`, `CollectionAPI` |
-| Materials and node graphs | `UsdShade.Material`, `Shader`, `NodeGraph`, `ConnectableAPI`, `MaterialBindingAPI` |
-| Lighting and shadows | `UsdLux.LightAPI`, concrete light types, `ShadowAPI`, light-list APIs |
-| Cameras | `UsdGeom.Camera` and authored `Xformable` transforms |
-| Physics | `UsdPhysics` bodies, mass, collision, joints, limits and drives; PhysX schema only for PhysX-specific semantics |
-| Graph topology | Typed `inputs:`/`outputs:` attributes and native `connectionPaths`; `UsdShade` connectable conventions for graph nodes |
-| Graph editor layout | `UsdUI` node-graph schemas when supported by the reader |
+| units, transforms | `upAxis`, `metersPerUnit`, `UsdGeom.Xformable` |
+| names and description | `ui:displayName`, `doc`, `kind`, `assetInfo` |
+| geometry, visibility, groups | `UsdGeom`, `purpose`, `visibility`, `UsdCollectionAPI` |
+| materials, graphs | `UsdShade` |
+| lights | `UsdLux` and its `ShadowAPI` |
+| cameras | `UsdGeom.Camera` |
+| physics | `UsdPhysics`; PhysX schema only for PhysX concepts |
+| wiring | `inputs:`, `outputs:` and native connections |
+| node positions in an editor | `UsdUI` node graph attributes |
 
-Custom schemas remain appropriate for semantics that core USD does not define:
-mission and celestial meaning, geodetic anchors and orbits, engine program
-allocation, control-session ownership, terrain generation policy, raw sensor
-configuration, and domain-specific vehicle authoring where no standard vehicle
-schema exists. They must be narrow and must not repeat a standard property.
+A custom schema is right for what USD does not define: missions, celestial and geodetic data,
+program binding, control sessions, terrain generation, raw sensors. Keep it narrow and never
+repeat a standard property.
 
-The source of the LunCo schema registry is
-`crates/lunco-usd-authoring/schema/schema.usda`. `generatedSchema.usda` and `plugInfo.json`
-are generated artifacts. Edit the source, run `cargo run -p lunco-usd-authoring --example gen_schema -j 4 --`, and test
-the generated result. Never hand-edit generated schema files.
+The source is `crates/lunco-usd-authoring/schema/schema.usda`. `generatedSchema.usda` and
+`plugInfo.json` are generated: edit the source, then run
 
-### 2.1 Migration rule
-
-When a custom property overlaps a standard property, do a clean cutover:
-
-1. Author the standard property in every asset.
-2. Change every reader, projection, command, test, and document to the standard.
-3. Delete the custom property and its reader branch in the same change.
-4. Regenerate schema artifacts and add a positive test proving the standard
-   property is read as the source of truth. Add a rejection test for the old
-   spelling only when rejecting it is itself a required public contract; do not
-   add a negative test merely to restate that the old implementation was
-   removed.
-
-Do not retain aliases, dual reads, compatibility branches, shims, or fallback
-search paths. A default is valid only when the authoritative standard schema
-declares the semantic default and the reader consumes it. A numerical epsilon
-used to keep a denominator positive is a numerical guard, not a compatibility
-value, and must be named as such.
-
-## 3. Reusable component pattern
-
-A reusable component is a composed USD asset, not a Rust type for one vehicle.
-
-1. Give the asset one clear default prim, `kind = "component"`, standard
-   metadata, typed geometry, and explicit units.
-2. Use `UsdPhysics` for the actual rigid body, collision, mass, joint, limits,
-   and drive. Hierarchy is namespace; a rigid body becomes attached only by a
-   joint with authored frames.
-3. Put reusable visuals and simulation models in the asset library. Let a scene
-   instantiate them with references and author composition-specific transforms,
-   activation, and connections in its own layer.
-4. Expose every tunable physical value through typed USD attributes or Modelica
-   parameters. Do not hide a mass, force limit, sensor offset, or visual scale
-   in Rust or Rhai.
-5. Add a composition test and a runtime test. Parsing a `.usda` proves syntax;
-   it does not prove that the body, ports, joint, and model actually compose.
-
-For a new engine-backed component, use:
-[`skills/author-usd-component/SKILL.md`](../../skills/author-usd-component/SKILL.md),
-[`skills/author-usd-physics/SKILL.md`](../../skills/author-usd-physics/SKILL.md),
-and [`skills/validate-assets/SKILL.md`](../../skills/validate-assets/SKILL.md).
-
-## 4. Modelica is the continuous-equation boundary
-
-Modelica models own equations and state. They should be ordinary reusable
-Modelica models with inspectable parameters, connectors, and icons—not hidden
-Rust formulas or per-tick Rhai calculations.
-
-### 4.1 Parameters are not runtime inputs
-
-The source model contract is authoritative:
-
-- `parameter` values are compile-time configuration and belong in the model's
-  parameter set;
-- `input` values are runtime signals and participate in USD wiring;
-- `output` values publish samples and topology to the generic port surface.
-
-When USD exposes an authored constant for a Modelica parameter, contract
-classification must route it to parameters before runtime binding. Treating
-every USD `inputs:` attribute as a runtime input creates false missing-port
-errors and was the cause of the lander recording failure fixed in this
-architecture line.
-
-Required runtime ports must fail clearly when absent. Do not manufacture a zero,
-reuse an old port name, or add a duplicate connection to preserve a broken
-scene.
-
-### 4.2 Local frames and sensor conversion
-
-Modelica uses the local frame defined by the component topology. World-frame
-conversion belongs in a sensor or navigation model only when it is an explicit
-model input and equation. A generic Rust bridge must not add a special
-`force_x = f_world_x` path for a lander.
-
-The sensor path is:
-
-```
-Avian raw observation
-  -> generic runtime output ports
-  -> USD-authored sensor connections
-  -> Modelica filtering / frame conversion / navigation
-  -> Modelica guidance and control law
-  -> USD-authored actuator connection
-  -> Avian force, torque, joint, or valve realization
+```bash
+cargo run -p lunco-usd-authoring --example gen_schema --
 ```
 
-Rust may publish a ray hit, distance, validity, normal, point, or relative
-velocity. It must not label the sample as an “altimeter”, “landing sensor”, or
-other domain-specific semantic. That conversion belongs in the reusable
-Modelica sensor/navigation library.
+**Replacing a custom property by a standard one** is one change: author the standard in every
+asset, switch every reader, delete the custom property, regenerate, and test that the standard
+is read. No aliases and no double reads.
 
-## 5. Actuators are components, not special cases
+## 3. Reusable component
 
-An RCS jet, main engine, reaction wheel, hydraulic valve, or wheel motor is a
-reusable component with an authored local frame and a generic actuation
-surface. The vehicle instantiates it and connects it in USD.
+A reusable component is a USD asset, not a Rust type.
 
-- Modelica computes a local command, force, torque, mass flow, valve state, or
-  other continuous result.
-- USD connects that result to the component's generic input.
-- Avian applies the physical effect at the component's authored frame and
-  lever arm.
-- The visual effect reads the same authored component state; it is not a
-  second visual-only actuator path.
+1. One default prim, `kind = "component"`, metadata, typed geometry, explicit units.
+2. A body is attached only by a joint with authored frames. Hierarchy is not attachment.
+3. Visuals and models live in the asset library. A scene references them and adds placement,
+   activation and connections in its own layer.
+4. Every tunable physical value is a USD attribute or a Modelica parameter, never hidden in
+   Rust or Rhai.
+5. Test composition and runtime. A file that parses does not prove that its body, ports, joint
+   and model work together.
 
-Adding a second RCS or a reaction wheel must require only another USD instance
-and connections. It must not require a new Rust match arm, a special output
-emitter, or a scenario-specific shim.
+Runbooks: [author-usd-component](../../skills/author-usd-component/SKILL.md),
+[author-usd-physics](../../skills/author-usd-physics/SKILL.md),
+[validate-assets](../../skills/validate-assets/SKILL.md).
 
-## 6. Generated networks are a first-class boundary
+## 4. The Modelica boundary
 
-Runtime model generation is a supported architecture, not a textual workaround.
-The generated network must be:
+- `parameter` values are fixed at compile time. `input` values are signals that USD wires.
+  `output` values are published on ports.
+- **A USD constant for a Modelica `parameter` goes to the parameters, not to a runtime input.**
+  Treating every `inputs:` attribute as a signal gives false missing-port errors.
+- A missing required port is an error. Do not make up a zero or keep an old name.
+- Frame conversion belongs in a Modelica sensor or navigation model. Rust must not add a
+  shortcut such as "force x = world x" for one vehicle.
 
-- derived from the USD-authored component graph and native connections;
-- emitted as ordinary, inspectable, stable Modelica source;
-- reusable and hand-editable after generation;
-- composed with standard Modelica components and explicit boundary ports;
-- rendered with the model's own Modelica icons and connections;
-- compiled and contract-checked before the surrounding USD graph is marked ready.
+```
+Avian observation → output port → USD connection → Modelica sensor and navigation
+  → Modelica guidance and control → USD connection → Avian force, torque, joint or valve
+```
 
-Keep acausal physical conservation and continuous equations inside Modelica.
-Use causal USD connections for cross-domain signals. A cycle between separate
-causal participants is valid fixed-step dynamic feedback, not an unresolved
-algebraic equation; it must not be reported as an algebraic-loop warning. Do
-not hide a true acausal connection in Rhai or the causal fabric. If the mission
-requires zero-delay continuous feedback, synthesize one Modelica island and
-solve it as one system.
+Rust publishes a ray hit, distance, normal or velocity. It never calls it an "altimeter".
 
-## 7. Verification and handoff
+## 5. Actuators are components
 
-For a reusable engine change, run this order:
+A thruster, main engine, reaction wheel, valve or motor is a USD component with a local frame
+and a generic input. Modelica computes the force or flow, USD wires it, Avian applies it at the
+authored frame and lever arm. **The visual effect reads the same state**; it has no command path
+of its own. A second thruster needs one more USD instance and its wires, and no Rust.
 
-1. schema source/generator and asset parse checks;
-2. negative composition tests for missing or wrongly named contracts;
-3. focused Modelica contract and numerical tests;
-4. focused USD connection/projection tests;
-5. DEBUG `target/debug/luncosim` built with regular incremental Cargo builds;
-6. a real scene run with an explicit API port;
-7. readiness, composed topology, port values, solver health, and visual checks.
+## 6. Generated networks
 
-Report each level separately. A green parser or unit test is not evidence of a
-working runtime scene. A clean scene run is not evidence that a visual claim is
-correct until a frame or video has been inspected.
+A generated Modelica network must be:
 
-Use the production binary directly, preserve a single authoritative path, and
-keep unrelated worktree changes intact while applying the cutover.
+- derived from the USD parts and connections;
+- stable, readable source with standard components, icons and explicit boundary ports;
+- compiled and checked before the surrounding graph is ready.
+
+A loop between causal participants is normal fixed-step feedback, not an algebraic loop, and
+gives no warning. If the mission needs feedback without delay, put it into one Modelica model.
+See [domains as packages](38-domains-as-packages.md#2-the-two-level-rule).
+
+## 7. Verification
+
+In this order: schema and asset checks, negative composition tests, Modelica tests, USD
+connection tests, then a real scene in the production binary. Report each level separately.
+A green parser is no evidence for a working scene, and a clean run is no evidence for a visual
+claim until someone looked at a frame.

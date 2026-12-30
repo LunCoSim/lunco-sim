@@ -1,104 +1,72 @@
-# 18 — Unified Edit Journal & Twin History
+# 18 — Unified Edit Journal and Twin History
 
 > Status: Active · Audience: contributors working on document edits, history, undo, and journal sync
 
-The Twin journal is the canonical record of authored document changes. It is
-implemented by `lunco-twin-journal`, exposed to ECS through `lunco-doc-bevy`,
-and persisted by `lunco-workspace` when the Twin opts in. Runtime command/session
-replay is a separate design in [`command-journal.md`](command-journal.md).
+The Twin journal is the record of authored document changes across all domains.
+The document stays the authoritative state; the journal records the operations
+and inverses that produced it. Runtime commands and session input are not in it:
+see [`command-journal.md`](command-journal.md).
 
 ## Ownership
 
-| Concern | Owner | Current contract |
+| Concern | Owner | Contract |
 |---|---|---|
-| Journal data model | `lunco-twin-journal` | Append-only `Journal` scoped by `TwinId`; entries use author/lamport identity, `EntryKind`, `ChangeSet`, and reversible op payloads |
-| ECS access and automatic recording | `lunco-doc-bevy` | `JournalResource` wraps the active journal; `JournalOpRecorder` records successful document apply, undo, and redo operations |
-| Document undo/redo | `lunco-doc::DocumentHost` | Each domain owns typed inverse history groups; the recorder mirrors each member edit into the Twin journal |
-| Twin selection and persistence policy | `lunco-twin` + `lunco-workspace` | `[journal] persist = true` opts a Twin into `history/journal.json`; session-only is the default |
-| Network distribution | `lunco-networking-sync` | The journal replication plane sends entries and merges them by `EntryId`; `lunco-networking` supplies the transport adapter |
-
-The document remains the authoritative authored state. The journal records the
-operation and inverse that produced it; it does not replace the document or
-become a second scene representation.
+| Data model | `lunco-twin-journal` | append-only `Journal` scoped by `TwinId`; author and Lamport identity (`EntryId`), `EntryKind`, `ChangeSet`, reversible payloads |
+| ECS access and recording | `lunco-doc-bevy` | `JournalResource` wraps the active journal; `JournalOpRecorder` records each successful apply, undo and redo |
+| Undo and redo | `lunco-doc::DocumentHost` | per-document inverse history; the recorder mirrors each edit into the journal |
+| Persistence policy | `lunco-twin`, `lunco-workspace` | `[journal] persist = true` in `twin.toml`; the default is session-only |
+| Distribution | `lunco-networking-sync` | sends entries and merges them by `EntryId`; `lunco-networking` is the transport |
 
 ## What is journaled
 
-Document-domain operations implement `lunco_twin_journal::OpPayload` and are
-recorded losslessly through the generic host recorder. Current domains include
-USD and Modelica, with additional definition domains such as scripts, shaders,
-experiments, obstacle fields, tool libraries, and timelines using their own
-payload types.
+- Operations that implement `lunco_twin_journal::OpPayload`: USD, Modelica,
+  SysML, scripts, shaders, experiment definitions, obstacle fields, tool
+  libraries and timelines.
+- Lifecycle events, as `EntryKind::Lifecycle`.
 
-Lifecycle events are recorded as `EntryKind::Lifecycle`. Experiment results,
-telemetry samples, and transient runtime state are not authored document ops:
+Not journaled: experiment results, telemetry, per-frame controls, runtime caches,
+and `#[Command]` execution.
 
-- experiment definitions may be journaled; run results are artifacts;
-- telemetry uses the signal/event paths;
-- runtime overlays live under `.lunco/runtime` and are disposable derived state;
-- `#[Command]` execution history and deterministic session replay are not yet
-  journaled. See [`command-journal.md`](command-journal.md).
+`.lunco/runtime` holds the persisted runtime USD layer; its edits are journaled
+typed operations like any other USD edit ([16 § 5](16-document-identity-and-collaboration.md)).
 
-There are two deliberate exceptions to the authored-edit path. A source that
-is refreshed by its external owner — a disk-backed `.rhai` file, USD
-`info:sourceCode`, or a generated Modelica network — uses the shared
-`FileBacked::reload_base` contract. It updates the live document generation,
-parse/compile invalidation, and clean baseline without creating a second
-`DocumentHost` undo entry or duplicating the source owner's journal entry.
-Disposable USD opinions submitted through `ApplyUsdTransientOps` advance their
-document's projection cursor outside undo, save and journal history. Runtime
-route ribbons and drag previews live on their mounted ECS owner and preserve
-the document generation.
+**Two paths change content without an entry:**
 
-User changes remain different: Rhai/ScriptDocument source and pin edits,
-Modelica source/structural edits, and USD authored operations all go through
-their existing `DocumentHost`/typed-command owners. Their undo and redo calls
-use the same host and recorder, so both the forward edit and its inverse are
-losslessly represented in the Twin journal.
+- A source refreshed by its external owner (a script changed on disk, USD
+  `info:sourceCode`, a generated Modelica network) uses `FileBacked::reload_base`.
+  It updates generation, parse state and the clean baseline without a second undo
+  or journal entry.
+- Disposable USD opinions use `ApplyUsdTransientOps`.
+
+Neither is a way to make a user edit.
 
 ## Undo, replay, and sync
 
-`DocumentHost` applies a typed op and obtains its inverse. The same host path
-records the forward/inverse pair, including undo and redo, in the active
-`JournalResource`. Remote entries are merged by the journal plane and applied
-through the owning document registry without being recorded a second time.
+`DocumentHost` applies an op and obtains its inverse; the same path records the
+pair, also for undo and redo. Remote entries are merged and applied through the
+owning registry (`replay_op`) without being recorded again.
 
-The journal is therefore one cross-domain authored-edit stream, not a per-domain
-undo stack or a network-specific copy. New domains should implement
-`DocumentOp` and `OpPayload`, install the generic recorder, and use the existing
-journal-plane transport.
+A command that lowers to several ops must use one group and one change set, so
+undo removes the whole action. `ApplyUsdOps` does this: the full sequence is
+validated first, a rejected sequence applies nothing, and a valid one is one undo
+step.
+
+A new domain implements `DocumentOp` and `OpPayload`, installs the generic
+recorder, and uses the existing journal transport. Do not add a second broadcast.
 
 ## Persistence
-
-The journal always exists in memory when the workspace installs
-`JournalResource`. Disk persistence is opt-in in the Twin manifest:
 
 ```toml
 [journal]
 persist = true
 ```
 
-With that setting, `lunco-workspace` loads and saves
-`<twin-root>/history/journal.json` through `lunco-storage`. Without it, an
-opened folder neither loads nor writes a journal file. This keeps a run's
-derived history out of authored content unless the Twin explicitly owns it.
+With this, `lunco-workspace` loads and saves `<twin-root>/history/journal.json`
+through `lunco-storage`. Without it, an opened folder neither loads nor writes a
+journal file. The file is a log, not a scene or document asset.
 
-## Boundaries
-
-- Do not mutate a user-owned document source directly; use its typed
-  command/document-host path so inverse generation and journaling cannot
-  diverge. For an externally owned source, use `FileBacked::reload_base`; for
-  a derived view, use its typed transient projection command. Neither is a
-  substitute for a user edit or a reason to emit a duplicate journal entry.
-- Do not put telemetry, per-frame controls, or runtime caches in the journal.
-- Do not add a second domain broadcast for authored edits; use `OpPayload` and
-  the networking journal plane.
-- Do not treat `history/journal.json` as a scene/document asset. It is a
-  persisted log owned by the Twin workspace.
-
-## Related contracts
+## Related
 
 - [`10-document-system.md`](10-document-system.md) — document hosts and typed ops
-- [`13-twin-and-workflow.md`](13-twin-and-workflow.md) — Twin contents and workflow
-- [`command-journal.md`](command-journal.md) — future command/session replay
-- [`../../crates/lunco-networking/SYNC_ARCHITECTURE.md`](../../crates/lunco-networking/SYNC_ARCHITECTURE.md) — journal-plane sync
-- [`../../crates/lunco-doc-bevy/src/lib.rs`](../../crates/lunco-doc-bevy/src/lib.rs) — ECS journal bridge
+- [`13-twin-and-workflow.md`](13-twin-and-workflow.md) — Twin contents
+- [`../../crates/lunco-networking/SYNC_ARCHITECTURE.md`](../../crates/lunco-networking/SYNC_ARCHITECTURE.md) — journal sync

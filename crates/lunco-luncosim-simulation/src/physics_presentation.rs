@@ -9,38 +9,32 @@ mod bridge_tests;
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
-use bevy_transform_interpolation::{
-    NonlinearRotationEasing, NonlinearTranslationEasing, RotationEasingState,
-    TranslationEasingState,
-};
+use bevy_transform_interpolation::{RotationEasingState, TranslationEasingState};
 
 /// Compose the native endpoint lifecycle with application-owned render time.
 pub(super) struct PhysicsPresentationPlugin;
 
 impl Plugin for PhysicsPresentationPlugin {
     fn build(&self, app: &mut App) {
-        // These public extension markers select our easing consumer. Native
-        // capture, change invalidation and FixedFirst endpoint restore remain
-        // responsible for the interpolation state lifecycle.
-        app.register_required_components::<RigidBody, NonlinearTranslationEasing>()
-            .register_required_components::<RigidBody, NonlinearRotationEasing>()
-            .add_systems(
-                FixedLast,
-                (
-                    validate_physics_presentation_endpoints,
-                    crate::rest_unmoved_bodies::<With<RigidBody>>,
-                )
-                    .chain()
-                    .after(bevy_transform_interpolation::TransformEasingSystems::UpdateEnd),
+        // The plugin keeps endpoint capture and the FixedFirst restore.
+        crate::ease_on_calling_thread(app);
+        app.add_systems(
+            FixedLast,
+            (
+                validate_physics_presentation_endpoints,
+                crate::rest_unmoved_bodies::<With<RigidBody>>,
             )
-            .add_systems(
-                RunFixedMainLoop,
-                ease_physics_presentation
-                    .in_set(bevy::app::RunFixedMainLoopSystems::AfterFixedMainLoop)
-                    .after(lunco_time::SimulationPresentationTimeSet)
-                    .after(bevy_transform_interpolation::reset_easing_states_on_transform_change)
-                    .before(TransformEasingSystems::Ease),
-            );
+                .chain()
+                .after(bevy_transform_interpolation::TransformEasingSystems::UpdateEnd),
+        )
+        .add_systems(
+            RunFixedMainLoop,
+            ease_physics_presentation
+                .in_set(bevy::app::RunFixedMainLoopSystems::AfterFixedMainLoop)
+                .after(lunco_time::SimulationPresentationTimeSet)
+                .after(crate::serial_easing::release_moved_endpoints)
+                .before(TransformEasingSystems::Ease),
+        );
     }
 }
 
@@ -89,7 +83,7 @@ mod tests {
             .add_systems(
                 RunFixedMainLoop,
                 fixture_endpoints
-                    .after(bevy_transform_interpolation::reset_easing_states_on_transform_change)
+                    .after(crate::serial_easing::release_moved_endpoints)
                     .before(ease_physics_presentation),
             )
             .add_systems(

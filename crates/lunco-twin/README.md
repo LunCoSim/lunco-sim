@@ -26,7 +26,7 @@ rules are in
 |------|------|
 | [`TwinMode`] | `Orphan(PathBuf)` / `Folder(Twin)` / `Twin(Twin)` — the three ways to open content |
 | [`Twin`] | Loaded folder: `root` + optional `manifest` + file index |
-| [`TwinManifest`] | Serde-backed `twin.toml` (name, version, optional description + default perspective + `children` + SysML/verification/component ownership + project settings + approved native hook providers) |
+| [`TwinManifest`] | Serde-backed `twin.toml` (name, version, uuid, optional description + default perspective, `dependencies`, USD/SysML/verification/component ownership, project settings, approved native hook providers) |
 | [`NativePluginManifest`] | One explicitly approved Twin-relative shared-library provider entry (`[[native_plugins]]`) |
 | [`ComponentManifest`] | One component-owned SysML/KerML source and qualified verification binding |
 | [`TwinDependencyRef`] | One `[[dependencies]]` entry — `name`, optional `uuid`, `path` |
@@ -40,7 +40,7 @@ rules are in
 
 | Method | What it does |
 |--------|-------------|
-| `files()` | Flat list of every discovered file (non-recursive). |
+| `files()` | Flat list of every discovered file. A Twin is indexed recursively; a folder without `twin.toml` only at its root. |
 | `documents()` / `file_references()` | Filters over `files()`. |
 | `dependencies()` | The Twins this one uses, read when it opened. |
 | `root_handle()` | `StorageHandle::File(root)` — bridge to `lunco-storage`. |
@@ -117,46 +117,15 @@ filesystem. See
 [`native-hook-providers.md`](../../docs/architecture/native-hook-providers.md)
 for the lifecycle and ABI contract.
 
-## What this crate does NOT do (yet)
+## What this crate does NOT do
 
-- **Simulation control.** Clock, pause, compile scope, PauseTwin /
-  ResumeTwin / StepTwin commands — planned as a feature-gated `ecs`
-  module (`TwinPlugin` + Bevy components) in a follow-up milestone.
-  Today Twin is purely a file-system descriptor.
-- **Load / parse Documents.** Each domain crate owns its parser.
-  Twin tracks paths and kinds only.
-- **Runtime `DocumentRegistry`** holding live `DocumentHost<D>`
-  instances — that belongs to apps/domain crates, not here.
-- **`TwinTransaction`** for atomic multi-Document ops — deferred
-  until we have a real multi-Document op site.
-- **Cache registry** (AST, DAE, compiled artifacts) — deferred
-  until we have a cache consumer.
-- **File watching** (inotify / FSEvents) — manual `Twin::reload()`
-  for now.
+- **Simulation control.** A Twin here is a file-system descriptor.
+- **Load or parse Documents.** Each domain crate owns its parser. Twin tracks
+  paths and kinds only. Live documents are in the domain registries.
+- **File watching.** Call `Twin::reload()`.
 
 ## Tests
 
 ```bash
 cargo test -p lunco-twin
-```
-
-28 unit tests + 1 doctest cover: three-mode open, manifest round-trip
-(including `children` array), classification of every built-in
-extension, dotfile-directory skipping, promotion folder → Twin,
-manifest save/load, reload picking up new files, recursive child
-load, missing-child tolerance, `owns` predicate (hierarchy with
-deepest-wins), `walk` visiting every twin in tree, error paths.
-
-## Crate graph
-
-```
-lunco-doc           ← shape of Documents / ops / undo
-lunco-storage       ← Storage trait + StorageHandle
-   ▲
-   │ both used by
-   └── lunco-twin   ← this crate (folder + manifest + file index + recursion)
-          ▲
-          │ used by
-          ├── lunco-workspace    ← "editor session — which Twins are open"
-          └── apps, domain crates
 ```

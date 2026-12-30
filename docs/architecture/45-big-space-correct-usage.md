@@ -3,8 +3,8 @@
 > Status: Active · Audience: contributors touching coordinates, cameras,
 > physics, celestial placement, or terrain.
 
-This is the as-built contract for the Bevy 0.19 `big_space` branch pinned in
-`Cargo.lock`. `big_space` is the precision representation; it is not the
+This contract covers the `LunCoSim/big_space` fork pinned in the root
+`Cargo.toml`. `big_space` is the precision representation; it is not the
 semantic reference-frame model.
 
 ## Semantic frames
@@ -541,16 +541,6 @@ Focused regression coverage includes
 single Earth body grid, IAU spin, and BigSpace global propagation. Rhai scene
 tests exercise the production solar and clock contracts. Other
 frame/placement, bridge, and lifecycle coverage lives beside its owner.
-Build and invoke the production binary resolved through `LUNCOSIM_BIN` for
-scene tests and visual validation.
-
-```sh
-RUSTC_WRAPPER= cargo build -p lunco-luncosim --bin luncosim -j 4
-target/debug/luncosim --api 4101
-```
-
-Use the API `Exit` command and verify the port is released before another
-session is started.
 
 ### Quaternion continuity at the physics bridge
 
@@ -560,3 +550,63 @@ that representation change must not undo a locked joint's admitted quaternion
 sign. Avian's XPBD fixed-angle correction uses the quaternion vector part. The
 bridge regression exercises a sign-changing pose refresh and verifies native
 constraint feedback remains in the positive hemisphere.
+
+### Propagation cost
+
+BigSpace treats every written `Transform` as a move, and so does every other
+reader. The easing plugin writes the `Transform` of every body that has easing
+endpoints, so `rest_unmoved_bodies` releases the endpoints of each body that ends
+the fixed step where it started: static ground, terrain tiles and parked bodies
+cost no propagation. Both Worlds run it in `FixedLast`. `EasedRecenterPlugin`
+splits an eased entity before BigSpace does and moves its endpoints into the new
+cell with the sample.
+
+BigSpace's propagation systems start from the entities that changed and handle
+small amounts of work on the calling thread, so the application runs them without
+its own condition. It gates only the origin computation, on origin and hierarchy
+changes. `LocalFloatingOrigin::is_local_origin_unchanged` describes the result of its last
+computation, not a persistent dirty state. After an origin change the
+origin-computation set must run once more on the next stable update to report the
+settled relationship; the application records whether that follow-up is pending. Test the
+shift, settle and stable-frame sequence at the application schedule boundary.
+
+## Diagnosing jitter or a wrong pose
+
+When a camera, body, rover, trajectory, or line jitters or sits in the wrong
+place:
+
+1. Name its semantic `ReferenceFrame` and its owning `Grid`. The frame index must
+   hold exactly one declaration.
+2. Check that the producer computed an f64 pose in that frame, and that
+   `translation_to_grid` of the destination grid split it exactly once.
+3. Check that it was attached atomically and has one transform writer. Camera
+   pose owners include the interaction easing, mounted and path cameras, and the
+   `OriginAnchor`.
+4. Physics: check that `ActivePhysicsFrame` is bound to the intended `WorldGrid`
+   or site grid, and that the bridge's frame diagnostic and
+   `PhysicsHolds::FRAME_CONTRACT` are clear. Read the bridge pose, not
+   `GlobalTransform`.
+5. Mounted scene: the scene root is a nested `Grid`; top-level terrain and
+   vehicle roots are siblings with their own `CellCoord`; their descendants are
+   not extra grids.
+6. Terrain-attached rendering: the shader receives the frame's render origin and
+   inverse rotation, and every terrain-local Sun direction, horizon-cache bake
+   and tile shadow binding runs after `BigSpaceSystems::PropagateLowPrecision`.
+7. Site lighting and solar poses: there is at most one `SiteAnchor`; ambiguous
+   authoring gives a diagnostic and no selected site frame.
+8. Repeated presentation solves: equal `Transform` and `CellCoord` results are
+   not assigned.
+9. Flight that leaves the resident terrain: tell cell recentering from
+   `physics-body-escaped`. A site grid carries `UnboundedPhysicsDomain`; resident
+   static AABBs are prepared contacts, not the flight domain.
+10. Landing off the crop: check the body-demanded planetary collision cover and
+    its `globe-collision-ready` lease apart from camera LOD. Never enable the
+    mean-radius celestial picking sphere as ground: it would obstruct terrain
+    below the datum.
+11. Support placement before the broad phase is built: a one-shot raycast uses
+    Avian's exact collider geometry, and rigid-support admission uses
+    `collision::collider::contact_query::contact`. A support AABB's maximum height
+    would turn a rotated collider's envelope into a false surface.
+
+Do not add a guard that corrects an invalid pose afterwards. Fix the producer,
+the frame declaration, or the owner that made the invalid state possible.

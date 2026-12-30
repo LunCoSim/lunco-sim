@@ -54,7 +54,10 @@ and commit, while Rhai chooses and sequences authored dataset policy. New
 processors register a `ProcessorSpec` with the explicit sidecars they publish;
 they do not add another central `match`, cache key, or commit path.
 
-Built-in kinds are `texture`, `gltf`, `dem`, `map`, `albedo`, and `normalmap`.
+Built-in kinds are `texture`, `gltf`, `dem`, `dem_craters`, `map`, `albedo`,
+`normalmap`, `coverage` and `timeseries`. `pipeline` runs several of them as named
+steps; `dem_merge` (fill the voids of one height map from others) is a pipeline step.
+Parameters are in [asset processing](../../docs/architecture/asset-processing.md).
 The Rust GLB processor decodes Draco geometry; it rejects `EXT_texture_webp`
 until a lossless image conversion path can preserve its authored semantics.
 The reusable Rhai policy library is `assets::scripting::tools::assets` and
@@ -153,17 +156,6 @@ section. The CLI and every runtime downloader use that section for the same
 bounded transport policy: `max_attempts` is the total request count, and
 retry delays grow exponentially from the configured initial delay up to the
 configured cap. The in-app Data & libraries panel is the settings editor.
-
-## Workflow
-
-```
-1. declare → 2. request → 3. download → 4. process → 5. use
-   (manifest)    (Rhai/UI/CLI) (download) (processing) (core / Bevy at runtime)
-   global cache/           global cache/
-   earth_source.jpg        textures/earth.png
-   moon_source.tif         textures/moon.png
-   library/4.1.0/
-```
 
 ## Testing
 

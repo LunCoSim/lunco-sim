@@ -17,12 +17,7 @@ A rover's suspension, its controller, and the terrain all affect the same
 traverse. LunCoSim brings those interactions into one scene, with models you
 can inspect, parameters you can change, and telemetry you can follow.
 
-## Get started
-
-1. Install LunCoSim from
-   [Nightly Builds](https://github.com/LunCoSim/lunco-sim-updates/releases).
-2. Follow the [Documentation](https://luncosim.github.io/luncosim-docs/) to
-   build your first project.
+[Try it](#try-it) · [Documentation](https://luncosim.github.io/luncosim-docs/)
 
 ## What can you do with it?
 

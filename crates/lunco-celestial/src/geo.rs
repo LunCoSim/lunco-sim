@@ -1,4 +1,4 @@
-//! Geodesy on spherical bodies (doc 43 §2.1-2.2).
+//! Geodesy on spherical bodies (`docs/architecture/43-orbital-view.md`).
 //!
 //! One canonical math frame — the **solar frame**: Bevy axes (Y-up), meters,
 //! heliocentric; body centers come from

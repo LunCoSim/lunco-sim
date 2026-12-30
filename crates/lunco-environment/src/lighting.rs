@@ -41,8 +41,7 @@ use bevy::prelude::*;
 ///
 /// Also the one active-scene **`Resource`** for physical sun calibration. Camera
 /// exposure is presentation state and is not carried here.
-/// [`Default`] is the canonical lunar calibration; a non-lunar scene (the
-/// sandbox) `insert_resource`s its own studio values before plugins are added.
+/// [`Default`] is the canonical lunar calibration.
 #[derive(Debug, Clone, Copy, PartialEq, Resource)]
 pub struct LunarSun {
     /// Direct-normal solar irradiance at one astronomical unit, W/m².

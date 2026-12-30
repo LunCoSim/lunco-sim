@@ -7,11 +7,6 @@ While `lunco-usd-avian` handles standard `UsdPhysics` for generic rigid bodies, 
 
 Instead of implementing the full, computationally heavy NVIDIA PhysX vehicle math, this crate adopts the NVIDIA schemas strictly as a **Data Contract**. It "intercepts" these tags during the USD parsing phase and "substitutes" them with LunCo's optimized, lightweight simulation models (like Raycast Suspension).
 
-This approach provides:
-*   **Interoperability**: Rover models authored for industry-standard simulators work natively in LunCo.
-*   **Performance**: Lightweight ConOps physics instead of heavy iterative solvers.
-*   **Decoupling**: Keeps the core Avian bridge pure while handling proprietary or complex industry extensions here.
-
 ## Key Functions & Features
 
 The component-network/Modelica projection is owned by the render-free
@@ -110,13 +105,6 @@ subtree stays disabled; the shared hold still waits for its pending constraints.
 The hold keeps the fixed clock closed through that two-phase admission, then
 scene readiness releases once the complete constraint set is live.
 
-## Implementation Status
-*   [x] Basic `PhysxVehicleWheelAPI` intercept.
-*   [x] `PhysxVehicleTireAPI` mapping.
-*   [x] `PhysxVehicleSuspensionAPI` mapping.
-*   [x] Intercepted vehicle wheels use the authored raycast realization instead
-    of a second standard collider path.
-
 ## Co-simulation boundary
 
 USD-driven cosim wiring is installed by
@@ -131,7 +119,7 @@ entities; `lunco-cosim` itself stays engine-agnostic. It is not part of
 
 A model is not an attribute on the body it drives: it is a program with typed ports,
 and ports connect. A body that IS its own model authors the `info:*` properties in
-place; a model that is bolted on is a a child `Scope` applying `LunCoProgramAPI`, so deleting the prim
+place; a model that is bolted on is a child `Scope` applying `LunCoProgramAPI`, so deleting the prim
 removes the behaviour.
 
 ```usda

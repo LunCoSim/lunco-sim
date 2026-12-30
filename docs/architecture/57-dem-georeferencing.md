@@ -44,8 +44,7 @@ minimizes squared discrete curvature only at missing nodes, holding measured
 heights fixed. The biharmonic system carries surrounding slopes into the gap
 instead of flattening curved crater walls. A bounded deterministic, diagonally
 preconditioned conjugate-gradient solve must converge before output is written.
-Pipeline version 12 covers native spherical reprojection and float64 artifact
-storage. Filled heights are
+Artifacts are stored as float64. Filled heights are
 interpolated estimates, not measured crater relief;
 the coverage artifact identifies unsupported source samples. The same solver precedes
 normal-map derivation so geometry and shading share the repaired surface.
@@ -290,3 +289,22 @@ captured again. In the `TerrainImagery` query a prim entry has `prim: true`,
 `overlay` (whether its look shows the drape) and its `entity`. Its `points` are
 site-frame `[x, z]`. A target that is not drapeable reports `failed` with the
 reason. The gate is `assets/scenes/tests/prim_imagery.usda`.
+
+## Rasters from an outside analysis
+
+A GIS tool can return a raster (a slope map, a class map, a viewshed) for the same ground. A raster is
+an asset; there is no import subsystem.
+
+- **Read its values.** `LoadRasterLayer` loads one band of a GeoTIFF from an asset URI as a named scene
+  layer, and the `RasterLayer` query samples it at latitude/longitude points. No terrain is needed.
+  `lunco_geotiff::GeoRaster` refuses a file without georeferencing.
+- **Show it on the ground.** Use a runtime imagery drape for the products listed above, or author a
+  prepared image as a map of the terrain's `UsdShade` material. Prepare it with a `map` step on the
+  same grid as the DEM; see [artifact processing](asset-processing.md).
+- **Do not align by pixel size.** Two rasters of equal dimensions can still cover different ground, and
+  a hazard map that is slightly displaced is worse than none.
+- **Routes are not rasters.** Convert the points to site coordinates and author waypoints; see
+  [waypoints in USD](waypoints-in-usd.md).
+
+Not built: a USD terrain layer that drapes any georeferenced raster and compares its footprint with the
+DEM's.

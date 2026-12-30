@@ -353,7 +353,6 @@ Only exposed chunks are uploaded; the CPU image shadow retains the same data
 for ordinary image preparation. The sampling-window intent is published before
 `ShaderLookApplySet`, and the render adapter uploads patches before drawing.
 
-
 | Binding | Profile | Addressing | Anisotropy |
 |---|---|---|---|
 | 3 | Raster | Clamp | Rendering quality |
@@ -413,11 +412,9 @@ because R32Float is non-filterable and cannot be packed with filterable data).
 
 ## Higher quality in some places than others
 
-**This already works, and it needs no new machinery.**
-
 Terrain is tiled (CDLOD), and **each tile carries its own `ShaderLook`, hence its own
 texture handles**. So per-place quality is just: give the near tile a 2048² albedo and
-the far tile a 256² one. Same 14 roles, different images, per tile. The `ShaderLook`
+the far tile a 256² one. Same fifteen roles, different images, per tile. The `ShaderLook`
 key includes the texture `AssetId`s, so the two tiles correctly get two materials —
 and tiles at the same quality still share one.
 
@@ -433,15 +430,13 @@ highest shipped preset is `RenderingQuality::High`; the CLI can select it for a
 process with `--render-quality high`.
 
 This setting is a budget choice, not a shader-identity switch. USD remains the
-authority for the scene's `ShaderLook` and authored WESL source. A Summer Space
-School scene can therefore keep its authored lunar terrain and starfield shaders
-while the high preset supplies the largest renderer budgets around them.
+authority for the scene's `ShaderLook` and authored WESL source, so a scene keeps
+its own terrain and sky shaders under every preset.
 
-The High preset keeps the interactive terrain CDLOD envelope at the proven
-Balanced bound (49-vertex tiles, depth 8, 768-tile cover, and the corresponding
-sampling and bake cadence). High increases the surrounding lighting, derived-map,
-rock, and tessellation budgets; it does not double terrain cover merely to spend
-the frame budget on duplicate terrain geometry.
+`assets/scripting/policy/render_quality_profiles.rhai` owns the numbers. High uses
+finer terrain tiles than Balanced (65 instead of 49 vertices a side) and one more
+level, with a smaller tile budget, so both presets draw at most about the same
+number of terrain triangles.
 
 ---
 
@@ -469,8 +464,7 @@ In order of cost. Do not skip ahead.
    declarations where it is used. It must reuse one of the existing sampling
    classes unless the renderer layout is deliberately redesigned.
 
-3. **`texture_2d_array`.** One binding, N layers, and `sampler2DArray` is core in
-   GLES3 so it is WebGL2-safe. This is the right move for **many layers of the same
+3. **`texture_2d_array`.** One binding, N layers, and WebGL2 supports it. This is the right move for **many layers of the same
    kind** (a stack of mineral classes, a set of overlay masks): it converts the budget
    from *per-layer* into *per-kind*. Constraint: every layer must share format and
    resolution.
@@ -502,7 +496,6 @@ The rule that falls out:
 > Hazard colours, traversability bands, science-zone tints: derive in the shader from
 > a data layer, gated by uniforms.
 
-The review's `D2` finding is the same lesson from the other direction: the overlay was
-shading from the *LOD mesh normal*, so a 35° cliff read as safe on a coarse tile and
-re-coloured as you approached. The fix was to derive it from the baked **normal map**
-— the data layer — not to bake the **hazard** — the view.
+For the same reason the overlay reads the baked **normal map**, not the normal of the
+LOD mesh. From the mesh normal, a 35° cliff would read as safe on a coarse tile and
+change colour as the camera approaches.

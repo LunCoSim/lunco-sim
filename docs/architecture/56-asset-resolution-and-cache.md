@@ -183,7 +183,7 @@ Logical runtime reads do not acquire an ambient working-directory search.
 A **downloaded scenario is a Twin root** over its cache directory. Its load
 authority is local to the mount, while content provenance uses the shared
 logical source identity. The canonical ownership and conversion contract is
-[`Source URIs and internal mount leases`](55-scene-addressing-and-roots.md#3-source-uris-and-internal-mount-leases).
+[`Source URIs and internal mount leases`](55-scene-addressing-and-roots.md#3-stable-source-uris-and-internal-mount-leases).
 
 ## Choosing a form when you author
 
@@ -334,11 +334,10 @@ terminal startup error; it never silently falls through to the packaged
 binary root. This is how a production binary from another worktree can be run
 against the current checkout's authored assets while retaining one resolver.
 
-The reason this is a hard rule rather than a preference: a copy of the mapping
-drifts from the readers actually registered, and then the *same URI resolves two
-ways* depending on which crate asked. A hand-rolled `PathBuf::from("assets")`
-join resolved against the caller's CWD while the loader used the absolute
-library path — same reference, different file, no error.
+The reason: a copy of the mapping drifts from the registered readers, and then the
+*same URI resolves two ways* depending on which crate asked. A hand-rolled
+`PathBuf::from("assets")` join resolves against the caller's working directory while the
+loader uses the absolute library path: same reference, different file, no error.
 
 **No crate outside `lunco-assets-core` performs filesystem path resolution.** Not a
 style rule: a path derived anywhere else is native-only by construction, so it
@@ -455,24 +454,10 @@ program or shader imports are no USD dependency and are neither stored nor
 listed. A file the scene names is stored even when the Twin's `.gitignore` lists
 it, since downloaded data usually is.
 
-## Industry practice
-
-Every mature system separates *declared identity* from *materialised bytes*:
-
-| System | Declared identity | Materialisation | Cache key |
-|---|---|---|---|
-| Git LFS | pointer file in repo | smudge filter fetches | content hash |
-| Cargo | `Cargo.toml` + lock | `~/.cargo/registry` | name + version + hash |
-| Nix / Bazel | derivation / target | local or remote store | content hash |
-| **OpenUSD** | asset path in layer | **`ArResolver`** | resolver context |
-
-The USD-native answer is the asset resolver (`Ar` 2.0): layers reference logical
-asset paths and a pluggable resolver maps them to bytes — the seam studios use
-to attach asset-management systems. We have that seam
-(`crates/lunco-usd-compose/src/resolver.rs`); it is extended rather than
-supplemented with one Bevy `AssetSource` per storage backend.
-
-`Assets.toml` already carries `url`, `dest`, `sha256`. That is a lockfile.
+The resolver seam is OpenUSD's own (`Ar`): layers reference logical asset paths, and
+`crates/lunco-usd-compose/src/resolver.rs` maps them to bytes. Extend that resolver; do
+not add one Bevy `AssetSource` per storage backend. `Assets.toml` (`url`, `dest`,
+`sha256`) is the lockfile.
 
 ## Declared datasets: the runtime half of `Assets.toml`
 
@@ -664,22 +649,19 @@ authored `application.asset.lifecycle` Rhai policy returns its dataset id in
 Missing requested artifacts use the same recoverable scene-data hold and
 download window. A scene does not probe for unrelated Twin data during startup.
 
-### Still open
+### Lookup order and open work
 
-1. present under the owning root (`assets/` or the Twin) → serve it — **done**
-2. else present in that owner's cache → serve it — **done**
-3. else declared in an `Assets.toml` → offer it; materialise **on request** — **done**
-4. else → unresolved: report it on the `StatusBus` — **open for unrequested USD references**
+1. Present under the owning root (`assets/` or the Twin): serve it.
+2. Else present in that owner's cache: serve it.
+3. Else declared in an `Assets.toml`: offer it, and fetch it **on request**. The desktop
+   application also submits requests from its
+   [startup policy](asset-processing.md#desktop-startup-assets).
+4. Else unresolved. Datasets selected by scene policy are reported by the artifact
+   reader. **Open:** other asset references without a dataset declaration are not all
+   reported on the `StatusBus`.
 
-Step 4 still matters for asset references that have no dataset declaration.
-Declared datasets selected by scene policy are reported by the generic artifact
-reader when unavailable. The resolver offers missing assets for explicit
-provisioning. The desktop application also submits requests from its
-[startup policy](asset-processing.md#desktop-startup-assets).
-
-Content addressing by `sha256` (rather than URL hash) remains open, and buys
-what path-keyed caches cannot: a changed URL with an unchanged hash is a cache
-hit, and a truncated download is detected rather than served.
+**Open:** caches are keyed by URL hash, not by `sha256`, so a changed URL with
+unchanged content is a cache miss.
 
 Per-root manifests compose — whichever root owns the reference owns its
 manifest, so a Twin cannot be broken by a workspace rename and neither can
@@ -706,8 +688,7 @@ naif_id = 399
 id. Adding Mars imagery is a manifest entry; deleting a dataset removes the
 imagery. A Twin does the same in its own `Assets.toml`: its entry outranks the
 engine's for that body, and replaces it when the download is ready, so the body
-wears the stock map until then. No crate holds a texture filename, and `registry.rs`'s old
-`texture_path` field — which named files the engine did not ship — is gone.
+wears the stock map until then. No crate holds a texture filename.
 
 A scene overrides that default by authoring the map on the body prim:
 
@@ -744,7 +725,7 @@ UI says "installed" while every consumer still finds nothing — the CLI's
 two-command flow (`download` then `process`) has no equivalent second command in
 the app.
 
-`lunco:body:albedoMap` is not a new mechanism — it is the same asset-reference
+`lunco:body:albedoMap` is the same asset-reference
 pattern used by terrain data (`demSource = @terrain/apollo15@`), standard
 `UsdShade` material inputs, and HDRI assets (`UsdLuxDomeLight`). It buys: the
 texture is a normal USD reference; its `Assets.toml` declaration selects the
@@ -890,7 +871,7 @@ copies it. A picture is at most as wide as the window and scrolls when it is
 taller. `assets/scenarios/tests/dialogs.rhai` checks a text, a picture, a missing
 file and an address of an unknown kind.
 
-TODO — browser HTTP allocation: the registered browser directory source uses
+**Open — browser HTTP allocation:** the registered browser directory source uses
 Bevy's `HttpWasmAssetReader`, which buffers the full response before returning a
 reader. Its allocation therefore precedes the common consumer budget. Replace
 that backend with bounded streaming through the shared transport/asset owner,

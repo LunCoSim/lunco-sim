@@ -4,13 +4,11 @@ Reflection-based data extraction and telemetry monitoring for LunCoSim.
 
 ## What This Crate Does
 
-This crate implements the simulation's **"Optical Fibers"**—a generic, "No-Code" telemetry bridge for extracting data out of the simulation world.
-
-- **Automated Sampling** — High-frequency sampling of internal physics and software values.
-- **Reflection-Based Extraction** — Uses Bevy's `Reflect` capabilities to drill into components via string paths (e.g., `"Port.value"`).
-- **Unified Transport Format** — Maps heterogeneous Rust types into a standardized `TelemetryValue` (F64, I64, Bool, String, Array, Map).
-- **Headless Monitoring** — Provides the primary "eyes-and-ears" for simulations running without a GPU.
-- **Mission Control Bridge** — Facilitates broadcasting data to external Mission Control systems (YAMCS, XTCE).
+- **Sampling** — samples internal physics and software values on the fixed clock.
+- **Reflection** — reads a field of a component by its string path (`"Port.value"`).
+- **One value type** — maps Rust types to `TelemetryValue` (F64, I64, Bool, String, Array, Map).
+- **Headless** — works without a window or GPU.
+- **Recording** — `BlackboxJsonlPlugin` writes samples to a JSONL file.
 
 Modelica runtime variables are retained by `lunco-modelica-core` in the same `SignalRegistry` using
 these settings. This crate owns the generic authored/reflection channel sampler; it does not
@@ -65,4 +63,4 @@ app.add_observer(|trigger: On<SampledParameter>| {
 
 - `lunco-port-core` — The counterpart for writing values into the simulation: `Port` values and atomic input admission.
 - `lunco-telemetry-core` — Defines the `Parameter`, `SampledParameter`, `TelemetryEvent` and `TelemetryValue` types.
-- `lunco-api` — Consumes telemetry events for HTTP/WebSocket broadcast.
+- `lunco-api` — Telemetry queries and commands for API clients.

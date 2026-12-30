@@ -1,7 +1,7 @@
 # 55 — Scene Addressing and Roots
 
 > Status: Active · Audience: contributors on scene loading, twins, and path resolution
->
+
 ## Address identities and the boundary
 
 A scene enters the runtime in one of two address forms. A filesystem path is an
@@ -18,16 +18,11 @@ scene lifecycle starts:
 | `twin://<owner>+<name>/<rel>` | the same, with the Twin that means the name | layer and import identifiers |
 | absolute fs path | nothing | **every user-facing picker** |
 
-The last is what a human always has — a file dialog, a CLI arg, a drag-drop —
-and it is the only one with no first-class home.
+The last is what a person always has: a file dialog, a CLI argument, a drag-drop.
+The first is a hazard as a load address: its meaning would depend on which root is
+open. It is therefore rejected after the command boundary.
 
-The first is actively dangerous. A bare relative path means "resolve against the
-default source" — but once a Twin root is open, the same string resolves against
-*the twin* instead, and a miss is a **silent no-load**: no error, just an empty
-scene. Two spellings of the same intent with different, context-dependent
-meanings is not a convenience; it is a correctness hazard.
-
-The current entry points are deliberately split by ownership:
+The entry points are split by ownership:
 
 - `validate_scene_address` (`lunco-usd-bevy-runtime-core/src/scene.rs`) — accepts only
   registered scene schemes and rejects bare or filesystem paths.
@@ -48,7 +43,7 @@ differs (startup configuration versus the typed `OpenFile` command).
 Twin scene labels show the display name and relative path. They resolve the
 canonical address through the currently mounted Twin metadata.
 
-Two corollaries, both non-negotiable:
+Two rules follow:
 
 **Every scene address is scheme-qualified.** Bare relative paths do not survive
 past the boundary. Scene commands accept canonical stable source URIs:
@@ -70,9 +65,7 @@ what makes shipped assets portable: a `lunco://` ref means the same thing when
 the scene is loaded from an external twin, whereas a bare relative path silently
 re-roots and fails to load.
 
-"Outside assets" then ceases to be a concept — there is no inside.
-
-## Target model
+## Resolution model
 
 ### 1. A Root is the unit of resolution
 
@@ -101,8 +94,8 @@ the root. No `twin.toml` is required, and its siblings resolve correctly.
 pub fn root_for_file(file: &Path) -> PathBuf   // nearest twin.toml ancestor, else parent
 ```
 
-Implemented. The services `load_startup_scene` and the interactive open path both use this
-resolver; neither performs its own ancestor walk.
+`load_startup_scene` and the interactive open path both use this resolver; neither
+performs its own ancestor walk.
 
 ### 3. Stable source URIs and internal mount leases
 
@@ -407,7 +400,6 @@ explicit absolute identifiers and layer bytes, and produces no alias keys.
 Its prepared snapshot carries the native recipe and typed address admission;
 ordered stage authoring consumes that closure before generic ECS projection.
 
-
 `load_asset_path` resolves the prepared table without filesystem I/O, rechecks
 the live mount, and rejects an absent current entry. The asynchronous Twin reader
 continues to validate canonical containment before reading bytes.
@@ -437,10 +429,9 @@ does not fall through to a base-only `LoadScene`.
 live authority and checks that the authority owns the selected Twin root.
 An editor preview can have a separate authority backed by the same directory.
 
-## Commands: no new ones
+## Commands
 
-Four commands already cover the surface. They become thin delegates over one
-implementation:
+Four commands cover the surface:
 
 | Command | Takes | Role |
 |---|---|---|
@@ -459,23 +450,13 @@ opens a source for editing without selecting a scene.
 
 ### Why `LoadScene` does not take filesystem paths
 
-This is a layering constraint, not a preference. `LoadScene` lives in
-`lunco-usd-sim`, which depends on neither `lunco-workspace` nor `lunco-twin`;
-`lunco-workbench` in turn does not depend on `lunco-usd-sim`. The two sit in
-disjoint layers, so `LoadScene` **cannot** resolve a root or fire `TwinAdded`
-even if we wanted it to.
+Path-to-root resolution is a workspace concern and belongs to the open commands.
+`LoadScene` (`lunco-usd-bevy-runtime-core/src/scene.rs`) stays the low-level "load this
+address" primitive, and it is the place that enforces the scheme rule: a bare path is
+*rejected* with a message naming `OpenFile`, instead of being silently re-rooted.
+Programmatic callers (API, MCP, Rhai) that have a filesystem path call `OpenFile`.
 
-That falls out cleanly rather than awkwardly: path→root resolution is a
-workspace concern and belongs with the other open commands, while `LoadScene`
-stays the low-level "load this address" primitive. It also enforces the
-scheme-qualified rule at the only place that can enforce it — a bare path is
-*rejected* with a message naming `OpenFile`, instead of being silently
-re-rooted.
-
-Programmatic callers (API / MCP / rhai) that have a filesystem path therefore
-call `OpenFile`, which is already API-accessible. Still no new commands.
-
-## Current implementation invariants
+## Invariants
 
 - Root discovery is owned by `lunco_twin::root_for_file`.
 - `TwinRoots` returns the mount authority and never rebinds it after retirement.
@@ -499,9 +480,9 @@ call `OpenFile`, which is already API-accessible. Still no new commands.
   panel shows its siblings — VS Code semantics, and the reason a root must be
   registered rather than the file loaded in isolation.
 - **Recents** list roots, so reopening is one click.
-- **Unresolved references surface.** A missing co-located ref must raise a
-  `StatusBus` warning naming the ref. Today a scene whose refs fail can mount
-  visibly empty, which reads as "the app is broken".
+- **Unresolved references surface.** A missing layer raises a scene diagnostic that
+  names the referring layer and the dependency; see
+  [56](56-asset-resolution-and-cache.md#usd-references-stay-logical-through-loading).
 
 ## Risks and edges
 

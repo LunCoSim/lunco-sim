@@ -169,8 +169,6 @@ validation, and USD periodic/open segment rules remain in the geometry package.
 
 ## Remaining work
 
-These are current gaps, not a record of completed investigations:
-
 1. Add point-handle editing. `points` is an array, so the existing prim selection
    gizmo cannot edit individual control points. Handles must write the complete
    array through `ApplyUsdOp`; ECS-only mutation is not an authoring path.
@@ -187,6 +185,6 @@ These are current gaps, not a record of completed investigations:
    second path representation or a compatibility alias for the existing curve.
 
 Every new edit must remain a USD operation, survive save/reload, and be checked by
-the production `target/debug/luncosim` binary with an explicit API port. A parser
+the production binary. A parser
 or evaluator unit test alone does not prove camera ownership, grid-frame handling,
 transport, or visible motion.

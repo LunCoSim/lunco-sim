@@ -3694,7 +3694,7 @@ mod tests {
         assert!(app.world().get::<Camera>(skip_rtt).unwrap().is_active);
     }
 
-    /// When the viewport is not visible (workbench Design perspective), no
+    /// When the viewport is not visible (another perspective covers it), no
     /// window camera renders — but the binding is preserved for restore.
     #[test]
     fn returning_to_the_avatar_ends_an_explicit_pose() {

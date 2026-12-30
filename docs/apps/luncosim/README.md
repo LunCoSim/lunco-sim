@@ -2,35 +2,25 @@
 
 > **Try it live:** [**sandbox.lunco.space**](https://sandbox.lunco.space) — runs in the browser. Early preview build; expect rough edges.
 
-**LunCoSim** is the LunCo ground-mobility application for testing physics interactions and scene composition. It is the primary tool for validating rover chassis, suspension behavior, and environment collision.
+**LunCoSim** is the main application: open a Twin, drive its vehicles, change its
+scene and models, record films, run its tests.
 
-## What it does
-
-- **Physics Validation**: Test Avian3D physics in a controlled environment.
-- **Mobility Testing**: Drive rovers with different wheel types (raycast vs. physical).
-- **Scene Preview**: Load and inspect USD scenes synchronously.
-- **Modeling & Cosim**: The full Modelica IDE — the same workbench the standalone
-  *lunica* app provides — is embedded as the **Design workspace**. Open, edit,
-  compile, and run `.mo` models with live plots. Models can be co-simulated with
-  the physics: a Modelica model holds the control law, a `SimConnection` pipes its
-  outputs to a physics body, and state flows back in. The bundled lander flies
-  this way; see the [Cosim walkthrough](../../tutorials/03-cosim.md).
-- **Networked Play**: Can act as a listen-server or client for multiplayer testing.
+- **Physics and mobility.** Rovers, landers and mechanisms on Avian rigid-body
+  physics, with raycast or physical wheels.
+- **Modelica.** The **Lunica** perspective is the workbench of the standalone
+  [lunica](../lunica/README.md) application. A Modelica model reads and writes the
+  ports of a physics body; the bundled lander flies this way. See the
+  [cosim walkthrough](../../tutorials/03-cosim.md).
+- **Shared sessions.** It can host a simulation or join one. See
+  [operations](OPS.md).
 
 ## Runtime-authored UI
 
-Twin-facing HUDs and lightweight overlays can be authored under `assets/ui/`
-with the retained HTML/CSS-like surface layer. Start with the
-[runtime-authored UI architecture guide](../../architecture/runtime-authored-ui.md)
-and the [runtime UI skill](../../../skills/runtime-ui/SKILL.md). Edit the HTML
-or CSS while a native `luncosim` session is running; the asset watcher reloads
-those files without rebuilding or relaunching the simulator. Engine values must
-be published through the generic `EngineExposures` capability registry, and
-buttons map to semantic actions handled by the existing typed command path.
-
-This is a small native UI language, not browser HTML: use the workbench/egui
-panels for rich editors, text input, large inspectors, and controls whose
-semantics are not in the runtime surface contract.
+Menus, the title bar, settings, toolbars and HUDs are HTML/CSS files under
+`assets/ui/` and in a Twin. A running native `luncosim` reloads them when a file
+changes. It is a small native language, not browser HTML. Start with the
+[runtime UI skill](../../../skills/runtime-ui/SKILL.md); the design is in the
+[architecture guide](../../architecture/runtime-authored-ui.md).
 
 ## Perspectives
 
@@ -43,13 +33,12 @@ Choose a task from the title-bar tabs or **View → Perspectives**:
 - **Editor** edits one explicit USD document in an isolated preview.
 - **Lunica** opens Modelica diagrams, equations, compilation and experiments.
 
-Optional panels live in the corresponding **View** submenus. The **Help →
-LunCoSim documentation** link opens the [published guide](https://luncosim.github.io/luncosim-docs/#current-status).
+Optional panels are in the matching **View** submenus.
 **View → Perspectives** shows a one-line hint under each task and an info
 button that opens its help. Press **F1** (or choose **Help for this view**) to
 explain the current task; **Help → Perspective help** explains any task.
-**View → Reset Layout** restores its authored default. Switching tasks preserves the Twin and
-simulation.
+**View → Reset Layout** restores its authored default. Switching tasks keeps the
+Twin and the simulation.
 
 Perspectives are assembled by Rhai over the installed capabilities. A Twin may
 ship its own task presets; follow [Twin perspectives](../../tutorials/05-twin-perspectives.md).
@@ -60,11 +49,11 @@ defines composition, validation and personal layout persistence.
 
 Dynamic bodies can fly beyond bounds inferred from static colliders by
 default. To pause an object when it leaves those finite bounds, enable
-**Contain bodies outside finite physics worlds** under **Settings -> General**.
-Use **Settings -> Project** to set a local override, or **Twin settings** to
-save a value shared with everyone using that Twin. Twin overrides project;
-project overrides the system default. Non-finite physics state is always
-contained, regardless of these settings.
+**Contain bodies outside finite physics worlds** under **Settings → General**.
+Use **Settings → Project** to set a local override, or **Twin settings** to
+save a value shared with everyone using that Twin. The Twin value
+wins over the project value, which wins over the system value. Non-finite physics
+state is always contained.
 
 The local project file is `<project>/.lunco/settings.json`:
 
@@ -171,14 +160,13 @@ LunCoSim checks the matching runtime feed once when the GUI starts. When a new
 version is found, the status bar shows a red, clickable update notice. Click
 **Download update** to start or retry the download; the status bar reports the
 percentage while you keep working. When the package is ready, click
-**Install and restart**. The Settings → Updates menu remains available for
-manual checks and update preferences.
+**Install and restart**. **Settings → Updates** has the
+manual check and the update preferences.
 
 Update checks and downloads use bounded network requests. A slow or unavailable
 connection leaves the current installation untouched, reports a recoverable
 error instead of claiming that no update exists, and exposes **Check again** or
-**Retry download**. The first download phase is shown as an indeterminate
-connection state rather than a misleading frozen 0%.
+**Retry download**.
 
 Windows updates replace the installed application managed by Velopack. macOS
 updates replace the installed `.app` bundle. Linux updates replace the same
@@ -194,47 +182,51 @@ published in the `LunCoSim/lunco-sim` releases; Windows test-signed builds
 appear there as prereleases. See the
 [code-signing policy](../../code-signing-policy.md) for Windows release signing.
 
-The Windows installer has an internal, ordered MSI version distinct from the
-displayed application version. Development SemVer versions such as
-`0.6.0-dev.1` map to `1.6.1`; a stable `0.6.0` maps to `1.6.999`. Dev
-publication rejects non-increasing versions within the development SemVer
-train and keeps its MSI number ahead of published Windows packages. Windows
-Installer compares only the three MSI version fields.
+The Windows installer carries its own MSI version, because Windows Installer
+compares only three numbers: `0.6.0-dev.1` is `1.6.1` and a stable `0.6.0` is
+`1.6.999` (`scripts/msi_version.py`). A nightly `0.6.0-nightly.*` sorts after
+`0.6.0-dev.N`, and its MSI number follows a separate sequence:
 
-The first `0.6.0-dev.1` release sorts before existing `0.6.0-nightly.*` builds
-under SemVer. Install its MSI manually to move an existing nightly installation
-to the Dev update sequence; later Dev builds can update through Velopack.
-Nightly releases continue in their own version sequence. A same-base nightly
-sorts after `dev.N` and can update it through Velopack. Its MSI ProductVersion
-follows the separate nightly sequence, so use Velopack for Dev-to-nightly
-updates.
-
-The native package build enables the updater explicitly. Ordinary source and
-headless builds omit the updater closure and are not update-managed.
+- From a nightly to a Dev build: install the Dev MSI by hand. Later Dev builds
+  update by themselves.
+- From a Dev build to a nightly: use the update in the application, not the MSI.
 
 ## CLI Usage
 
 ```bash
-target/debug/luncosim [FLAGS]
+luncosim [FLAGS]
 ```
+
+These commands answer and exit without opening the application:
+
+| Command | What it does |
+|---|---|
+| `luncosim twin …` | Add, fetch, update, pin and override the Twins that a Twin uses. `luncosim twin --help` has every form. |
+| `luncosim datasets fetch\|list --twin DIR` | Prepare [the data of a Twin](../assets-manager/README.md#datasets-of-a-twin). |
+| `luncosim test`, `test-component`, `test-twin` | Run scene tests, one component's test, or a Twin's suite. See [author-rhai-tests](../../../skills/author-rhai-tests/SKILL.md). |
+| `luncosim --validate PATH…` | Check `.mo`, `.usda`, `.sysml`, `.kerml`, `.wesl` and `.rhai` files. See [validate-assets](../../../skills/validate-assets/SKILL.md). |
+| `luncosim rhai` | A Rhai prompt on a running instance, over its API port. |
+| `luncosim sun` | [Where the Sun stands over a place](#sun-over-a-place). |
 
 ### Flags
 
-`luncosim --help` lists every launch option; it is printed from the list the launcher
-checks a command line against (`lunco_luncosim_core::launch_options`). An argument that
-is no option in that list and no value of one ends the launch with exit code 1, and the
-message names the closest option, if there is one. An option and its value are separate
-arguments: `--camera Sweep`, not `"--camera Sweep"` (`--camera=Sweep` works too).
+`luncosim --help` prints the options of your build. An argument that is neither an
+option nor the value of one ends the launch with exit code 1 and names the closest
+option. An option and its value are separate arguments: `--camera Sweep`, not
+`"--camera Sweep"`. A few options, such as `--camera` and `--record-offline`, also take
+`--camera=Sweep`; `--scene` and `--twin` do not.
 
 | Flag | Description |
 |---|---|
 | `-h`, `--help` | Print usage and exit, without launching the simulator. |
 | `-V`, `--version` | Print the version and build identity and exit. |
 | `--no-ui` | Run headless — no window, no GPU. Also via `LUNCO_NO_UI=1`. |
-| `--headless-max-speed` | With `--no-ui` (or the headless server launcher), run the fixed simulation lattice as fast as the CPU and causal participants permit. This removes wall-clock pacing; it does not bypass the co-simulation barrier. |
+| `--headless-max-speed` | With `--no-ui` (or the headless server launcher), run the fixed simulation lattice as fast as the CPU and causal participants permit. The results do not change; only the pacing does. |
 | `--api [PORT]` | Enable the HTTP API server. Default port is 4101. **Not implied by `--no-ui`**: without this flag there is no API port at all. |
-| `--scene <PATH>` | Load a specific USD scene from a relative or absolute filesystem path. Startup resolves its owning root and mounts it through the canonical `twin://` address, and opens the simulator in the **View** perspective even if that Twin was last left in Design/Lunica. Without it, luncosim starts with an empty persistent world shell. |
+| `--scene <PATH>` | Load this USD scene: an absolute path, or one relative to the working folder or to `assets/`. Opens in the **View** perspective whatever the Twin was last left in. Without it, luncosim starts empty. |
 | `--twin <DIR>` | Open this Twin folder: with `--scene FILE` the scene `FILE` inside it, alone the Twin's `[usd] default_scene`. |
+| `--twin-override <NAME=FOLDER>` | Use `FOLDER` for the Twin that `luncosim twin status` lists as `NAME`, in this run only. May be given several times. |
+| `--no-twin-overrides` | Ignore the overrides in the Twin's `.lunco/settings.json` for this run. |
 | `--add-twin-uuid` | Add a UUID to the `twin.toml` of the `--twin` folder if it has none, then start. A Twin needs one to be hosted. |
 | `--camera <NAME>` | Show and record the scene through this camera: its full USD prim path or its leaf name. A name the startup scene does not have ends the run. |
 | `--set <PRIM.ATTRIBUTE=VALUE>` | Start the startup scene with another value of an attribute it authors, for this run only. May be given several times. |
@@ -262,16 +254,15 @@ arguments: `--camera Sweep`, not `"--camera Sweep"` (`--camera=Sweep` works too)
 | `--vsync` | Pace presentation to the display refresh (FIFO). Without it the window presents uncapped (Mailbox, falling back to Immediate and then FIFO). |
 | `--no-throttle` | Disable background throttling. The window will update at full rate even when unfocused. |
 | `--log-diag` | Enable Bevy's `LogDiagnosticsPlugin` to print FPS, FrameTime, and physics stats to the console. |
-| `--console` | Windows desktop builds: enable the debug console for this launch without changing the saved preference. |
+| `--console` | Windows desktop builds: open the [debug console](#windows-debug-console) for this launch. |
 | `--window-pos <SPEC>` | Place the OS window on a part of the screen: `left`, `right`, `top-left`, `top-right`, `bottom-left` or `bottom-right`. X11 only. |
 | `--host [PORT]` | Start a networked listen-server. Default port is 5888. |
 | `--connect <ADDR>` | Connect to a networked server via WebTransport. An `ADDR` with no port implies `:5888`; a bare IP skips TLS validation (LAN/dev). |
 | `--cert <PATH>` | TLS certificate for `--host`: a certbot live dir, or a cert file (then pair with `--key`). Omit both for a dev self-signed cert. See [OPS](OPS.md). |
 | `--key <PATH>` | TLS private key, when `--cert` names a file rather than a directory. |
 
-Measuring FPS? Always pass `--no-throttle` and do not pass `--vsync` — otherwise
-you are timing the unfocused power-save throttle or the display refresh, not
-the renderer.
+To measure FPS, pass `--no-throttle` and not `--vsync`. Otherwise you time the
+power saving of an unfocused window, or the display.
 
 ### Sun over a place
 
@@ -292,13 +283,9 @@ epoch and a site anchor there is lit from that direction; see
 
 Windows desktop launches open the simulator without a console by default.
 Enable **Settings → Debug → Show console on next start**, then restart, to
-see startup logs. The preference stays enabled until unchecked; it does not
-open or close a console in the current session. It is stored as
-`debug_console.show_on_startup` in the shared `lunco/settings.json` document.
-To return to startup without a console, uncheck the same setting and restart.
-On Windows the settings file normally lives at
-`%APPDATA%\lunco\settings.json`; when `LUNCOSIM_CONFIG` is set, it lives in
-that directory instead. Other user preferences share this file.
+see startup logs. The preference stays until you uncheck it, and does not
+change the current session. It is `debug_console.show_on_startup` in
+`%APPDATA%\lunco\settings.json`, or in the folder that `LUNCOSIM_CONFIG` names.
 
 If startup fails before you can open Settings, open PowerShell in the directory
 containing `luncosim.exe` and launch it with:
@@ -323,48 +310,30 @@ python scripts/api/test_windows_console.py --port 4127
 
 ### GPU-backed visual tests
 
-`luncosim test` is intentionally headless and therefore does not render visuals.
-For a Summer Space School visual smoke test or capture, run the same production
-binary through the offscreen GPU path and select the explicit highest-quality
-preset:
+`luncosim test` draws nothing unless the scene's test asks for graphics. To
+capture a scene without a window, run it offscreen:
 
 ```bash
 target/debug/luncosim --api 4107 --offscreen --render-quality high \
-  --record-offline ~/.cache/lunco/summer-space-school/high-quality \
+  --record-offline /path/to/pictures \
   --record-frames 3 --record-size 1280x720 \
-  --scene /path/to/space-school-twin/sim/scenes/traverse.usda
+  --scene /path/to/twin/scenes/main.usda
 ```
 
-The requested API port must not already be in use; otherwise startup exits
-before the simulator window and loop are started. The quality preset controls
-renderer budgets, including
-shadows, the sky cubemap, lunar terrain LOD and tessellation; USD remains the
-owner of the scene's authored shader sources (such as the Summer Space School
-terrain and starfield shaders). The local graphics scene gate uses this preset by
-default; set `RENDER_QUALITY=balanced` when a lower-budget comparison is needed.
+Films and picture series are described in
+[offline recording](../../offline-recording.md).
 
 ## Interactive Controls
 
-The active controls are user-configurable through the `input_bindings` section
-of `<OS config dir>/lunco/settings.json`. The controller translates those bindings into
-semantic intents, and the in-app help/input overlay displays the resolved labels.
-Tutorials therefore describe actions such as forward, brake, thrust, cancel,
-release, or speed boost rather than embedding physical keys. Editing or rebinding a setting is
-reflected by the live input map and by tutorial copy that uses
-`input_binding(...)`/`input_hint(...)`.
-
-For the free-flight avatar, speed boost is a semantic `SpeedBoost` intent and
-an authored normalized `speed_boost` command port. It is delivered in the same
-controller command frame as movement, including while Q/E transitions.
+The in-app help and input overlay show the keys in use. Change them in the
+**Keybindings** panel; they are the `input_bindings` section of
+`lunco/settings.json`. Docs and lessons name the action, such as forward, brake or
+speed boost, and not a key.
 
 When a lander is possessed, Telemetry shows its authored body-axis mapping and
 the selected camera frame. In the default `orbit` frame, forward/back, left/right,
 and yaw remain lander-relative even when the camera is moved; opposite commands
 cancel and release clears the authored command ports.
-
-Editor operations are available through the Command Deck and the relevant
-context menus; their action names, not physical shortcut guesses, are the
-stable documentation surface.
 
 ## See also
 

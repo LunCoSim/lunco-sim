@@ -331,8 +331,7 @@ image has its own sky. Tests: `sky_raster`, `sky_path_traced`, `sky_moon`,
 
 A gizmo line has no depth, a fixed screen-space width, and bypasses tonemapping. It draws
 over terrain instead of being occluded by it, and it cannot be authored — its colour is a
-Rust constant. The route ribbon follows the same rule: its egui screen-space stroke was
-removed because it had no depth and painted over the terrain it was supposed to lie on.
+Rust constant. An egui screen-space stroke has the same fault.
 
 A mesh occludes properly and has real depth. For authored scene geometry its look comes
 from a USD material; for a derived annotation its look is render intent owned by the
@@ -633,7 +632,7 @@ When the shape is a field, use a simple bound and wire physical field samples
 to WESL. `assets/shaders/plume.wesl` integrates optically thin combustion
 emission inside a unit Cylinder. Modelica supplies five stations for radius,
 temperature and emissivity, metric bounds, and transported distance. The
-existing port adapter performs the explicit f64-to-f32 GPU conversion. One volume returns additive integrated RGB with zero alpha; normalized broad/core
+port adapter performs the explicit f64-to-f32 GPU conversion. One volume returns additive integrated RGB with zero alpha; normalized broad/core
 components partition one radiative estimate. Axial displacement preserves
 cross-section area; bounded noise attenuates the field.
 
@@ -817,7 +816,7 @@ of `assets/shaders/medium.wesl`:
   The closer it is, the fewer steps a path needs.
 
 They read only their arguments, and each loop in them has a constant limit. The
-rasterizer draws the shader's own `fragment`, which should march the same functions; the
+rasterizer calls the shader's own `light_along`, which should march the same functions; the
 path tracer calls them alone. The terminal is `outputs:volume`; on `outputs:surface` the
 path tracer refuses the prim.
 
@@ -973,8 +972,7 @@ into the ECS at load by the shared program runtime in `lunco-usd-bevy-runtime-co
 That makes `ScriptParams`' `HashMap<String, f64>` bind drivers too. It is `f64` because
 rhai's `FLOAT` is (`script_param() -> Option<f64>`, `lunco-scripting-bridge-core`), which is a
 script-marshalling detail that leaked into a shared component — but the constraint is
-real today, so **a driver's parameters must be numbers**. That is not the hardship it
-sounds like: a colour belongs in a bound `Material`, where USD says it belongs, and
+real, so **a driver's parameters must be numbers**. A colour belongs in a bound `Material`, where USD says it belongs, and
 `UsdPreviewSurface` expresses it far better than a float map would.
 
 ### Culling bounds for vertex displacement
@@ -1000,12 +998,10 @@ their residency is driven by bodies independently of these visual/shadow flags.
 
 Terrain shadow production and filtered regolith detail follow the
 [terrain material contract](terrain-layered-rendering.md#shadow-ownership).
-The High Graphics preset resolves close vehicle and contact shadows with 8192 px
-maps, four cascades, narrow Hardware 2×2 filtering, 0.005 m depth bias and
-2.0-texel normal bias. Its first/maximum bounds remain 30/3000 m. The explicit
-5 GiB logical ceiling covers the configured caster limits; actual storage
-follows admitted lights. Balanced and Low retain their smaller budgets.
-Saved custom values remain authoritative; reselect High to apply that profile.
+Map sizes, cascades, filtering, biases and byte budgets of the Low, Balanced and High
+presets are in `assets/scripting/policy/render_quality_profiles.rhai`, with the table in
+[render-decoupling](render-decoupling.md). Saved custom values win; reselect a preset to
+apply its profile.
 Do not sharpen shadows by changing physical Sun diameter or terrain geometry.
 
 Scatter boulders share meshes and a linear-reflectance `PbrLook`, and cast
@@ -1020,7 +1016,7 @@ def Cone "Flame" {
 }
 ```
 
-**This is Omniverse's name, not ours.** RTX reads it on the gprim and Composer surfaces it
+**This is Omniverse's name.** RTX reads it on the gprim and Composer surfaces it
 as the mesh's "Cast Shadows" toggle, so a scene authored there arrives here with its shadow
 intent intact, and one authored here keeps it there. Its polarity already matches
 `PbrLook.no_shadow_cast` and Bevy's `NotShadowCaster` — no inversion.
@@ -1040,7 +1036,7 @@ Read on the **gprim**, not the shader: two prims sharing one material can disagr
 casting, and `material:binding` is not the place to say so.
 
 > Reach for a vendor name before minting one. This repo consumes NVIDIA's
-> `PhysxRigidBodyAPI` and `PhysxGearJoint`; rover motion remains an authored
+> `PhysxRigidBodyAPI` and `PhysxPhysicsGearJoint`; rover motion remains an authored
 > program over generic joints and ports rather than a vendor vehicle mode.
 
 ## Unlit is a USD-authored geometry intent
@@ -1116,7 +1112,7 @@ changes shading only, with no extra geometry, texture allocation or draw call.
 ### Colour is authored ONCE, as `primvars:displayColor`
 
 `primvars:displayColor` is **the** place a colour is authored — shader-bound or not.
-There is no parallel `inputs:hull_color`; that form was removed. A shader opts in
+There is no parallel `inputs:hull_color`. A shader opts in
 with `//!@engine display_color` and is painted the ordinary USD way, so the same
 attribute drives a `UsdPreviewSurface` part and a procedural-shader part alike.
 Use `inputs:*` only for what a colour cannot express — accents, panel scale, wear.
@@ -1163,14 +1159,11 @@ way. The maintained PhysX subset and project schema carry application hints.
 
 ## Three ways to write a driver that does nothing
 
-Every one of these compiled, type-checked, raised no warning, projected without error —
-and did nothing. They are the reason this document exists.
+Each of these compiles, raises no warning, projects without error, and does nothing.
 
 **Reading a `token` with `scalar::<String>()`.** In `sdf::Value` a token is a distinct
-variant from a string, so the call returns `None` for every authored value. `driver_id`
-was always `None`, the program fell through to the rhai path, found no `.rhai`, and
-`continue`d. No entity was ever stamped, so even the unknown-id warning stayed quiet —
-there was nothing to warn about. Use `UsdRead::text()` for `token`, `::asset()` for
+variant from a string, so the call returns `None` for every authored value and the
+program is skipped without a warning. Use `UsdRead::text()` for `token`, `::asset()` for
 `asset`. The trap is that the neighbouring `info:sourceCode` is genuinely
 `uniform string`, which makes the wrong accessor look right.
 
@@ -1179,10 +1172,9 @@ opacity: `opacity = 1.0` → `Opaque`, and an opaque material *discards* alpha. 
 fading `base_color.alpha` on such a material writes into the void. The material must
 author a sub-1 `inputs:opacity` to resolve to `Blend` before any alpha means anything.
 
-**Verifying against a screenshot.** The undriven beam was a unit cylinder — 2 m across,
-plainly visible, entirely inert. It photographs as "the beam renders". What caught it was
-comparing two numbers: the sensor's `range` port against the beam's `scale.y`. Assert on
-the value, not the pixels.
+**Verifying against a screenshot.** An undriven beam is a unit cylinder, 2 m across and
+plainly visible, so it photographs as "the beam renders". Compare two numbers instead:
+the sensor's `range` port against the beam's `scale.y`.
 
 ## What does not work, and why
 
@@ -1196,16 +1188,17 @@ the value, not the pixels.
 
 ## Isaac Sim does the opposite, deliberately
 
-Worth knowing rather than rediscovering: Isaac Sim's `RangeSensor` schema (`Lidar`,
+Isaac Sim's `RangeSensor` schema (`Lidar`,
 `UltrasonicArray`) carries visualization as **bool flags on the sensor prim** —
 `drawLines`, `drawPoints` — rendered by the extension's debug-draw, not as authored
-geometry. That is the `rangeVisualize`-plus-gizmo shape this document replaces.
+geometry.
 
 The split is *debug overlay* versus *scene content*. Isaac treats a lidar beam as the
 former. Here the beam is authored because it is the visual of `rangeAxis`/`rangeMax`,
-which are already authored on the same prim — splitting them is the incoherence being
-removed. If a beam is ever wanted as a pure throwaway diagnostic, Isaac's answer is the
-right one and this is the wrong one.
+which are already authored on the same prim. For a throwaway diagnostic, a debug
+overlay like Isaac's is the right answer.
+
+## Editor cameras and inactive prims
 
 Editor inspection cameras carry `EditorPreviewCamera`. The authored rendering
 profiles set `editor_camera_bloom_enabled: false` so geometry stays crisp.
@@ -1221,7 +1214,6 @@ binding to a `Material` inside it is not an error. A binding from an active
 prim into an inactive subtree is still rejected. Physics refresh decisions also inspect current composed rigid-body and
 collision schemas when a previously inert shape becomes physical; existing
 Avian components alone do not prove the complete participation contract.
-
 
 ### Displaced globe sunlight
 

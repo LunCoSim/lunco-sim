@@ -5,38 +5,10 @@ lightweight in-process contracts are in `lunco-api-core`; `lunco-api-codec`
 converts values only at JSON wire boundaries, and outward transports are in
 `lunco-api-transport`.
 
-## Architecture
-
-```
-┌────────────────────────────────────────────────────────────┐
-│  lunco-api-transport                                     │
-│  HTTP / browser adapters                                  │
-└────────────────────┬───────────────────────────────────────┘
-                     │ JSON at the wire boundary
-                     ▼
-┌────────────────────────────────────────────────────────────┐
-│  lunco-api-codec                                           │
-│  JSON ↔ typed lunco-api-core values                        │
-└────────────────────┬───────────────────────────────────────┘
-                     │ external representation
-                     ▼
-┌────────────────────────────────────────────────────────────┐
-│  lunco-api-core                                             │
-│  ApiRequest · ApiResponse · ApiValue · schemas              │
-└────────────────────┬───────────────────────────────────────┘
-                     │ typed requests and responses
-                     ▼
-┌────────────────────────────────────────────────────────────┐
-│  lunco-api                                                 │
-│  ApiEntityRegistry · executor · discovery · telemetry      │
-└────────────────────┬───────────────────────────────────────┘
-                     │
-                     ▼
-┌────────────────────────────────────────────────────────────┐
-│  ECS World                                                 │
-│  #[Command] types · Resources · ApiCommandEvent            │
-└────────────────────────────────────────────────────────────┘
-```
+An external request passes `lunco-api-transport` (HTTP or browser bridge), then
+`lunco-api-codec` (JSON to typed values), then the contracts of `lunco-api-core`
+(`ApiRequest`, `ApiResponse`, `ApiValue`, schemas), and reaches this crate: the entity
+registry, the executor, discovery and telemetry.
 
 ## Key Design
 
@@ -45,7 +17,7 @@ converts values only at JSON wire boundaries, and outward transports are in
 - **Checked construction**: numeric validation covers both supplied values and the concrete serde result, including tagged enum payloads and native vectors. A finite `f64` outside the destination `f32` range rejects before dispatch.
 - **Global entity identity**: an unresolved global ID rejects before dispatch. Unregistered local entity bits cannot be sent to peers; fields marked `sync_local` use the explicit local placeholder contract.
 - **Small contracts**: Consumers that only need typed request/response/value contracts depend on `lunco-api-core`, not the Bevy runtime.
-- **Headless-compatible**: Runs without GPU/graphics. Perfect for server deployments.
+- **Headless-compatible**: runs without a GPU.
 
 ## Commands
 
@@ -203,43 +175,21 @@ surfaces and other clients:
 The response contains the current `revision` and typed surface properties.
 Clients can avoid rebuilding a view while that revision is unchanged.
 
-## Domain Observer Integration
+## Adding a command
 
-Commands triggered via API arrive as `ApiCommandEvent`. Domain observers can handle them two ways:
-
-**Option 1: Observe `ApiCommandEvent` directly**
-```rust
-fn on_set_ports_api(
-    trigger: On<ApiCommandEvent>,
-    mut q_inputs: Query<&mut InputPorts>,
-) {
-    if trigger.event().command != "SetPorts" { return; }
-    let params = &trigger.event().params;
-    let writes = &params["writes"];
-    // ... handle command
-}
-```
-
-**Option 2: Use the typed command + API event**
-```rust
-// Internal trigger
-fn on_set_ports_internal(trigger: On<SetPorts>, ...) { ... }
-
-// API trigger
-fn on_set_ports_api(trigger: On<ApiCommandEvent>, ...) {
-    if trigger.event().command == "SetPorts" {
-        // Same logic, different source
-    }
-}
-```
+Declare it with `#[Command]` and handle it with `#[on_command]` in the crate that owns
+the behaviour ([`lunco-command-macro`](../lunco-command-macro/README.md)). The API, Rhai
+and the UI then all trigger the same typed event. Do not observe `ApiCommandEvent` to
+handle a command.
 
 ## Usage
 
 ```rust
 use lunco_api_transport::LunCoApiPlugin;
 
+// Reads `--api [PORT]` from the command line (4101 without a number).
+// Without `--api` no HTTP server starts.
 app.add_plugins(LunCoApiPlugin::default());
-// HTTP server starts on port 4101
 ```
 
 With custom config:

@@ -48,8 +48,7 @@
 //!
 //! - **Load / parse Documents.** Each domain crate owns its parser. Twin
 //!   tracks file paths and classifications only.
-//! - **Cross-Document transactions.** Planned as `TwinTransaction` when
-//!   we have a multi-Document op site. Don't exist yet.
+//! - **Cross-Document transactions.** Not built.
 //! - **Caches.** DAE / AST caches will live on a `CacheRegistry` when we
 //!   have a cache consumer. Not today.
 //! - **File watching.** Manual reload via `Twin::reload`. Inotify/FSEvents

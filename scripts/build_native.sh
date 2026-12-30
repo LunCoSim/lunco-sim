@@ -439,7 +439,7 @@ ordinary archive packages are not update-managed.
 
 See \`docs/\` for:
 - \`README.md\` — reading order for newcomers
-- \`crates-index.md\` — map of the ~50-crate workspace
+- \`crates-index.md\` — map of the workspace crates
 - \`principles.md\` — non-negotiable design principles
 - \`architecture/\` — numbered design docs (00s overview, 10s systems, etc.)
 - \`tutorials/\` — user-facing tutorials
@@ -447,8 +447,7 @@ See \`docs/\` for:
 \`skills/\` contains project-level agent skills (runbooks for theming, UI,
 API testing, etc.). See \`skills/README.md\` for the index.
 
-\`AGENTS.md\` documents the project conventions for AI agents (Bevy 0.18,
-plugin layering, tunability mandate, TDD-first).
+\`AGENTS.md\` is the operating contract for AI agents and contributors.
 EOF
     cat >> "$readme" <<EOF
 

@@ -9,21 +9,6 @@ no winit, egui, workbench, or render/UI code is compiled for this binary.
 `src/main.rs` answers `--version` and `--help`, checks the launch options and
 calls `lunco_luncosim_runtime::run_headless()`.
 
-```rust
-fn main() -> lunco_luncosim_core::AppExit {
-    if lunco_luncosim_core::print_version_if_requested() {
-        return lunco_luncosim_core::AppExit::Success;
-    }
-    if let Some(exit) = lunco_luncosim_core::launch_options::answer_launch(
-        lunco_luncosim_core::launch_options::Command::Server,
-        &lunco_luncosim_runtime::launch_build(),
-    ) {
-        return exit;
-    }
-    lunco_luncosim_runtime::run_headless()
-}
-```
-
 `run_headless()` starts the sim + physics + cosim through
 `ScheduleRunnerPlugin`. Networking requires explicit `--host [PORT]` or
 `--connect ADDRESS`; without either flag it runs locally. The core package has

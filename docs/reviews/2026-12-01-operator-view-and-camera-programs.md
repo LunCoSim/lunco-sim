@@ -1,134 +1,77 @@
-# Operator control, view ownership and camera programs
+# Proposal: operator control, view ownership and camera programs
 
-Status: proposal, not implemented. Engine base `931ea3620`. Records the design
-agreed while removing automatic camera switches from the Astrobotic Griffin-1
-Twin (model repository commit `620156c`), so the engine work can start from it.
+Not implemented.
 
 ## Problem
 
-Scenario scripts moved the operator's camera as a side effect of control:
-DEPLOY FLIP, DISCONNECT TETHERS, the route takeover and the GNC toggle all
-switched the view. The Twin now keeps one automatic view (the lander follow at
-powered-descent start) and claims vehicles with `bind_camera: false`.
+Taking control and moving the camera are one action. `AcquireControl` couples four things: the session claim, the
+`ControlLink` that routes the operator's input, local-avatar resolution and `BindCameraTarget`. With
+`bind_camera: false` the handler returns before it resolves the avatar (`crates/lunco-avatar/src/lib.rs`), so there is no
+`ControlLink` and the keyboard does not reach the vehicle. The Griffin Twin therefore keeps an exception: disconnecting
+GNC moves the camera.
 
-That exposed an engine limit. `AcquireControl` couples four things: the
-session ownership claim, the `ControlLink` that routes the operator's intents,
-local-avatar resolution, and `BindCameraTarget`. With `bind_camera: false` the
-handler returns before resolving the local avatar
-(`crates/lunco-avatar/src/lib.rs`), so no `ControlLink` is created and keyboard
-input does not reach the target. A script may name the avatar as
-`AcquireControl.source`: `#[sync_local]` placeholdering applies only to commands
-received from peers (`resolve_peer_command_ids_value` in
-`crates/lunco-api/src/executor.rs`), and local API and script callers resolve the
-field like any other entity. The Twin still keeps its documented exception
-(disconnecting GNC binds the camera) until step 5 removes it.
+**Rule wanted:** mission scripts claim control and never change the view.
 
 ## Ownership
 
 | Concern | Owner |
 |---|---|
-| Devices → intents, keymaps | Rust (`lunco-controller`, leafwing) |
-| Per-tick intent → port projection, prediction sequence stamps | Rust |
-| Session ownership claim and RBAC; `control.authority.claim` hook | Rust mechanism, Rhai policy |
-| Input route: which target a session's intents reach | Rust primitive, set by Rhai |
-| Active view per session | Rust primitive, set by Rhai |
-| Operator concept, possession, click policy, view policy, HUD | Rhai prelude, overridable per Twin |
-| Manual versus guidance authority | Modelica (`piloted`, `RoverCommandAuthority.mo`) |
-| Camera behaviour (orbit, chase, gimbal laws) | Camera programs (Modelica or Rhai) |
-| Camera safety (collision, terrain, near plane) | Rust view constraint |
-| Start view | USD (`CameraTrack` / `lunco:activeCamera`) |
-
-Mission scripts claim control and never change the view.
+| Devices to intents, key maps, intent to port projection | Rust |
+| Session claim and authority | Rust mechanism, Rhai policy (`control.authority.claim`) |
+| Which target gets a session's input; active view of a session | Rust primitive, set by Rhai |
+| Possession, click policy, view policy, HUD | Rhai prelude, a Twin can override it |
+| Manual or guidance authority | Modelica |
+| Camera behavior | camera programs in Modelica or Rhai |
+| Camera collision, terrain, near plane | Rust view constraint |
+| Start view | USD |
 
 ## Engine primitives
 
-1. `RouteInput { session, target | none }` replaces `ControlLink`-on-avatar as
-   the scripted route. The local operator is a role resolved by the engine
-   (`TheLocalEmbodiment`), so scripts never carry local entity bits and
-   `#[sync_local]` stays a wire rule, restricted to the peer inbound path.
-2. `ClaimControl` / `ReleaseControl`: authority only, host-enforced.
-3. `SetView { session, Free | Follow(target) | Camera(prim) }`: view only.
-4. Events to Rhai: vehicle clicked, intent edge, control changed.
+`ClaimControl` and `ReleaseControlClaim` exist (`crates/lunco-core-session/src/commands.rs`): authority only. Still to add:
 
-The prelude then defines `possess(v) = claim + route + view`, and
-`on_vehicle_clicked` keeps today's click behaviour. `AcquireControl.bind_camera`
-retires after one release as an alias. With these, the Griffin GNC exception
-and the "click FLIP to take keyboard control" hint are removed.
+1. `RouteInput { session, target | none }` replaces `ControlLink` on the avatar as the scripted route. The engine resolves the
+   local operator, so scripts carry no local entity.
+2. `SetView { session, Free | Follow(target) | Camera(prim) }`: view only.
+3. Rhai events: vehicle clicked, intent edge, control changed.
+
+The prelude defines `possess(v)` as claim, route and view. Replace `AcquireControl.bind_camera` and its callers in the
+same change.
 
 ## Program clocks
 
-The existing clock tree (`lunco-time/src/domain.rs`, architecture 19 §3) is
-reused; no second clock concept is added.
+Reuse the clock tree of `crates/lunco-time/src/domain.rs`
+([time and clock](../architecture/19-unified-time-and-clock.md)). Do not add a second clock concept.
 
-- `uniform token lunco:program:clock` on `LunCoProgramAPI`, beside
-  `lunco:program:communicationPeriod` (decided). The period is measured in that
-  clock's seconds. Modelica sources stay clock-agnostic.
-- A clock's class is its root: `Tick` descendants are deterministic, recorded
-  and replicated; `Wall` descendants are local to each client.
-- One-way rule, checked when the scene loads: a `Wall`-rooted output may reach a
-  `Tick`-rooted input only through a command (`SetPorts`).
-- Causal (integrating) participants need a cadence separate from the affine
-  `offset`/`scale` mapping. On `Tick` clocks that cadence is an integer multiple
-  or divisor of the master tick. Causal participants may not bind to driven
-  (`Playback`) clocks.
-- `Tick`-rooted consumers evaluate the tree at the tick (as
-  `CelestialClock::epoch_at_tick` does), not from the per-frame
-  `ResolvedDomains` snapshot.
-- Rhai: `clock(path) → {t, dt, paused, root}`; a `clock.assign` hook may
-  override the USD choice (for example, headless runs skip `Wall` programs).
-- Architecture 19 invariant 4 is rescoped to "causal state under the `Tick`
-  root advances only on the fixed simulation cadence".
-- Later: scene-declared clock prims with fields mirroring `TimeDomain`
-  (multirate GNC, thermal).
+- `uniform token lunco:program:clock` on `LunCoProgramAPI`. The communication period counts in that clock's seconds.
+- Clocks under `Tick` are deterministic, recorded and replicated. Clocks under `Wall` are local to each client.
+- A `Wall` output reaches a `Tick` input only through a command. Check it when the scene loads.
+- A causal program on a `Tick` clock runs at an integer multiple or divisor of the master tick. It may not use a
+  `Playback` clock.
+- `Tick` consumers evaluate the clock at the tick, not from the per-frame snapshot.
 
-## Camera programs: propose, constrain, report
+## Camera programs
 
-1. **Program** (Rhai or Modelica, usually on the interaction clock). Inputs:
-   subject pose (interpolated), operator `Look`/`Zoom` intents, query results.
-   Output: a desired view in a named frame: `world`, `surface`, `heading` or
-   `body`, with eye, aim, up and field of view.
-2. **Native view constraint** (generalized spring arm). Composes the relative
-   view with the interpolated subject transform at render rate, then applies
-   sphere-sweep collision, terrain, near-plane and subject exclusion. Reports
-   the actual pose and obstruction facts back to the program.
-3. **Declared queries**: `LunCoSightLine`, `range_beam`-style ray and sphere
-   sweeps, read-only against the latest completed physics state.
+1. **Program.** It reads the subject pose, `Look` and `Zoom` intents and query results. It returns a wanted view in a named frame:
+   `world`, `surface`, `heading` or `body`.
+2. **View constraint** in Rust, a general form of the spring arm. It composes the view with the interpolated subject at render rate,
+   applies collision, terrain and near plane, and reports the real pose and obstruction.
+3. **Queries** are declared and read-only.
 
-Relative-frame output keeps body following smooth (no 60 Hz stepping) and
-keeps big_space precision in Rust. The existing orbit, chase and heading rigs
-and the `camera.follow` hook become default programs. Native rigid-body pose
-ports (`position_*`, `quat_*`, `yaw/pitch/roll`, `velocity_*`, `angvel_*`) and
-`UserIntent::Look`/`Zoom` already exist.
+A view relative to the subject keeps following smooth and keeps big_space precision in Rust. Programs on the interaction clock
+need their own scheduler lane outside the simulation barrier.
 
-Modelica suits continuous camera dynamics and is the default for behaviour;
-Rhai suits discrete logic. For Modelica cameras the per-frame cost is the
-worker round trip, not the compiled arithmetic, so interaction-clock programs
-need their own scheduler lane outside the simulation barrier and early
-dispatch within the frame. Operator-input response then carries at most one
-frame of latency; subject following carries none.
-
-## Instrument or viewpoint
-
-An instrument has physical dynamics or feeds the simulation: it stays on the
-simulation clock with real joints and is viewed through `SetView(Camera)`. A
-viewpoint exists for people: it is a camera program with no physics. The
-Griffin `TrackingCameraStation` ("virtual two-axis tracking camera, no rendered
-mast or camera body") is a viewpoint but is built from Avian rigid bodies and
-revolute-joint drives; as built it cannot move to the interaction clock.
+**Instrument or viewpoint.** An instrument has physical dynamics or feeds the simulation, so it stays on the simulation clock with
+real joints. A viewpoint exists for people, so it is a camera program without physics.
 
 ## Order of work
 
-1. `lunco:program:clock` and interaction-clock program stepping, with the
-   load-time one-way check and the architecture 19 update.
-2. Generalize the spring arm into the view constraint; `camera.follow` becomes
-   one program feeding it.
-3. Query built-ins as declared camera-program inputs.
-4. Rebuild the Griffin tracking camera as a viewpoint program.
-5. `RouteInput` / `ClaimControl` / `SetView` and the prelude `possess()`;
-   remove the Twin's GNC exception.
+1. `lunco:program:clock`, program stepping on the interaction clock and the load-time check.
+2. The view constraint. `camera.follow` becomes one program that feeds it.
+3. Declared camera queries.
+4. The Griffin tracking camera as a viewpoint program.
+5. `RouteInput`, `SetView` and `possess()`; remove the Twin's exception.
 
 ## Open decisions
 
-- Whether the operator follow rig is a Modelica program by default or a native
-  rig with a program override.
-- Exact view output fields (frame, eye, aim, up, fov, near plane).
+- Is the default follow rig a Modelica program, or a native rig that a program can override?
+- The exact fields of a view: frame, eye, aim, up, field of view, near plane.

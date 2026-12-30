@@ -93,7 +93,7 @@ def Scope "Supervisor" (prepend apiSchemas = ["LunCoProgramAPI"]) {
 
 Feed `altitude` from the altimeter with a cross-prim connection — the same form, the
 target path just names another prim:
-`float inputs:altitude.connect = </Vessel/Altimeter.outputs:range>`.
+`float inputs:altitude.connect = </Vessel/Altimeter/Model.outputs:range_m>`.
 
 This section is a complete controller-and-wiring pattern, not a standalone scene
 file: `Vessel` must be a dynamic rigid body in a scene with gravity, and the

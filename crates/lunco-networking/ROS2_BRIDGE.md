@@ -1,9 +1,7 @@
 # ROS2 integration — sync via a bridge, not a new mechanism
 
-> **⚠️ FUTURE — NOT YET IMPLEMENTED.** There is **no ros2/DDS code in `src/`**. This
-> document is a forward-looking design only (Phase 10 of the README roadmap). It
-> describes how a ROS2 bridge *would* slot onto the existing sync layer without
-> adding a new mechanism.
+> **Design only. Nothing here is built.** It describes how a ROS2 bridge would use
+> the existing sync layer without a new mechanism.
 
 How rover sync works when ROS2 is in the loop. Short version:
 
@@ -42,7 +40,7 @@ How rover sync works when ROS2 is in the loop. Short version:
   server-authoritative motion.
 - DDS does its own discovery and transport, so ROS2 nodes can be on other machines
   on the LAN — we don't route them through our sync layer. The bridge is a ROS
-  participant; our `TransportKind` set is untouched.
+  participant; our transport is untouched.
 
 ---
 
@@ -84,7 +82,7 @@ ROS expects a **TF tree** with REP-103/REP-105 conventions (right-handed, x-forw
 z-up; metric-scale coords near the frame origin) — `map → odom → base_link → …`.
 Our world is `big_space` cell+offset in Bevy's convention.
 
-**This is the same rebasing we already do per client** (README → *Known gaps*, gap A): treat
+**This is the same rebasing we already do per client**: treat
 the ROS `map` frame as "the ROS participant's floating origin," anchored at a chosen
 cell. Then:
 - `map` origin ← a cell origin (keeps nav-stack coords small & metric).
@@ -110,7 +108,7 @@ the rebasing code; we add an axis/units conversion at the boundary.
 ---
 
 ## 5. Implementation shape
-- A server-side `lunco-ros` plugin (Layer 2b, like `lunco-networking`),
+- A server-side `lunco-ros` plugin (a transport adapter like `lunco-networking`),
   feature-gated, **native-only**. Reads/writes the same ECS state; no domain crate
   imports it (same invariant as the networking backend).
 - **In-process via `rclrs`** (Rust ROS2 client) is the lean default — direct ECS
@@ -139,55 +137,13 @@ the rebasing code; we add an axis/units conversion at the boundary.
 
 ---
 
-## 6b. Copper (cu29) — Rust-native robotics runtime as an alternative/additional bridge
+## 6b. Copper (cu29)
 
-[Copper](https://github.com/copper-project/copper-rs) (cu29) is a **deterministic
-robotics *runtime*** in Rust (task graph + structured logging + record/replay,
-sub-µs latency, zero-alloc, data-oriented). As of v1.0-rc1 it extends **strict
-determinism to *distributed* robots** — replaying systems spanning many computers
-and MCUs as one unified execution, scaling to fleets. It is a peer to ROS2 on the
-*robotics-runtime* edge — **not** a networking backend for our game clients, and
-**not** a replacement for M2/M4/M6.
-
-What it is / isn't (verified, v1.0-rc1):
-- **Distributed-deterministic, but in the lockstep family**: it assumes **every
-  node runs Copper**, on controlled hardware/networks (computers, MCUs, fleets),
-  for unified deterministic execution + 100%-fidelity replay.
-- **Native — incl. embedded/MCU. No wasm/browser.** Our clients are browsers.
-- Its determinism = reproducible execution/replay of a *cooperating Copper system*,
-  **not** clock-sync + prediction for *untrusted heterogeneous* peers over a lossy
-  WAN.
-
-**Copper's distributed clock ≠ our M6 — different problems, different families:**
-
-| | Copper (distributed determinism) | Our **M6** |
-|---|---|---|
-| Peers | cooperating Copper nodes (native/MCU) | untrusted heterogeneous (browser+desktop+server) |
-| Network | controlled (robot bus / LAN) | lossy WAN, NAT, packet loss |
-| Model | **lockstep** / deterministic replay | server-authoritative + **prediction** (client runs ahead) |
-| Goal | unified execution + exact replay | hide latency, converge despite loss |
-
-So Copper does **not** fill the backend-decision gap (settled in favour of
-lightyear — see `DECISIONS.md`) and
-does **not** revive lockstep *for us*: it can't run in the browser, and our world
-(avian + async Modelica) isn't a Copper-deterministic system. The two reasons
-lockstep was ruled out (browser clients, non-deterministic physics/cosim) still
-hold.
-
-**Where it fits:** exactly like the ROS2 bridge — a **server-side, native-only**
-adapter. A Copper pipeline acting as a controller is *another participant* that
-possesses a vessel and drives the same `SetPorts`/actuator path (M4/M3); telemetry
-flows out via M2. The bridge generalizes: ROS2 *or* Copper (*or* both) plug into the
-same authority boundary.
-
-**Synergy worth using:** if the rover's *control software* is built in Copper, it's
-a compelling HIL/SIL story — Copper deterministically runs & replays the whole
-control system while our sim is the physics. Bridge it exactly like ROS2: drive
-Copper's clock from **our M6 sim-clock** (the `use_sim_time` / `/clock` pattern) so
-controller and sim share time, and let Copper's deterministic replay cover the
-**control side** while M2/M3 carry state/commands across the authority boundary.
-Copper's clock is internal to *its* deterministic system; M6 remains the
-cross-peer/cross-runtime clock.
+[Copper](https://github.com/copper-project/copper-rs) is a deterministic robotics
+runtime in Rust, native only. It is not a networking backend for our clients: they
+include browsers on lossy networks, and Copper needs every node to run Copper. A
+Copper controller would connect exactly like ROS2: a server-side adapter that
+claims a vessel and writes `SetPorts`, with its clock driven from M6.
 
 ## 7. Open questions — (see `DECISIONS.md` › ROS2)
 1. **Coupling** → free-run + realtime cap first; controller-paced lockstep only if a real controller needs it.

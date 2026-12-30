@@ -45,7 +45,6 @@ windowed and headless hosts. `CelestialConfig::spawn_observer_camera` gates
 only the optional observer-camera entity; its input bindings are resolved in
 that branch and cannot block Sun/Earth/Moon frames or direction sources needed
 by physics and environment consumers.
-```
 
 The body-fixed grid is the object that rotates. The body entity itself stays
 identity-relative to that grid. An inertial sibling provides a stable frame for
@@ -76,26 +75,13 @@ Every explicit camera frame change is owned by the camera subsystem and uses
 the shared atomic migration operation; site placement must not reclaim an
 orbital camera from its body-centered inertial grid.
 
-Returning from a celestial orbit view keeps the camera in the saved local grid
-and animates its position and orientation to the captured local pose. The
-render-clock transition uses a smooth easing curve and follows a body-centred
-arc when a gravity body is present, so the camera does not cut through the
-body. `CameraInputSettings.orbit_return_transition_duration_s` controls the
-duration and defaults to 1.2 seconds.
+Orbital camera poses, saved orbit history, zoom limits and the return transition
+are described in [43 — orbital camera poses](43-orbital-view.md#orbital-camera-poses).
 
 Surface orientation is derived from the local gravity/up direction and the
 selected frame. Orbital orientation is derived from the inertial frame. This
 keeps the ground below the view while preserving the Moon/Earth orientation
 when the camera changes mode.
-
-An avatar keeps transient `OrbitViewHistory` keyed by stable celestial
-ephemeris id. A user-controlled orbital pose is captured before a target
-switch or orbit exit and restored only for an explicit focus change to that
-same body. Every surface-to-orbit scroll entry derives its pose from the live
-camera position in the resolved inertial grid, so scroll transit remains
-continuous. No fixed or Sun-facing arrival is authored or computed. Active-Twin
-teardown and avatar demotion retire this presentation state with the owning
-avatar.
 
 Orbital presentation visibility only manages unanchored local roots, whose
 geometry has no celestial position. A site-anchored scene remains in its

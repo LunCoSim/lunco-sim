@@ -1,36 +1,25 @@
-# OPEN — local API authority remains trusted by design
+# Open: the local API has no user authentication
 
-**Status: network authorization findings closed; local API filesystem authority remains
-an explicit deployment boundary.** The host now authenticates and binds network peers,
-limits inbound commands to the declared wire surface, assigns roles server-side, gates
-script reflection writes, and canonicalizes journal authors against the connection.
+Network peers are authenticated and their commands are authorized. The local HTTP API is not: every process
+that can reach its port has full control.
 
-## Enforced boundaries
+## The open boundary
 
-- The host rejects undeclared and `Local` reflected command types before they reach the
-  reflection registry (`crates/lunco-networking-sync/src/sync.rs`).
-- Native netcode loads `LUNCO_NETCODE_KEY` or `LUNCO_NETCODE_KEY_FILE`. Missing keys use
-  a marked development key and force a loopback bind; a public bind requires a real key
-  and `LUNCO_NET_BIND`.
-- A connecting peer is an authenticated `Observer` with a host-issued credential. A
-  profile name updates display metadata only; it cannot grant `Operator`.
-- Script component and resource setters use named capabilities through
-  `enforce_script_authority`; component fields are ownership-gated and resource fields
-  require `Operator`.
-- The host rewrites inbound journal entry identity to the connection-bound author sent
-  in the handshake. The journal wire version is bumped with that schema change.
-- API-requested screenshots are confined to `LUNCO_SCREENSHOT_ROOT` (the process working
-  directory by default), including symlink/traversal checks.
+- The API listens on `127.0.0.1` only. It has no user or session authentication.
+- `OpenFile`, `OpenFolder` and `OpenTwin` accept any local path on purpose, so that a user can open a Twin outside
+  the workspace.
+- This is safe only while every local process and user is trusted. Do not expose the API through a proxy or a
+  public interface without a gateway that authenticates.
 
-## Deliberate local-authoring boundary
+**Next step:** decide on an API credential before any use on a shared computer or behind a proxy.
 
-The native command API binds to `127.0.0.1` only. `OpenFile`, `OpenFolder`, and
-`OpenTwin` intentionally accept paths selected by the local workbench/picker so a user
-can open a Twin outside the current workspace. This remains safe only when every local
-process/user is trusted; an untrusted local process must not be given the API port.
-The API has no user/session authentication, so it must not be exposed through a proxy
-or public interface without an authenticated gateway.
+## What is enforced
 
-The networking smoke test and deployment path must use a real non-development
-`LUNCO_NETCODE_KEY` before binding beyond loopback. The old all-zero key and implicit
-public development bind are gone.
+- The host rejects undeclared and `Local` command types from peers before they reach the reflection registry
+  (`crates/lunco-networking-sync/src/sync.rs`).
+- A public bind needs `LUNCO_NET_BIND` and a real key in `LUNCO_NETCODE_KEY` or `LUNCO_NETCODE_KEY_FILE`. The
+  development key is refused on every address except loopback (`crates/lunco-networking/src/server.rs`).
+- A peer joins as an authenticated `Observer`. Its profile name is display data and grants no role.
+- Script writes go through `enforce_script_authority` (`crates/lunco-scripting-bridge-core/src/lib.rs`).
+- API screenshots stay under `LUNCO_SCREENSHOT_ROOT`, by default the working directory
+  (`crates/lunco-capture/src/screenshot.rs`).

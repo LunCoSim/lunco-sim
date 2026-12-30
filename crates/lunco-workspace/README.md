@@ -115,13 +115,10 @@ already admitted work to a new owner when its scene closes or is replaced.
 
 ## What's not here
 
-- Manifest (`.lunco-workspace` on-disk format).
-- Hot-exit (serialising unsaved buffers across restarts).
-- External-change watcher.
-- Manifest's `active_perspective` persistence.
-
-Those land in follow-up milestones; the surface above is stable
-and unit-tested.
+- Restoring open documents, unsaved buffers, layout and perspective:
+  `lunco-workbench-state` keeps them in `<twin>/.lunco/workspace.json`.
+- A workspace file of several Twins. It does not exist.
+- A file watcher.
 
 ## Related
 

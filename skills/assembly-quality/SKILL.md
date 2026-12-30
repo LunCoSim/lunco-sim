@@ -1,164 +1,95 @@
 ---
 name: assembly-quality
 description: >
-  Build or review a componentized LunCoSim USD assembly with a realistic,
-  dimensionally checkable presentation. Use when a rover, lander, payload, or
-  articulated part looks disconnected, is in the wrong frame, or needs an
-  Editor-first visual and requirements review.
+  Accept or review a LunCoSim USD assembly by measurement and picture: right
+  dimensions and frames, no gaps, floating or missing parts, believable
+  silhouette, and proof that a visual change left physics alone. Use for "does
+  this rover look right", "the wheel is missing in the image", "is this ready to
+  hand off", or comparing a restyled vehicle with the stock one. Not for making
+  the edit (edit-usd-assembly), planning the build
+  (interactive-component-authoring), or terrain, light and shadow defects
+  (render-quality).
 ---
 
-# Assembly quality gate
+# Assembly acceptance gate
 
-This is the generic guardrail for assembly work. It complements
-[`edit-usd-assembly`](../edit-usd-assembly/SKILL.md) and
-[`build-vehicle`](../build-vehicle/SKILL.md); it does not create a second USD
-authoring path.
+This skill owns the acceptance of a component or assembly. Fix what it finds
+with [`edit-usd-assembly`](../edit-usd-assembly/SKILL.md). For a mission system,
+also apply the
+[mission and engineering quality gates](../interactive-component-authoring/references/mission-engineering-quality.md).
 
-For a mission or operations-facing assembly, use the
-[mission and engineering quality gates](../interactive-component-authoring/references/mission-engineering-quality.md)
-as the system-level companion: ConOps, interface control, model-fidelity
-limits, fault cases, progressive verification/validation, deterministic replay,
-and configuration baselines are part of assembly readiness, not post-hoc
-documentation.
+## Gate
 
-## Non-negotiable boundaries
+Every item needs evidence from the same document, view and generation.
 
-- Never hand-edit `.usd`/`.usda` text, paste a generated USDA replacement, or
-  mutate ECS entities to make a preview look right. USD is authored through the
-  document owner and its journal; ECS is only the projection.
-- Use **Editor Perspective** for component and assembly edits. Build/View are
-  for composing or operating the mounted Twin. Activate the editor with the
-  typed `ActivatePerspective { id: "editor" }` command and keep the focused
-  preview visible while iterating.
-- Use exact `DocumentId`, `UsdPreviewId`, `UsdPreviewViewId`, edit target, USD
-  paths, and generation returned by discovery. Never infer an id or target from
-  a display name, a screenshot, or a stale file.
-- Keep identity/topology/facts in USD, mission policy and requirements in
-  Twin-owned Rhai/SysML, equations in Modelica, and generic substrate in Rust.
-  A missing generic capability is a small typed-tool feature request, not a
-  vehicle-specific Rust implementation.
+1. **Contract.** Root datum, envelope, mass and collision owner, attachment
+   frames, interfaces, variants. Y-up, right-handed, −Z forward, SI metres.
+2. **Dimensions.** Read them with `QueryUsdPrim` or `InspectUsdDocument` and
+   report with `authoring_measurements::requirement_report`. For a scaled
+   primitive, full size is primitive size times local scale. Do not trust
+   `extent`, a screenshot or a hand-measured box. Record source, unit, path and
+   generation.
+3. **Structure.** Parts, sockets and joints come from authored relationships. Run
+   the [audits](../edit-usd-assembly/references/evidence-and-checks.md#audits-assembly_audit).
+   Visual and physical roles are explicit: a visual-only part never hides a
+   missing body, joint, collider or reference.
+4. **Requirements.** Generic Rhai tests use `sysml_requirements::evaluate` with
+   `exists`, `children`, `attribute`, `attribute_component`, `extent_component`,
+   `bounds_component` and `relationship`. Cover structure and presentation:
+   stations, sockets, frames, symmetry, units. Missing or stale evidence fails.
+   See [`sysml-requirements`](../sysml-requirements/SKILL.md).
+5. **Picture.** See below.
+6. **Runtime.** `--validate`, then the production scene test of the component and
+   of the assembly.
 
-## Plan a believable assembly before adding detail
+## Look at it
 
-1. Define the contract in SI metres (Y-up, right-handed, -Z-forward): root
-   datum, envelope, mass/collision owner, attachment frames, interfaces,
-   supported variants, and the evidence that will prove it.
-2. Reuse the nearest existing component or assembly. One reusable or
-   articulated component gets one explicit root and a separate Twin asset;
-   the assembly owns references, instances, sockets, joints, placement and
-   cross-component wiring.
-3. Use named mount sockets/plugs and frame relationships. Place a part with
-   `assembly_builder::place_or_attach_plan`, `align_frames_plan`, or the
-   mount realignment planner. Do not copy guessed translations between parts.
-4. Prefer standard USD schemas and primitive geometry for silhouette,
-   mounting envelopes, collision and visible identity. Add detail only when it
-   changes a contract, interface, physical envelope or recognizable shape.
-5. Keep independent visual and physical roles explicit. A visual proxy may be
-   visual-only, but never hide a missing body, joint, collider or reference.
+- Frame each group on its own (body, gear, ramps, wheels, panels, engines) with
+  separate views or `FrameUsdPreviewSelection`. Do not judge placement from an
+  overview where a part is clipped or hidden.
+- Wait for `projection_ready`, and note document, view and generation for each
+  picture.
+- Check the silhouette first (body, wheel count and orientation, legs, panels),
+  then interfaces (gaps, overlaps, floating mounts), then materials and camera.
+- A screenshot supports typed readback; it never replaces it.
 
-## The live edit loop
+## Review a visual change of a vehicle
 
-Use this sequence for every component and then for the composed assembly:
-
-```text
-discover document + preview + generation
-  -> inspect exact composed paths and target ownership
-  -> pure Rhai *_plan (typed USD ops only)
-  -> review/apply with assembly_edit::batch or proposal flow
-  -> wait for projection_ready and matching projected_generation
-  -> QueryUsdPrim / InspectUsdDocument / lint readback
-  -> Editor screenshot and image inspection
-  -> component test, then assembly integration test
-  -> explicit save through the Editor document owner
-```
-
-Use `RegisterToolLibrary` to hot-reload a Rhai tool in the running process;
-verify a real namespaced call, not just `ListToolLibraries`. Restart only when
-the Rust binary changed. Every plan must be dry, generation-aware and
-idempotent or reject a completed contract; applying a plan must never silently
-flatten a referenced source.
-
-## Make the result visually checkable
-
-- Open one preview for the assembly and use separate preview views or
-  `FrameUsdPreviewSelection` to inspect the body, landing gear, ramps, wheels,
-  panels and engine/nozzle clusters independently. Do not judge placement from
-  an overview in which one vehicle is clipped or occluded.
-- Wait for `InspectUsdViewport.projection_ready == true` before framing or
-  selecting. Correlate every screenshot with the exact document/view and
-  projected generation; use `view_image` to inspect the saved PNG.
-- Check silhouette first (body polygon, wheel count/orientation, legs,
-  ramps, panels, engine skirt), then interfaces (no gaps, overlaps or floating
-  mounts), then materials/colour and camera composition. A screenshot is
-  evidence, not the model or a substitute for typed readback.
-- For view-only presentation changes use `SetUsdPreviewProjection`, `Frame`,
-  `Pan`, `Zoom`, and camera presets. These never author USD transforms.
-
-## Requirements and dimensions
-
-Store reusable facts and requirements in SysML files owned by the Twin; keep
-requirements separated by owning subsystem when ownership differs. Use the
-dedicated [`sysml-requirements`](../sysml-requirements/SKILL.md) runbook for
-source-set configuration, qualified names, validation and verification
-selection. Write generic Rhai tests with `sysml_requirements::evaluate` and
-checks such as `exists`, `children`, `attribute`, `attribute_component`,
-`extent_component`, `bounds_component`, and `relationship`.
-Tests must fail closed on missing, stale or unavailable evidence and should
-cover both structure and presentation (for example the declared wheel stations,
-named mount sockets, ramp frame relationships, symmetry and metric units).
-
-Use `QueryUsdPrim`/`InspectUsdDocument` for authoritative dimensions and
-`authoring_measurements::requirement_report` for repeatable reports. Convert
-standard primitive size plus local scale into full extents; do not trust
-`extent`, a screenshot, or a hand-measured display box. Record the source,
-units, path and generation for every dimensional result.
-
-## Review a rover visual change
-
-Four wheel contacts can coexist with a missing tire in the image. Require a
-visible wheel at **each** station and a separate drive verdict. Use the
-[First Drive scene](../../assets/tutorials/sandbox/first_drive.usda) for this
-example. Check the [scene defaults](../../docs/reviews/2026-12-15-first-drive-defaults.md)
-and [rover topology](../../docs/reviews/2026-12-15-rover-topology.md) against
-the selected variant before using their dimensions.
+Four wheel contacts can exist while a tire is missing in the picture. Require a
+visible wheel at **each** station and a separate drive verdict. The example is
+the [First Drive scene](../../assets/tutorials/sandbox/first_drive.usda).
 
 ### Freeze the baseline before editing
 
-Give each run an ID. Record the executable version and commit, checkout,
-asset root, dependency hashes, scene, prim and variants. Compare the stock
-and revised rover on **identical terrain and scenery**. If the scenery also
-changes, capture a separate stock rover on that scenery as the control.
+Give each run an ID. Record binary version and commit, checkout, asset root,
+dependency hashes, scene, prim and variants. Compare stock and revised vehicle on
+**identical** terrain and scenery; if the scenery also changes, capture the stock
+vehicle on the new scenery as a control.
 
-| Protect | Record for each variant |
+| Protect | Record for each variant, from composed USD |
 |---|---|
-| Geometry | From composed USD, record the chassis envelope, track, wheelbase, tire radius and width, axle frames, suspension travel and collider shapes, dimensions, poses and enabled state. |
-| Mechanics | Record the drivetrain, wheel paths and indices, drive and brake connections and control profile. Compare settled mass (kg), centre of mass (m) and principal inertia (kg m²) at the same tick. The chassis mass alone excludes mounted parts. |
-| Equipment | Compare local poses and bounds of the array, supports, dish and radio. Flag an added device or moved functional mount for engineering review, even if motion matches. |
-| Lesson | Preserve control release, guidance, both signs, the waypoint sensor, arrival and braking to a stop. |
-
-For example, the [skid rover](../../assets/vessels/rovers/skid_rover.usda)
-with First Drive's solar array uses the raycast drivetrain. The station
-offsets give 2.00 m track and 2.45 m wheelbase. The chassis collision box
-is 2.00 × 0.30 × 3.50 m (X, Y, Z). The wheel cylinders have 0.40 m radius
-and 0.30 m width. Check `Comms`, `WifiRadio` and `SolarPanel` relative to
-`/FirstDrive/Rover` before treating new trim as cosmetic.
+| Geometry | Chassis envelope, track, wheelbase, tire radius and width, axle frames, suspension travel, collider shapes, poses and enablement |
+| Mechanics | Drivetrain, wheel paths and indices, drive and brake connections, control profile. Settled mass, centre and principal inertia at the same tick; chassis mass alone leaves out mounted parts |
+| Equipment | Local poses and bounds of array, supports, dish and radio. An added device or moved mount needs engineering review, even when motion matches |
+| Lesson | Control release, guidance, both turn signs, waypoint sensor, arrival, braking to a stop |
 
 ### Prove each wheel is visible
 
-Use [render-quality](../render-quality/SKILL.md) with a private configuration.
-Wait for the camera, materials and terrain to settle. Match renderer, preset,
-physical viewport, camera pose and FOV, exposure, Sun, epoch, rover pose and
-tick. Check the active camera with `SceneCameraAudit` after positioning it.
-Keep the original `CaptureScreenshot` PNGs. In the overview check the route
-and silhouette. From low views on both sides trace the axle to the hub,
-tread and ground. From above and the side check mast feet, antenna sweep,
-panel clearance and any intersections. Record the poses inspected. A rest
-pose alone leaves full travel unverified.
+Use [`render-quality`](../render-quality/SKILL.md) settings in a private
+configuration. Wait until camera, materials and terrain settle. Match renderer,
+preset, viewport, camera pose and FOV, exposure, Sun, epoch, rover pose and tick;
+check the active camera with `SceneCameraAudit`. Keep the original PNGs.
 
-Exercise a negative control in a clean, paused First Drive session with the
-right rear tire unobstructed. For example, aim `/FirstDrive/Avatar` from
-`[4.25, 1.31, 3.8]` at `[0, 1.02, 0]` using `SetCameraLookAt`. Save a
-baseline frame. Run this through `RunRhai` and check command acceptance.
+- Overview: route and silhouette.
+- Low views on both sides: axle → hub → tread → ground.
+- From above and the side: mast feet, antenna sweep, panel clearance,
+  intersections.
+
+A rest pose leaves full travel unverified; say so.
+
+**Negative control.** In a paused First Drive session, aim `/FirstDrive/Avatar`
+from `[4.25, 1.31, 3.8]` at `[0, 1.02, 0]` with `SetCameraLookAt`, save a frame,
+then hide the right rear wheel through `RunRhai`:
 
 ```rhai
 let wheel = find_path("/FirstDrive/Rover/Suspension_RR/Wheel_RR");
@@ -168,42 +99,34 @@ print(cmd("SetSceneView", #{batches: [#{target: wheel, writes: [
 ]}]}));
 ```
 
-After presentation updates, capture the same frame and **reject** the
-exposed carrier. In both states require `QueryPhysicsState` on
-`/FirstDrive/Rover` to report the same four distinct `wheel_usd_prim_path`
-values in `wheel_contacts`, with valid support and unchanged loads. Clear
-the override by repeating the command with `value: "Clear"` on the write.
-Confirm the tire returns. An unchanged image across the hide, a blank frame
-or an occluded station makes this check inconclusive. Keep USD untouched.
+Capture the same frame; the review must **reject** it. In both states
+`QueryPhysicsState` on `/FirstDrive/Rover` must report the same four
+`wheel_usd_prim_path` values with valid support and unchanged loads. Repeat the
+command with `value: "Clear"` and confirm that the tire returns. An unchanged,
+blank or hidden view makes the check inconclusive. This edits no USD.
 
-### Compare the drive and the live renderer separately
+### Compare drive and renderer separately
 
-Run the production [rover_inspection](../../assets/scenarios/tests/rover_inspection.rhai)
-and [tutorial_first_drive](../../assets/scenarios/tests/tutorial_first_drive.rhai)
-scene tests for each asset root. Require exit zero and both authored PASS
-verdicts. The former screens shared mount geometry. The latter drives the
-lesson through release and arrival. To compare motion, observe that same
-drive with identical controls and timing. Align by simulation tick and
-wheel path. Compare position, velocity, mass, inertia, contact validity,
-`normal_force_n`, solar power, battery charge and completion tick. Preserve
-invalid contact flags. Reject gaps and report the first difference and
-maximum error per channel against tolerances fixed before the run.
+**Drive.** Run [`rover_inspection`](../../assets/scenarios/tests/rover_inspection.rhai)
+(shared mount geometry) and
+[`tutorial_first_drive`](../../assets/scenarios/tests/tutorial_first_drive.rhai)
+(the whole lesson) for each asset root. Require exit zero and both PASS verdicts.
+For motion, repeat the same drive and align by tick and wheel path. Compare
+position, velocity, mass, inertia, contact validity, `normal_force_n`, solar
+power, battery charge and completion tick. Keep invalid-contact flags, reject
+gaps, and report first difference and maximum error per channel against
+tolerances fixed **before** the run.
 
-For [live graphics](../performance-profiling/SKILL.md), hold the same view,
-workload and physics rate. Warm each view, alternate variants and collect
-repeated windows of equal duration without screenshots, recording or
-profiling. Report frames divided by elapsed wall time, median and p95 of
-the pooled frame intervals, per-run spread and achieved simulation ticks/s.
-Record hardware, competing workloads and the acceptance limits. Leave
-unmeasured claims open. If a delivered file or dependency changes, give it
-a new run ID and repeat affected checks or mark them **unverified**.
+**Frame rate.** Follow [`performance-profiling`](../performance-profiling/SKILL.md).
+Hold view, workload and physics rate; warm up each view; alternate variants;
+repeat windows of equal length without screenshots, recording or profiling. Report
+frames per wall second, median and p95 frame interval, spread between runs, and
+achieved ticks per second, with hardware and competing work.
 
-## Before handoff
+If a delivered file or dependency changes, use a new run ID and repeat the
+affected checks, or mark them **unverified**.
 
-Run the Twin's `--validate` and production `luncosim test` checks, inspect the
-focused Editor screenshots, and save only after the visual and typed gates
-agree. Capture the exact report and screenshot paths, run `git diff --check`,
-and stage only the authored Twin/tool/docs changes. Preserve unrelated dirty
-worktree files. If a standard USD operation is missing, document the smallest
-generic typed operation needed and keep the workaround in Rhai until it is
-implemented.
+## Hand off
+
+Report each gate with its report and picture path, what was not measured, and any
+missing generic operation. Leave unrelated changes in the worktree alone.

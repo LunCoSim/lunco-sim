@@ -284,7 +284,7 @@ pub enum UsdReferenceListOp {
 /// Views subscribe to the kinds they care about — the prim-tree
 /// browser only rebuilds on `Resync`; the property inspector reacts
 /// to `InfoOnly` for the selected prim. This is the plumbing that
-/// keeps frame discipline (see `AGENTS.md` §7) when a single attr
+/// keeps frame discipline (see `docs/architecture/42-ui-frame-discipline.md`) when a single attr
 /// edit happens on a 100k-prim stage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UsdChange {

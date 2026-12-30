@@ -910,6 +910,18 @@ pub(crate) fn prepare_telemetry_catalog(
         Option<&ChildOf>,
         Option<&UsdPrimPath>,
     )>,
+    (hierarchy, paths): (
+        Res<lunco_core::ComponentChanges<ChildOf>>,
+        Res<lunco_core::ComponentChanges<UsdPrimPath>>,
+    ),
+    changed_labels: Query<
+        (),
+        Or<(
+            Changed<Name>,
+            Changed<lunco_core::markers::Callsign>,
+            Changed<lunco_core::CatalogEntryId>,
+        )>,
+    >,
     changed_owners: Query<
         Entity,
         Or<(
@@ -936,8 +948,11 @@ pub(crate) fn prepare_telemetry_catalog(
         }
     }
     let mut hierarchy_channels = HashSet::new();
-    for entity in changed_owners
-        .iter()
+    let owners_changed = hierarchy.is_changed() || paths.is_changed() || !changed_labels.is_empty();
+    for entity in owners_changed
+        .then(|| changed_owners.iter())
+        .into_iter()
+        .flatten()
         .chain(removed_names.read())
         .chain(removed_callsigns.read())
         .chain(removed_catalog_ids.read())
@@ -2635,9 +2650,11 @@ mod tests {
 
     #[test]
     fn incremental_catalog_async_batches_do_not_restart_for_selection_or_samples() {
-        use lunco_core::AppSceneExt;
+        use lunco_core::{AppSceneExt, ComponentChangesAppExt};
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, lunco_signal::SignalRegistryPlugin))
+            .track_component_changes::<ChildOf>()
+            .track_component_changes::<UsdPrimPath>()
             .init_scene_resource::<TelemetryCatalogBuildState>()
             .init_resource::<TelemetryFocus>()
             .add_systems(

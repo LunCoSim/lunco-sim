@@ -5,7 +5,7 @@ or `target/perf/`. Commit reusable tool sources and documentation only.
 
 Launch the production `LUNCOSIM_BIN` from this checkout on a verified free API
 port. For diagnostics, build with `--features tracy`, choose a free `TRACY_PORT`,
-and start `../tracy/capture/build/tracy-capture` before launching the app. A
+and start `../tracy-0.14.1/capture/build/tracy-capture` before launching the app. A
 non-on-demand Tracy client needs a fresh process for each capture.
 
 Wait for the exact scene and projected target, not just `/api/ready`; the API
@@ -302,7 +302,7 @@ native Modelica dispatch waves with the matching Tracy CSV exporter:
 
 ```sh
 python3 scripts/perf/modelica_tick_latency.py capture.tracy START_SECONDS END_SECONDS \
-  --exporter ../tracy/csvexport/build/tracy-csvexport-0.14.1
+  --exporter ../tracy-0.14.1/csvexport/build/tracy-csvexport
 ```
 
 Each row counts the waves in which a participant finished numerical work last

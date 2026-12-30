@@ -77,6 +77,6 @@ restart_scene()
 ```
 
 `mountRhaiTool` returns `dispose()` so a tool can be replaced without leaving
-event listeners or styles behind. This surface is intentionally browser-only
-because the native editor currently renders with egui; native HTML requires a
-separate embedded-webview surface and is not silently emulated.
+event listeners or styles behind. This surface is browser-only: it is real
+HTML in the page. HTML panels that work on desktop and in the browser are runtime
+UI surfaces ([`runtime-authored-ui.md`](../../docs/architecture/runtime-authored-ui.md)).

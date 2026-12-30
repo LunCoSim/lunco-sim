@@ -1,8 +1,8 @@
 # LunCoSim Operations & Deployment Guide
 
-Build, deploy, and run LunCoSim — the native headless server and the
-browser-based WASM client. Deployment is **copy-to-a-path** only: no fixed
-install prefix, no systemd service management, no restarts. You pick the paths.
+Build, deploy and run the native headless server and the browser client. The
+`deploy_*` scripts only copy files to the paths you give; `update_server.sh`
+updates a server that runs as a service.
 
 ---
 
@@ -14,7 +14,7 @@ Build both components locally from the repo root before deploying.
 ```bash
 ./scripts/build.sh luncosim-server --release
 ```
-*Output → `dist/server/` (binary `luncosim` + `assets/`).*
+*Output → `dist/server/` (binary `luncosim`, `assets/`, `deploy/` and `DEPLOY.md`).*
 
 ### B. Web WASM client
 ```bash
@@ -26,11 +26,11 @@ Build both components locally from the repo root before deploying.
 
 ## 2. Deploy
 
-Just rsync the bundles to paths you give. No default path, no restart.
+Copy the bundles to paths you give. A running server is not restarted.
 
 ### Both at once
 ```bash
-./scripts/deploy_server.sh deploy@host \
+./scripts/deploy_server.sh "<user>@<server>" \
     --server ~/luncosim-server \
     --web    /var/www/html/sandbox.lunco.space
 ```
@@ -38,16 +38,18 @@ Server-only: drop `--web`. `--dry-run` to preview, `--ssh-port N` for a non-defa
 
 ### Update the public server
 ```bash
-./scripts/update_server.sh deploy@sandbox.lunco.space
+./scripts/update_server.sh "<user>@<server>"
 ```
-Uploads both builds, installs them, waits until the server is ready, and puts the
-previous version back if it is not. One-time setup:
+Uploads both builds, installs them, restarts the `lunco-server` service, waits
+until it is ready, and puts the previous version back if it is not. A restart
+ends every session: while users are connected the script stops, unless you give
+`--force`. One-time setup:
 [`DEPLOY.md`](../../../crates/lunco-networking/DEPLOY.md#quick-path-scripts).
 
 ### Separately (lunica-style wrappers)
 ```bash
-./scripts/deploy_luncosim_server.sh deploy@host:~/luncosim-server                  # binary + assets
-./scripts/deploy_luncosim_web.sh    deploy@host:/var/www/html/sandbox.lunco.space  # wasm (brotli/gzip pre-compressed)
+./scripts/deploy_luncosim_server.sh "<user>@<server>:~/luncosim-server"                  # binary + assets
+./scripts/deploy_luncosim_web.sh    "<user>@<server>:/var/www/html/sandbox.lunco.space"  # wasm (brotli/gzip pre-compressed)
 ```
 A target path is required (in the target or as a trailing arg) — the script fails without one.
 
@@ -55,36 +57,22 @@ A target path is required (in the target or as a trailing arg) — the script fa
 
 ## 3. Run the server
 
-Copying the binary does not start it. Run it however you want on the box — by
-hand, tmux/nohup, or whatever process manager you already use:
+Copying the binary does not start it. Start it by hand or with a process manager:
 ```bash
 cd ~/luncosim-server
-./luncosim-server --twin assets/scenes/luncosim --host 5888 --api 4101 --cert /etc/letsencrypt/live/sandbox.lunco.space
+./luncosim --twin assets/scenes/luncosim --host 5888 --api 4101 --cert /etc/letsencrypt/live/sandbox.lunco.space
 ```
 - `--twin DIR` — the Twin the host opens and publishes to clients (its default scene). Without `--twin` or `--scene` the server starts with no scene.
 - `--host 5888` — WebTransport host (UDP). `5888` is the default; omit the number to use it.
 - `--api 4101` — HTTP admin API on `127.0.0.1`. `4101` is the default; omit the number to use it.
 
-Networking requires one explicit `--host [PORT]` or `--connect ADDRESS` flag.
-Headless desktop launches, scene tests, `LUNCO_NO_UI`, and `luncosim-server`
-remain local without that flag. Missing connect values, malformed or zero ports,
-duplicate flags, and host/connect conflicts reject startup networking visibly
-through `NetStatus.last_error`, while the local simulation remains usable.
-The optional host port defaults only when omitted; an invalid supplied value
-never selects that default.
+Nothing networks without `--host` or `--connect`. A bad port, a missing address,
+a duplicate flag or both flags together leave the simulation running locally and
+put the reason in `NetStatus.last_error`; a bad port never falls back to 5888.
 
-CLI, browser `?connect=`, and `JoinServer` share the validated `ConnectEndpoint`
-owner. It accepts a hostname, IPv4, or bracketed IPv6 with an optional nonzero
-port. URL parsing preserves DNS/IDNA hostnames and the exact port, including
-explicit HTTPS port 443; credentials, paths, queries, fragments, control
-characters, and malformed ports reject before replacing the current client.
-The typed endpoint reaches Netcode and WebTransport without reparsing an
-address string. A browser override must contain exactly one nonempty `connect`
-parameter. Native argument parsing uses `args_os` and rejects non-Unicode
-arguments through its typed result, consistent with the application CLI guard.
-Native sockets match literal IPv4/IPv6 endpoints; DNS uses wtransport's
-dual-stack default. Deep-link argument readers inspect only valid Unicode
-candidates without panicking on unrelated non-Unicode arguments.
+`--connect`, the page's `?connect=` and the `JoinServer` command take the same
+address: a hostname, an IPv4, or an IPv6 in brackets, with an optional port. No
+path, query or credentials.
 
 ### TLS certificate
 
@@ -101,7 +89,7 @@ cert, it does the rest**:
 Equivalent env vars (CLI wins if both given): `LUNCO_TLS_CERT` + `LUNCO_TLS_KEY`.
 
 Behaviour:
-- **Cert specified + valid** → serves it. Logs `🔐 WebTransport using cert from …`.
+- **Cert specified + valid** → serves it. Logs `TLS: WebTransport using cert from …`.
 - **Cert specified + unreadable/invalid/mismatched key** → host startup rejects
   before opening a listener. The local app remains usable; `NetStatus.last_error`
   and the `host startup rejected` warning identify the error. Check PEM paths,

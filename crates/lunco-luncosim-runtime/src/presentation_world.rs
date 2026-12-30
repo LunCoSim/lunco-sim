@@ -61,15 +61,19 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use crossbeam_queue::ArrayQueue;
 
 use bevy::asset::{AssetId, AssetServer, Assets, Handle};
+use bevy::ecs::change_detection::Tick;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use bevy_transform_interpolation::prelude::{TransformInterpolation, TransformInterpolationPlugin};
 use bevy_transform_interpolation::{
-    RotationEasingState, TransformEasingSystems, TranslationEasingState,
+    RotationEasingState, ScaleEasingState, TransformEasingSystems, TranslationEasingState,
 };
 use big_space::prelude::{CellCoord, Grid};
 use lunco_core::SceneResource as _;
-use lunco_core::{GlobalEntityId, Provenance, SceneMountState, SceneTransitionCoordinator};
+use lunco_core::{
+    ComponentChanges, ComponentChangesAppExt, GlobalEntityId, Provenance, SceneMountState,
+    SceneTransitionCoordinator,
+};
 use lunco_mobility::support_contacts::WheelSupportContacts;
 use lunco_physics::snapshot::{
     ActiveSnapshotFrame, SimSnapshot, SimSnapshotSet, SimSnapshots, SnapshotFrame,
@@ -2786,6 +2790,33 @@ fn set_mirrored_pose(transform: &mut Mut<Transform>, (translation, rotation): (V
     }
 }
 
+/// Place the bodies that moved in the last step between its two poses.
+fn ease_mirrored_bodies(
+    mut bodies: Query<
+        (
+            &mut Transform,
+            &TranslationEasingState,
+            &RotationEasingState,
+            &ScaleEasingState,
+        ),
+        With<MirroredBody>,
+    >,
+    time: Res<Time<Fixed>>,
+) {
+    let overstep = time.overstep_fraction();
+    for (mut transform, translation, rotation, scale) in &mut bodies {
+        if let (Some(start), Some(end)) = (translation.start, translation.end) {
+            transform.translation = start.lerp(end, overstep);
+        }
+        if let (Some(start), Some(end)) = (rotation.start, rotation.end) {
+            transform.rotation = start.slerp(end, overstep);
+        }
+        if let (Some(start), Some(end)) = (scale.start, scale.end) {
+            transform.scale = start.lerp(end, overstep);
+        }
+    }
+}
+
 /// Compose every mirrored body's posed grid pose in the mirrored frame and
 /// record the largest distance from its mirrored position.
 fn check_mirrored_poses(
@@ -2961,6 +2992,8 @@ impl Plugin for PresentationPlugin {
         );
         app.insert_resource(SnapshotMirror::new(link.snapshots))
             .init_resource::<SimSnapshots>()
+            .track_component_changes::<UsdPrimPath>()
+            .track_component_changes::<GlobalEntityId>()
             .init_resource::<lunco_core_runtime::SimTick>()
             .init_resource::<lunco_time::ResolveDrawnTime>()
             .insert_resource(FeedFollower {
@@ -3079,6 +3112,11 @@ pub fn add_presentation(app: &mut App, link: PresentationLink) {
         lunco_api::ApiExecutorPlugin,
         PresentationPlugin::new(link),
     ));
+    lunco_luncosim_simulation::ease_on_calling_thread(app);
+    app.add_systems(
+        RunFixedMainLoop,
+        ease_mirrored_bodies.in_set(TransformEasingSystems::Ease),
+    );
 }
 
 /// Take everything the feed published, bind the identities it carried and
@@ -3229,10 +3267,22 @@ struct FeedFollower {
     status_queries: Option<StatusQueries>,
 }
 
+/// How many prims of a stage this World shows, and how many of them have an
+/// identity. Valid until a prim or an identity comes or goes.
+#[derive(Clone, Copy)]
+struct CountedPrims {
+    stage: Option<AssetId<UsdStageAsset>>,
+    changes: [Tick; 2],
+    projected: usize,
+    identified: usize,
+}
+
 #[allow(clippy::type_complexity)]
 struct StatusQueries {
     roots: QueryState<(), With<UsdSceneRoot>>,
     prims: QueryState<(&'static UsdPrimPath, Has<GlobalEntityId>)>,
+    /// The last count of `prims`, and what it was made for.
+    counted: Option<CountedPrims>,
     easing: QueryState<
         (
             &'static TranslationEasingState,
@@ -3530,16 +3580,36 @@ impl FeedFollower {
         let queries = self.status_queries.get_or_insert_with(|| StatusQueries {
             roots: world.query_filtered(),
             prims: world.query(),
+            counted: None,
             easing: world.query_filtered(),
         });
         let scene_roots = queries.roots.iter(world).count();
-        let (projected_prims, identities_bound) = queries
-            .prims
-            .iter(world)
-            .filter(|(prim, _)| Some(prim.stage_handle.id()) == stage)
-            .fold((0, 0), |(projected, bound), (_, has_id)| {
-                (projected + 1, bound + usize::from(has_id))
-            });
+        let changes = [
+            world
+                .resource_ref::<ComponentChanges<UsdPrimPath>>()
+                .last_changed(),
+            world
+                .resource_ref::<ComponentChanges<GlobalEntityId>>()
+                .last_changed(),
+        ];
+        let counted = match queries.counted {
+            Some(counted) if (counted.stage, counted.changes) == (stage, changes) => counted,
+            _ => {
+                let (projected, identified) = queries
+                    .prims
+                    .iter(world)
+                    .filter(|(prim, _)| Some(prim.stage_handle.id()) == stage)
+                    .fold((0, 0), |(projected, bound), (_, has_id)| {
+                        (projected + 1, bound + usize::from(has_id))
+                    });
+                *queries.counted.insert(CountedPrims {
+                    stage,
+                    changes,
+                    projected,
+                    identified,
+                })
+            }
+        };
         let (mut eased_bodies, mut resting_bodies) = (0, 0);
         for (translation, rotation) in queries.easing.iter(world) {
             let ends = (translation.end.is_some(), rotation.end.is_some());
@@ -3571,8 +3641,8 @@ impl FeedFollower {
             followed_generation: self.followed.as_ref().map(|scene| scene.generation),
             follow_error: self.follow_error.clone(),
             scene_roots,
-            projected_prims,
-            identities_bound,
+            projected_prims: counted.projected,
+            identities_bound: counted.identified,
             identities_pending: self.pending.len() + self.pending_content.len(),
             snapshot_tick: mirror.tick,
             snapshot_bodies: mirror.bodies,

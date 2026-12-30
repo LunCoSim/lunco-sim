@@ -1,6 +1,6 @@
 # 04 — Attach a simulation program
 
-> **Pair with:** the Build perspective / Models palette in the luncosim app.
+> **Pair with:** the Build perspective and its Programs panel.
 > **Reference:** [USD Domain](../architecture/21-domain-usd.md) ·
 > [Co-Simulation Domain](../architecture/22-domain-cosim.md) ·
 > [compose-multidomain-twin](../../skills/compose-multidomain-twin/SKILL.md)
@@ -14,13 +14,13 @@ the simulation.
 ## 1. Start with a real Twin
 
 Open an existing Twin or create one with [00 — Create your first Twin](00-create-a-twin.md).
-A loose USD file can be inspected, but the Models palette only edits a
+A loose USD file can be inspected, but the Programs panel only edits a
 document-backed scene. Promote a loose scene with `SaveAsTwin` first so the
 authoring change has a USD layer to journal and save.
 
 ## 2. Attach from the palette
 
-1. Open the **Build** perspective and show the **Models** panel.
+1. Open the **Build** perspective and show the **Programs** panel.
 2. Choose a discovered `.mo` or `.py` source.
 3. Click the USD body that should own the program.
 4. Inspect the scene tree. The program is a child `Scope` with
@@ -101,4 +101,4 @@ result is not sufficient.
   not write force or throttle values every tick in production.
 
 Delete the program prim to remove its behavior. Do not add a marker component,
-parallel registry, source parser in the palette, or a vehicle-specific command.
+parallel registry, source parser in the panel, or a vehicle-specific command.

@@ -35,7 +35,8 @@ tutorial-specific USD schema.
 ```
 assets/tutorials/
   catalog.json                 # app-menu metadata and launch references
-  basic/                       # rover-driving scenarios and their worlds
+  basic/                       # rover-driving scenarios, their worlds and timelines
+  classroom/                   # Twin of the Lunar Rover Lab
   luncosim/                    # LunCoSim UI/control scenarios
   lunica/                      # Modelica-workbench scenarios
   perspectives/                # workbench-navigation scenarios
@@ -130,9 +131,10 @@ Tutorial controls use semantic input bindings (`input_hint(...)`) and
 progression uses semantic commands or authoritative state. Do not hardcode
 physical keys or advance from a timer.
 
-In LunCoSim, mission objectives appear in View. Tutorial hints and actions
-remain visible in every perspective, as do spotlight captions and coach-step
-cards over authored Builder or Editor panel anchors.
+Hints, objectives and action cards show in the perspectives that
+`hud_perspectives(ids)` names; `[]` means everywhere. The default is View
+(`sandbox_view`), so a lesson that crosses perspectives calls `hud_perspectives([])`.
+Coach tours and spotlights are separate from these cards.
 
 ## Test without rebuilding Rust
 

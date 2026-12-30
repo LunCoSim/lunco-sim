@@ -1,22 +1,16 @@
 # 48 — Assembly editor
 
-> Status: Implemented substrate; production program-attachment gate included · Audience:
-> contributors on the Assembly editor and reusable components
+> Status: Active · Audience: contributors on the Assembly editor and reusable components
 
 The Assembly editor is the authoring surface for assembling and editing a
 separate USD document. It projects that document's prims and connections into
 the existing canvas, prim-tree, inspector, and isolated USD viewport surfaces.
 It does not create a second scene model or a vehicle-specific assembly API.
 
-The repository's normal editing unit is one component, not a whole vehicle
-batch. The canonical runbook is
-[`interactive-component-authoring`](../../skills/interactive-component-authoring/SKILL.md):
-discover the exact document/preview/generation, apply one typed Rhai plan,
-wait for projection, query the composed paths and dimensions, inspect the
-focused Editor view, run the component's Rhai requirement gate, and only then
-continue to the next component. The assembly receives a separate integration
-checkpoint. This preserves the short human feedback loop used by established
-CAD/CAE workflows while retaining USD's reference and transform semantics.
+The normal editing unit is one component, not a whole vehicle batch. The steps
+are in the
+[`interactive-component-authoring`](../../skills/interactive-component-authoring/SKILL.md)
+runbook; the assembly gets a separate integration checkpoint.
 
 The workbench exposes this surface through the registered `editor`
 perspective. The registered `terrain_sculpt` perspective exposes the existing
@@ -99,6 +93,9 @@ neutral clear-color background.
   canonical metre frame used by typed transform operations. Imported
   non-canonical stages remain supported, but their metrics must be visible and
   verified before authoring.
+
+### Preview sessions and views
+
 - `lunco-usd-viewport-core` owns the render-independent `UsdPreviewSession` and
   `UsdPreviewView` contracts: document/stage identity, projection readiness,
   presentation mode, orbit pose, navigation scale, and typed commands.
@@ -215,6 +212,16 @@ neutral clear-color background.
   A canvas layout is committed only if the graph's visible topology or
   presentation facts changed. Stage replacement and first admission retain the
   full projection path.
+- The primary `UsdPreviewView` is also an instance-backed workbench tab. The
+  `OpenUsdPreview`, `FocusUsdPreview`, and `FocusUsdPreviewView` boundaries
+  foreground that exact tab; replacing or closing a session closes its view
+  tabs with the render resources. Additional views continue to share the
+  session's projected stage and only add presentation cameras and targets.
+- ECS entities and view-models are projections. They must not become a second
+  source of component topology or authored values.
+
+### Connections diagram: sources, layout and navigation
+
 - Connections defaults to **Active scene**, bound to `SceneMountState.active_root`.
   Initial view admission waits for that mount's projected USD root identity;
   a pending empty path cannot become a saved scope.
@@ -354,7 +361,7 @@ neutral clear-color background.
   signal direction. Help explains navigation, authoring gestures and hierarchy
   versus port wiring. Variant facts explain configuration-dependent topology
   without inferring connections.
-  Selection offers Focus and source/system actions without changing header height. Focus/Fit
+  Focus/Fit
   dispatch `FrameConnectionDiagram`: exact current view keys are validated,
   then the render boundary consumes a typed frame request through the shared
   canvas viewport. Focus uses at most natural card scale; Fit shows the complete
@@ -372,11 +379,11 @@ neutral clear-color background.
   reports its terminal journal result; placement is written to the named view
   only after source success. Preview composition remains inert until explicit
   scene admission. Browser source drops do not infer ports from program text.
-- Drop-policy review: `lunco-luncosim-edit-ui` owns `diagram.drop.plan`, with
+- `lunco-luncosim-edit-ui` owns the hook `diagram.drop.plan`, with
   immutable source, scope, target and composed paths as inputs. Its typed Map
-  selects reference/program, parent and a unique identifier. Application policy
-  installation binds `diagram_drop.rhai`; it runs on an explicit UI gesture,
-  never a frame poll. Missing/invalid policy rejects the command. Rust validates
+  selects reference/program, parent and a unique identifier. The application
+  policy `diagram_drop.rhai` implements it and runs only on an explicit UI
+  gesture. A missing or invalid policy rejects the command. Rust validates
   the plan and delegates the atomic edit to the USD document owner. Production
   coverage is `test_diagram_drop.rhai` and `connection_diagram_authoring.rhai`.
   `connection_diagram_views.rhai` checks named-view placement, undo/redo,
@@ -397,22 +404,9 @@ neutral clear-color background.
   presentation markers over the same source facts. Neither view requires
   Modelica compilation. Document edits affect its preview; save and scene reload
   explicitly admit those changes to simulation.
-- Ownership review: `lunco-doc::diagram_view` owns view definitions and their
-  reversible edits; `lunco-usd-document` owns topology and its journal; the Connections producer owns cached presentation facts;
-  `lunco-canvas` owns gesture handling. Selection and topology application stay
-  at their existing typed owners. These are generic UI projections and gestures,
-  with layout choice authored through `diagram.layout`. Pure
-  projector and canvas interpreter tests cover hierarchy, mixed connection kinds,
-  missing endpoints, large cyclic/chain graphs, and read-only layout gestures;
-  the production API session verifies the active-scene/document UX.
-
-- The primary `UsdPreviewView` is also an instance-backed workbench tab. The
-  `OpenUsdPreview`, `FocusUsdPreview`, and `FocusUsdPreviewView` boundaries
-  foreground that exact tab; replacing or closing a session closes its view
-  tabs with the render resources. Additional views continue to share the
-  session's projected stage and only add presentation cameras and targets.
-- ECS entities and view-models are projections. They must not become a second
-  source of component topology or authored values.
+- `lunco-doc::diagram_view` owns view definitions and their reversible edits,
+  `lunco-usd-document` owns topology and its journal, the Connections producer
+  owns cached presentation facts, and `lunco-canvas` owns gestures.
 
 ### Automatic component-to-assembly refresh
 
@@ -573,8 +567,6 @@ tree, Connections graph, Inspector, and command handlers consume that same
 explicit document binding. The Connections graph and native USD panels are
 empty until their focused session has a projected stage; they never infer an
 editable stage from entity counts or the live simulation.
-Do not add a second graph library, a special rover assembly implementation, or
-direct ECS mutation for convenience.
 
 ### Snapshot and edit contract
 
@@ -938,10 +930,8 @@ it rejects a repeat once the complete body contract is already authored;
 explicit queried paths and authored extents. The alignment and retrofit
 helpers reject different parents, unsupported local rotations, missing shapes,
 non-descendant colliders, invalid axes, and invalid edge signs instead of
-guessing. These are dynamic Rhai policy tools, so a domain author can add or
-replace a construction policy without rebuilding Rust; they still return the
-existing typed plans and cannot bypass review, generation checks, journalling,
-or USD composition.
+guessing. They return typed plans and cannot bypass review, generation checks,
+journalling, or USD composition.
 
 `place_with_clearance_plan` is the placement gate for explicit axis-aligned
 Cube envelopes. It requires one moving frame and every blocker frame/shape to
@@ -981,14 +971,12 @@ creates or removes topology. The dynamic reader is deliberately fail-closed:
 it accepts canonical `translate`/`rotateXYZ` stacks with unit scale, excludes
 the body root's own transform, and rejects missing or ambiguous relationships,
 unsupported matrix/inverse operations, malformed values, and body mismatches
-before proposal. This keeps the authoring policy hot-reloadable without a Rust
-core rebuild while the typed USD owner still validates targets, generation,
-journalling, and projection. The existing Inspector snap remains the generic
-interactive path; the Rhai plan gives scripts and generated authoring tools
-the same explicit existing-mount operation shape.
+before proposal. The typed USD owner still validates targets, generation, journalling and
+projection. The Inspector snap is the interactive path for the same operation.
 
-The proposal helpers are described in the proposal review contract below;
-they are the only review path exposed by this library. The optional
+The proposal helpers (see
+[Proposal review and conflict contract](#proposal-review-and-conflict-contract))
+are the only review path of this library. The optional
 `parent_gen` on `add_prim`, `remove_prim`, `move_prim`, `transform`,
 `attribute`, `keyframe`, `remove_keyframe`, `relationship`, `connection`,
 `schema`, `variant`, `payload`, `active`, and
@@ -1003,17 +991,6 @@ passes the complete `ProgramAttachSpec` contract to the existing
 listed by `ListToolLibraries` and completion, and its source is hot-reloadable
 through the standard tool-library loader. It intentionally exposes no direct
 USDA writer, runtime-only setter, guessed target, or unowned preview operation.
-
-The dynamic `assembly_builder` library is the semantic construction layer above
-these primitives. Its placement/alignment plans operate on exact queried paths;
-its new-mount helper selects authored mount relationships and calls the existing
-`AttachComponent` owner for frame math and atomic lowering, while its
-`mount_frame_realignment_plan` is the narrow, existing-topology Rhai policy for
-reusing those explicit frame identities. A vehicle recipe can therefore be
-updated as Rhai without adding a Rust command or duplicating the USD writer,
-while missing or ambiguous authored relationships still fail before proposal.
-A completed body/joint identity is likewise rejected by a construction recipe
-until the caller chooses an explicit update plan.
 
 For AI-assisted and human-assisted authoring, start with
 `assembly_builder::authoring_context(doc, path, edit_target)`. It returns one
@@ -1156,11 +1133,9 @@ placement. It reflects translation across X, Y, or Z and rejects non-zero
 source Euler rotation rather than guessing a reflected orientation. Both plans
 are dry and must go through the normal proposal/review/commit path.
 
-Mission-specific recipes remain data-driven Rhai in the owning Twin. They
-compose the generic builder, supply exact paths and study inputs, and submit
-only through the existing proposal/attach/journal owners. The core asset
-library stays free of mission names, vehicle-specific builders, and duplicate
-USD writers.
+Mission-specific recipes are Rhai in the owning Twin: they compose this builder
+with exact paths and study inputs. The core library holds no mission names and no
+vehicle-specific builders.
 
 ### Generic model-authoring workflow
 
@@ -1190,10 +1165,7 @@ ops plus an explicit Save-As command. Provenance is deliberately not a new
 LunCo schema: the owning package may keep its manifest beside the USD or use
 standard `assetInfo` authoring.
 
-These facades are policy and orchestration, so they remain hot-reloadable
-Rhai. Rust provides only the generic opt-in composed query fields for
-relationships, connections, and applied API schemas. All mutations still go
-through `assembly_edit` proposal/batch/journal boundaries, and all callers
+All mutations go through `assembly_edit` proposal/batch/journal boundaries, and all callers
 must preserve the explicit document, edit-target, and generation checkpoint.
 
 The companion `assembly_audit` library is the authored diagnostic surface for
@@ -1216,8 +1188,8 @@ coverage, and mass/inertia plus explicit collider coverage. Its
 preview/transform boundary; it does not author transforms or create a second
 selection or journal. Callers supply the assembly manifest and expected
 targets, so missing metadata fails visibly instead of being inferred from
-names. `collision_bounds: true` exposes the shared composed whole-assembly
-for placement and inspection; a null envelope means visual-only geometry,
+names. `collision_bounds: true` returns the composed collision envelope of the
+whole assembly; a null envelope means visual-only geometry,
 whereas malformed collision data is an error. Raycast wheels are not listed as
 rigid bodies: only actual movable bodies are checked for joint coverage.
 For a selected prim that needs one explainable record, add `topology: true` to
@@ -1239,10 +1211,7 @@ explicit manifest whose entries choose `physical` or `visual-only`. Physical
 entries delegate to the existing body/joint and collider/mass reports; a
 visual-only entry requires a reason and is rejected when the shared composed
 collision query returns an envelope. Duplicate paths, unknown roles, missing
-prims, and incomplete coverage are visible structured errors. This keeps the
-asset policy reloadable in Rhai without adding a second geometry reader or
-Rust-side intent registry.
-For components created by an external USD tool or edited directly in USDA, use
+prims, and incomplete coverage are visible structured errors. For components created by an external USD tool or edited directly in USDA, use
 `assembly_audit::standard_component_report(doc, manifest)` as a read-only
 compliance check. The manifest names the exact root and parts and expected
 standard `type_name`, shape, `UsdPhysics`, visibility, purpose, and
@@ -1303,32 +1272,6 @@ document commands. `open_mount`, `open_review`, and `open_animation` focus the
 owning existing panel. `assembly_ui::open_session` returns these descriptors as
 `templates` so an agent can choose the next human-visible surface without
 guessing panel ownership.
-
-For a lander edit, open the lunar-base Twin, take the USD `DocumentId` from
-`ListOpenDocuments`, inspect the composed lander and resolve its legal authored
-target, then open one explicit preview:
-
-```rhai
-let before = assembly_edit::describe(doc);
-let target = assembly_edit::resolve_target(doc, "/Lander", "@root@");
-let ui = assembly_ui::open_session(preview, doc, "@root@");
-let plan = assembly_edit::propose(
-    doc,
-    "Assembly",
-    "Adjust lander pose",
-    inspected_typed_ops,
-    before.generation,
-);
-```
-
-Here `inspected_typed_ops` is the exact `UsdOp` plan built from composed
-inspection. Review it in the Inspector, commit it only after the visible
-checkpoint, then inspect the affected composed paths using the returned
-generation. If the edit is a mount, submit the reflected `AttachSpec` to
-`assembly_edit::attach_component` instead; it must contain the inspected
-component, socket, plug, joint, frames, and explicit ownership paths. The
-preview handle and document handle stay explicit throughout; the example does
-not infer a lander from a name or entity count.
 
 For a multi-asset assembly, open each source document independently and use
 one preview lease per document. A single document change that moves several
@@ -1408,8 +1351,7 @@ an older generation.
 
 The agent-and-human authoring workflow is defined by the
 [`edit-usd-assembly` skill](../../skills/edit-usd-assembly/SKILL.md). Assembly
-edits start in a windowed production `target/debug/luncosim --api PORT`
-session; `--offscreen` and `--no-ui` are not substitutes for this workflow.
+edits start in a windowed session of the production binary with `--api PORT`; `--offscreen` and `--no-ui` are not substitutes for this workflow.
 The user sees the focused `UsdPreviewViewId` and its parent `UsdPreviewId`
 while the agent uses the same typed
 commands or the built-in `assembly_edit` Rhai library. After each coherent
@@ -1438,6 +1380,8 @@ fixtures supply their own thresholds and vehicle-specific composition stays in
 the Twin.
 
 ## Mount and attach contract
+
+Source comments cite this section as doc 48 §3.1.
 
 A reusable component declares a plug frame. A host applies
 `LunCoMountHostAPI` and explicitly lists its socket prims in
@@ -1663,8 +1607,7 @@ focused test covers partial corruption and round-trip recovery.
 
 ## Measurement and review evidence
 
-Human review does not need a vehicle-specific measurement component or a Rust
-CAD layer. The built-in `authoring_measurements` Rhai library evaluates
+The built-in `authoring_measurements` Rhai library evaluates
 caller-supplied distance and collision-extent requirements through
 `QueryUsdPrim`. Each result retains the exact subjects, document identity,
 canonical frame, units, expected value, tolerance, method, and source; the
@@ -1673,8 +1616,7 @@ checks as findings. A missing subject, missing collision representation, or
 unsupported unit is therefore an explicit unavailable result rather than a
 passing default.
 
-The Editor's **Authoring Review** panel is the human consumer of the existing
-runtime owners. It keeps selection, control authority, and camera target
+The Editor's **Authoring Review** panel shows the same evidence to a person. It keeps selection, control authority, and camera target
 separate, presents retained runtime diagnostics with one-click subject
 selection where a live projection exists, and toggles the existing diagnostic
 visual leases for joints, frames, mass, forces, wheel forces, and collision
@@ -1694,19 +1636,17 @@ document/path identity tuple.
 - A parser pass is not an acceptance test. New attach or mount behavior needs
   composition tests, op-lowering tests, and a production scene run.
 
-## Remaining design work
+## Limits and rules for further work
 
-1. Keep source topology and named view definitions in their respective document
-   journals. Record node placement on gesture completion, not every drag frame.
-2. Keep per-document `DocumentHost` undo authoritative for `Ctrl+Z`. Reserve
-   the twin journal's broader undo manager for a separate future twin-wide or
-   cross-author command; never wire both to one undo verb.
-3. Reduced-coordinate articulation and large assemblies need their own physics
-   contract. Mount frames make an assembly authorable; they do not replace a
-   solver model for a coupled articulated system.
-4. Validate the complete user path against the production binary: open a Twin,
+1. Record node placement on gesture completion, not every drag frame, and keep
+   topology and view definitions in their own document journals.
+2. `Ctrl+Z` belongs to the per-document `DocumentHost`. A Twin-wide or
+   cross-author undo would be a separate command; never wire both to one verb.
+3. Mount frames make an assembly authorable. They do not replace a solver model
+   for a coupled articulated system.
+4. Accept a change to this path only with the production binary: open a Twin,
    attach or snap a component, attach a source-backed program, inspect the
-   composed joint and ports, save, reload, and confirm the body remains stable.
+   composed joint and ports, save, reload, and confirm the body stays stable.
 
 See [`clean-architecture-and-usd-standards.md`](clean-architecture-and-usd-standards.md)
 for the standard-schema gate and

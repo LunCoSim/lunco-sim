@@ -1,115 +1,33 @@
 # Open: manipulator joint accuracy
 
-Status: open, 2026-12-19. The external reference is measured. Work is tracked in the
-Hyperdrive task
-[Act on the arm comparison report](https://hyperdrive.lunco.space/r/ad820251-e563-47f8-a5f5-b6db0a6bc16a)
-and its subtasks (team access).
+LunCoSim has no robot-arm benchmark. An external comparison found soft joints and failed arm placement on an old nightly.
+The Avian fork has since been corrected, but the arm tests are not built, so nobody has shown that an arm
+works. The MuJoCo reference is recorded below. Work is tracked in Hyperdrive:
+[Act on the arm comparison report](https://hyperdrive.lunco.space/r/ad820251-e563-47f8-a5f5-b6db0a6bc16a) (team access).
 
-## Problem
+## What the engine does
 
-An external comparison ran a seven-joint robot arm, placing a payload at lunar
-gravity, on the 2026-11-13 nightly. Its observations about LunCoSim:
-
-| Observation | 8 substeps | 64 substeps, reduced drive damping |
-|---|---|---|
-| Joint 2 sag under load | 113 mrad | 3.55 mrad |
-| Gravity torque against the analytic value | 30.4 % off | 12.8 % off |
-| Arm placement | not placed | placed, about 1 mm |
-
-It also observed servo overshoot, joint speeds above a commanded rate cap, a
-large rebound on a hard landing and slow inverse kinematics in Rhai.
-
-These are indications, not acceptance values. We do not have the comparison's
-scene, data or controller, the Avian pin has changed since that nightly, and
-none of the figures is reproduced on the current build. Its other engine also
-added joint armature, which LunCoSim lacked at the time, so servo behavior was
-not compared like for like.
-
-## Current contract
-
-- Avian solves bodies in maximal coordinates. `PhysicsArticulationRootAPI` is
-  authored and has no effect on the physics solution
+- Avian solves bodies in maximal coordinates. `PhysicsArticulationRootAPI` has no effect on the solution
   ([USD domain](../architecture/21-domain-usd.md)).
-- The default is 8 solver substeps per 60 Hz fixed tick. A scene authors 1 to 64
-  with `lunco:physics:substeps` on its `PhysicsScene`; Rhai can change the count
-  live with `set_physics_substeps`.
-- A USD drive lowers to Avian's force or acceleration motor model.
-- A revolute joint reads `physxJoint:armature` (kg m^2): a rotor geared to the
-  hinge, solved in the Avian fork's free-axis velocity row; `joint_armature`
-  gates it.
-- `QueryArticulation` gives scripts an arm's Jacobian, mass matrix and gravity
-  effort; the joint ports `gravity_torque` and `gravity_force` give Modelica the
-  gravity effort. `articulation_dynamics` gates both.
-- The shared Rhai limits are 1,000,000 operations and 10,000 array elements.
-- `StepSimulation` holds the simulation and admits an exact number of fixed
-  cycles ([time and clock](../architecture/19-unified-time-and-clock.md)). The
-  request settles once its cycles complete, so an external controller can run
-  in lock-step.
+- The default is 8 solver substeps for each 60 Hz tick. A scene authors 1 to 64 with `lunco:physics:substeps`. Rhai can call
+  `set_physics_substeps`.
+- The Avian fork solves a mechanism with a hinge or slider position drive as one system: joint rows, drives, armatures, effort
+  limits and hard stops together. The fork's own tests give the exact sag of chains of 1, 2 and 7 links at 8 and
+  at 64 substeps. What sag is left belongs to the authored spring. Raise the gain or add gravity feedforward.
+- `physxJoint:armature` (kg m²) is solved on revolute joints. Gate: `joint_armature`.
+- `QueryArticulation` gives the Jacobian, mass matrix and gravity effort. The ports `gravity_torque` and `gravity_force` give
+  Modelica the gravity effort. Gate: `articulation_dynamics`.
+- `StepSimulation` admits an exact number of fixed cycles, so an outside controller can run in lock-step
+  ([time and clock](../architecture/19-unified-time-and-clock.md)).
 
-## Cause of the soft joints
+Traps:
 
-`joint_servo_readout.rhai` separates readout error from solver error on the
-`pendulum_reference` chains of one, two and seven links, with sleeping switched
-off and the chains at rest. Readouts are sound: `QueryArticulation` and the
-`gravity_torque` ports are within 0.04 % of the moment computed from the body
-poses, the `torque` ports within 0.06 %. The error is the solver's. With
-sleeping on, a chain can fall asleep during a swing. Its angle and torque then
-stay those of that moment.
+- A chain can fall asleep during a swing. Its angle and torque then stay those of that moment. Switch sleeping off to
+  measure (`joint_servo_readout`).
+- A symmetric hard landing on sprung legs can still drift sideways by some millimetres, because contacts are not solved to
+  rounding.
 
-`motor_lagrange` in the Avian fork sizes a position drive from the two bodies of
-its joint. The implicit spring-damper then resists a motion that the
-joint pins prevent, and a drive at rest holds
-
-`stiffness × angle / (1 + h·w·(damping + h·stiffness))`
-
-with `h` the substep and `w` the inverse inertia of the two bodies about the
-hinge axis, each about its own center of mass. The formula gives the measured
-root factors within 0.05 %. It has no term for chain length: the chains soften
-with length because their authored damping grows with the load they carry.
-
-## Hinge and slider drives
-
-The pinned Avian fork (`2c9271c`) solves every mechanism with a hinge or slider
-position drive as one system before positions are integrated, with the hard joint
-rows, drives, armatures, effort limits and hard stops together. Measured in the
-fork's own tests, on chains with the same parameters:
-
-| Links | Substeps | Two-body sizing | Pinned fork | Exact sag |
-|---|---|---|---|---|
-| 1 | 8 | 1.242 (35.09 mrad) | 1.000 (28.26 mrad) | 28.26 mrad |
-| 1 | 64 | 1.030 (29.11 mrad) | 1.000 (28.26 mrad) | 28.26 mrad |
-| 2 | 8 | 1.967 (55.50 mrad) | 1.000 (28.26 mrad) | 28.26 mrad |
-| 2 | 64 | 1.120 (31.63 mrad) | 1.000 (28.26 mrad) | 28.26 mrad |
-| 7 | 8 | 12.86 (268.7 mrad) | 1.000 (28.15 mrad) | 28.15 mrad |
-| 7 | 64 | 2.465 (68.06 mrad) | 1.000 (28.15 mrad) | 28.15 mrad |
-
-The remaining sag is the authored spring's own. An arm meets the 2 mrad target
-only if its gains or a gravity feedforward ask for it.
-
-It costs about 45 µs per rover and step. In 55 vehicle and joint scenes run with
-both sizings, 36 give identical results and the others move by about 1 %; no
-scene changes its verdict.
-
-Slider drives hold their exact stroke too: the factor is 1.000 at 8 and at 64
-substeps for an offset sprung slider (1.16 with two-body sizing at 8), for a hinge
-drive that rides on it (1.10) and for a sprung strut.
-
-A sprung leg and the ground answer to each other, so such a mechanism and its
-contacts are solved in turn until a pass changes no velocity by more than 0.1 mm/s,
-at most 32 times. In landings at 1.5 to 7.4 m/s on four sprung legs the summed
-energy never rises by more than 0.07 J of 18 to 142 kJ. A symmetric landing at
-7.4 m/s still drifts sideways by up to 8 mm at 64 substeps, because the contacts are
-not solved to rounding.
-
-A rover on sprung struts with its brakes held falls asleep on an 8° slope. Kept awake,
-it creeps by at most 1.1 mm in 10 s at 8 substeps.
-
-## Reference method
-
-Exact equations judge the solver where they exist: pendulum, double pendulum,
-a seven-link chain, gravity torque.
-
-### Panda cube reference
+## MuJoCo reference
 
 The [eight MuJoCo runs](panda-mujoco-reference.csv) all lifted the box and
 released it onto the floor. All eight open-finger controls failed to lift it.
@@ -120,13 +38,12 @@ The table gives ranges across the two armature settings and two control rates.
 | 9.81 | 40.66 | 43.31 | 2.89–2.92 | 16.38–16.42 |
 | 1.62 | 6.58 | 7.16 | 0.22–0.23 | 1.89–1.91 |
 
-Even the lunar runs exceed the proposed 2 mrad sag and 1 mm placement
-targets below. Keep the 60 Hz rows for the first matched LunCoSim comparison.
+Even the lunar runs exceed the proposed targets below. Keep the 60 Hz rows for the first matched LunCoSim comparison.
 The 500 Hz rows measure sensitivity to target updates in MuJoCo only.
 These results describe this uncompensated controller and scene. They do
 not isolate solver error or reproduce the external lander experiment.
 
-#### Reproduce
+### Reproduce
 
 Use the [pinned Menagerie Panda directory](https://github.com/google-deepmind/mujoco_menagerie/tree/fb36886b3023db08c198264e1e9956ab202c3e3b/franka_emika_panda)
 (Apache-2.0), including `assets/`. Set `PANDA` to that directory. Run the
@@ -157,7 +74,7 @@ Newton, 5 iterations and 8 line-search iterations. Replace the scene's
 5 ms timestep with 1/1500 s for both rates. Each 60 or 500 Hz command
 then spans exactly 25 or 3 integration steps. Drives act every step.
 
-#### Replay contract
+### Replay contract
 
 Use identical open-loop targets, without IK. For a move of duration T,
 interpolate each arm target with `3u² − 2u³` at `u = k / (rate × T)`,
@@ -194,60 +111,24 @@ Constant targets need no resampling.
    between box +Z and world +Z. Repeat the manipulation with fingers open
    as a negative control.
 
-## Plan
+## Next steps
 
-1. **Import.** Convert the MuJoCo scene once with
-   [`mujoco-usd-converter`](https://github.com/newton-physics/mujoco-usd-converter),
-   then complete it with a Rhai tool that authors an override layer through the
-   document tools: drives, limits, armature, damping, finger coupling and
-   starting pose. The tool reports what it cannot map. Write the skill from the
-   verified conversion. The converter is reported to
-   [write no drives](https://github.com/newton-physics/newton/issues/4369); we
-   have not run it.
-2. **Benchmarks.** The exact-answer tests and the five arm tests, as Rhai scene
-   tests with negative cases. Python only produces the MuJoCo reference.
-3. **Solver.** Armature is authored from `physxJoint:armature`, and hinge
-   and slider drives hold their exact position.
-4. **Gate.** Proposed targets at 8 substeps: sag under 2 mrad, gravity torque
-   error under 1 %, placement under 1 mm. The baseline comparison confirms or
-   revises them.
-5. **Articulations, only if the gate is missed.** See below.
-6. **Manipulator control.** Damped least-squares inverse kinematics in Modelica
-   (`LunCo.Manipulation`), with Rhai sequencing. Rumoca support for the needed
-   matrix functions is not checked.
-7. **Lock-step external control.** Let an outside controller set targets, step,
-   learn that the cycles completed and read that state. Control faster than the
-   60 Hz tick needs its own decision.
-8. **Mission demo.** A lander placement scene with SysML requirements,
-   Modelica power and thermal, and a headless verdict.
+1. **Import.** Convert the MuJoCo scene with
+   [`mujoco-usd-converter`](https://github.com/newton-physics/mujoco-usd-converter). It is reported to
+   [write no drives](https://github.com/newton-physics/newton/issues/4369); we have not run it. A Rhai tool then authors
+   drives, limits, armature, damping, finger coupling and starting pose in an override layer, and reports what it cannot map.
+2. **Benchmarks.** Write exact-answer tests (pendulum, double pendulum, seven-link chain, gravity torque) and the five arm tests
+   as Rhai scene tests with negative cases. Python makes the MuJoCo reference only.
+3. **Gate.** Proposed targets at 8 substeps: sag under 2 mrad, gravity torque error under 1 %, placement under 1 mm. The first
+   comparison confirms or changes them.
+4. **Control.** Damped least-squares inverse kinematics in Modelica with Rhai sequencing. Rumoca support for the matrix
+   functions is not checked. Control faster than the 60 Hz tick needs its own decision.
+5. **Articulations, only if the gate is missed.** Keep the USD contract: `PhysicsArticulationRootAPI` declares the tree,
+   `lunco-physics` owns admission and rebuild, and the Avian fork solves the tree with contact and friction. Try a direct
+   tree solver on the current bodies before reduced coordinates. An earlier dense joint and contact solver failed on cost
+   and on friction solved separately, so both are acceptance checks. A second engine with the same contacts is rejected. Some
+   rovers already author the schema: requalify them, or author `physxArticulation:articulationEnabled = false`.
 
-## Articulation design direction
+Not planned: ROS 2, contact compliance per shape, replacing Avian, peg-in-hole benchmarks.
 
-Omniverse marks a joint tree with `PhysicsArticulationRootAPI` and PhysX
-[solves it in reduced coordinates](https://nvidia-omniverse.github.io/PhysX/physx/5.4.1/docs/Articulations.html).
-LunCoSim can keep that authored contract: USD declares the tree and armature,
-the reader reports invalid topology, `lunco-physics` owns admission and rebuild
-on detach or breakage, the Avian fork solves it in the same contact and friction
-solve, and ports stay unchanged.
-
-Prototype a direct tree solver that keeps the current bodies before considering
-true reduced coordinates. A second engine sharing the same contacts is
-rejected. The
-[physics integration review](upstream-only-physics-integration.md) records an
-earlier joint solver that failed on cost and on friction solved separately, so
-both are acceptance checks.
-
-Some rover assets already carry `PhysicsArticulationRootAPI`. Giving the schema
-physical effect requires requalifying them or authoring
-`physxArticulation:articulationEnabled = false`.
-
-## Not planned
-
-ROS 2, per-shape contact compliance (revisit after the baseline), replacing
-Avian and peg-in-hole benchmarks.
-
-## Closing
-
-Delete this document when the arm benchmarks pass their targets on the
-production binary. Move lasting design decisions to the owning architecture
-document.
+Delete this file and `panda-mujoco-reference.csv` when the arm tests pass on the production binary.

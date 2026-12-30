@@ -2,7 +2,7 @@
 use super::*;
 use lunco_api::executor::{CommandReply, DeferredReply};
 use lunco_api::queries::api_param_str;
-use lunco_core::DeferredCommandAppExt;
+use lunco_core::{ComponentChangesAppExt, DeferredCommandAppExt};
 use lunco_interaction_core::{
     PointerInteraction, ScenePointerPolicy, SceneViewRecord, SceneViewRecords,
 };
@@ -475,11 +475,11 @@ fn scene_views_changed(
     >,
     // A record names its owner and subject by identity, which a rebuilt prim
     // receives after its view object exists.
-    identified: Query<(), Changed<lunco_core::GlobalEntityId>>,
+    identities: Res<lunco_core::ComponentChanges<lunco_core::GlobalEntityId>>,
     mut removed: RemovedComponents<SceneViewObject>,
 ) -> bool {
     let removed = removed.read().count() > 0;
-    removed || !changed.is_empty() || !identified.is_empty()
+    removed || !changed.is_empty() || identities.is_changed()
 }
 
 fn record_scene_views(world: &mut World, views: &mut QueryState<Entity, With<SceneViewObject>>) {
@@ -498,7 +498,8 @@ pub(super) fn install(app: &mut App) {
     app.register_type::<SceneViewShape>();
     __register_on_set_scene_view_object(app);
     app.register_deferred_command::<SetSceneViewObject>();
-    app.init_resource::<SceneViewRecords>()
+    app.track_component_changes::<lunco_core::GlobalEntityId>()
+        .init_resource::<SceneViewRecords>()
         .init_resource::<HeldSceneViews>()
         .add_systems(lunco_core::SceneTeardown, refuse_held_scene_views)
         .add_systems(

@@ -19,7 +19,7 @@ pub mod visibility;
 use bevy::asset::{AssetEvent, AssetId, AssetLoadFailedEvent};
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::prelude::*;
-use lunco_core::ReflectReplaceOnWrite;
+use lunco_core::{ComponentChanges, ComponentChangesAppExt, ReflectReplaceOnWrite};
 use lunco_usd_bevy_stage::{UsdInstanceRoot, UsdStageAsset};
 
 pub use geometry::{
@@ -58,7 +58,8 @@ impl Plugin for UsdScenePlugin {
         app.register_type::<billboard::UsdBillboard>();
         app.register_type::<billboard::BillboardViewText>();
         app.add_observer(retire_billboard_view_text);
-        app.init_resource::<UsdStageRevision>()
+        app.track_component_changes::<UsdPrimPath>()
+            .init_resource::<UsdStageRevision>()
             .add_systems(PreUpdate, bump_usd_stage_revision)
             .add_systems(
                 Update,
@@ -179,8 +180,7 @@ impl UsdStageRevision {
 /// Raise [`UsdStageRevision`] when scene identity or the loaded stage changes.
 pub fn bump_usd_stage_revision(
     mut revision: ResMut<UsdStageRevision>,
-    added: Query<(), Added<UsdPrimPath>>,
-    mut removed: RemovedComponents<UsdPrimPath>,
+    identities: Res<ComponentChanges<UsdPrimPath>>,
     mut stage_events: MessageReader<AssetEvent<UsdStageAsset>>,
 ) {
     let stage_changed = stage_events.read().any(|event| {
@@ -189,9 +189,7 @@ pub fn bump_usd_stage_revision(
             AssetEvent::Modified { .. } | AssetEvent::LoadedWithDependencies { .. }
         )
     });
-    // Always drain removals so a later frame cannot re-deliver an old removal.
-    let any_removed = removed.read().next().is_some();
-    if !added.is_empty() || any_removed || stage_changed {
+    if identities.is_changed() || stage_changed {
         revision.bump();
     }
 }

@@ -1,113 +1,120 @@
 ---
 name: packaged-builds
-description: Build, inspect, install, or acceptance-test a packaged LunCoSim desktop release, AppImage, macOS package, Windows MSI, or Velopack update. Use when source builds are not sufficient or an installed GitHub release must be verified.
+description: Build, sign, inspect, install or acceptance-test a packaged LunCoSim desktop release - Windows MSI, macOS .pkg, Linux AppImage - or its automatic (Velopack) update. Use for "make an installer", "test the released build", "the update does not install", "sign the Windows build", "wrong app icon or a console window in the package", or "where does the installed app keep its files". Not for source builds and scene tests (use repo-map and test-via-api) and not for server or web deployment (use networking-deployment).
 ---
 
 # Packaged desktop builds and updates
 
-Read the packaged-build rules in [`AGENTS.md`](../../AGENTS.md), the native
-builder [`scripts/build_native.sh`](../../scripts/build_native.sh), and the
-application guide [`docs/apps/luncosim/README.md`](../../docs/apps/luncosim/README.md).
+Owners: [`scripts/build_native.sh`](../../scripts/build_native.sh) packages,
+[`.github/workflows/dev.yml`](../../.github/workflows/dev.yml) builds, signs and publishes,
+`crates/lunco-updater` updates. User-facing facts are in the
+[application guide](../../docs/apps/luncosim/README.md).
 
-## Build and inspect
+A GitHub build takes hours and is started by hand. Never dispatch one unless the user asks for it.
 
-Before compiling LunCoSim, install the
-[source-build dependencies](../../docs/apps/README.md#build-from-source),
-including LLVM/libclang for native FMI bindings. These tools are needed on the
-build machine, not on machines that only run the packaged application.
+## Which file to test
 
-Use the repository's native build script and the requested runtime target. A
-packaged acceptance run must use exactly one dated installer from the official
-GitHub releases: Windows `LunCoSim-Windows-x86_64.msi`, macOS Apple
-Silicon or Intel `.pkg`, or Linux `LunCoSim-Linux-x86_64.AppImage`. Do not use
-source archives, Actions artifacts, raw archives, or a debug binary as a
-packaged-release claim.
+Use exactly one dated installer from the right release page (below the table):
 
-Windows MSI packaging requires an ordered three-part `--msi-version` (or
-`LUNCO_MSI_VERSION`) in addition to the app's SemVer `--version`. The manual
-Dev Builds workflow maps versions such as `0.6.0-dev.1` to MSI version `1.6.1`
-and stable `0.6.0` to `1.6.999`. `scripts/msi_version.py` allocates the next
-`dev.N`, rejects non-increasing versions within the Dev SemVer train, and keeps
-the MSI version ahead of all published Windows packages.
-The first `0.6.0-dev.1` release sorts below existing `0.6.0-nightly.*` builds
-in SemVer, so users must install its MSI once before automatic Dev updates.
+| System | Installer | Where it installs |
+|---|---|---|
+| Windows | `LunCoSim-Windows-x86_64.msi` | the folder chosen in the installer; `current\` inside it is the live payload |
+| macOS, Apple Silicon | `LunCoSim-macOS-Apple-Silicon.pkg` | `LunCoSim.app` where Installer selects, normally `/Applications` or `~/Applications` |
+| macOS, Intel | `LunCoSim-macOS-Intel.pkg` | same |
+| Linux | `LunCoSim-Linux-x86_64.AppImage` | no system install; it runs from where you put it |
 
-The workflow submits one ZIP containing the Windows executable and MSI to
-SignPath. Its artifact configuration signs the executable, the executable
-embedded in the MSI, and the MSI. It then repacks the Velopack update from the
-signed executable so the full update package contains the signed binary.
-`signing_mode=test` uses the test policy and produces Actions artifacts only.
-Use `signing_mode=test-release` with `make_release=true` and an explicit
-development version to publish a prerelease with a Windows test-signed
-installer and updater feed; Linux and macOS installers are unsigned by this
-policy. The Windows test certificate must be trusted on an isolated test
-machine. Test prereleases do not become the latest GitHub release. `signing_mode=off`
-produces unsigned sample artifacts and cannot publish. `signing_mode=release`
-uses the production policy, allocates the next version automatically, and can
-publish the production-signed release. Published builds run from `main`.
-SignPath requests wait up to two hours for approval before downloading and
-verifying the signed files.
+- Source archives, Actions artifacts, raw archives and debug binaries are not evidence for a packaged
+  release.
+- Nightly installers, unsigned, are in the nightly releases of
+  [`lunco-sim-updates`](https://github.com/LunCoSim/lunco-sim-updates/releases). Signed Dev and stable
+  installers are in the [`lunco-sim` releases](https://github.com/LunCoSim/lunco-sim/releases).
+- The `.nupkg` and `releases.*.json` files in `lunco-sim-updates` are for the updater. Never install from them.
 
-Configure these repository settings before dispatching a signed build:
+## Files outside the application
 
-- Secret: `SIGNPATH_API_TOKEN`
-- Variables: `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`,
-  `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`, `SIGNPATH_TEST_POLICY_SLUG`, and
-  `SIGNPATH_RELEASE_POLICY_SLUG`
-- Existing updater publication secret: `LUNCOSIM_UPDATES_TOKEN`
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Asset cache, shared by all builds | `~/.cache/lunco/` | `~/Library/Caches/lunco/` | `%LOCALAPPDATA%\lunco\` |
+| Configuration: settings, recent files | `~/.config/lunco/` | `~/Library/Application Support/lunco/` | `%APPDATA%\lunco\` |
 
-Windows packaging uses the LunCoSim Velopack fork at the revision pinned in
-`.github/workflows/dev.yml`. Build its native Windows helpers in release
-mode, place them in the fork's `target/debug` helper lookup directory, and
-build the fork's `Velopack.Vpk` project for `net8.0` in Debug mode. Put its
-`build/Debug/net8.0` directory on `PATH` before invoking the native builder.
-The workflow contains the exact commands. Linux and macOS use the pinned
-published Velopack CLI.
+`LUNCOSIM_CACHE` and `LUNCOSIM_CONFIG` override them. An install, update or removal of the application must not
+touch either. For a clean test, point both at empty folders instead of deleting the user's.
 
-The Windows packaging script verifies that both the application executable and
-the Velopack launcher contain the generated ICO frames. A missing or incorrect
-resource fails the build before publication. With `LUNCOSIM_BIN` set to the
-production Windows executable, run `python scripts/api/test_windows_icon.py
---port <free-port>` to verify the running window's icon and owned API shutdown.
+## Accept a package
 
-On Linux, launching the AppImage registers a per-user application-menu entry
-and icon under `$XDG_DATA_HOME` (normally `~/.local/share`) so Wayland can match
-the running window to its icon. The entry points to the same writable AppImage
-and is updated if it moves. An unrelated `luncosim.desktop` is never replaced.
-To remove this integration after deleting the AppImage, remove
-`applications/luncosim.desktop` and
-`icons/hicolor/256x256/apps/io.github.luncosim.AppImage.png` under that data
-directory.
+1. Install the package and start it the way a user does: the shortcut, `LunCoSim.app` or the AppImage.
+2. Check the icon of the window, the shortcut and the menu entry.
+3. Load a scene, check API readiness, and do one user workflow that the change affects.
+4. Start with an empty asset cache. `ListDatasets` must report `engine/fonts/dejavu_sans` as installed, and
+   toolbar glyphs must show in the window. The package carries the font and its sibling
+   `.DejaVuSans.ttf.integrity`.
+5. Do not lower render quality or switch off shadows to make a package pass.
 
-The AppImage also contains a root `.DirIcon` and a PNG matching the desktop
-entry's `Icon` value. File managers can show that icon for the AppImage file
-when they support AppImage thumbnails.
+### Updates
 
-Verify the artifact itself, its desktop/icon contract, launch path, scene load,
-API readiness, and one relevant user workflow. Linux AppImages remain writable
-and must be relaunched from that same path for updater testing. The updater
-feed is machine-only; it is not the human installer source.
-Use an empty shared asset cache when checking packaged fonts. Verify that
-`ListDatasets` reports `engine/fonts/dejavu_sans` as installed and confirm the
-toolbar glyphs in a window. The installer must carry both the TTF and its
-sibling `.DejaVuSans.ttf.integrity` marker.
-The Windows native builder checks the manifest-selected files in the actual
-full `.nupkg` and in the MSI through administrative extraction, without
-installing the application. Missing or changed payload files (including
-integrity markers) fail packaging; the signed update repack repeats the
-archive check. This complements, but does not replace, the clean-cache GUI
-acceptance run.
+- Test the updater from the installed application or its shortcut, or from the same AppImage. A source build
+  and an ordinary archive correctly report `NotInstalled`.
+- Keep the AppImage writable and start it again from the same path: the update replaces that file.
 
-Windows desktop startup must not create a console by default. Check
-**Settings → Debug → Show console on next start** across restarts and the
-one-launch `--console` override. The preference remains enabled until switched
-off. With `LUNCOSIM_BIN` set to the production Windows executable, run
-`python scripts/api/test_windows_console.py --port <free-port>` to verify
-native console attachment, persistence, and redirected CLI output. The script
-uses isolated settings and controls only its own sessions. Also inspect the
-installed shortcut launch and the Settings menu in the packaged application;
-a source-build gate alone does not establish installer acceptance.
+### Linux menu entry
 
-Keep the installed app separate from the user asset cache. Report `NotInstalled`
-for source builds and ordinary archives when testing update behavior. Do not
-lower rendering quality or disable shadows to make package acceptance pass.
+At launch the AppImage registers a menu entry and an icon for the user under `$XDG_DATA_HOME` (normally
+`~/.local/share`), so that Wayland can match the window to its icon. The entry follows the AppImage when it
+moves. An unrelated `luncosim.desktop` is never replaced. After deleting the AppImage, remove
+`applications/luncosim.desktop` and `icons/hicolor/256x256/apps/io.github.luncosim.AppImage.png` there.
+
+### Windows icon and console
+
+With `LUNCOSIM_BIN` set to the production Windows executable, run on Windows:
+
+```sh
+python scripts/api/test_windows_icon.py --port <free-port>
+python scripts/api/test_windows_console.py --port <free-port>
+```
+
+The application opens no console by default. **Settings → Debug → Show console on next start** persists until it is
+switched off; `--console` does it for one launch. These scripts test an executable. Also check the installed
+shortcut and the Settings page in the package.
+
+## Build a package
+
+Install the [source-build dependencies](../../docs/apps/README.md#build-from-source) first, LLVM/libclang
+included. Only the build machine needs them. Then use `scripts/build_native.sh`; its header lists the options.
+
+- **Two Windows versions.** The application has a SemVer `--version`; the MSI needs an ordered three-part
+  `--msi-version` (or `LUNCO_MSI_VERSION`). `scripts/msi_version.py` maps them: `0.6.0-dev.1` becomes `1.6.1`
+  and stable `0.6.0` becomes `1.6.999`. It also allocates the next `dev.N` and refuses a version that does not
+  increase.
+- **Version order.** SemVer puts `dev` before `nightly`, so an installed `0.6.0-nightly.*` does not update to
+  `0.6.0-dev.*`; its user installs the MSI once.
+- **Windows Velopack.** Windows packaging uses the LunCoSim Velopack fork at the revision pinned in `dev.yml`:
+  native helpers in release mode, copied to the fork's `target/debug`, then `Velopack.Vpk` for `net8.0` in
+  Debug, with `build/Debug/net8.0` on `PATH`. Copy the exact commands from the workflow. Linux and macOS use
+  the pinned published CLI.
+- **Built-in checks.** The Windows build fails when the executable or the Velopack launcher lacks the icon
+  frames, or when a manifest file or integrity marker is missing or changed in the `.nupkg` or the MSI. This
+  does not replace the clean-cache run in a window.
+
+## Sign and publish
+
+Published builds run from `main`. The `signing_mode` input of `dev.yml`:
+
+| Mode | Signing | Result |
+|---|---|---|
+| `release` (default) | production policy | next version is allocated; can publish |
+| `test-release` | Windows test certificate | with `make_release=true` and an explicit development version: a prerelease with its update feed, never the latest release |
+| `test` | Windows test certificate | Actions artifacts only |
+| `off` | none | unsigned samples; cannot publish |
+
+- SignPath signs the executable, the executable inside the MSI, and the MSI. The update package is then packed
+  again from the signed executable. A request waits up to two hours for approval.
+- Trust the Windows test certificate only on an isolated test machine. The test policy leaves Linux and macOS
+  packages unsigned.
+- Repository secrets: `SIGNPATH_API_TOKEN`, `LUNCOSIM_UPDATES_TOKEN`. Variables: `SIGNPATH_ORGANIZATION_ID`,
+  `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`, `SIGNPATH_TEST_POLICY_SLUG`,
+  `SIGNPATH_RELEASE_POLICY_SLUG`.
+
+## Report
+
+Name the installer file and version, the system, what you installed and clicked, the API readiness result, and
+what you did not test.

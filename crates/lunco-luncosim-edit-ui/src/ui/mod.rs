@@ -283,12 +283,6 @@ fn sync_editor_session_selection(
     inspector_target.part = desired.target;
 }
 
-// `every_frame()` (an always-true gate handed to `add_view_model`) is gone: it
-// said the right thing to a reader and the wrong thing to the tracker, which
-// dutifully reported both users as broken gates every launch. The intent now
-// lives in `add_view_model_every_frame`, which is the same decision made in the
-// same place — minus the false positives.
-
 /// Publish the data-driven input convention plus the current controlled endpoint's
 /// binding into the existing View Help popup. This is presentation only: it
 /// reads the public input-port surface and never changes control state.

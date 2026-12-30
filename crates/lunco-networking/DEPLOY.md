@@ -29,8 +29,8 @@ do under the hood.
 ./scripts/build_web.sh build luncosim --release
 
 # Upload both to a folder of yours on the server; no root needed:
-./scripts/deploy_luncosim_server.sh deploy@sandbox.lunco.space:~/lunco-release
-./scripts/deploy_luncosim_web.sh    deploy@sandbox.lunco.space:~/lunco-release/web
+./scripts/deploy_luncosim_server.sh "<user>@<server>:~/lunco-release"
+./scripts/deploy_luncosim_web.sh    "<user>@<server>:~/lunco-release/web"
 
 # On the server, once: set up the service account, the certificate copy, nginx
 # and the service, and let your login install updates.
@@ -40,7 +40,7 @@ sudo bash ~/lunco-release/deploy/server-bootstrap.sh --src ~/lunco-release --web
 Each update after that is one command on your computer, with no password:
 
 ```bash
-./scripts/update_server.sh deploy@sandbox.lunco.space
+./scripts/update_server.sh "<user>@<server>"
 ```
 
 It uploads both builds, replaces the server, its assets and the page, and waits
@@ -131,7 +131,7 @@ Target layout on the box:
 ## 3. Ship the files (from the build host)
 
 ```bash
-DEST=root@sandbox.lunco.space         # or your ssh alias
+DEST="<user>@<server>"         # or your ssh alias
 rsync -av target/release/luncosim-server $DEST:/opt/lunco/luncosim-server
 rsync -av --delete assets/              $DEST:/opt/lunco/assets/
 rsync -av --delete dist/luncosim/       $DEST:/opt/lunco/web/luncosim/
@@ -225,7 +225,7 @@ Check it:
 systemctl status lunco-server
 journalctl -u lunco-server -f
 # Expect:
-#   🔐 WebTransport using cert from /opt/lunco/certs/fullchain.pem
+#   TLS: WebTransport using cert from /opt/lunco/certs/fullchain.pem
 #   [net] host listening on 0.0.0.0:5888
 #   [net] serving scenario assets over HTTP at /scenario-assets/
 #   [net] Twin added; building scenario manifest for "/opt/lunco/assets/scenes/luncosim"
@@ -307,8 +307,8 @@ Production uses a real Let's Encrypt CA cert (above), so browsers validate the
 WebTransport host via the normal chain — **no digest / URL `#hash`**. On
 **localhost / LAN dev** there is no CA, and WebTransport (HTTP/3 = QUIC) **mandates
 TLS with no plaintext mode** — `--ignore-certificate-errors` does *not* cover QUIC.
-You must use a self-signed cert via Chrome's `serverCertificateHashes` path. Hard-won
-gotchas (cost real time during the Ph0 spike — read before debugging a dev handshake):
+You must use a self-signed cert via Chrome's `serverCertificateHashes` path. Read this
+before debugging a handshake in development:
 
 1. **CA trust does NOT help the hash path.** If the wasm client sends a non-empty
    `serverCertificateHashes`, Chrome takes the **hash-only** path and *ignores* CA
@@ -318,11 +318,8 @@ gotchas (cost real time during the Ph0 spike — read before debugging a dev han
 2. **`serverCertificateHashes` constraints (all required):** ECDSA **P-256**, X.509
    **v3**, validity **< 14 days**, and `SHA-256(DER cert)` must equal the hash the
    client sends. Use `-days 13` (14 is the boundary — sample certs often ship stale).
-3. **The digest must reach the client at runtime, not be baked at compile time.**
-   The Ph0 example baked the digest via `include_str!(".../digest.txt")` and its
-   URL-hash override was dead code, so a rotated server cert silently broke every
-   handshake until the wasm was rebuilt. **Our** browser client wires the digest from
-   the URL hash (`?connect=…#digest`, see `connect_link.rs`) so cert rotation needs
+3. **The digest reaches the client at runtime.** The browser client reads it from
+   the URL hash (`?connect=…#digest`, see `connect_link.rs`), so a new certificate needs
    no wasm rebuild. Native dials by `SocketAddr` + digest; browser dials a hostname
    URL (`wt_client`) so a real CA cert validates with no digest at all.
 4. **Background-tab throttling drops WebTransport** (keepalive lapses → server times

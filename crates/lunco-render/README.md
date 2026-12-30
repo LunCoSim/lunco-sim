@@ -43,9 +43,5 @@ pipeline into the slim web / Modelica binaries.
   scene and geometry projectors in every host; they do not select or replace
   USD-authored shader sources.
 
-## Remaining roadmap
-
-The remaining render-look surface includes deeper exposure/earthshine controls,
-additional authored sky/Earth looks, and further Graphics UI refinements. New
-quality controls belong in `RenderingQualitySettings` here and must have a real
+New quality controls belong in `RenderingQualitySettings` and must have a real
 consumer in the render-capable crates.

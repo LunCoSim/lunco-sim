@@ -675,9 +675,10 @@ fn bind_backend(
         Query<&lunco_render::CameraLens>,
     ),
     sampling: Res<OfflineImageSampling>,
-    (mut last_request, mut last_environment, mut lacked_a_part): (
+    (mut last_request, mut last_environment, mut lacked_a_part, mut bound): (
         Local<Option<u64>>,
         Local<Option<(AssetId<Image>, f32)>>,
+        Local<bool>,
         Local<bool>,
     ),
     mut commands: Commands,
@@ -905,7 +906,12 @@ fn bind_backend(
     {
         next.error = Some("Offline path tracing requires exactly one active scene camera".into());
     }
-    for (entity, (mesh, transform), material, _, visibility, existing, mesh_layers) in &instances {
+    // The scene is bound for a trace and released once after it, so a frame of
+    // the raster backend visits no object.
+    let binds = std::mem::replace(&mut *bound, trace) || trace;
+    for (entity, (mesh, transform), material, _, visibility, existing, mesh_layers) in
+        binds.then_some(&instances).into_iter().flatten()
+    {
         let opaque = function_surfaces.contains_key(&entity)
             || material
                 .and_then(|h| materials.get(&h.0))
@@ -977,7 +983,7 @@ fn bind_backend(
         (point_map, spot_map),
         marked,
         stands_for,
-    ) in &local_lights
+    ) in binds.then_some(&local_lights).into_iter().flatten()
     {
         // Rays gather the emission of a traced volume, so its lamp would add
         // the same light again.
@@ -997,7 +1003,7 @@ fn bind_backend(
             commands.entity(entity).remove::<RaytracingLight>();
         }
     }
-    for (entity, .., medium, surface) in &looks {
+    for (entity, .., medium, surface) in binds.then_some(&looks).into_iter().flatten() {
         set_traced(
             &mut commands,
             entity,

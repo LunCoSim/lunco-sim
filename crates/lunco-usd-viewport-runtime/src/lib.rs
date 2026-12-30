@@ -236,6 +236,8 @@ pub struct UsdViewportPlugin;
 
 impl Plugin for UsdViewportPlugin {
     fn build(&self, app: &mut App) {
+        lunco_core::ComponentChangesAppExt::track_component_changes::<ChildOf>(app);
+        lunco_core::ComponentChangesAppExt::track_component_changes::<UsdPrimPath>(app);
         app.init_resource::<UsdViewportState>();
         app.init_resource::<lunco_usd_bevy_twin::DocBackedTwinScenes>();
         // A preview mount wakes the document projection (wake_twin_projection),
@@ -660,8 +662,6 @@ fn preview_projection_inputs_changed(
     changed: Query<
         (),
         Or<(
-            Added<UsdPrimPath>,
-            Changed<UsdPrimPath>,
             Added<UsdSceneProjected>,
             Changed<UsdSceneProjected>,
             Added<UsdSceneAwaitingStage>,
@@ -674,7 +674,7 @@ fn preview_projection_inputs_changed(
             Changed<UsdSceneProjectionFailed>,
         )>,
     >,
-    mut removed_paths: RemovedComponents<UsdPrimPath>,
+    paths: Res<lunco_core::ComponentChanges<UsdPrimPath>>,
     mut removed_awaiting: RemovedComponents<UsdSceneAwaitingStage>,
     mut removed_queued: RemovedComponents<UsdSceneProjectionQueued>,
     mut removed_meshes: RemovedComponents<UsdSceneGeometryPending>,
@@ -684,7 +684,6 @@ fn preview_projection_inputs_changed(
     // must not wake this structural scan when a user merely navigates a view.
     // The existing USD projection revision is the event-like signal for live
     // stage edits; marker changes cover the bounded queue and async mesh fence.
-    let removed_paths = removed_paths.read().next().is_some();
     let removed_awaiting = removed_awaiting.read().next().is_some();
     let removed_queued = removed_queued.read().next().is_some();
     let removed_meshes = removed_meshes.read().next().is_some();
@@ -693,7 +692,7 @@ fn preview_projection_inputs_changed(
         || registry.is_changed()
         || backed.is_changed()
         || !changed.is_empty()
-        || removed_paths
+        || paths.is_changed()
         || removed_awaiting
         || removed_queued
         || removed_meshes
@@ -1363,14 +1362,14 @@ fn propagate_preview_render_layer(
     state: Res<UsdViewportState>,
     q_children: Query<&Children>,
     q_has_layers: Query<(), With<RenderLayers>>,
-    q_newly_parented: Query<(), Added<ChildOf>>,
+    hierarchy: Res<lunco_core::ComponentChanges<ChildOf>>,
     mut commands: Commands,
 ) {
     // Only re-walk the preview subtree when there's something new to seed:
     // either a session was opened/closed/focused (`state` changed this frame) or
     // some entity was newly parented (USD prims spawn incrementally as the
     // stage loads). Once the scene is static this DFS does no work.
-    if !state.is_changed() && q_newly_parented.is_empty() {
+    if !state.is_changed() && !hierarchy.is_changed() {
         return;
     }
     let _span = bevy::log::info_span!(

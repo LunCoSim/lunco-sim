@@ -313,7 +313,7 @@ lunco-assets-catalog = { path = "crates/lunco-assets-catalog" }
 # Use the maintained feature for ordered Parry caches and deterministic math.
 avian3d = { version = "0.8.0", default-features = false, features = ["3d", "f64", "parry-f64", "parallel", "default-collider", "collider-from-mesh", "bevy_diagnostic", "xpbd_joints", "enhanced-determinism"] }
 # Bevy 0.20 support with native mixed-child transform propagation fixed.
-big_space = { git = "https://github.com/LunCoSim/big_space", rev = "581295f909ddddad138a876b497dbc1fdff389b6" }
+big_space = { git = "https://github.com/LunCoSim/big_space", rev = "992738ae830e27c2d407302381b81a4367ef53b2" }
 leafwing-input-manager = "0.22.0"
 # bevy_egui (the LunCoSim fork below) uses egui 0.37. The whole egui ecosystem must
 # agree on the egui minor or it dual-links. Keep the workspace integration
