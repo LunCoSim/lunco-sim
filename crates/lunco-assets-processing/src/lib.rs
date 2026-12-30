@@ -9,6 +9,10 @@
 #![warn(missing_docs)]
 #![allow(clippy::disallowed_methods)]
 
+#[cfg(not(target_arch = "wasm32"))]
+mod dem_craters;
+#[cfg(not(target_arch = "wasm32"))]
+mod dem_merge;
 #[cfg(all(not(target_arch = "wasm32"), feature = "modelica-processing"))]
 mod modelica;
 #[cfg(not(target_arch = "wasm32"))]

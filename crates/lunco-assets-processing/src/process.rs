@@ -164,6 +164,11 @@ impl ProcessorRegistry {
         registry.register(ProcessorSpec::new("texture", process_texture, &[]));
         registry.register(ProcessorSpec::new("gltf", process_gltf_adapter, &[]));
         registry.register(ProcessorSpec::new("dem", process_dem, &[]));
+        registry.register(ProcessorSpec::new(
+            "dem_craters",
+            crate::dem_craters::process,
+            &[],
+        ));
         registry.register(ProcessorSpec::new("map", process_map, &["mean"]));
         registry.register(ProcessorSpec::new("albedo", process_albedo, &["mean"]));
         registry.register(ProcessorSpec::new("normalmap", process_normalmap, &[]));
@@ -213,6 +218,8 @@ impl Default for ProcessorRegistry {
 ///   square, georeferenced float64 `heightmap.tif` the runtime DEM reader
 ///   expects. `output` is a **folder** (the `demSource` target);
 ///   the heightmap lands at `<output>/materials/textures/heightmap.tif`.
+/// - `"dem_craters"`: add a statistical crater population to a prepared DEM, in
+///   the sizes its source is too coarse to show.
 /// - `"map"`: co-registered ROI crop for a display/analysis raster.
 /// - `"albedo"`: co-registered material-albedo bake. Grayscale orthophotos
 ///   are treated as illumination-bearing measurements: their low-frequency
@@ -868,57 +875,80 @@ fn process_dem(
     )?;
     let sampled = sample_gray(cfg, &src, "dem", true, control)?;
     let out_n = sampled.resolution;
-    reject_if_mostly_nodata(&sampled.samples, "dem", 0.05)?;
-    let mut heights = sampled.samples;
-    let filled = fill_dem_voids(&mut heights, out_n, "dem", control)?;
+    let mut out = sampled.samples;
+    match cfg.parameters.get("voids").map(toml::Value::as_str) {
+        None | Some(Some("fill")) => repair_dem_voids(&mut out, out_n, "dem", control)?,
+        // The recipe hands the measured samples alone to a later `dem_merge`.
+        // A void left at the end fails the final artifact's validation.
+        Some(Some("keep")) => {}
+        Some(_) => return Err(io_err("dem voids must be 'fill' or 'keep'".into())),
+    }
+
+    // Node samples include both crop edges. Preserve the source sphere
+    // and crop centre so downstream readers recover the same metric frame.
+    let mut geo = lunco_geotiff::GeoTransform::centred_square(
+        sampled.span_m,
+        out_n,
+        sampled.radius_m,
+        sampled.center_lat,
+        sampled.center_lon,
+    )
+    .with_projection(sampled.projection);
+    // Frame provenance: only the manifest can know which body frame the
+    // source product is in, so a declared `frame` is stamped and an absent
+    // one leaves the raster honestly silent.
+    if let Some(frame) = sampled.frame {
+        geo = geo.with_frame(frame);
+    }
+    write_heightmap(output_dir, &out, out_n, &geo)
+}
+
+/// Repair small voids from their neighbours; refuse a window that is mostly unmeasured.
+pub(crate) fn repair_dem_voids(
+    heights: &mut [f64],
+    side: usize,
+    kind: &str,
+    control: &ProcessControl,
+) -> std::io::Result<()> {
+    reject_if_mostly_nodata(heights, kind, 0.05)?;
+    let filled = fill_dem_voids(heights, side, kind, control)?;
     if filled > 0 {
         println!(
             "    filled {filled} void sample(s) ({:.2}%) by neighbour interpolation",
             100.0 * filled as f64 / heights.len().max(1) as f64
         );
     }
-    let out = heights;
-
-    // ── Write the square float64 heightmap. ───────────────────────────────
-    let tex_dir = output_dir.join("materials").join("textures");
-    std::fs::create_dir_all(&tex_dir)?;
-    let tif_path = tex_dir.join("heightmap.tif");
-    {
-        use tiff::encoder::{TiffEncoder, colortype};
-        let mut enc = TiffEncoder::new(std::fs::File::create(&tif_path)?).map_err(tiff_io_err)?;
-
-        // Node samples include both crop edges. Preserve the source sphere
-        // and crop centre so downstream readers recover the same metric frame.
-        let mut geo = lunco_geotiff::GeoTransform::centred_square(
-            sampled.span_m,
-            out_n,
-            sampled.radius_m,
-            sampled.center_lat,
-            sampled.center_lon,
-        );
-        geo = geo.with_projection(sampled.projection);
-        // Frame provenance: only the manifest can know which body frame the
-        // source product is in, so a declared `frame` is stamped and an absent
-        // one leaves the raster honestly silent.
-        let citation = match sampled.frame {
-            Some(frame) => {
-                geo = geo.with_frame(frame);
-                frame.body_citation()
-            }
-            None => "Undeclared body sphere",
-        };
-        let mut img = enc
-            .new_image::<colortype::Gray64Float>(out_n as u32, out_n as u32)
-            .map_err(tiff_io_err)?;
-        lunco_geotiff::write_geo_tags(img.encoder(), &geo, citation).map_err(tiff_io_err)?;
-        img.write_data(&out).map_err(tiff_io_err)?;
-    }
-
-    // No sidecar. Extent, resolution, centre lat/lon and body radius live in the
-    // raster's geo tags; source URL and checksum in `Assets.toml`; site id in the
-    // folder name. See `docs/architecture/57-dem-georeferencing.md`.
-
     Ok(())
+}
+
+/// Heightmap inside a terrain site folder.
+pub(crate) const HEIGHTMAP: &str = "materials/textures/heightmap.tif";
+
+/// Write a square float64 heightmap as a terrain site folder.
+///
+/// No sidecar. Extent, resolution, centre lat/lon and body radius live in the
+/// raster's geo tags; source URL and checksum in `Assets.toml`; site id in the
+/// folder name. See `docs/architecture/57-dem-georeferencing.md`.
+pub(crate) fn write_heightmap(
+    output_dir: &Path,
+    heights: &[f64],
+    side: usize,
+    geo: &lunco_geotiff::GeoTransform,
+) -> std::io::Result<()> {
+    use tiff::encoder::{TiffEncoder, colortype};
+    let path = output_dir.join(HEIGHTMAP);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut encoder = TiffEncoder::new(std::fs::File::create(&path)?).map_err(tiff_io_err)?;
+    let mut image = encoder
+        .new_image::<colortype::Gray64Float>(side as u32, side as u32)
+        .map_err(tiff_io_err)?;
+    let citation = geo
+        .frame
+        .map_or("Undeclared body sphere", |frame| frame.body_citation());
+    lunco_geotiff::write_geo_tags(image.encoder(), geo, citation).map_err(tiff_io_err)?;
+    image.write_data(heights).map_err(tiff_io_err)
 }
 
 /// Convert the source DEM's declared vertical units into metres relative to the
@@ -1131,6 +1161,11 @@ fn sample_gray(
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "orthographic output requires a georeferenced source raster",
+        ));
+    }
+    if crate::raster::resampling(cfg)? != lunco_geotiff::SampleFilter::Bilinear {
+        return Err(io_err(
+            "the cubic filter requires a georeferenced source raster".into(),
         ));
     }
     let samples = resample_roi_bilinear(&src.samples, src.w, src.h, &roi, control)?;
@@ -1394,6 +1429,13 @@ fn fill_dem_voids(
 ///
 /// Fails the bake instead of warning. A warning is what the previous behaviour
 /// effectively was, and an 18%-dead map shipped anyway.
+/// A numeric recipe parameter; TOML permits integer spelling of a real value.
+pub(crate) fn number(value: &toml::Value) -> Option<f64> {
+    value
+        .as_float()
+        .or_else(|| value.as_integer().map(|v| v as f64))
+}
+
 fn reject_if_mostly_nodata(values: &[f64], kind: &str, limit: f64) -> Result<(), std::io::Error> {
     if values.is_empty() {
         return Ok(());
@@ -1888,7 +1930,13 @@ fn process_albedo(
     if normalized_reflectance {
         return write_normalized_reflectance(&sampled.samples, out_n, output_path, control);
     }
-    reject_if_mostly_nodata(&sampled.samples, "albedo", 0.02)?;
+    let max_void = match cfg.parameters.get("max_void_fraction") {
+        None => 0.02,
+        Some(value) => number(value)
+            .filter(|v| (0.0..1.0).contains(v))
+            .ok_or_else(|| io_err("albedo max_void_fraction must be in [0, 1)".into()))?,
+    };
+    reject_if_mostly_nodata(&sampled.samples, "albedo", max_void)?;
     let gray = sampled.samples;
     let measured = |v: f64| v.is_finite() && v != 0.0;
     let (lo, hi) = grayscale_percentile_bounds(&gray, measured);
@@ -2207,7 +2255,7 @@ fn io_err(msg: String) -> std::io::Error {
     std::io::Error::other(msg)
 }
 
-fn tiff_io_err(e: tiff::TiffError) -> std::io::Error {
+pub(crate) fn tiff_io_err(e: tiff::TiffError) -> std::io::Error {
     std::io::Error::other(e.to_string())
 }
 

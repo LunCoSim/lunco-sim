@@ -270,6 +270,8 @@ pub(crate) fn process(
                 let run = || -> std::io::Result<()> {
                     if step.kind == "external" {
                         external(input, &target, &cfg, &values, work, control)?;
+                    } else if step.kind == pipeline::DEM_MERGE {
+                        crate::dem_merge::process(input, &target, &cfg, &values, control)?;
                     } else if step.kind == "shader" {
                         #[cfg(feature = "shader-processing")]
                         crate::shader::process(input, &target, &cfg, &values, control)?;

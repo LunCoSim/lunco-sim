@@ -371,6 +371,64 @@ pub async fn read_twin_asset_routes(
 mod tests {
     use super::*;
 
+    /// A recipe whose merge step is written before the maps it reads.
+    fn merge_recipe(kind: &str, fill_from: &str) -> io::Result<AssetCatalog> {
+        decode(&format!(
+            r#"
+[site]
+name = "Site"
+url = "https://example.invalid/near"
+[site.process]
+kind = "pipeline"
+output = "product"
+[site.process.pipeline.sources.lola]
+name = "Far"
+url = "https://example.invalid/far"
+[[site.process.pipeline.steps]]
+id = "height"
+kind = "{kind}"
+input = "near"
+{fill_from}
+feather_m = 100
+output = "height"
+[[site.process.pipeline.steps]]
+id = "near"
+kind = "dem"
+input = "source"
+voids = "keep"
+output = "near"
+[[site.process.pipeline.steps]]
+id = "far"
+kind = "dem"
+input = "lola"
+output = "far"
+[[site.process.pipeline.artifacts]]
+from = "height"
+path = "heightmap.tif"
+kind = "dem"
+"#
+        ))
+    }
+
+    #[test]
+    fn merge_step_waits_for_every_map_it_reads() {
+        let catalog = merge_recipe("dem_merge", r#"fill_from = ["far"]"#).unwrap();
+        let process = catalog.assets["site"].process.as_ref().unwrap();
+        let steps = &process.pipeline.as_ref().unwrap().steps;
+        let order: Vec<_> = steps.iter().map(|step| step.id.as_str()).collect();
+        assert_eq!(order, ["near", "far", "height"]);
+        assert_eq!(steps[2].fill_from().unwrap(), ["far"]);
+    }
+
+    #[test]
+    fn misplaced_or_unknown_fill_from_is_refused() {
+        assert!(merge_recipe("dem_merge", "").is_err());
+        assert!(merge_recipe("dem_merge", r#"fill_from = "far""#).is_err());
+        assert!(merge_recipe("dem_merge", r#"fill_from = ["lola"]"#).is_err());
+        assert!(merge_recipe("dem_merge", r#"fill_from = ["nowhere"]"#).is_err());
+        assert!(merge_recipe("dem", r#"fill_from = ["far"]"#).is_err());
+    }
+
     #[test]
     fn typed_catalog_policy_decodes_nested_parameters_and_lowers_operations() {
         let catalog = decode(

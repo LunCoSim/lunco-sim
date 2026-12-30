@@ -97,22 +97,12 @@ impl TerrainLayer for CraterFieldLayer {
         // (u = 0) endpoint. Identical fresh profiles everywhere is what read as
         // procedural stamping ("unrealistic craters").
         let morph = |radius: f64, u: f64, depth_scatter: f64| -> Crater {
-            // Bowl shallows with age (fresh 1.0 → ghost 0.15), the rim lip
-            // erodes faster than the bowl, the whole profile rounds off
-            // (softness feeds the same closed-form blur as the Nyquist gate),
-            // and the floor flattens (paraboloid p=2 fresh → flat dish p=6).
-            let depth_k = 1.0 - 0.85 * libm::pow(u, 0.7);
-            let rim_k = (1.0 - u) * (1.0 - u);
-            let softness = 0.03 + 0.45 * u * u;
-            let depth = radius * self.craters.depth_ratio as f64 * depth_k * depth_scatter;
-            Crater {
-                center: [0.0, 0.0],
+            Crater::weathered(
                 radius,
-                depth,
-                rim_height: depth * self.craters.rim_height_ratio as f64 * rim_k,
-                softness,
-                bowl_power: 2.0 + 4.0 * u,
-            }
+                u,
+                self.craters.depth_ratio as f64 * depth_scatter,
+                self.craters.rim_height_ratio as f64,
+            )
         };
         struct PrehashedFnv1a {
             hasher: lunco_precompute::Fnv1a,
