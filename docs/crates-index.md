@@ -231,7 +231,7 @@ The editor shell, visualization framework, generic 2D canvas, in-scene/luncosim 
 | **`lunco-render-recovery`** | Render-bound GPU health and presentation recovery: wgpu error handling, adapter shadow-capability admission, transient shadow-map resolution reduction after allocation OOM, bounded failure escalation, presentation gating, and scene-teardown rearming. It is independent of the workbench shell. |
 | **`lunco-render-bevy`** | The **only** crate that names `bevy_pbr`. Publishes a finalized BigSpace receiver frame for the pinned Bevy directional cascade fitter. Physics feature selection must preserve the renderer's GPU ABI. Binds the intent (`PbrLook`/`ShaderLook`/`SceneCamera`/`WorldLabel`) to real materials & cameras; owns `ShaderMaterial`, the shader compile check with source lines (`shader_compile`), the medium and surface functions that the path tracer calls (`traced_functions`), source-declared volume depth requirements and native prepass lifetime, persistent scalar/float texture GPU uploads, active native CPU/GPU mesh-preparation admission and camera culling, the terrain shadow image drawn for the current Sun (`horizon_cache`), population-gated native point/spot caster visibility, conservative local-light shadow relevance with extracted source intent and shadow-view lifetime cleanup, a native shared-shadow schedule for point/spot roots, conservative source-qualified directional receiver raster bounds, and diagnostics-enabled native shadow GPU spans. Headless never adds it. |
 | **`lunco-render-api`** | API adapter for render-world inventory: `RenderInventory` reports mesh entities with view visibility and shadow participation, lights by kind with shadow maps, the shadow maps drawn and kept, cameras, and the scene parts contributing the most meshes; `ReadSky` reports the computed sky. Installed by the windowed host next to `LuncoRenderPlugin`; keeps API serialization out of the render crates. |
-| **`lunco-web`** | Shared web frontend for wasm apps: streaming loader, `WebReadyPlugin`, and the HTML/CSS/Rhai tool host routed through `lunco_rhai`. |
+| **`lunco-web`** | Shared web frontend for wasm apps: loading and error screen with a record of recent events, `WebReadyPlugin`, the picture resolution that follows the frame rate, and the HTML/CSS/Rhai tool host routed through `lunco_rhai`. |
 
 ---
 
@@ -1498,7 +1498,7 @@ scene-teardown boundary. It has no workbench layout, panel, Twin, or
 domain-policy ownership.
 
 **`lunco-web`**
-Shared web frontend for the wasm apps. Provides the streaming loader (`web/lunco-boot.{js,css}`), `WebReadyPlugin`, which signals the HTML loader once the application answers, `web/lunco-start.js`, which opens the first scene and keeps the loading screen until its first complete picture, and `mountRhaiTool`, which mounts trusted HTML/CSS tool bundles whose actions execute through the existing Rhai bridge.
+Shared web frontend for the wasm apps. Provides the streaming loader (`web/lunco-boot.{js,css}`), `WebReadyPlugin`, which signals the HTML loader once the application answers, `web/lunco-start.js`, which opens the first scene and keeps the loading screen until its first complete picture, `web/lunco-journal.js`, which keeps recent events for the error screen, `picture_resolution`, which draws fewer pixels while frames are slow, and `mountRhaiTool`, which mounts trusted HTML/CSS tool bundles whose actions execute through the existing Rhai bridge.
 
 ---
 

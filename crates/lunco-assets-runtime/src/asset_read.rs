@@ -9,7 +9,7 @@
 //! - **Native** — through [`lunco_storage::FileStorage`], the I/O chokepoint.
 //!   Not `std::fs`: this crate is on the `disallowed_methods` allow-list, but
 //!   being allowed to reach past the storage layer is not a reason to.
-//! - **Web** — a same-origin `fetch` of `assets/<rel>`, cached in the browser's
+//! - **Web** — the file the page brought along, else a same-origin `fetch` of `assets/<rel>`, cached in the browser's
 //!   Cache Storage via [`web_fetch`](lunco_assets_core::web_fetch). **That is the exact URL
 //!   Bevy's `AssetServer` uses to load the same file when it is spawned** — the
 //!   bytes were always served and always reachable. What was missing was a
@@ -51,15 +51,20 @@ pub async fn read_asset_bytes(
 
 /// Web counterpart of [`read_asset_bytes`] — see that fn's docs.
 ///
-/// The engine library is served at `assets/<rel>` next to the wasm bundle. Uses
-/// the cache-first fetch: a `*.usda` is small, immutable for the life of a
-/// deployed build, and re-fetching it on every boot would be a needless round
-/// trip per asset.
+/// The engine library is served at `assets/<rel>` next to the wasm bundle. The
+/// page brings most of its texts along
+/// ([`lunco_assets_core::ENGINE_SOURCES_FILE_NAME`]) and reads those from memory.
+/// Any other file is immutable for the life of a deployed build, so it is taken
+/// from the browser's cache first.
 #[cfg(target_arch = "wasm32")]
 pub async fn read_asset_bytes(
     asset: &AssetFile,
     settings: &lunco_settings::DownloadSettings,
 ) -> Result<Vec<u8>, String> {
+    let path = std::path::Path::new(lunco_assets_core::ASSETS_DIR_NAME).join(&asset.rel);
+    if let Some(bytes) = lunco_storage::read_shipped_file(&path) {
+        return Ok(bytes.to_vec());
+    }
     let url = lunco_assets_core::asset_path::web_url(&asset.rel);
     lunco_assets_core::web_fetch::fetch_bytes_cached(ASSET_CACHE_BUCKET, &url, settings).await
 }

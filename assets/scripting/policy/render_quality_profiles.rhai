@@ -157,7 +157,8 @@ fn render_quality_profile(id) {
             shadow_filtering_quality: "tent3x3",
             max_directional_shadow_casters: 2,
             max_point_shadow_casters: 8,
-            max_spot_shadow_casters: 8,
+            // All spot shadows share the same eight layers, so more lamps cost no memory.
+            max_spot_shadow_casters: 16,
             shadow_budget_bytes: 2 * 1024 * 1024 * 1024,
             horizon_shadow_cache_enabled: true,
             horizon_shadow_cache_sun_threshold_deg: 0.01,

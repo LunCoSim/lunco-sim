@@ -55,6 +55,16 @@ pub(super) fn render_layout(
         return;
     }
 
+    // Until the perspectives are loaded the dock holds every registered panel at
+    // its home slot, which is no view of the application.
+    if crate::views_composing(
+        layout,
+        world.get_resource::<lunco_workbench_core::PerspectiveAdmission>(),
+    ) {
+        viewport::set_workbench_backdrop(world, backdrop_camera, Some(theme.colors.mantle));
+        return;
+    }
+
     // ── Edge resize (custom-decorations only) ───────────────────────
     // Bevy's `decorations: false` strips the WM resize handles too, so
     // we re-implement them: when the pointer hovers an N-pixel border,

@@ -10,8 +10,12 @@ can act in the scene:
   `boot({ init, bundleUrl, wasmUrl, wasmSize, workerWasmUrl, title, start })`: it
   shows the loading screen, streams the wasm download with its progress, forces
   `Content-Type: application/wasm` for streaming compile and calls the bundle's
-  `init()`. A failure (no WebGL 2, a panic, lost graphics) takes the place of the
-  progress with its reason and a button. A per-app `index.html` reduces to a
+  `init()`. A failure (no WebGL 2, a panic) takes the place of the progress with
+  its reason, a button, and details to copy: `lunco-journal.js` keeps the recent
+  console messages of the page and its threads, the frame rate, the memory and
+  the graphics card. A page that loses its graphics starts again by itself,
+  which brings it back to the running simulation of its server; a second loss
+  within two minutes is shown as a failure. A per-app `index.html` reduces to a
   ~15-line config call. `lunco-start.js` is the `start` of the shared template: it
   joins the server or loads the scene of `scenes.json` and shows the steps
   (connecting, loading, preparing n of m models, drawing) from `NetworkStatus` and
@@ -29,7 +33,11 @@ can act in the scene:
   `window.lunco_mount_rhai_tool` after importing the boot module.
 - **Rust side** — **`WebReadyPlugin`** (this crate). After Bevy paints its first
   egui frame it calls `window.__lc_app_ready()`: the application answers API
-  requests, so `boot` runs `start` and then fades the loading screen out.
+  requests, so `boot` runs `start` and then fades the loading screen out. Then
+  `picture_resolution` follows the frame rate: on a dense screen with slow frames
+  it draws fewer pixels, keeps that only if the frames become faster, and tries
+  the full resolution again after a minute, two, four. `PictureResolutionLimits`
+  holds its numbers.
 
 ## Usage
 

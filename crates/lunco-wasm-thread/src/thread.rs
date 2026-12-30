@@ -27,6 +27,7 @@ const LONGEST_SLEEP: Duration = Duration::from_millis(1);
     }
     export function post_work_to_page(work) { self.postMessage({ work }); }
     export function page_bundle() { return window.__lc_bundle_url; }
+    export function page_journal() { return window.__lc_journal_page; }
 ")]
 extern "C" {
     /// Resolves after the events that already wait for this thread.
@@ -34,6 +35,8 @@ extern "C" {
     fn post_work_to_page(work: usize);
     /// The address of this module's JavaScript, which `boot` leaves here.
     fn page_bundle() -> JsValue;
+    /// The mark under which the page collects the console messages of its threads.
+    fn page_journal() -> JsValue;
 }
 
 /// A running thread. Dropping it ends the thread wherever it is, without
@@ -104,6 +107,7 @@ pub fn spawn(
     let start = Object::new();
     let set = |name: &str, value: &JsValue| Reflect::set(&start, &name.into(), value);
     set("bundle", &page_bundle())?;
+    set("journal", &page_journal())?;
     set("module", &wasm_bindgen::module())?;
     set("memory", &wasm_bindgen::memory())?;
     set("stackBytes", &stack_bytes.into())?;

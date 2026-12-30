@@ -117,9 +117,14 @@ pub const ENGINE_SOURCES_FILE_NAME: &str = "sources.json";
 /// Kinds of engine files a page brings along in [`ENGINE_SOURCES_FILE_NAME`]:
 /// what the program reads synchronously while it starts (scripts, their
 /// manifests and the Modelica library), and the many small texts of the
-/// interface and the shaders, each of which would be a request of its own.
-pub const ENGINE_SOURCE_EXTENSIONS: [&str; 7] =
-    ["css", "html", "json", "mo", "rhai", "toml", "wesl"];
+/// interface, the shaders and the scenes, each of which would be a request of
+/// its own.
+pub const ENGINE_SOURCE_EXTENSIONS: [&str; 8] =
+    ["css", "html", "json", "mo", "rhai", "toml", "usda", "wesl"];
+
+/// The longest text that a page brings along. A longer one is fetched when
+/// something reads it.
+pub const ENGINE_SOURCE_MAX_BYTES: usize = 2 * 1024 * 1024;
 
 /// Return the URL path of the engine's text sources.
 pub fn engine_sources_url() -> String {

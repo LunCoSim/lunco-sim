@@ -491,7 +491,9 @@ generate_bindings() {
         #   __LC_NAME__   → display name (bundle, first letter upper-cased)
         local app_name="${binary}"
         [ "$binary" = "luncosim" ] && app_name="LunCoSim"
-        sed -i "s/__LC_BUNDLE__/$binary/g; s|__LC_NAME__|$app_name|g" "$dist_dir/index.html"
+        local build_name
+        build_name="$(git -C "$PROJECT_DIR" describe --always --dirty --exclude '*') of $(date -u +%F)"
+        sed -i "s/__LC_BUNDLE__/$binary/g; s|__LC_NAME__|$app_name|g; s|__LC_BUILD__|$build_name|g" "$dist_dir/index.html"
         info "Filled template: bundle=$binary, name=$app_name"
         # Inject the actual uncompressed WASM size so the loading UI
         # can show accurate progress even when nginx serves a
@@ -513,9 +515,9 @@ generate_bindings() {
     # to the bundle. Missing = the page can't start, so warn loudly.
     local boot_src="$PROJECT_DIR/crates/lunco-web/web"
     if [ -f "$boot_src/lunco-boot.js" ] && [ -f "$boot_src/lunco-boot.css" ]; then
-        cp "$boot_src/lunco-boot.js" "$boot_src/lunco-boot.css" "$boot_src/lunco-start.js" "$boot_src/lunco-thread.js" "$dist_dir/"
+        cp "$boot_src/lunco-boot.js" "$boot_src/lunco-boot.css" "$boot_src/lunco-start.js" "$boot_src/lunco-journal.js" "$boot_src/lunco-thread.js" "$dist_dir/"
         cp -r "$boot_src/fonts" "$dist_dir/"
-        info "Copied lunco-boot.{js,css}, lunco-start.js and lunco-thread.js → $dist_dir/"
+        info "Copied lunco-boot.{js,css}, lunco-{start,journal,thread}.js → $dist_dir/"
     else
         warn "Missing crates/lunco-web/web/lunco-boot.{js,css} — page won't boot"
     fi

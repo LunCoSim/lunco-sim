@@ -18,12 +18,16 @@
 //!   - **Rust side** — [`WebReadyPlugin`] (this file). After Bevy paints
 //!     its first egui frame it calls `window.__lc_app_ready()`: the
 //!     application answers API requests, so `boot` opens the first scene and
-//!     then fades the loading screen out.
+//!     then fades the loading screen out. `picture_resolution` lowers the
+//!     resolution of the canvas where that makes slow frames faster.
 //!
 //! Any LunCoSim wasm binary calls `app.add_plugins(WebReadyPlugin)`. On
 //! native the plugin adds nothing, so the same line compiles everywhere.
 
 use bevy::prelude::*;
+
+#[cfg(any(target_arch = "wasm32", test))]
+mod picture_resolution;
 
 /// Tells the HTML loading screen that the app answers, by calling
 /// the page's `window.__lc_app_ready()` hook (defined in `lunco-boot.js`).
@@ -33,7 +37,10 @@ pub struct WebReadyPlugin;
 impl Plugin for WebReadyPlugin {
     fn build(&self, app: &mut App) {
         #[cfg(target_arch = "wasm32")]
-        app.add_systems(Update, signal_ready_once_painted);
+        {
+            app.add_systems(Update, signal_ready_once_painted);
+            picture_resolution::install(app);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let _ = app;
     }

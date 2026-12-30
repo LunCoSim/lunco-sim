@@ -119,7 +119,9 @@ fn engine_sources(
                 .strip_prefix(&root)
                 .map_err(|error| format!("{path}: {error}"))?;
             let relative = lunco_assets_path::slashed(relative);
-            if !GENERATED.contains(&relative.as_str()) {
+            if text.len() <= lunco_assets_core::ENGINE_SOURCE_MAX_BYTES
+                && !GENERATED.contains(&relative.as_str())
+            {
                 sources.insert(relative, text);
             }
         }

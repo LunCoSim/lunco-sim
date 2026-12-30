@@ -12,7 +12,8 @@ The gate checks that:
 - a user at the page drives a rover, and the host and the desktop client see it;
 - a user at the desktop client drives another rover, and the page sees it;
 - the page's thread is never held for long, and WebGL accepts every call;
-- a page that loses its graphics says so and offers to start again;
+- a page that loses its graphics comes back to the scene, and says so when it
+  loses them again;
 - closing the page gives its rover back.
 
 Build first: `cargo build -p lunco-luncosim-server` and
@@ -311,10 +312,18 @@ def share_session(host: ProductionSession, desktop: ProductionSession, page: Bro
     if refused:
         raise RuntimeError(f"WebGL refused {len(refused)} calls, first: {refused[0]}")
     print(f"  the longest task of the page took {longest / 1000:.1f} s; WebGL refused no call")
-    page.evaluate("document.querySelector('#bevy').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()")
-    wait_until("the page to say that its graphics stopped",
+    lose = "document.querySelector('#bevy').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()"
+    page.evaluate("window.beforeLoss = true")
+    page.evaluate(lose)
+    wait_until("the page to start again after it lost its graphics",
+               lambda: page.evaluate("!window.beforeLoss && !!document.querySelector('#lc-loading.hidden')"), 420, 1.0)
+    if not network(page)["scene_admitted"]:
+        raise RuntimeError("the page that started again shows no scene")
+    print("  a page that loses its graphics comes back to the scene")
+    page.evaluate(lose)
+    wait_until("the page to say that its graphics keep failing",
                lambda: page.evaluate("!!document.querySelector('#lc-loading.error:not(.hidden) button')"), 15, 0.5)
-    print("  a page that loses its graphics says so and offers to reload")
+    print("  a page that loses them again says so and offers to reload")
 
 
 if __name__ == "__main__":
