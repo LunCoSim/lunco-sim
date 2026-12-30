@@ -2,6 +2,8 @@
 // `lunco-wasm-thread` starts it as a module worker and sends one message with
 // the module, the memory and the address of the closure to run.
 
+import { reportToPage } from './lunco-journal.js';
+
 const fail = (error) => self.postMessage({ failed: String(error?.stack || error) });
 
 // The page hears a worker's thrown errors by itself, but not its rejections.
@@ -9,6 +11,7 @@ self.addEventListener('unhandledrejection', (event) => fail(event.reason));
 
 self.addEventListener('message', async ({ data }) => {
     try {
+        reportToPage({ page: data.journal });
         const bundle = await import(data.bundle);
         await bundle.default({
             module_or_path: data.module,

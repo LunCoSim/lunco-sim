@@ -11,6 +11,8 @@
 // application answers; then the `start` hook opens the first scene, and the
 // screen goes away when that is done.
 
+import { Journal } from './lunco-journal.js';
+
 /**
  * Mount a trusted HTML fragment as a browser-side Rhai tool.
  *
@@ -120,9 +122,16 @@ const STEPS = {
     draw: { end: 99, seconds: 6 },
 };
 
+// When this tab last lost its graphics, in milliseconds since 1970.
+const GRAPHICS_LOST = 'lc-graphics-lost';
+// A second loss within this time is not answered with another start.
+const GRAPHICS_REST_MS = 120_000;
+
 /** The loading screen: one step at a time, or the reason why there is none. */
 class LoadingScreen {
-    constructor(title) {
+    /** `report(reason)` gives the details of a failure as text. */
+    constructor(title, report) {
+        this.report = report;
         this.root = document.createElement('div');
         this.root.id = 'lc-loading';
         this.root.setAttribute('role', 'status');
@@ -132,12 +141,14 @@ class LoadingScreen {
             '<div class="bar"><div class="fill"></div></div>' +
             '<div class="line"><div class="phase"></div><div class="detail"></div></div>' +
             '<div class="actions"></div>' +
+            '<details class="details"><summary>Details</summary><pre></pre></details>' +
             '</div>';
         const part = (name) => this.root.querySelector(`.${name}`);
         this.phase = part('phase');
         this.detail = part('detail');
         this.fill = part('fill');
         this.actions = part('actions');
+        this.details = this.root.querySelector('pre');
         part('title').textContent = title;
         this.reached = 0;
         document.body.appendChild(this.root);
@@ -181,12 +192,36 @@ class LoadingScreen {
         this.root.classList.remove('hidden');
         this.phase.textContent = title;
         this.detail.textContent = reason;
-        this.actions.replaceChildren(...Object.entries(actions).map(([text, run]) => {
-            const button = document.createElement('button');
-            button.textContent = text;
-            button.addEventListener('click', run);
-            return button;
-        }));
+        const report = this.report(`${title}. ${reason}`);
+        this.details.textContent = report;
+        const button = (text, run) => {
+            const element = document.createElement('button');
+            element.textContent = text;
+            element.addEventListener('click', () => run(element));
+            return element;
+        };
+        this.actions.replaceChildren(
+            ...Object.entries(actions).map(([text, run]) => button(text, run)),
+            button('Copy details', async (copy) => {
+                try {
+                    await navigator.clipboard.writeText(report);
+                    copy.textContent = 'Copied';
+                } catch {
+                    // Without the right to the clipboard, the user copies the text.
+                    this.root.querySelector('details').open = true;
+                    getSelection().selectAllChildren(this.details);
+                }
+            }),
+        );
+    }
+
+    /** Cover the page again: it is about to start from the beginning. */
+    restart(text, detail) {
+        this.reached = 0;
+        this.fill.style.width = '0';
+        this.phase.textContent = text;
+        this.detail.textContent = detail;
+        this.root.classList.remove('hidden');
     }
 
     /** Leave a failure behind and show steps again. */
@@ -263,20 +298,32 @@ async function streamWasm(url, unpackedSize, screen, arrived) {
  * @param {string} [cfg.workerWasmUrl] wasm that the application's workers load
  *     later; the browser's cache gets it while the application starts
  * @param {string} [cfg.title]     name on the loading screen
+ * @param {string} [cfg.build]     version, for the details of a failure
  * @param {string} [cfg.accent]    CSS colour override for --lc-accent
  * @param {(screen:LoadingScreen)=>Promise<void>} [cfg.start]  opens the first
  *     scene once the application answers; the screen stays until it returns
  */
-export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, workerWasmUrl, title = 'LunCoSim', accent, start } = {}) {
+export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, workerWasmUrl, title = 'LunCoSim', build = 'unknown', accent, start } = {}) {
     if (accent) document.documentElement.style.setProperty('--lc-accent', accent);
-    const screen = new LoadingScreen(title);
+    const journal = new Journal(build);
+    // `lunco-wasm-thread` hands this mark to the threads of the page.
+    window.__lc_journal_page = journal.page;
+    let memory;
+    const screen = new LoadingScreen(title, (reason) => journal.report(reason, canvas, memory));
 
-    // Bevy's WindowPlugin targets canvas:"#bevy"; make sure it exists.
-    if (!document.getElementById('bevy')) {
-        const canvas = document.createElement('canvas');
-        canvas.id = 'bevy';
-        document.body.appendChild(canvas);
-    }
+    // Bevy's WindowPlugin targets canvas:"#bevy" and fits it to its parent.
+    const canvas = document.getElementById('bevy') ?? document.createElement('canvas');
+    canvas.id = 'bevy';
+    const picture = document.createElement('div');
+    picture.id = 'lc-picture';
+    picture.appendChild(canvas);
+    document.body.appendChild(picture);
+    // Called by the wasm side: draw this share of the screen's pixels per side.
+    // The canvas gets that share of the page and is enlarged to fill it.
+    window.__lc_draw_share = (share) => {
+        picture.style.width = picture.style.height = `${100 * share}%`;
+        picture.style.transform = share < 1 ? `scale(${1 / share})` : '';
+    };
 
     // Each thread of the application imports the bundle again.
     window.__lc_bundle_url = new URL(bundleUrl, location.href).href;
@@ -288,17 +335,28 @@ export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, workerWasmU
     // A panic of the application ends as a trap of its module.
     const stopped = (error) => {
         if (!(error instanceof WebAssembly.RuntimeError)) return;
-        screen.fail(`${title} stopped`, 'An error ended the program. The console of the browser has the details.');
+        screen.fail(`${title} stopped`, 'An error ended the program. The details say what happened.');
     };
     window.addEventListener('error', (event) => stopped(event.error));
     window.addEventListener('unhandledrejection', (event) => stopped(event.reason));
 
     // The browser takes the graphics away when its graphics process or the
     // driver restarts. The simulator cannot rebuild what it had on the card,
-    // so the page says so and starts again when the user asks.
-    document.getElementById('bevy').addEventListener('webglcontextlost', () => {
+    // so the page starts again, which brings it back to the running
+    // simulation of its server. Graphics that keep failing are left alone.
+    const lastLoss = Number(sessionStorage.getItem(GRAPHICS_LOST) ?? -Infinity);
+    canvas.addEventListener('webglcontextlost', () => {
         console.error('[boot] the browser lost the graphics context');
-        screen.fail('The graphics stopped', 'The graphics driver restarted and the picture is lost.');
+        if (screen.failed) return;
+        journal.keep(journal.report('The browser took the graphics away', canvas, memory));
+        sessionStorage.setItem(GRAPHICS_LOST, String(Date.now()));
+        if (Date.now() - lastLoss < GRAPHICS_REST_MS) {
+            screen.fail('The graphics stopped again',
+                'The browser took the graphics away twice in a short time. Closing other tabs can help.');
+            return;
+        }
+        screen.restart('The graphics stopped', 'Opening the scene again');
+        setTimeout(() => location.reload(), 1500);
     }, { once: true });
 
     // Bevy's `fit_canvas_to_parent` owns the size of the canvas; a handler here
@@ -319,6 +377,9 @@ export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, workerWasmU
             });
         }
         screen.hide();
+        journal.noteGraphics(canvas);
+        // From here on the wasm side fits the resolution to the frame rate.
+        window.__lc_graphics = Number.isFinite(lastLoss) ? 'fragile' : 'fresh';
     };
 
     if (!document.createElement('canvas').getContext('webgl2')) {
@@ -332,7 +393,7 @@ export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, workerWasmU
             .catch((error) => console.warn('[boot] the worker file is not cached', error));
     };
     try {
-        await init({ module_or_path: await streamWasm(wasmUrl, wasmSize, screen, cacheWorker) });
+        ({ memory } = await init({ module_or_path: await streamWasm(wasmUrl, wasmSize, screen, cacheWorker) }));
         // The screen stays until the wasm side calls __lc_app_ready().
     } catch (error) {
         console.error(error);

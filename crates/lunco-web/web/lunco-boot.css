@@ -40,6 +40,12 @@ body {
     font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
+#lc-picture {
+    width: 100%;
+    height: 100%;
+    transform-origin: 0 0;
+}
+
 #bevy {
     width: 100%;
     height: 100%;
@@ -169,4 +175,42 @@ body {
 #lc-loading button:focus-visible {
     border-color: var(--lc-accent);
     outline: none;
+}
+
+#lc-loading .details {
+    display: none;
+    margin-top: 32px;
+    color: var(--lc-ink-tertiary);
+    font-size: 14px;
+}
+
+#lc-loading.error .details {
+    display: block;
+}
+
+#lc-loading.error .screen:has(details[open]) {
+    max-width: 880px;
+}
+
+#lc-loading summary {
+    cursor: pointer;
+}
+
+#lc-loading summary:hover,
+#lc-loading summary:focus-visible {
+    color: var(--lc-ink);
+    outline: none;
+}
+
+#lc-loading pre {
+    max-height: 45vh;
+    margin-top: 16px;
+    padding-top: 16px;
+    overflow: auto;
+    border-top: 1px solid var(--lc-hairline);
+    color: var(--lc-ink-secondary);
+    font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
 }

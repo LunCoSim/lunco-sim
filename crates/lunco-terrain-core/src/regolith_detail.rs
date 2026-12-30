@@ -478,10 +478,13 @@ fn for_each_wrapped_offset(
     }
 }
 
+/// The texel that `position` texels from the first edge falls in, on the torus.
+fn wrapped_texel(position: f64, n: usize) -> usize {
+    (position.floor() as i64).rem_euclid(n as i64) as usize
+}
+
 fn sample_wrapped(field: &[f64], n: usize, col: f64, row: f64) -> f64 {
-    let c = (col.floor() as i64).rem_euclid(n as i64) as usize;
-    let r = (row.floor() as i64).rem_euclid(n as i64) as usize;
-    field[r * n + c]
+    field[wrapped_texel(row, n) * n + wrapped_texel(col, n)]
 }
 
 /// Tangent-space normals from central differences on the torus.
@@ -529,22 +532,40 @@ fn horizon_fields(height: &[f64], n: usize, texel: f64) -> Vec<[f64; 3]> {
             (libm::cos(a), libm::sin(a))
         })
         .collect();
+    // The column that each step of each march lands in is the same in every row.
+    let mut columns = Vec::with_capacity(n * DIRECTIONS * steps.len());
+    for col in 0..n {
+        for &(dx, _) in &dirs {
+            for &s in &steps {
+                columns.push(wrapped_texel(col as f64 + 0.5 + dx * s, n));
+            }
+        }
+    }
+    let marches = DIRECTIONS * steps.len();
     let occlude_rows = |first_row: usize, out: &mut [[f64; 3]]| {
+        let mut rows: Vec<&[f64]> = Vec::with_capacity(marches);
         for (local, row_out) in out.chunks_mut(n).enumerate() {
             let row = first_row + local;
+            rows.clear();
+            for &(_, dy) in &dirs {
+                for &s in &steps {
+                    let start = wrapped_texel(row as f64 + 0.5 + dy * s, n) * n;
+                    rows.push(&height[start..start + n]);
+                }
+            }
             for (col, value) in row_out.iter_mut().enumerate() {
+                let columns = &columns[col * marches..][..marches];
                 let h0 = height[row * n + col];
                 let mut visible = 0.0;
                 let (mut a, mut b) = (0.0, 0.0);
-                for &(dx, dy) in &dirs {
+                for ((&(dx, dy), columns), rows) in dirs
+                    .iter()
+                    .zip(columns.chunks_exact(steps.len()))
+                    .zip(rows.chunks_exact(steps.len()))
+                {
                     let mut max_sin: f64 = 0.0;
-                    for &s in &steps {
-                        let rise = sample_wrapped(
-                            height,
-                            n,
-                            col as f64 + 0.5 + dx * s,
-                            row as f64 + 0.5 + dy * s,
-                        ) - h0;
+                    for ((&s, &column), heights) in steps.iter().zip(columns).zip(rows) {
+                        let rise = heights[column] - h0;
                         let run = s * texel;
                         max_sin = max_sin.max(rise / (rise * rise + run * run).sqrt());
                     }
