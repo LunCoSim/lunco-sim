@@ -3,7 +3,7 @@
 The path tracer draws an opaque WESL surface whose shader exports `surface_at` (`assets/shaders/surface.wesl`). The contract
 and its limits are in
 [Surfaces given as functions](../architecture/50-usd-driven-visuals.md#surfaces-given-as-functions).
-`solar_panel.wesl` is the only product shader that has it.
+`solar_panel.wesl`, `solar_cells.wesl`, `worn_finish.wesl` and `woven_tire.wesl` have it.
 
 ## Design to keep
 

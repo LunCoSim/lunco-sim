@@ -129,6 +129,13 @@ The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
 
+### 2.5.0 (2026-12-30)
+
+- `LunCo.Effects.HeatShieldTile` gained the parameter `tile_fitted`: 0 models a place
+  where the tile is lost and the steel meets the stream.
+- Added `LunCo.Mechanisms` with `MotorTravel` and `RopeLength`, and the model
+  `LunCo.Effects.VacuumDust` (`1c586cac7`).
+
 ### 2.4.0 (2026-12-27)
 
 - Added `LunCo.Effects`: the models `EntryShockLayer`, `HeatShieldTile`, `CloudGrowth`,

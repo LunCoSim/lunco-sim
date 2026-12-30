@@ -26,6 +26,7 @@ def Xform "EntryGlowTest" (
     {
         def Material "Black"
         {
+            token outputs:surface
             token outputs:surface.connect = </EntryGlowTest/Looks/Black/Shader.outputs:surface>
             def Shader "Shader"
             {
@@ -98,7 +99,7 @@ def Xform "EntryGlowTest" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
         float focalLength = 35.0
-        float2 clippingRange = (0.01, 10000)
+        float2 clippingRange = (0.009999999776482582, 10000.0)
     }
     def Camera "InsideHot" (
         prepend apiSchemas = ["LunCoCameraAPI"]
@@ -108,7 +109,7 @@ def Xform "EntryGlowTest" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         double3 lunco:cameraLookAt = (-8.0, -1.65, 0.0)
         float focalLength = 35.0
-        float2 clippingRange = (0.01, 10000)
+        float2 clippingRange = (0.009999999776482582, 10000.0)
     }
     def Camera "InsideAirless" (
         prepend apiSchemas = ["LunCoCameraAPI"]
@@ -118,7 +119,7 @@ def Xform "EntryGlowTest" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         double3 lunco:cameraLookAt = (8.0, -1.65, 0.0)
         float focalLength = 35.0
-        float2 clippingRange = (0.01, 10000)
+        float2 clippingRange = (0.009999999776482582, 10000.0)
     }
     def Scope "CameraTrack" (
         prepend apiSchemas = ["LunCoCameraTrackAPI"]
@@ -128,5 +129,86 @@ def Xform "EntryGlowTest" (
         token lunco:activeCamera.timeSamples = {
             0.0: "Outside",
         }
+    }
+    def Scope "BareSteel" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+        doc = "The heat shield of the hot capsule where a tile is lost."
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Effects/HeatShieldTile.mo@
+        custom double parameters:tile_fitted = 0.0
+        custom double outputs:surface_k = 0.0
+        custom double outputs:steel_k = 0.0
+        custom double inputs:heating_w_m2
+        double inputs:heating_w_m2.connect = </EntryGlowTest/Hot/Effect/Air.outputs:heating_w_m2>
+    }
+    def Xform "Blunt" (
+        doc = "Broadside to the stream, with a flat end."
+    )
+    {
+        custom double3 xformOp:translate = (-8.0, 1000.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Xform "Effect" (
+            prepend references = @lunco://components/environment/entry_glow.usda@</EntryGlow>
+        )
+        {
+            over "Looks"
+            {
+                over "Gas"
+                {
+                    over "Shader"
+                    {
+                        float inputs:length_m = 10.0
+                        custom float inputs:nose_m = 0.0
+                    }
+                }
+            }
+            over "Air"
+            {
+                custom double parameters:nose_radius_m = 1.0
+                custom double inputs:density = 0.0000166667
+                custom double inputs:velocity_z = 7000.0
+            }
+        }
+    }
+    def Xform "Pointed" (
+        doc = "Broadside to the stream, with a nose of 8 m."
+    )
+    {
+        custom double3 xformOp:translate = (8.0, 1000.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Xform "Effect" (
+            prepend references = @lunco://components/environment/entry_glow.usda@</EntryGlow>
+        )
+        {
+            over "Looks"
+            {
+                over "Gas"
+                {
+                    over "Shader"
+                    {
+                        float inputs:length_m = 10.0
+                        custom float inputs:nose_m = 8.0
+                    }
+                }
+            }
+            over "Air"
+            {
+                custom double parameters:nose_radius_m = 1.0
+                custom double inputs:density = 0.0000166667
+                custom double inputs:velocity_z = 7000.0
+            }
+        }
+    }
+    def Camera "Broadside" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 1000.0, 100.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 1000.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.009999999776482582, 10000.0)
     }
 }
