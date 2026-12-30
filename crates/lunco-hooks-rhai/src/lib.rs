@@ -21,10 +21,13 @@ use lunco_hooks::{
 };
 use rhai::{AST, Dynamic, Engine, Scope};
 
+mod engine;
 mod integers;
 mod real_math;
 mod strings;
 mod tables;
+
+pub use engine::new_engine;
 
 /// Install value operations shared by hooks and world-bound scripts. Unsigned
 /// ABI values retain their type and compare exactly with signed Rhai literals.
@@ -160,21 +163,12 @@ impl RhaiHook {
         entry: impl Into<String>,
         configure: impl FnOnce(&mut Engine),
     ) -> Result<Self, String> {
-        let mut engine = Engine::new();
+        // A hook source is a self-contained snippet: `new_engine` resolves no
+        // `import`. If hooks ever need libraries, they must resolve through
+        // `lunco-assets`' script registry, never off the filesystem.
+        let mut engine = new_engine();
         register_json(&mut engine);
         register_value_functions(&mut engine);
-
-        // Close the file-import hole BEFORE compiling anything. `Engine::new()`
-        // installs rhai's `FileModuleResolver`, which reads arbitrary files
-        // relative to the process CWD — so a hook source (a peer-supplied merge
-        // policy, an authored runtime `.rhai` source) could
-        // `import "../../../etc/passwd"`. Hook sources are self-contained
-        // snippets: no shipped policy or lint script uses `import`, and this
-        // crate has no asset layer to resolve one against, so an EMPTY static
-        // resolver is the correct fail-closed choice. If hooks ever need
-        // libraries, they must resolve through `lunco-assets`' script registry —
-        // never off the filesystem.
-        engine.set_module_resolver(rhai::module_resolvers::StaticModuleResolver::new());
 
         // NOT applying the `rhai_limits` resource budget here — deliberate.
         //

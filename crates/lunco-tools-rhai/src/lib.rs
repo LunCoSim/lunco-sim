@@ -313,7 +313,7 @@ pub fn validate_rhai_tool(
     name: &str,
     source: &str,
 ) -> Result<Vec<String>, String> {
-    let mut engine = Engine::new();
+    let mut engine = lunco_hooks_rhai::new_engine();
     lunco_hooks_rhai::rhai_limits::apply(&mut engine);
     engine.set_module_resolver(ToolModuleResolver::new(tools.clone()));
     validate_rhai_tool_with_engine(name, source, &engine)

@@ -210,7 +210,8 @@ log = { version = "0.4", features = ["max_level_debug", "release_max_level_info"
 # (missing `RelationProcessorDie` enumerant in pre-2004 Win10 SDKs).
 # Enable with `cargo run --features tracy --bin lunica` when profiling.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-mimalloc = { version = "0.1", optional = true }
+# `no_thp`: see `lunco-luncosim/Cargo.toml`.
+mimalloc = { version = "0.1", features = ["no_thp"], optional = true }
 
 # Web-specific: wasm32-unknown-unknown needs JS interop for console output,
 # panic hooks, and RNG (std::time is unavailable).
