@@ -191,11 +191,11 @@ pub(crate) fn sample(
     control: &ProcessControl,
 ) -> std::io::Result<SampledRaster> {
     let grid = OutputGrid::new(geo, config, nodes)?;
-    let samples =
-        grid.lattice
-            .sample(geo, samples, width, height, resampling(config)?, || {
-                control.check()
-            })?;
+    let samples = grid
+        .lattice
+        .sample(geo, samples, width, height, resampling(config)?, || {
+            control.check()
+        })?;
     Ok(SampledRaster {
         samples,
         resolution: grid.lattice.columns,
