@@ -467,6 +467,8 @@ never by pixel coordinates:
   through `InjectWindowInput`, so picking, focus and callbacks run exactly as
   for a user. Assert the effect afterwards (`InspectRuntimeUiForm`, the node's
   `text`), not the acknowledgement.
+  The acknowledgement comes before the events, so do not focus another panel or
+  open another tab until the effect shows: a covered panel never sees the click.
 - `RevealRuntimeUiRow { surface, source, key }` scrolls a row of a keyed
   collection into view. A collection with a `row_height`, such as the Inspector,
   builds only the rows near the view, so reveal a far row before you inspect or

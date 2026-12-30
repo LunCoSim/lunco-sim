@@ -309,6 +309,7 @@ fn press_part(surface, part) {
             this.checks.push(t_true(result.ok == true, "pressed " + this.label));
             true
         }),
+        delivered(),
     ])
 }
 
@@ -428,6 +429,7 @@ fn press_pin() {
             true
         }),
         wait_until(|m| this.window_command("pin", "PressRuntimeUiNode", #{ surface: TAB_MENU, label: this.pin }) != ()),
+        delivered(),
     ])
 }
 
@@ -496,15 +498,23 @@ fn toolbar(accept, what) {
 }
 
 fn press_tool(id) {
-    wait_until(|m| {
-        let result = this.window_command("tool", "PressRuntimeUiNode", #{ surface: this.bar, id: id });
-        if result == () { return false; }
-        if result.ok != true { throw "press " + id + " failed: " + result; }
-        true
-    })
+    seq([
+        wait_until(|m| {
+            let result = this.window_command("tool", "PressRuntimeUiNode", #{ surface: this.bar, id: id });
+            if result == () { return false; }
+            if result.ok != true { throw "press " + id + " failed: " + result; }
+            true
+        }),
+        delivered(),
+    ])
 }
 
-fn press(surface, label) { act("PressRuntimeUiNode", #{ surface: surface, label: label }) }
+// A press is answered once it is queued. The window then takes its four input
+// events, one in each frame, and a panel that is covered before the last one
+// never sees the click.
+fn delivered() { answers(5) }
+
+fn press(surface, label) { seq([act("PressRuntimeUiNode", #{ surface: surface, label: label }), delivered()]) }
 fn select(path) { act("SelectEntities", #{ entity_ids: [find_path(path)], gizmo: false }) }
 fn shot(name) { act("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/engine_panels_" + name + ".png" }) }
 
@@ -691,7 +701,7 @@ fn button_at_row(state) {
     event
 }
 
-fn press_id(id) { seq([bring(id), act("PressRuntimeUiNode", #{ surface: ENVIRONMENT, id: id })]) }
+fn press_id(id) { seq([bring(id), act("PressRuntimeUiNode", #{ surface: ENVIRONMENT, id: id }), delivered()]) }
 
 // Replace a number and confirm it with Enter.
 fn type_number(id, text) {
