@@ -145,10 +145,10 @@ pub fn validate_shader_stage(source: &str, stage: ShaderStage) -> Result<(), Sha
     };
     let volume = has_function(&module, is_volume_function);
     match stage {
-        ShaderStage::Volume if !volume => Err(ShaderStageError::MissingVolumeFunction),
         ShaderStage::Volume if entry_point(ShaderStage::Fragment) => {
             Err(ShaderStageError::VolumeWithFragment)
         }
+        ShaderStage::Volume if !volume => Err(ShaderStageError::MissingVolumeFunction),
         ShaderStage::Volume => Ok(()),
         ShaderStage::Fragment if volume => Err(ShaderStageError::VolumeOnSurface),
         ShaderStage::Fragment | ShaderStage::Vertex if !entry_point(stage) => {
@@ -194,6 +194,11 @@ mod tests {
             ),
             (
                 surface,
+                ShaderStage::Volume,
+                Err(ShaderStageError::VolumeWithFragment),
+            ),
+            (
+                "// light_along\nfn helper() {}",
                 ShaderStage::Volume,
                 Err(ShaderStageError::MissingVolumeFunction),
             ),
