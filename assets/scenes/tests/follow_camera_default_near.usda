@@ -1,0 +1,20 @@
+#usda 1.0
+(
+    defaultPrim = "FollowCameraVehicleOverlap"
+    metersPerUnit = 1.0
+    subLayers = [@./follow_camera_vehicle_overlap.usda@]
+    upAxis = "Y"
+)
+
+over "FollowCameraVehicleOverlap"
+{
+    over "Avatar"
+    {
+        float2 clippingRange = None
+    }
+
+    over "Scenario"
+    {
+        custom double lunco:param:fits_at_wall = 0
+    }
+}

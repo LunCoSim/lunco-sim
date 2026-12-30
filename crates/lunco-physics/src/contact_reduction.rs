@@ -2,21 +2,24 @@
 //!
 //! Parry returns one manifold per touched triangle of a heightfield or triangle
 //! mesh, and the solver builds and iterates one constraint per manifold in every
-//! substep. A wide foot on finely sampled ground touches thousands of triangles,
-//! although a few well placed points carry the same load.
+//! substep. A few well placed points carry the same load, so the cost of a contact
+//! must not depend on how finely the ground is meshed.
 //!
-//! A collider pair with more manifolds than [`ContactTriangleLimit`] keeps only the
+//! A collider pair with more than [`MATCHED_MANIFOLDS`] manifolds keeps only the
 //! points that would be the deepest contact in the current pose or after one of a
 //! fixed set of small motions: tilts about axes in the contact plane, turns about
 //! the contact normal and shifts along the plane. The tilts keep the support
 //! polygon, the turns and shifts keep walls and slopes that resist sliding. Kept
 //! points stay in order, with their own normals and depths, so the result depends
-//! only on the manifolds. A pair within the limit is not touched.
+//! only on the manifolds.
 //!
 //! Avian recycles the contacts of a pair until it has moved several centimetres.
 //! That is too far for a reduced set, because a dropped triangle could become the
 //! deepest one, so [`refresh_reduced_contacts`] requests new contacts for a reduced
 //! pair once the gap at a kept point has changed by [`REFRESH_GAP_M`].
+//!
+//! The narrow phase still visits every touched triangle. A body that touches more
+//! than [`ContactTriangleLimit`] is reported.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,8 +37,11 @@ use crate::structural::{label, source_of};
 /// the limit.
 pub const CONTACT_TRIANGLES_EVENT: &str = "physics.contact-triangles";
 
-/// Most triangles one collider pair may touch with every contact point solved.
-/// It must be at least [`MAX_REDUCED_POINTS`] for a reduction to be useful.
+/// Most manifolds of a collider pair that Avian matches with those of the last step
+/// for warm starting. A pair with no more is solved as it is.
+const MATCHED_MANIFOLDS: usize = 4;
+
+/// Most triangles one collider pair may touch before its body is reported.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[reflect(Resource)]
 pub struct ContactTriangleLimit(pub usize);
@@ -82,7 +88,8 @@ pub const MAX_REDUCED_POINTS: usize =
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct DenseContact {
     bodies: [Entity; 2],
-    /// Triangles touched when the pair first exceeded the limit.
+    /// Triangles touched when the pair was first reduced, or first exceeded
+    /// [`ContactTriangleLimit`].
     triangles: usize,
 }
 
@@ -110,7 +117,7 @@ pub struct ContactReduction<'w> {
 }
 
 impl ContactReduction<'_> {
-    /// Reduce `contacts` if they exceed the limit. Runs in the parallel narrow
+    /// Reduce `contacts` that touch many triangles. Runs in the parallel narrow
     /// phase: a change of the pair's state is recorded through `commands`, keyed by
     /// the pair, so the order in which threads finish does not matter.
     pub fn apply(&self, contacts: &mut ContactPair, commands: &mut Commands) {
@@ -122,11 +129,13 @@ impl ContactReduction<'_> {
         };
         let key = [contacts.collider1, contacts.collider2];
         let triangles = contacts.manifolds.len();
-        let exceeds = contacts.generates_constraints() && triangles > limit.0;
-        if exceeds != dense.pairs.contains_key(&key) {
+        let reduced = contacts.generates_constraints() && triangles > MATCHED_MANIFOLDS;
+        let known = dense.pairs.get(&key);
+        let newly_over = triangles > limit.0 && known.is_some_and(|pair| pair.triangles <= limit.0);
+        if reduced != known.is_some() || (reduced && newly_over) {
             commands.queue(move |world: &mut World| {
                 let mut dense = world.resource_mut::<DenseContacts>();
-                if exceeds {
+                if reduced {
                     let bodies = [body1, body2];
                     dense.pairs.insert(key, DenseContact { bodies, triangles });
                 } else {
@@ -134,7 +143,7 @@ impl ContactReduction<'_> {
                 }
             });
         }
-        if exceeds {
+        if reduced {
             reduce_manifolds(&mut contacts.manifolds);
         }
     }
@@ -315,7 +324,7 @@ fn report_dense_contacts(
             .get(key[0], key[1])
             .is_some_and(|(_, pair)| pair.is_touching())
     });
-    for contact in pairs.values() {
+    for contact in pairs.values().filter(|pair| pair.triangles > limit.0) {
         let [first, second] = contact.bodies;
         let moving = |body: Entity| bodies.get(body).is_ok_and(RigidBody::is_dynamic);
         let (body, other) = if !moving(first) && moving(second) {
@@ -346,7 +355,7 @@ fn report_dense_contacts(
     }
 }
 
-/// Owns the limit, the refresh of reduced pairs and the report. The app's
+/// Owns the refresh of reduced pairs and the report. The app's
 /// [`CollisionHooks`] call [`ContactReduction::apply`].
 pub struct ContactReductionPlugin;
 

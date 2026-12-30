@@ -448,7 +448,7 @@ mod tests {
             (DVec3::new(9.0, 3.0, 0.0), DVec3::splat(6.0)),
         ]);
         let mut faults = Vec::new();
-        for radius in [0.025, 0.1, 0.15, 0.25] {
+        for radius in [0.025, 0.1, 0.15, 0.25, 1.2] {
             let shape = Collider::sphere(radius as f32);
             for alpha in [0.02, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0] {
                 probe(&mut world, |base| {
@@ -517,5 +517,34 @@ mod tests {
             }
         }
         assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    /// A camera whose sphere overlaps a wall can leave it and slide along it, and
+    /// never goes deeper.
+    #[test]
+    fn a_camera_that_overlaps_a_wall_can_still_move() {
+        let (mut world, _) = boxes(&[(DVec3::new(-1.15, 0.0, 0.0), DVec3::new(0.5, 30.0, 40.0))]);
+        probe(&mut world, |probe| {
+            // The wall's face is 0.9 m from the lens and the sphere is larger.
+            let step = |delta| {
+                cast_camera_source_step(
+                    DVec3::ZERO,
+                    delta,
+                    1.2,
+                    probe.settings,
+                    probe.terrain,
+                    probe.terrain_budget,
+                    probe.native,
+                    probe.filter,
+                )
+                .unwrap()
+            };
+            let out = step(DVec3::X);
+            assert!(out.position.distance(DVec3::X) < 1.0e-9 && out.contact_normal.is_none());
+            assert!(step(DVec3::Z).position.distance(DVec3::Z) < 1.0e-9);
+            let deeper = step(DVec3::NEG_X + DVec3::Z);
+            assert!(deeper.position.length() < 1.0e-9);
+            assert!(deeper.contact_normal.unwrap().distance(DVec3::X) < 1.0e-3);
+        });
     }
 }

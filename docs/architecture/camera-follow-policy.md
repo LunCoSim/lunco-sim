@@ -51,11 +51,13 @@ diagnostic until the next valid answer. Read it with `RuntimeDiagnostics`.
   camera to the subject stay clear. A wall that hides the subject, and terrain, are not passed: the arm
   rises, or drops under a roof, to the first free elevation (`lunco-avatar-camera/src/arm.rs`).
 - The camera's own movement stops at every obstacle, so it never enters one.
+- A camera whose sphere already overlaps an obstacle, such as one placed beside a wall with a 1 m near
+  plane, moves along it or away from it, never deeper.
 - The drawn terrain is checked too. Terrain that is still coarse holds the pose and asks for detail; it
   never pushes the camera up. A policy cannot switch this off.
 - Too much requested terrain is refused and reported.
 
-Gates: the scene `follow_camera_vehicle_overlap` and `scripts/api/test_camera_terrain_follow.py`. Ridges, steep slopes and near-plane clearance still
+Gates: the scenes `follow_camera_vehicle_overlap` and `follow_camera_default_near`, and `scripts/api/test_camera_terrain_follow.py`. Ridges, steep slopes and near-plane clearance still
 need a look at real pictures.
 
 ## Orbiting subjects
