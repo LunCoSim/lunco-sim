@@ -679,11 +679,19 @@ fn resolve_embedded_scenario_twin_owner(
         return resolve_scenario_twin_owner(workspace, None, source_asset, true);
     };
 
+    // The scene's own Twin and the Twins it uses may bring scripts.
     if let Some((source_authority, _)) = source_asset.and_then(lunco_assets_core::parse_twin_uri)
         && source_authority != stage_authority
+        && !twin_roots
+            .map_or(Ok(false), |roots| {
+                roots.uses(stage_authority, source_authority)
+            })
+            .map_err(|error| format!("cannot read the Twins of the scene: {error}"))?
     {
         return Err(
-            "Embedded scenario asset and its USD scene have different Twin mounts".to_owned(),
+            "The script belongs to a Twin that the scene's Twin does not use; declare it in \
+             [[dependencies]]"
+                .to_owned(),
         );
     }
 
@@ -2227,7 +2235,7 @@ mod tests {
         )
         .expect_err("an unknown mount has no owner");
         assert!(error.contains("workspace"), "{error}");
-        // A script from another mount than its scene is rejected first.
+        // A script of a Twin that the scene's Twin does not use is rejected first.
         assert!(
             super::resolve_embedded_scenario_twin_owner(
                 Some("twin://host-mount/scene.usda"),

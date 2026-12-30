@@ -475,7 +475,12 @@ pub(crate) fn cast_camera_source_step(
     )?;
     if let Some(hit) = &prop {
         let separation = (hit.point2 - hit.point1).dot(hit.normal1.as_dvec3());
-        if hit.distance == 0.0 && separation < -settings.sweep_tolerance_m {
+        // The cast leaves out a prop that an overlapping camera moves away from. One
+        // that it moves into is a contact, so the camera slides along it or out.
+        if hit.distance == 0.0
+            && separation < -settings.sweep_tolerance_m
+            && ray.dot(hit.normal1.as_dvec3()) >= 0.0
+        {
             return Err(
                 "camera starts inside a native prop; its pose must be moved outside the collider"
                     .into(),

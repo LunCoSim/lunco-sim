@@ -2,8 +2,9 @@
 name: record-video
 description: >
   Record deterministic video, PNG sequences or stills from LunCoSim, with a window or fully
-  windowless. Use for "record a video", "render a cinematic", "capture an episode", "make a
-  film of the scene or tutorial", "take a picture at 12 s", several cameras of one event,
+  windowless, on this computer or on a rented GPU machine. Use for "record a video", "render a
+  cinematic", "render it in 4K", "render on Vast.ai", "capture an episode", "make a film of the
+  scene or tutorial", "take a picture at 12 s", several cameras of one event,
   numbers beside the film, a HUD in the film, path-traced takes, and for a take that is
   black, stalled, slow or flickering. For a wrong picture that also shows in the live view
   use render-quality; for general slowness use performance-profiling.
@@ -14,7 +15,21 @@ description: >
 The recorder owns the clock: it advances the simulation `1/fps` per picture and waits for each picture. Machine speed does
 not change the result. Reference: [offline recording](../../docs/offline-recording.md).
 
-## 1. One command
+## 1. A film for LunCo: ask, then use lunco-video
+
+Every video made for LunCo is made in [LunCoSim/lunco-video](https://github.com/LunCoSim/lunco-video), one film Twin per film, not in a
+simulation Twin and not in this repository. A take that only checks a change, a bug report or a test needs none of this: go to section 2.
+
+1. **Find it:** `../lunco-video` beside this checkout, beside the Twins, or in `LUNCO_VIDEO`. Not there:
+   `git clone https://github.com/LunCoSim/lunco-video.git` beside the Twins. Read its `AGENTS.md`.
+2. **Ask the person** in one message what you do not know: what the film shows and for whom, a new film or one of `tools/film.py list`, and
+   **where to render: on this computer or on a rented Vast.ai machine.** `tools/film.py plan FILM` gives time and cost for both; add your
+   advice. Rented suits 4K, long films and a busy computer. This computer suits drafts and trials, and is the only place for a private Twin.
+3. **Agree on a spending limit** before you rent. Then `tools/film.py rent FILM --max-usd LIMIT`; here it is `tools/film.py make FILM`.
+4. `tools/film.py setup FILM` uses the Twins that are already on this computer and downloads the others from GitHub.
+5. Results go to Hyperdrive's storage (`tools/film.py store`), never into a Twin or a repository. Twins hold no films, takes or sound.
+
+## 2. One command
 
 ```sh
 # Windowless; exits by itself
@@ -31,7 +46,7 @@ not change the result. Reference: [offline recording](../../docs/offline-recordi
 - `--render-quality` is not saved. Pass it on every take of a film.
 - Recording starts when the scene is complete, not when the process starts. Do not record lead-in pictures.
 
-## 2. Choose the options
+## 3. Choose the options
 
 | You want | Option |
 |---|---|
@@ -65,7 +80,7 @@ not change renderer settings in a take. A surface it cannot draw stops the take 
 ([visualize-physics-with-shaders](../visualize-physics-with-shaders/SKILL.md)), use a `UsdPreviewSurface`, or hide the prim. Check
 `last_capture_samples` and the raw pictures.
 
-## 3. Cameras and shots
+## 4. Cameras and shots
 
 - Let the scene aim the camera: `lunco:cameraPose = "aimed"` follows its target in the same step, and `fStop` with `focusDistance` or
   `lunco:cameraAim:focus` gives depth of field. The log's `lens effects:` line says what is on. See
@@ -80,7 +95,7 @@ not change renderer settings in a take. A surface it cannot draw stops the take 
   use a scene whose `control.authority.claim` policy returns false; releasing control once is not enough.
 - Do not drive steps from a second remote loop.
 
-## 4. Wait for a HUD
+## 5. Wait for a HUD
 
 With `--record-ui` or `--windowed-ui`, the hook `runtime.ui.recording` can name panels that must be drawn before a picture counts. It gets
 `all_surface_ids`, `visible_surface_ids` and `recording_active`, and returns ids from `visible_surface_ids`. The default returns `[]`. An
@@ -102,7 +117,7 @@ fn surfaces_of_the_take(facts) {
 }
 ```
 
-## 5. Watch and diagnose
+## 6. Watch and diagnose
 
 `GetOfflineRecordingStatus` works over the API at any time. In a scenario use `request_query` and read `query_answer(id).data` on a later
 update; `RecordingClockStatus` answers at once. `CaptureScreenshot` is refused during a take.
@@ -120,7 +135,7 @@ update; `RecordingClockStatus` answers at once. `CaptureScreenshot` is refused d
 Stop with `StopOfflineRecording`, also while it still waits. `.tmp` files after a killed run are harmless.
 A film that was cut off [still plays](../../docs/offline-recording.md#a-take-that-is-cut-off).
 
-## 6. Check the take
+## 7. Check the take
 
 ```sh
 scripts/check_film.py take.mp4 --sheets ~/.cache/flicker     # exit 1 when it finds something

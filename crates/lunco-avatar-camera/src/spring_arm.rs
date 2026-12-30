@@ -541,7 +541,13 @@ pub(crate) fn spring_arm_system(
             let boom = to_source.transform_vector(solved.boom);
             let target_len = boom.length();
             let current_len = current_pos.distance(ray_origin);
-            let final_len = resolve_camera_arm_length(current_len, target_len, plan.position_alpha);
+            // An obstacle can hold the camera short of an arm that is not free. Easing
+            // from there would move the view with every change of the frame time.
+            let final_len = if solved.free {
+                resolve_camera_arm_length(current_len, target_len, plan.position_alpha)
+            } else {
+                target_len
+            };
             let candidate = if target_len > 0.0 {
                 ray_origin + boom * (final_len / target_len)
             } else {
