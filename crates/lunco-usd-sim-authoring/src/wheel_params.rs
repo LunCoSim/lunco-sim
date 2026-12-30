@@ -536,27 +536,6 @@ impl WheelParams {
             friction_mu,
             heading_axis,
         );
-        validate_wheel_schema_hints(
-            reader,
-            wheel,
-            &mut missing,
-            [
-                ("physxVehicleWheel:radius", radius),
-                ("physxVehicleWheel:moi", moment_of_inertia),
-                ("physxVehicleWheel:dampingRate", bearing_damping),
-                ("physxVehicleWheel:maxBrakeTorque", brake_torque_max),
-            ],
-        );
-        validate_wheel_schema_hints(
-            reader,
-            tire,
-            &mut missing,
-            [
-                ("physxVehicleTire:longitudinalStiffness", slip_stiffness),
-                ("physxVehicleTire:restLoad", rest_load),
-                ("lunco:tire:minValidatedSpeed", min_validated_speed),
-            ],
-        );
         if !missing.is_empty() {
             return Err(missing);
         }
@@ -738,16 +717,6 @@ fn read_suspension_attrs(
     if travel_distance > rest_length {
         invalid.push("physxVehicleSuspension:travelDistance exceeds restLength".into());
     }
-    validate_suspension_schema_hints(
-        reader,
-        prim,
-        &mut invalid,
-        [
-            ("lunco:suspension:restLength", rest_length),
-            ("physxVehicleSuspension:springStrength", spring_k),
-            ("physxVehicleSuspension:springDamperRate", damping_c),
-        ],
-    );
     if !invalid.is_empty() {
         return Err(invalid);
     }
@@ -802,6 +771,10 @@ fn validate_suspension_values(
     validate_nonnegative(errors, "physxVehicleSuspension:springDamperRate", damping_c);
 }
 
+/// Check the numbers against what the wheel law can use. The schema's `min` and
+/// `max` are the range of an editor's slider, not a limit: PhysX states
+/// (0, inf) for these quantities, and a heavy vehicle needs more than a slider
+/// made for a small rover offers.
 fn validate_wheel_values(
     errors: &mut Vec<String>,
     radius: f64,
@@ -845,54 +818,6 @@ fn validate_wheel_values(
         errors.push(format!(
             "lunco:wheel:headingAxis must be finite and non-zero, got {heading_axis:?}"
         ));
-    }
-}
-
-fn validate_wheel_schema_hints(
-    reader: &dyn UsdReadObject,
-    prim: &SdfPath,
-    errors: &mut Vec<String>,
-    values: impl IntoIterator<Item = (&'static str, f64)>,
-) {
-    for (name, value) in values {
-        validate_schema_hint(reader, prim, name, value, errors);
-    }
-}
-
-fn validate_suspension_schema_hints(
-    reader: &dyn UsdReadObject,
-    prim: &SdfPath,
-    errors: &mut Vec<String>,
-    values: [(&str, f64); 3],
-) {
-    for (name, value) in values {
-        validate_schema_hint(reader, prim, name, value, errors);
-    }
-}
-
-fn validate_schema_hint(
-    reader: &dyn UsdReadObject,
-    prim: &SdfPath,
-    name: &str,
-    value: f64,
-    errors: &mut Vec<String>,
-) {
-    let Some(hint) = reader.attr_ui_hint(prim, name) else {
-        return;
-    };
-    if let Some(min) = hint.min {
-        if value < min {
-            errors.push(format!(
-                "{name} must be >= schema minimum {min}, got {value}"
-            ));
-        }
-    }
-    if let Some(max) = hint.max {
-        if value > max {
-            errors.push(format!(
-                "{name} must be <= schema maximum {max}, got {value}"
-            ));
-        }
     }
 }
 

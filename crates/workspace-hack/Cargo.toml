@@ -44,7 +44,7 @@ bevy_color = { version = "0.20", features = ["serialize", "wgpu-types"] }
 bevy_core_pipeline = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3", default-features = false, features = ["tonemapping_luts"] }
 bevy_curve = { version = "0.20", features = ["approx", "bevy_reflect", "serialize"] }
 bevy_diagnostic = { version = "0.20", features = ["sysinfo_plugin"] }
-bevy_ecs = { version = "0.20", features = ["multi_threaded", "serialize"] }
+bevy_ecs = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3", features = ["multi_threaded", "serialize"] }
 bevy_egui = { git = "https://github.com/LunCoSim/bevy_egui", rev = "6e4db5e74b54a3622a1470e2bc36616679839e1e", default-features = false, features = ["accesskit", "bevy_ui", "default_fonts", "manage_clipboard", "open_url", "picking", "serde"] }
 bevy_image = { version = "0.20", features = ["hdr", "jpeg", "ktx2", "png", "serialize", "zstd_rust"] }
 bevy_input = { version = "0.20", features = ["gamepad", "gestures", "keyboard", "mouse", "serialize", "touch"] }
@@ -186,7 +186,7 @@ bevy_color = { version = "0.20", features = ["serialize", "wgpu-types"] }
 bevy_core_pipeline = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3", default-features = false, features = ["tonemapping_luts"] }
 bevy_curve = { version = "0.20", features = ["approx", "bevy_reflect", "serialize"] }
 bevy_diagnostic = { version = "0.20", features = ["sysinfo_plugin"] }
-bevy_ecs = { version = "0.20", features = ["multi_threaded", "serialize"] }
+bevy_ecs = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3", features = ["multi_threaded", "serialize"] }
 bevy_egui = { git = "https://github.com/LunCoSim/bevy_egui", rev = "6e4db5e74b54a3622a1470e2bc36616679839e1e", default-features = false, features = ["accesskit", "bevy_ui", "default_fonts", "manage_clipboard", "open_url", "picking", "serde"] }
 bevy_image = { version = "0.20", features = ["hdr", "jpeg", "ktx2", "png", "serialize", "zstd_rust"] }
 bevy_input = { version = "0.20", features = ["gamepad", "gestures", "keyboard", "mouse", "serialize", "touch"] }

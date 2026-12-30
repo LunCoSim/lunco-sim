@@ -25,6 +25,10 @@
     (`physx_vehicle_schemas_register_canonical_properties`) pins the canonical
     property names, so a verbatim swap is a verified replacement, not a guess.
 
+    `min` and `max` in `customData` are the range of an editor's slider, wide
+    enough for a vehicle of several tens of tonnes. They are LunCoSim's and not
+    a limit: the wheel reader refuses only a number that is not physical.
+
     ATTRIBUTE NAMES ARE CANONICAL. The most common LunCo asset bug this fixes is
     authoring `physxVehicleSuspension:springStiffness` /
     `physxVehicleSuspension:springDamping` /
@@ -93,7 +97,7 @@ class "PhysxVehicleWheelAPI" (
     float physxVehicleWheel:moi (
         customData = {
             double min = 0
-            double max = 50
+            double max = 500
             string unit = "kg·m²"
             string userDocBrief = "Wheel moment of inertia about its spin axis, kg·m². Required."
         }
@@ -102,7 +106,7 @@ class "PhysxVehicleWheelAPI" (
     float physxVehicleWheel:dampingRate (
         customData = {
             double min = 0
-            double max = 50
+            double max = 500
             string unit = "N·m·s"
             string userDocBrief = """Bearing / rolling drag rate, units mass·distance²/seconds (torque·s):
     the axle loses torque = this · ω. REQUIRED — a physical property of the hub in
@@ -113,7 +117,7 @@ class "PhysxVehicleWheelAPI" (
     float physxVehicleWheel:maxBrakeTorque = 0.0 (
         customData = {
             double min = 0
-            double max = 5000
+            double max = 50000
             string unit = "N·m"
             string userDocBrief = """Lock-up authority, N·m. REQUIRED — this is THE brake parameter LunCo
     reads; when it exceeds the available traction torque the wheel locks and skids."""
@@ -133,7 +137,7 @@ class "PhysxVehicleSuspensionAPI" (
     float physxVehicleSuspension:springStrength (
         customData = {
             double min = 0
-            double max = 100000
+            double max = 1000000
             string unit = "N/m"
             string userDocBrief = """Spring strength (stiffness), units mass/seconds² (force/distance, N/m).
     Required. NOTE: the canonical name is springStrength, NOT springStiffness."""
@@ -143,7 +147,7 @@ class "PhysxVehicleSuspensionAPI" (
     float physxVehicleSuspension:springDamperRate (
         customData = {
             double min = 0
-            double max = 20000
+            double max = 200000
             string unit = "N·s/m"
             string userDocBrief = """Spring damper rate, units mass/seconds (force·s/distance, N·s/m).
     Required. NOTE: the canonical name is springDamperRate, NOT springDamping."""
@@ -324,7 +328,7 @@ class "PhysxVehicleTireAPI" (
     float physxVehicleTire:longitudinalStiffness = 0.0 (
         customData = {
             double min = 0
-            double max = 30000
+            double max = 300000
             string unit = "N"
             string userDocBrief = """Longitudinal tire stiffness — the slope of longitudinal force vs dimensionless slip
     before saturation. Drives the traction model."""

@@ -266,6 +266,24 @@ while IFS=$'\t' read -r kind scene missing; do
     esac
 done <<< "$LIST_OUTPUT"
 
+# A scene without a test program is a part that some test names. One that nothing
+# names is a test that never runs.
+if [[ -z "$FILTER" ]]; then
+    unrun=()
+    while IFS= read -r scene; do
+        listed="scenes/${scene#assets/scenes/}"
+        grep -Fq $'\t'"$listed" <<< "$LIST_OUTPUT" && continue
+        grep -rqwF --include='*.rhai' --include='*.usda' --include='*.py' --include='*.sh' \
+            --include='*.rs' --include='*.toml' --exclude="$(basename "$scene")" \
+            -e "$(basename "$scene" .usda)" assets/scenarios assets/scenes/tests scripts crates || unrun+=("$scene")
+    done < <(find assets/scenes/tests -name .lunco -prune -o -name '*.usda' -print | sort)
+    if ((${#unrun[@]})); then
+        echo "no test runs or names these scenes; add a test program or remove them:" >&2
+        printf '  %s\n' "${unrun[@]}" >&2
+        exit 2
+    fi
+fi
+
 if [[ -n "$FILTER" ]]; then
     filtered=()
     for s in "${SCENES[@]}"; do

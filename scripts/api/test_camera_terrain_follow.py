@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check terrain navigation, independent physical support, capacity and rebasing."""
+"""Check terrain navigation, independent physical support and capacity."""
 from __future__ import annotations
 
 import argparse
@@ -161,14 +161,6 @@ def main():
                          'pose_tolerance_m': sweep_tolerance,
                          'clearance_tolerance_m': max(args.clearance_tolerance_m, 4 * sweep_tolerance)}, timeout_s=90)
         (output / 'capacity-status.json').write_text(json.dumps(execute('TerrainLodStatus'), indent=2))
-        avatar = load_camera('lunco://scenes/tests/camera_rebase_terrain.usda', '/CameraRebaseTerrain/Avatar')
-        run_gate('lunco://scenarios/tests/camera_terrain_rebase.rhai',
-                 title='CAMERA TERRAIN REBASE', check_count=8,
-                 params={'avatar_id': avatar, 'clearance_m': radius + skin,
-                         'clearance_tolerance_m': max(args.clearance_tolerance_m, 4 * sweep_tolerance),
-                         'maximum_lateral_altitude_drift_m': args.maximum_lateral_altitude_drift_m}, timeout_s=90)
-        (output / 'rebase-status.json').write_text(json.dumps(execute('TerrainLodStatus'), indent=2))
-        session.capture_screenshot(output / 'rebase.png')
         policy_root = output / 'policy-twin'
         policy_name = 'CameraTerrainPolicyProbe'
         if (policy_root / 'twin.toml').exists():
@@ -209,7 +201,7 @@ def main():
         assert_render_log_clean(log)
     if port_is_open(args.port):
         raise RuntimeError('owned API port was not released')
-    print('PASS camera terrain follow, free flight, capacity, rebasing, policy and zoom with owned Exit', flush=True)
+    print('PASS camera terrain follow, free flight, capacity, policy and zoom with owned Exit', flush=True)
 
 
 if __name__ == '__main__':

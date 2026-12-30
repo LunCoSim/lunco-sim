@@ -87,8 +87,9 @@ boundary. Requested lateral motion does not generate an automatic upward step.
 The camera envelope includes its declared clearance and projection footprint;
 free movement, scroll transit and follow booms consume the same geometry contract.
 The shared interactive `lunar_surface_camera.usda` explicitly authors the standard
-`clippingRange` near plane at 0.01 m, so an omitted USD near plane does not impose
-a metre-scale navigation envelope. Scene-authored lens overrides remain authoritative.
+`clippingRange` near plane at 0.01 m. An avatar camera without an authored range has a
+near plane of at most 0.1 m, not USD's fallback of one unit, which would impose a
+metre-scale navigation envelope. Scene-authored lens overrides remain authoritative.
 Perspective-avatar celestial clipping preserves that source minimum; fixed
 observers and mounted sensors retain their authored clipping range.
 The presentation query then checks the retained draw meshes as solid terrain,

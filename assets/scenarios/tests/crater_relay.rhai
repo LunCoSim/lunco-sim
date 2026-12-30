@@ -4,7 +4,7 @@ const RUN_LIMIT_S = 360.0;
 fn contact_surfaces() {
     let paths=["Ground","HopperLander/Bus","HopperLander/Foot0","Miner/Payload/CuttingDrum",
         "Tailings/Payload/Floor","Tanker/Payload/Vessel1","PolarWorks/Retort","PolarWorks/OxygenHeader/Pipe3",
-        "ProductTank1/Insulation","ProductTank0/Cap2","BatteryBank/Cabinet0","SolarField/Wing0_0","SpoilYard/Heap"];
+        "ProductTank1/Insulation","ProductTank0/Cap2Collider","BatteryBank/Cabinet0","SolarField/Wing0_0","SpoilYard/Heap"];
     for rover in ["Scout","Comet","Miner","Tailings","Tanker"] {
         for wheel in ["FL","FR","RL","RR"] {paths.push(rover+"/Suspension_"+wheel+"/Wheel_"+wheel);}
     }

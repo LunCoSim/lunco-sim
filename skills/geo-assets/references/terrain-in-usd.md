@@ -52,6 +52,9 @@ def Material "TerrainLook"    # under /Traverse/Looks
   `W / (2^colliderDepth * (colliderResolution - 1))`. Overzoom craters with a radius below two spacings are
   missing from contacts; from six spacings they are complete. Compare downward `Raycast` hits (non-solid,
   sensors excluded) with `TerrainHeight`.
+- `dem`: leave `lunco:layer:colliderRing` unset. `false` builds one collider of the whole map at every open, which
+  takes about a minute for 2000 x 2000 heights; the log and the loading notice then name the setting and the map's
+  size. It is built in a scene without bodies too: a body can be spawned later, and rays need the ground.
 
 ## Small craters that a wheel feels
 

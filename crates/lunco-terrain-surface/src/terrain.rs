@@ -349,8 +349,42 @@ pub struct TerrainGenStatus {
     pub phase: TerrainGenPhase,
     /// `0.0..=1.0` when a real fraction is known; `None` = indeterminate (spinner).
     pub fraction: Option<f32>,
+    /// Set while a tile builds one collider of its whole map, which can take
+    /// far longer than any other step.
+    pub whole_map: Option<WholeMapCollider>,
     /// Set to true if the user dismissed the loading overlay manually.
     pub user_dismissed: bool,
+}
+
+impl TerrainGenStatus {
+    /// What the build is doing, for the overlay and the status bar. A build of
+    /// one collider for the whole map names the setting that asks for it.
+    pub fn caption(&self) -> String {
+        match &self.whole_map {
+            Some(whole_map) if self.phase != TerrainGenPhase::Downloading => {
+                format!("Building {whole_map}…")
+            }
+            _ => self.phase.caption().to_owned(),
+        }
+    }
+}
+
+/// One collider of a whole elevation map: what `lunco:layer:colliderRing =
+/// false` asks for. The map's size is known once its raster is decoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WholeMapCollider {
+    /// Height samples per side, when the raster is decoded.
+    pub samples: Option<usize>,
+}
+
+impl std::fmt::Display for WholeMapCollider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("one collider of the whole map")?;
+        if let Some(samples) = self.samples {
+            write!(f, " of {samples} x {samples} heights")?;
+        }
+        f.write_str(" (lunco:layer:colliderRing = false)")
+    }
 }
 
 /// Mark a DEM build as a terminal scene fault and release the terrain hold
@@ -439,16 +473,22 @@ fn cancel_terrain_generation_on_scene_teardown(
 fn update_terrain_gen_status(
     // `has_request` distinguishes web's two worker phases: the request is dropped
     // once the coarse grid lands, so `job && !request` = refining the full grid.
-    requests: Query<(Entity, &DemTerrainRequest, Has<DemBuildTask>)>,
+    requests: Query<(Entity, &DemTerrainRequest, Option<&DemBuildTask>)>,
     worker_jobs: Query<(Entity, Option<&DemTerrainRequest>, &DemWorkerJob)>,
     mut status: ResMut<TerrainGenStatus>,
 ) {
     let mut baking = false; // native async bake task in flight
     let mut queued = false; // a request exists (queued or mid-bake)
     let mut site: Option<&str> = None;
-    for (_entity, req, has_task) in &requests {
+    let mut whole_map: Option<WholeMapCollider> = None;
+    for (_entity, req, task) in &requests {
         queued = true;
-        baking |= has_task;
+        baking |= task.is_some();
+        if !req.collider_ring {
+            let samples = task.and_then(|task| task.samples.get().copied());
+            let largest = whole_map.and_then(|known| known.samples).max(samples);
+            whole_map = Some(WholeMapCollider { samples: largest });
+        }
         if site.is_none() {
             site = req.uri.rsplit(['/', '\\']).next().filter(|s| !s.is_empty());
         }
@@ -525,6 +565,7 @@ fn update_terrain_gen_status(
     };
     status.phase = phase;
     status.fraction = fraction;
+    status.whole_map = whole_map;
 }
 
 /// Build a DEM terrain from a site directory at **native resolution**. `uri`
@@ -1155,7 +1196,11 @@ fn build_dem_products(
 }
 
 #[derive(Component)]
-struct DemBuildTask(Task<Result<DemBuild, String>>);
+struct DemBuildTask {
+    task: Task<Result<DemBuild, String>>,
+    /// Height samples per side of the map, once the task has decoded it.
+    samples: std::sync::Arc<std::sync::OnceLock<usize>>,
+}
 
 /// WEB: marks a terrain whose bake was dispatched to the off-thread DEM worker
 /// (in place of a `DemBuildTask`). Carries the assembly settings the worker's
@@ -1581,6 +1626,8 @@ fn start_dem_builds(
         // real thread on native. Decode the DEM and compose the analytic surface
         // oracle here (crater/edit modifiers unbounded by grid res); the avian
         // collider + Bevy mesh derive is added off-thread too.
+        let samples = std::sync::Arc::new(std::sync::OnceLock::new());
+        let decoded = samples.clone();
         let task = AsyncComputeTaskPool::get().spawn(async move {
             // ONE file. The `metadata.yaml` read that used to precede this is gone:
             // the raster states its own extent and position, so there is no second
@@ -1605,6 +1652,17 @@ fn start_dem_builds(
                 half_window,
             );
             let native_res = tile.res;
+            // Written once, by this task.
+            let _ = decoded.set(native_res);
+            if !collider_ring {
+                info!(
+                    "[dem-terrain] '{site_id}': building {}; with the ring only the ground \
+                     near a body gets a collider",
+                    WholeMapCollider {
+                        samples: Some(native_res)
+                    }
+                );
+            }
             // Keep the cropped native grid authoritative. `target_res` is only
             // applied when the static visual mesh is derived below.
             let mut tile = tile;
@@ -1717,7 +1775,9 @@ fn start_dem_builds(
                 site: site_id,
             })
         });
-        commands.entity(entity).try_insert(DemBuildTask(task));
+        commands
+            .entity(entity)
+            .try_insert(DemBuildTask { task, samples });
     }
 }
 
@@ -1742,7 +1802,7 @@ fn finish_dem_builds(
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
 ) {
     for (entity, mut task, req, regional) in &mut tasks {
-        let Some(result) = lunco_core_runtime::poll_work(&mut task.0) else {
+        let Some(result) = lunco_core_runtime::poll_work(&mut task.task) else {
             continue;
         };
         // Request consumed — drop the task + request marker either way.
@@ -3364,6 +3424,23 @@ mod visual_product_tests {
         assert_eq!(mesh.indices.len(), 24);
         assert_eq!(oracle.materialize().res, native.res);
         assert_eq!(oracle.materialize().heights, native.heights);
+    }
+
+    #[test]
+    fn a_whole_map_collider_names_its_setting_and_the_map_size() {
+        let mut status = TerrainGenStatus {
+            phase: TerrainGenPhase::Baking,
+            ..Default::default()
+        };
+        assert_eq!(status.caption(), TerrainGenPhase::Baking.caption());
+        status.whole_map = Some(WholeMapCollider {
+            samples: Some(2001),
+        });
+        assert_eq!(
+            status.caption(),
+            "Building one collider of the whole map of 2001 x 2001 heights \
+             (lunco:layer:colliderRing = false)…"
+        );
     }
 
     #[test]

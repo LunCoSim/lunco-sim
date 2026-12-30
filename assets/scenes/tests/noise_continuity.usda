@@ -3,15 +3,16 @@
     defaultPrim = "NoiseContinuity"
     upAxis = "Y"
     metersPerUnit = 1.0
-    documentation = "GPU lattice continuity and per-octave value/gradient footprint filtering in 2D and 3D; green panel is success."
+    doc = "GPU lattice continuity and per-octave value/gradient footprint filtering in 2D and 3D; green panel is success."
 )
 
 def Xform "NoiseContinuity" (
     kind = "assembly"
-    prepend apiSchemas = ["LunCoEpochAPI"]
+    prepend apiSchemas = ["LunCoEpochAPI", "LunCoAtmosphereAPI"]
 )
 {
     double lunco:time:epochJd = 2461302.91528
+    bool lunco:atmosphere:enabled = false
     def Scope "Test" (
         prepend apiSchemas = ["LunCoProgramAPI"]
     )

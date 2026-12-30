@@ -71,6 +71,11 @@ Measure the picture when the contract is what a camera shows.
 4. Compare two measurements that differ only in the subject, for example shown and hidden
    with `SetSceneView`.
 
+A shader panel that reports with exact colours is drawn without air
+(`lunco:atmosphere:enabled = false` on the root), because haze tints it. The display
+transform still softens a pure colour, so compare channels with each other, as
+`scripts/run_render_scene_tests.sh` does with `IS_GREEN`.
+
 One capture runs at a time. The offline recorder owns the target in a `graphics` run, so
 use `TEST_KIND = "editor"`, or `"render-contract"` when no window is needed.
 `orbit_follow.rhai` is the example.

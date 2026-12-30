@@ -273,7 +273,7 @@ impl UsdStageProjectionPlan {
                 .filter(|(_, attribute)| {
                     attribute
                         .resolve_info()
-                        .map(|info| info.has_authored_value_opinion())
+                        .map(|info| info.has_authored_value())
                         .unwrap_or(false)
                 })
                 .map(|(name, _)| name.clone())

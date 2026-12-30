@@ -1466,8 +1466,7 @@ dependencies = [
 [[package]]
 name = "bevy_ecs"
 version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5541a1658c5029b39e3ec59c6ecb47ad0a6d85fa083312a5ee2a95d6982a926"
+source = "git+https://github.com/LunCoSim/bevy?rev=5b6fdca1615f72301f8f7b5fb4197be54eb742b3#5b6fdca1615f72301f8f7b5fb4197be54eb742b3"
 dependencies = [
  "arrayvec",
  "bevy_ecs_macros",

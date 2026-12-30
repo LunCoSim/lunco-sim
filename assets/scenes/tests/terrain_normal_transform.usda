@@ -3,15 +3,16 @@
     defaultPrim = "World"
     upAxis = "Y"
     metersPerUnit = 1.0
-    documentation = "GPU terrain normal world/local round trip under rotation and nonuniform scale; green is success."
+    doc = "GPU terrain normal world/local round trip under rotation and nonuniform scale; green is success."
 )
 
 def Xform "World" (
-    prepend apiSchemas = ["LunCoEpochAPI"]
+    prepend apiSchemas = ["LunCoEpochAPI", "LunCoAtmosphereAPI"]
     kind = "assembly"
 )
 {
     double lunco:time:epochJd = 2461302.91528
+    bool lunco:atmosphere:enabled = false
     def Scope "Test" (
         prepend apiSchemas = ["LunCoProgramAPI"]
     )

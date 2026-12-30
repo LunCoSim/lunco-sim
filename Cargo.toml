@@ -1078,6 +1078,7 @@ strip = "none"
 # every crate has the same commit; push there first and move all pins together.
 # - text, ui, ui_render: crisp text, interface vertices kept from frame to frame, lengths of mixed units (`Val::Calc`)
 # - camera, light: retained visibility, batched shadow casters, receiver-frame cascades
+# - ecs: the edges between archetypes in maps, so their memory follows the moves made
 # - render, shader, sprite_render, picking: retained instance buffers, exact picking reuse
 # - pbr: retained uniforms and shadow layers (also with morphing ground), maps of spot lights by need, the air of a planet before every surface
 # - solari: the path tracer with media, local lights and air
@@ -1091,6 +1092,7 @@ bevy_asset = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f7230
 bevy_world_serialization = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
 bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
 bevy_core_pipeline = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
+bevy_ecs = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
 bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
 bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
 bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "5b6fdca1615f72301f8f7b5fb4197be54eb742b3" }
