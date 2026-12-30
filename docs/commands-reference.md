@@ -4409,7 +4409,7 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `twin_id` | `u64` |  Workspace identity of the Twin that declared the source root. |
 | `source_index` | `u32` |  Index in the selected Twin's ordered Modelica root list. |
-| `path` | `String` |  Twin-relative directory or an explicitly declared absolute external path. |
+| `path` | `String` |  Twin-relative directory, or an external path that the manifest declares: an absolute one, or `twin://<dependency>/<directory>` of a used Twin. |
 
 ### `lunco-modelica-ui-core` <a id="lunco-modelica-ui-core"></a>
 
