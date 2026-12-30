@@ -425,6 +425,8 @@ impl SceneTransitionIntent {
 
 /// Published immediately before an accepted scene transition tears down the
 /// outgoing scene. All consumers use this edge to wind down their own state.
+/// A load that builds its scene again, because files it had to leave out have
+/// arrived, publishes it a second time with the same `id`.
 #[derive(Event, Debug, Clone, PartialEq, Eq)]
 pub struct SceneTransitionStarted {
     pub id: SceneTransitionId,
