@@ -151,6 +151,7 @@
 
 mod overlaps;
 mod signals;
+mod state_trace;
 mod twin_suite;
 
 use std::path::Path;
@@ -293,6 +294,10 @@ struct Cli {
     signals: Option<signals::SignalRequest>,
     /// Look for drawn parts that pass through each other.
     overlaps: Option<overlaps::OverlapRequest>,
+    /// File for a hash of every moving body at each fixed step.
+    state_trace: Option<std::path::PathBuf>,
+    /// Number the scene's entities in a random order drawn from this seed.
+    entity_seed: Option<u64>,
     /// Optional prim path to select and measure selection AABB bounds for.
     #[cfg(feature = "ui")]
     select_prim: Option<String>,
@@ -844,6 +849,8 @@ fn parse_args() -> Result<Cli, String> {
     let mut record_signals: Option<String> = None;
     let mut signals_out: Option<String> = None;
     let mut signals_window: Option<String> = None;
+    let mut state_trace = None;
+    let mut entity_seed = None;
     let mut overlap_options = overlaps::OverlapOptions::default();
     #[cfg(feature = "ui")]
     let mut select_prim: Option<String> = None;
@@ -939,6 +946,17 @@ fn parse_args() -> Result<Cli, String> {
             }
             "--signals-window" => {
                 signals_window = Some(need(i, "--signals-window")?);
+                i += 2;
+            }
+            "--state-trace" => {
+                state_trace = Some(need(i, "--state-trace")?.into());
+                i += 2;
+            }
+            "--entity-seed" => {
+                let v = need(i, "--entity-seed")?;
+                entity_seed = Some(v.parse().map_err(|_| {
+                    format!("--entity-seed expects an unsigned integer, got {v:?}")
+                })?);
                 i += 2;
             }
             "--check-overlaps" => {
@@ -1042,6 +1060,8 @@ fn parse_args() -> Result<Cli, String> {
         datasets,
         signals: signals::SignalRequest::from_options(record_signals, signals_out, signals_window)?,
         overlaps: overlaps::OverlapRequest::from_options(overlap_options)?,
+        state_trace,
+        entity_seed,
         #[cfg(feature = "ui")]
         select_prim,
     })
@@ -1165,6 +1185,11 @@ DIAGNOSTIC AXES (default settings match the gate profile):
     --signals-out FILE       CSV file for --record-signals. It is written when the
                              run ends, also after a failure.
     --signals-window FROM,TO Keep only the steps between these simulated seconds.
+    --state-trace FILE       Write a hash of every moving body at each fixed step.
+                             `diff` of two traces starts at the first step and
+                             body that differ.
+    --entity-seed U64        Give the scene's entities numbers in a random order.
+                             The state trace must not change.
     --check-overlaps         Look for drawn parts of different bodies that pass
                              through each other while the scene runs. The run
                              fails when it finds one that is not allowed.
@@ -1608,7 +1633,7 @@ fn finish_scene_test(
     mut process_status: SceneTestProcessStatus,
     mut runner_diagnostic: Option<String>,
 ) -> u8 {
-    if let Err(error) = signals::write(app.world()) {
+    if let Err(error) = signals::write(app.world()).and_then(|()| state_trace::write(app.world())) {
         eprintln!("luncosim test: {error}");
         process_exit_code = 2;
         process_status = SceneTestProcessStatus::RunnerError;
@@ -2365,6 +2390,9 @@ pub fn run() -> u8 {
     if let Some(request) = cli.overlaps.clone() {
         overlaps::install(&mut app, request);
     }
+    if let Some(output) = cli.state_trace.clone() {
+        state_trace::install(&mut app, output);
+    }
     app.add_observer(catch_verdict);
     app.add_observer(capture_scene_test_evidence);
     app.init_resource::<ExpectedFaults>();
@@ -2380,6 +2408,9 @@ pub fn run() -> u8 {
 
     app.finish();
     app.cleanup();
+    if let Some(seed) = cli.entity_seed {
+        state_trace::shuffle_entity_numbers(app.world_mut(), seed);
+    }
 
     // The presentation World runs on its own thread at the manual update
     // cadence in wall-clock time, fed by the simulation through the

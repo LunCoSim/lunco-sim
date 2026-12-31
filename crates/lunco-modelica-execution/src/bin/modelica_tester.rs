@@ -35,7 +35,7 @@ mod native {
         let model_path_str = model_path
             .to_str()
             .ok_or_else(|| anyhow::anyhow!("Invalid path encoding"))?;
-        let source = std::fs::read_to_string(model_path_str)
+        let source = lunco_storage::read_text_file_sync(&model_path)
             .map_err(|e| anyhow::anyhow!("Failed to read model file: {e}"))?;
         let mut compiler = ModelicaCompiler::new();
         let result = compiler
