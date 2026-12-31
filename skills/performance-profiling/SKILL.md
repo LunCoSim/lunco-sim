@@ -150,10 +150,13 @@ thread that idles below 60 FPS waits for the graphics chip.
    frames or ticks.
 
 Check the build profile first. The dev profile raises named hot crates to
-`opt-level = 3` and turns `debug_assertions` off for Rumoca's runtime crates
-(`Cargo.toml`, `[profile.dev.package.*]`). Workspace members do not match the dependency
+`opt-level = 3` and turns `debug_assertions` off for the libraries, except for Avian,
+big_space and egui (`Cargo.toml`, `[profile.dev.package.*]`). Workspace members do not match the dependency
 wildcard, and generic kernels take the optimisation level of the crate that instantiates
 them. A kernel moved to a new crate needs its own entry.
+
+The checks of wgpu and of the graphics driver are off with them. Set `WGPU_VALIDATION=1` and
+`WGPU_DEBUG=1` to look for a rendering fault, never for a measurement.
 
 ## 5. Fix at the owner
 
