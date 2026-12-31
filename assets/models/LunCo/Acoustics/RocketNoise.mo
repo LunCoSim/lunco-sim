@@ -67,14 +67,15 @@ protected
   Real flow_kgs "Air that the engines' gas drives aside (kg/s)";
   discrete Real wake_kgs(start = 0, fixed = true) "Air that the body drives aside (kg/s)";
   Real along, carried;
-  SoundOnItsWay part_1(places = places, before = 0, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = flow_kgs/distance_m, body = wake_kgs/distance_m, noise = sent_pa2/distance_m^2, distance_m = distance_m);
-  SoundOnItsWay part_2(places = places, before = 1*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = flow_kgs/distance_m, body = wake_kgs/distance_m, noise = sent_pa2/distance_m^2, distance_m = distance_m);
-  SoundOnItsWay part_3(places = places, before = 2*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = flow_kgs/distance_m, body = wake_kgs/distance_m, noise = sent_pa2/distance_m^2, distance_m = distance_m);
-  SoundOnItsWay part_4(places = places, before = 3*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = flow_kgs/distance_m, body = wake_kgs/distance_m, noise = sent_pa2/distance_m^2, distance_m = distance_m);
-  SoundOnItsWay part_5(places = places, before = 4*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = flow_kgs/distance_m, body = wake_kgs/distance_m, noise = sent_pa2/distance_m^2, distance_m = distance_m);
+  SoundOnItsWay part_1(places = places, before = 0, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = sends*flow_kgs/distance_m, body = sends*wake_kgs/distance_m, noise = sends*sent_pa2/distance_m^2, distance_m = distance_m);
+  SoundOnItsWay part_2(places = places, before = 1*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = sends*flow_kgs/distance_m, body = sends*wake_kgs/distance_m, noise = sends*sent_pa2/distance_m^2, distance_m = distance_m);
+  SoundOnItsWay part_3(places = places, before = 2*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = sends*flow_kgs/distance_m, body = sends*wake_kgs/distance_m, noise = sends*sent_pa2/distance_m^2, distance_m = distance_m);
+  SoundOnItsWay part_4(places = places, before = 3*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = sends*flow_kgs/distance_m, body = sends*wake_kgs/distance_m, noise = sends*sent_pa2/distance_m^2, distance_m = distance_m);
+  SoundOnItsWay part_5(places = places, before = 4*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = sends*flow_kgs/distance_m, body = sends*wake_kgs/distance_m, noise = sends*sent_pa2/distance_m^2, distance_m = distance_m);
   discrete Real now_at(start = 0, fixed = true) "Place in the ring of the moment that is heard now";
   discrete Real filled(start = 0, fixed = true);
   discrete Real travel(start = 0, fixed = true) "In steps";
+  discrete Real sends(start = 0, fixed = true) "0 in a step in which source or listener was put elsewhere, else 1";
   discrete Real from(start = 0, fixed = true) "First arrival of what was sent since the last step, in steps from now";
   discrete Real to(start = 1, fixed = true) "Last arrival";
   discrete Real sum_push(start = 0, fixed = true), sum_noise(start = 0, fixed = true), sum_time(start = 0, fixed = true), sum_way(start = 0, fixed = true);
@@ -98,9 +99,10 @@ equation
     was_z = place_z_m;
     // What was sent since the last step arrives between the arrivals of its two ends, whichever comes first.
     travel = distance_m/sound_mps/step_s;
+    // Nothing flies faster than 20 km/s here: a greater change is a camera or a vehicle that was put elsewhere.
+    sends = if filled < 1.5 or abs(travel - pre(travel))*sound_mps > 20000 or vx^2 + vy^2 + vz^2 > 4e8 then 0 else 1;
     from = max(0, min(travel, pre(travel) - 1));
-    // The first step has no start: what it sent is spread so thin that nothing of it is heard.
-    to = if filled < 1.5 then 1e6 else max(max(travel, pre(travel) - 1), from + 1e-3);
+    to = max(max(travel, pre(travel) - 1), from + 1e-3);
     sum_push = part_1.push_now + part_2.push_now + part_3.push_now + part_4.push_now + part_5.push_now;
     sum_noise = part_1.noise_now + part_2.noise_now + part_3.noise_now + part_4.noise_now + part_5.noise_now;
     sum_time = part_1.sent_now + part_2.sent_now + part_3.sent_now + part_4.sent_now + part_5.sent_now;

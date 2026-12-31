@@ -7,7 +7,7 @@
 
 def Xform "RocketWavesTest" (
     prepend apiSchemas = ["LunCoEpochAPI"]
-    doc = "Bang and boom of a stage that comes in faster than sound and lights its engines, at a camera beside the landing site, and stages without one or the other: one slower than sound, one that climbs away, and one whose engines never light."
+    doc = "Bang and boom of a stage that comes in faster than sound and lights its engines, at a camera beside the landing site, and stages without one or the other: one slower than sound, one that climbs away, one whose engines never light, and one whose camera is put in its place after the start."
     kind = "assembly"
 )
 {
@@ -42,6 +42,19 @@ def Xform "RocketWavesTest" (
         uniform token info:implementationSource = "sourceAsset"
         uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/LandingBoom.mo@
         custom double parameters:fall_mps = 250.0
+        custom double outputs:noise_pa = 0.0
+        custom double outputs:wave_pa = 0.0
+        custom double outputs:pitch = 0.0
+        custom double outputs:thrust_share = 0.0
+    }
+    def Scope "Moved" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/LandingBoom.mo@
+        custom double parameters:fall_mps = 250.0
+        custom double parameters:late_m = 5000.0
         custom double outputs:noise_pa = 0.0
         custom double outputs:wave_pa = 0.0
         custom double outputs:pitch = 0.0

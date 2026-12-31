@@ -1,6 +1,6 @@
 // Bang and boom as they come out of RocketNoise, which knows of neither: both are the change of what arrives.
 const ROOT = "/RocketWavesTest/";
-const STAGES = ["Fast", "Silent", "Slow", "Climbing"];
+const STAGES = ["Fast", "Silent", "Slow", "Climbing", "Moved"];
 
 fn simulation_dependencies(me, ctx) {
     let models = [];
@@ -51,5 +51,8 @@ fn on_tick(me, ctx) {
     this.within(mean, 0.99, 1.01, "mean thrust against the steady one");
     // 3 % for one engine, over the root of 13 engines.
     this.within(sqrt(this.squares / this.count - mean * mean), 0.006, 0.011, "its unevenness, root mean square");
+    // Its camera is put in its place after the start: only the bang may be heard, not the way that the camera made.
+    this.within(this.high["Moved"], 20.0, 90.0, "a camera that is moved hears the bang alone, Pa");
+    this.within(this.at["Moved"], 7.0, 9.5, "after, s");
     report_verdict(this.checks, "ROCKET WAVES", "ROCKET_WAVES");
 }

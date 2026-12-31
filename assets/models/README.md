@@ -180,6 +180,11 @@ The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
 
+### 3.1.0 (2027-01-01)
+
+- `LunCo.Acoustics.RocketNoise`: a source or a listener that is put elsewhere sends nothing in that
+  step, where the way it made was heard as a boom. `Examples.LandingBoom` gained `late_m`.
+
 ### 3.0.0 (2026-12-31)
 
 - Removed `LunCo.Acoustics.SonicBoom` and the function `travelTime`. `RocketNoise` gives the boom
