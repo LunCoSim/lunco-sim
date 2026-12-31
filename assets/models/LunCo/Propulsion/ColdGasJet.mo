@@ -2,8 +2,8 @@ within LunCo.Propulsion;
 model ColdGasJet "Cold gas that a small nozzle blows into space in pulses, and how much sunlight it stops"
   // Nothing holds the gas together in space: it opens into a wide fan and its density falls with the square of the
   // distance. It cools so much on the way out that a part of it freezes into fine grains. The grains show in sunlight;
-  // the gas itself does not. The fan is that of Roberts (1963): density on the axis (k + 1) m'/(2 pi v r^2), and
-  // cos^k of the angle beside it, with k = g(g - 1)M^2.
+  // the gas itself does not. How much light they stop is grainVeil's, the same as for a
+  // rocket engine's exhaust; beside the axis it falls with cos^k of the angle, k = g(g - 1)M^2 (Roberts 1963).
   // Nothing pushes the gas once it is out: what is r away now left the nozzle r/v ago, when the valve stood as it
   // stood then. So a pulse flies off as a puff with a gap behind it. `age_1` to `age_6` say how long ago the valve
   // last moved, `jump_1` to `jump_6` by how much, and `before` where it stood earlier; the shader looks up from them
@@ -14,9 +14,9 @@ model ColdGasJet "Cold gas that a small nozzle blows into space in pulses, and h
   parameter Real isp_s(unit = "s") = 90 "Specific impulse";
   parameter Real gamma = 1.3 "Ratio of the gas's specific heats: methane";
   parameter Real exit_mach = 4 "At the nozzle's exit; assumed";
-  parameter Real frozen = 0.05 "Share of the gas that freezes to grains; assumed";
+  parameter Real frozen = 0.01 "Share of the gas that freezes to grains; assumed";
   parameter Real grain_m(unit = "m") = 1e-6 "Radius of a grain; assumed";
-  parameter Real flakes = 0.08 "Share of the gas that freezes to flakes; assumed";
+  parameter Real flakes = 0.015 "Share of the gas that freezes to flakes; assumed";
   parameter Real flake_m(unit = "m") = 5e-6 "Radius of a flake; assumed";
   parameter Real flake_lag = 0.2 "Speed of the flakes over that of the gas; assumed";
   parameter Real grain_kgm3(unit = "kg/m3") = 500 "Solid methane";
@@ -48,7 +48,6 @@ model ColdGasJet "Cold gas that a small nozzle blows into space in pulses, and h
   output Real jump_6;
 protected
   Real through(start = 0, fixed = true);
-  Real per_flow "Density on the axis times the square of the distance, for each kg/s and m/s";
   Real there "1 while gas is in the picture";
   discrete Real moved(start = 0, fixed = true);
   discrete Real level(start = 0, fixed = true) "Valve at the last look that found it moved";
@@ -81,11 +80,9 @@ equation
   lag_s = valve_s;
   clock_s = time;
   there = if level > 0.01 or time - at[1] < stay_s then 1 else 0;
-  // Grains larger than the light's wave stop twice the light of their own cross-section.
-  per_flow = thrust_n/gas_mps*(spread + 1)/(2*3.141592653589793)*1.5/grain_kgm3;
-  grain_veil_m = there*frozen/grain_m*per_flow/gas_mps;
-  veil_m = through*frozen/grain_m*per_flow/gas_mps;
-  flake_veil_m = there*flakes/flake_m*per_flow/flake_mps;
+  grain_veil_m = there*LunCo.Propulsion.grainVeil(thrust_n/gas_mps, gas_mps, spread, frozen, grain_m, grain_kgm3);
+  veil_m = LunCo.Propulsion.grainVeil(flow_kgs, gas_mps, spread, frozen, grain_m, grain_kgm3);
+  flake_veil_m = there*LunCo.Propulsion.grainVeil(thrust_n/gas_mps, flake_mps, spread, flakes, flake_m, grain_kgm3);
   before = level - (jump[1] + jump[2] + jump[3] + jump[4] + jump[5] + jump[6]);
   age_1 = time - at[1];
   age_2 = time - at[2];

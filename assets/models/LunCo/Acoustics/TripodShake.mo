@@ -7,7 +7,7 @@ model TripodShake "Camera on legs that sound, gas and the ground shake"
   parameter Real arm_m = 0.5 "Camera above the point it swings about (m); assumed";
   parameter Real seed = 7 "Start of the random row";
   parameter Real step_s(unit = "s") = 1/60 "Step of the random push";
-  input Real sound_pa = 0 "Sound up to 16 Hz at the camera, root mean square: RocketNoise.low_pressure_pa (Pa)";
+  input Real sound_pa = 0 "What shakes things at the camera: RocketNoise.shaking_pa (Pa)";
   input Real gas_pa = 0 "Unsteady push of gas: GroundShake.gas_pa (Pa)";
   input Real ground_mps2 = 0 "Acceleration of the ground, root mean square: GroundShake.ground_mps2 (m/s2)";
   output Real shake_x_m "Sideways (m)";

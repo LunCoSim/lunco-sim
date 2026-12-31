@@ -20,4 +20,6 @@ computeFreeJetProfile
 computePlumePhotometry
 PlumeSurfaceInteraction
 Examples
+grainVeil
 ColdGasJet
+UnsteadyCluster
