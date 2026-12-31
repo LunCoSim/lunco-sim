@@ -98,6 +98,7 @@ fn authored_data_source_publication_is_twin_scoped_typed_and_key_safe() {
         Ok(Some(RuntimeUiManifest {
             mode: Default::default(),
             keep: Vec::new(),
+            place: Default::default(),
             _kind: lunco_twin::DocumentRole::RuntimeUi.kind().to_owned(),
             parts: Vec::new(),
             surfaces: vec![definition],
@@ -1910,6 +1911,52 @@ fn a_twin_replaces_the_interface_but_not_what_the_user_must_see() {
         runtime_ui_visibility_allows(rules, None, Some(&RuntimeUiGates::default()))
     };
     assert!(shown(false) && !shown(true));
+}
+
+#[test]
+fn a_twin_places_what_the_user_must_see() {
+    let parse = |text: &str| -> RuntimeUiManifest { serde_json::from_str(text).unwrap() };
+    let surface = |id: &str, essential: bool| {
+        format!(
+            r#"{{"id":"{id}","namespace":"{id}","template":"t.html","stylesheet":"t.css",
+                "owner":"application","essential":{essential},
+                "placement":{{"mode":"window","anchor":"top_center","width":640,"height":280}}}}"#
+        )
+    };
+    let application = parse(&format!(
+        r#"{{"surfaces":[{},{}]}}"#,
+        surface("messages", true),
+        surface("bar", false),
+    ));
+    let placed = |place: &str| {
+        let mut manifest = application.clone();
+        manifest
+            .apply_workspace_layer(&parse(&format!(r#"{{"place":{{{place}}}}}"#)))
+            .map(|()| RuntimeUiPlacement::of(&manifest.surfaces[0]))
+    };
+    let window = |anchor, width, height| RuntimeUiPlacement::Window {
+        anchor,
+        region: RuntimeUiWindowRegion::Application,
+        offset: Vec2::ZERO,
+        width,
+        height,
+    };
+    assert_eq!(
+        placed(""),
+        Ok(window(RuntimeUiWindowAnchor::TopCenter, 640.0, 280.0))
+    );
+    assert_eq!(
+        placed(r#""messages":{"mode":"window","anchor":"bottom_right","width":360,"height":200}"#),
+        Ok(window(RuntimeUiWindowAnchor::BottomRight, 360.0, 200.0))
+    );
+    for refused in [
+        r#""bar":{"mode":"window","anchor":"top_left","width":360,"height":200}"#,
+        r#""nothing":{"mode":"window","anchor":"top_left","width":360,"height":200}"#,
+        r#""messages":{"mode":"window","anchor":"top_left","width":4,"height":200}"#,
+        r#""messages":{"mode":"viewport"}"#,
+    ] {
+        assert!(placed(refused).is_err(), "{refused}");
+    }
 }
 
 #[test]

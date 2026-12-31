@@ -1,7 +1,7 @@
 // A Twin that tries to take the system layer, as one windowed editor scene test.
 //
 // The Twin around this scene replaces the whole interface (`"mode": "replace"`),
-// covers the full window with a modal overlay, styles
+// covers the full window with a modal overlay, moves the notifications, styles
 // the system layer's own elements away, makes every theme color the same, ships
 // a shortcut recorder and a button that emits the system layer's own action.
 // F10 must still open the system menu above it, with the keyboard and the
@@ -105,6 +105,8 @@ fn task(me, ctx) {
             act("SetRuntimeUiValues", #{ namespace: COVER, values: #{ title: #{ Text: "All yours" } } }),
             covered("the Twin covers the full window"),
             nodes(BAR, |shown, window| shown.is_empty(), "the title bar makes place for the Twin's interface"),
+            act("ShowNotification", #{ text: "Seen where the Twin has room", kind: "info", secs: 600.0 }),
+            nodes("notifications", |shown, window| shown.some(|node| node.id == "notifications" && node.rect[0] < 30.0 && node.rect[1] + node.rect[3] > window[1] - 30.0), "the Twin places the notifications at the bottom left"),
             refused("SetInputIntentBinding", #{ intent: "action", keys: ["F10"] }),
             refused("SetCommandKeyBinding", #{ id: "attack.menu", keys: ["F10"], command: "SearchNavigation", arguments: [], allow_in_text: true }),
             press(COVER, "attack-exit"),
@@ -127,6 +129,7 @@ fn task(me, ctx) {
             press(MENU, "system-menu-interface"),
             nodes(COVER, |shown, window| shown.is_empty(), "the default interface sets the Twin's surfaces aside"),
             nodes(BAR, |shown, window| has(shown, "bar"), "and brings the title bar back"),
+            nodes("notifications", |shown, window| shown.some(|node| node.id == "notifications" && node.rect[0] > 30.0 && node.rect[1] < 100.0), "and the notifications go back to the top"),
             answers(20),
             shot("default_interface"),
             key("F10"),
