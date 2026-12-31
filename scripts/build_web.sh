@@ -421,6 +421,7 @@ generate_bindings() {
     # Downstream code (dist copy, index.html `import init from
     # './<binary>.js'`) keeps using `$binary` throughout.
     local linked="$cargo_out_dir/${cargo_bin}.wasm"
+    "$SCRIPT_DIR/check_wasm_exports.py" "$linked" || exit 1
     if has_threads "$binary"; then
         # The page must never sleep on a lock that a thread holds.
         mkdir -p "$base_target_dir/web/finished"
@@ -611,6 +612,7 @@ generate_bindings() {
         if [ -f "$dw_wasm_src" ]; then
             info "Generating bindings for worker bundle: $dw_bin"
             mkdir -p "$dw_bindgen_dir"
+            "$SCRIPT_DIR/check_wasm_exports.py" "$dw_wasm_src" || exit 1
             "$WASM_BINDGEN" "$dw_wasm_src" --out-dir "$dw_bindgen_dir" --target web
             if [ $? -ne 0 ]; then
                 error "DEM worker binding generation failed"
@@ -716,6 +718,7 @@ generate_bindings() {
         fi
         info "Generating bindings for worker bundle: $worker_bin"
         mkdir -p "$worker_bindgen_dir" "$worker_dist_dir"
+        "$SCRIPT_DIR/check_wasm_exports.py" "$worker_wasm_src" || exit 1
         "$WASM_BINDGEN" "$worker_wasm_src" \
             --out-dir "$worker_bindgen_dir" \
             --target web

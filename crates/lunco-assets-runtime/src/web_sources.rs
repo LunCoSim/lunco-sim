@@ -17,19 +17,10 @@ extern "C" {
     fn show_start_failure(reason: &str) -> Result<(), JsValue>;
 }
 
-unsafe extern "C" {
-    /// Synthesized by the linker: runs every constructor of the module.
-    fn __wasm_call_ctors();
-}
-
 /// Fetch the engine's sources, then run the application. When they cannot be
 /// fetched the application does not start, and the page says why.
 pub fn start_with_engine_sources(run: impl FnOnce() + 'static) {
-    // The hook and Twin-setting declarations of every crate register themselves
-    // in constructors, which a page runs only when asked.
-    // SAFETY: the page starts the module once, before anything reads what the
-    // constructors set, and `inventory`'s constructors may run again.
-    unsafe { __wasm_call_ctors() };
+    lunco_worker_transport::run_constructors();
     wasm_bindgen_futures::spawn_local(async move {
         match install_engine_sources().await {
             Ok(()) => run(),

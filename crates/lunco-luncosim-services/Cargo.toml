@@ -45,6 +45,10 @@ serde_json = { workspace = true }
 crossbeam-channel = { workspace = true }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
+# A wallet signs in the user's browser, on a page that this computer serves.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+lunco-sign-in = { path = "../lunco-sign-in", optional = true }
+
 [features]
 default = []
 experiments = ["dep:lunco-experiments", "dep:lunco-storage", "dep:lunco-core-session", "dep:lunco-core-runtime"]
@@ -78,6 +82,7 @@ networking = [
     "dep:lunco-networking-sync",
     "dep:lunco-obstacle-field",
     "dep:lunco-scene-authoring",
+    "dep:lunco-sign-in",
     "dep:lunco-usd-bevy-runtime-core",
     "dep:lunco-usd-document",
     "lunco-networking/networking",

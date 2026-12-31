@@ -50,8 +50,9 @@ reflected material block holds 512 bytes; fragment and geomorph layouts agree.
 Source scans remain declared Twin assets, downloaded into `.cache` through the
 asset manager, with provenance and hashes retained in `Assets.toml`.
 
-When USD binds no detail scan, the engine fills the three detail roles with
-synthesized regolith. `lunco_terrain_core::regolith_detail` builds one periodic
+When USD binds no detail scan, the engine fills the normal and surface detail
+roles with synthesized regolith; the alpha of its normal raster is the sRGB grey
+tone, so it needs no albedo raster. `lunco_terrain_core::regolith_detail` builds one periodic
 height field from lunar surface statistics: a self-affine roughness spectrum
 (Hurst 0.8, spectral synthesis on the torus, high-passed at
 `roughness_max_wavelength_m` so metre-scale relief belongs to craters and the
@@ -63,7 +64,7 @@ field. `lunco-terrain-surface` `regolith_detail` bakes it once per Graphics
 resolution (`terrain_regolith_detail_resolution`) on a worker, persists it in
 the content-addressed cache namespace `terrain/regolith`, and publishes the
 application-lifetime `lunco_materials::RegolithDetail` resource. The
-`lunco-render-bevy` regolith binder fills the detail roles of every
+`lunco-render-bevy` regolith binder fills these roles of every
 `ShaderMaterial` whose shader declares the engine flag `regolith_detail_on`
 (`terrain_layered.wesl` and `regolith.wesl`) and sets the flag; an authored
 scan in any detail role keeps its own weights and the flag stays off. With the
@@ -87,7 +88,9 @@ not rebuild the material. Both shaders sample through the shared
 `regolith_detail.wesl` module by hex tiling with per-cell rotation, so the 8 m
 repeat is not visible. A cell takes its rotation and offset from the integer
 hash in `lunco_noise.wesl`, and a cell whose blend weight is zero has no effect
-on the others, so the detail has one value on every cell edge; the
+on the others, so the detail has one value on every cell edge. A share that
+is negligible after sharpening fades to zero, so most pixels read one cell of the
+surface raster instead of three. The
 `regolith_detail_edges` graphics fixture checks this on the GPU. The mipmaps
 filter every sub-DEM scale continuously instead of fading independent noise
 bands. Until the bake lands the surfaces render without detail; nothing waits

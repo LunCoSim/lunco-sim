@@ -1,4 +1,5 @@
 import super::lunco_noise::hash13;
+import bevy_render::color_operations::srgb_to_linear;
 
 //! Repeatable regolith detail sampling shared by the regolith surface shaders.
 //!
@@ -18,10 +19,12 @@ import super::lunco_noise::hash13;
 //!
 //! The synthesized surface raster's B/A channels carry the detail's directional
 //! horizon, from which `regolith_detail_sun_visibility` casts the sun shadows of crater
-//! walls and clods that a normal map alone cannot show at a low sun.
+//! walls and clods that a normal map alone cannot show at a low sun. Its normal
+//! raster's alpha carries the sRGB grey tone, so it has no albedo raster.
 
 struct DetailSample {
-    albedo: vec3<f32>,
+    // Linear luminance of the reflectance.
+    luminance: f32,
     // Tangent-space normal in the caller's detail frame.
     normal: vec3<f32>,
     // R = roughness, G = ambient occlusion.
@@ -60,33 +63,6 @@ fn rotate_grad(v: vec2<f32>, cs: vec2<f32>) -> vec2<f32> {
     return vec2(cs.x * v.x - cs.y * v.y, cs.y * v.x + cs.x * v.y);
 }
 
-fn sample_detail_cell(
-    albedo_tex: texture_2d<f32>, normal_tex: texture_2d<f32>, surface_tex: texture_2d<f32>,
-    detail_sampler: sampler, uv: vec2<f32>, cell: vec2<i32>, dx: vec2<f32>, dy: vec2<f32>,
-    with_normal: bool, with_surface: bool,
-) -> DetailSample {
-    let c = hex_cell_uv(uv, cell);
-    let cs = c.zw;
-    let gx = rotate_grad(dx, cs);
-    let gy = rotate_grad(dy, cs);
-    var s: DetailSample;
-    s.albedo = textureSampleGrad(albedo_tex, detail_sampler, c.xy, gx, gy).rgb;
-    s.normal = vec3(0.0, 0.0, 1.0);
-    if (with_normal) {
-        let ts = textureSampleGrad(normal_tex, detail_sampler, c.xy, gx, gy).xyz * 2.0 - vec3(1.0);
-        // Undo the cell rotation: the sampled slope is expressed in rotated axes.
-        s.normal = vec3(cs.x * ts.x + cs.y * ts.y, -cs.y * ts.x + cs.x * ts.y, ts.z);
-    }
-    s.surface = vec4(1.0);
-    s.horizon = vec2(0.0);
-    if (with_surface) {
-        s.surface = textureSampleGrad(surface_tex, detail_sampler, c.xy, gx, gy);
-        let hz = s.surface.ba * 2.0 - vec2(1.0);
-        s.horizon = vec2(cs.x * hz.x + cs.y * hz.y, -cs.y * hz.x + cs.x * hz.y);
-    }
-    return s;
-}
-
 /// Sample the detail tile at `uv` (tile units) with screen derivatives `dx`/`dy`.
 fn sample_regolith_detail(
     albedo_tex: texture_2d<f32>, normal_tex: texture_2d<f32>, surface_tex: texture_2d<f32>,
@@ -100,28 +76,56 @@ fn sample_regolith_detail(
     let z = 1.0 - f.x - f.y;
     let s = step(0.0, -z);
     let s2 = 2.0 * s - 1.0;
-    var w = vec3(-z * s2, s - f.y * s2, s - f.x * s2);
     let si = i32(s);
-    let a = sample_detail_cell(albedo_tex, normal_tex, surface_tex, detail_sampler,
-        uv, base + vec2(si, si), dx, dy, with_normal, with_surface);
-    let b = sample_detail_cell(albedo_tex, normal_tex, surface_tex, detail_sampler,
-        uv, base + vec2(si, 1 - si), dx, dy, with_normal, with_surface);
-    let c = sample_detail_cell(albedo_tex, normal_tex, surface_tex, detail_sampler,
-        uv, base + vec2(1 - si, si), dx, dy, with_normal, with_surface);
-    let luminance = vec3(
-        dot(a.albedo, vec3(0.2126, 0.7152, 0.0722)),
-        dot(b.albedo, vec3(0.2126, 0.7152, 0.0722)),
-        dot(c.albedo, vec3(0.2126, 0.7152, 0.0722)));
+    let cells = array(base + vec2(si, si), base + vec2(si, 1 - si), base + vec2(1 - si, si));
+    var w = vec3(-z * s2, s - f.y * s2, s - f.x * s2);
+    var at = array<vec4<f32>, 3>();
+    var normals = array<vec3<f32>, 3>();
+    var luminance = vec3(0.0);
+    for (var i = 0u; i < 3u; i++) {
+        at[i] = hex_cell_uv(uv, cells[i]);
+        let gx = rotate_grad(dx, at[i].zw);
+        let gy = rotate_grad(dy, at[i].zw);
+        if (synthesized) {
+            let packed = textureSampleGrad(normal_tex, detail_sampler, at[i].xy, gx, gy);
+            normals[i] = packed.xyz;
+            luminance[i] = srgb_to_linear(vec3(packed.a)).x;
+        } else {
+            luminance[i] = dot(textureSampleGrad(albedo_tex, detail_sampler, at[i].xy, gx, gy).rgb,
+                vec3(0.2126, 0.7152, 0.0722));
+        }
+    }
     // The reference brightness weighs each cell by its own share. A cell that
     // has faded out at an edge therefore cannot change the other two there.
     w = w * mix(vec3(1.0), luminance / max(dot(luminance, w), 1e-4), 0.6);
     w = pow(max(w, vec3(0.0)), vec3(7.0));
-    w = w / max(w.x + w.y + w.z, 1e-6);
-    var out: DetailSample;
-    out.albedo = a.albedo * w.x + b.albedo * w.y + c.albedo * w.z;
-    out.normal = normalize(a.normal * w.x + b.normal * w.y + c.normal * w.z);
-    out.surface = a.surface * w.x + b.surface * w.y + c.surface * w.z;
-    out.horizon = a.horizon * w.x + b.horizon * w.y + c.horizon * w.z;
+    // Most points now belong to one cell. The others end smoothly here, which
+    // saves their normal and surface samples.
+    w = max(w / max(w.x + w.y + w.z, 1e-6) - vec3(0.02), vec3(0.0));
+    w = w / (w.x + w.y + w.z);
+    var out = DetailSample(dot(w, luminance), vec3(0.0), vec4(0.0), vec2(0.0));
+    for (var i = 0u; i < 3u; i++) {
+        if (w[i] <= 0.0) { continue; }
+        let cs = at[i].zw;
+        let gx = rotate_grad(dx, cs);
+        let gy = rotate_grad(dy, cs);
+        if (with_normal) {
+            if (!synthesized) {
+                normals[i] = textureSampleGrad(normal_tex, detail_sampler, at[i].xy, gx, gy).xyz;
+            }
+            let ts = normals[i] * 2.0 - vec3(1.0);
+            // Undo the cell rotation: the sampled slope is expressed in rotated axes.
+            out.normal += w[i] * vec3(cs.x * ts.x + cs.y * ts.y, -cs.y * ts.x + cs.x * ts.y, ts.z);
+        }
+        if (with_surface) {
+            let surface = textureSampleGrad(surface_tex, detail_sampler, at[i].xy, gx, gy);
+            let hz = surface.ba * 2.0 - vec2(1.0);
+            out.surface += w[i] * surface;
+            out.horizon += w[i] * vec2(cs.x * hz.x + cs.y * hz.y, -cs.y * hz.x + cs.x * hz.y);
+        }
+    }
+    out.normal = select(vec3(0.0, 0.0, 1.0), normalize(out.normal), with_normal);
+    out.surface = select(vec4(1.0), out.surface, with_surface);
     // Reuse the baked slope map at a finer pitch where its grains are
     // resolvable. The extra slope fades out before the coarse mip levels.
     // The primary surface owns the horizon, occlusion and mean reflectance.
@@ -170,8 +174,7 @@ fn regolith_detail_sun_visibility(detail: DetailSample, n: vec3<f32>, axis_x: ve
 /// Albedo multiplier that applies the detail's relative tone around its mean,
 /// so the material keeps its own broad reflectance.
 fn regolith_detail_tone(detail: DetailSample, albedo_mean: f32, weight: f32) -> f32 {
-    let luminance = dot(detail.albedo, vec3(0.2126, 0.7152, 0.0722));
-    let relative_tone = clamp(luminance / max(albedo_mean, 0.001), 0.25, 4.0);
+    let relative_tone = clamp(detail.luminance / max(albedo_mean, 0.001), 0.25, 4.0);
     return mix(1.0, relative_tone, weight);
 }
 

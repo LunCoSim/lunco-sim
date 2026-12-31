@@ -10,6 +10,7 @@ description: Run, test, debug or deploy a shared LunCoSim session - host and cli
 | Transport, sessions, settings, open gaps | [`crates/lunco-networking/README.md`](../../crates/lunco-networking/README.md) |
 | Replication contract, scene and connection lifetime | [`SYNC_ARCHITECTURE.md`](../../crates/lunco-networking/SYNC_ARCHITECTURE.md) |
 | Server setup, TLS, firewall, nginx, service | [`DEPLOY.md`](../../crates/lunco-networking/DEPLOY.md) |
+| Sign-in with a wallet, `sign_in` settings | [`lunco-sign-in`](../../crates/lunco-sign-in/README.md) |
 | Start and join, flags, troubleshooting | [`OPS.md`](../../docs/apps/luncosim/OPS.md#3-run-the-server) |
 
 Read [references/session-behavior.md](references/session-behavior.md) when two peers show different things, control is
@@ -48,6 +49,7 @@ puts the reason in `last_error`; there is no fallback port.
 | A vehicle cannot be taken | another session controls it; see `refused` |
 | A client's vehicle stops | no packet for `control_silence_secs` (1.5 s) frees its controls; the connection ends after 5 s |
 | Everything moves slowly on the clients | the host is below the requested rate: `host_rate_share` |
+| "This server does not take wallets yet" | `sign_in.names` in the server's `settings.json` must list the address users dial, with the port |
 | Settings have no effect | `network_timing` in `settings.json` is read at startup; one value out of range drops the whole section with a warning |
 
 ## Test
@@ -58,6 +60,7 @@ Use the narrowest gate. Each one starts and stops its own processes; give it fre
 |---|---|---|
 | `scripts/net_smoke.sh [port]` | wire, possession, ordered control, release, late and dropped packets, no scene | builds by itself; uses the UDP port and the next two for the API |
 | `python3 scripts/api/test_network_session.py --port PORT` | a real Twin: download, both peers driving, equal final poses, pause and rate, silent and leaving clients, wrong key | `luncosim-server`; four ports |
+| `python3 scripts/api/test_network_sign_in.py --port PORT` | a client proves a wallet to the host with a throwaway key; wrong key and wrong server name refused | `luncosim-server`, `openssl`; four ports |
 | `python3 scripts/api/test_network_window_client.py --port PORT` | a user in a window: join, take with a double click, drive, give back, refused takeover, follow another user, leave | also a networking build of `luncosim`; five ports |
 | `python3 scripts/api/test_network_browser_client.py --port PORT` | the web page and a desktop client in one session | also Chrome and `./scripts/build_web.sh build luncosim`; five ports |
 

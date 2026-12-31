@@ -3,7 +3,7 @@
 //! [`RegolithDetail`] is published by `lunco-terrain-surface` once its bake is
 //! uploaded. Every [`ShaderMaterial`] whose reflected schema declares
 //! `regolith_detail_on` and whose look binds no authored detail scan receives
-//! the three detail rasters, the tile size and the albedo mean, with
+//! the two detail rasters, the tile size and the albedo mean, with
 //! `regolith_detail_on = 1`. The shader then scales that detail by the look's
 //! authored `regolith_detail_strength`. A material with an authored detail scan
 //! keeps it and gets `regolith_detail_on = 0`, so its own detail weights apply.
@@ -43,12 +43,12 @@ fn desired(
     previous: Option<&RegolithDetail>,
 ) -> Option<bool> {
     material.schema.field(REGOLITH_DETAIL_ON)?;
-    let mut owned = vec![&detail.albedo, &detail.normal, &detail.surface];
+    let mut owned = vec![&detail.normal, &detail.surface];
     if let Some(previous) = previous {
-        owned.extend([&previous.albedo, &previous.normal, &previous.surface]);
+        owned.extend([&previous.normal, &previous.surface]);
     }
     Some(
-        engine_owned(material.detail_albedo_map.as_ref(), &owned)
+        material.detail_albedo_map.is_none()
             && engine_owned(material.detail_normal_map.as_ref(), &owned)
             && engine_owned(material.detail_surface_map.as_ref(), &owned),
     )
@@ -60,7 +60,6 @@ fn is_bound(material: &ShaderMaterial, detail: &RegolithDetail, use_engine: bool
         return on == Some(0.0);
     }
     on == Some(1.0)
-        && material.detail_albedo_map.as_ref().map(Handle::id) == Some(detail.albedo.id())
         && material.detail_normal_map.as_ref().map(Handle::id) == Some(detail.normal.id())
         && material.detail_surface_map.as_ref().map(Handle::id) == Some(detail.surface.id())
         && material.get_scalar("detail_tile_size_m") == Some(detail.tile_size_m)
@@ -72,7 +71,6 @@ fn bind(material: &mut ShaderMaterial, detail: &RegolithDetail, use_engine: bool
         material.set(REGOLITH_DETAIL_ON, ParamValue::F32(0.0));
         return;
     }
-    material.detail_albedo_map = Some(detail.albedo.clone());
     material.detail_normal_map = Some(detail.normal.clone());
     material.detail_surface_map = Some(detail.surface.clone());
     material.set_many([
@@ -140,7 +138,7 @@ pub(crate) fn is_engine_detail(
     detail: Option<&RegolithDetail>,
 ) -> bool {
     match (slot, detail) {
-        (Some(handle), Some(detail)) => [&detail.albedo, &detail.normal, &detail.surface]
+        (Some(handle), Some(detail)) => [&detail.normal, &detail.surface]
             .iter()
             .any(|owned| owned.id() == handle.id()),
         _ => false,

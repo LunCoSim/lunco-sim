@@ -43,7 +43,6 @@ struct PendingRegolithBake {
 
 struct MippedRegolith {
     res: usize,
-    albedo: (Vec<u8>, u32),
     normal: (Vec<u8>, u32),
     surface: (Vec<u8>, u32),
     albedo_mean_linear: f32,
@@ -130,10 +129,16 @@ fn mip(maps: RegolithDetailMaps) -> MippedRegolith {
         rgba8_mip_chain(data, res, res, mode)
             .expect("regolith detail rasters are square and complete")
     };
+    // The grey tone travels in the alpha of the normal raster, so a shader reads
+    // both with one sample.
+    let (tone, _) = chain(maps.albedo_srgb, Rgba8MipMode::SrgbColor);
+    let mut normal = chain(maps.normal, Rgba8MipMode::Normal);
+    for (normal, tone) in normal.0.chunks_exact_mut(4).zip(tone.chunks_exact(4)) {
+        normal[3] = tone[0];
+    }
     MippedRegolith {
         res,
-        albedo: chain(maps.albedo_srgb, Rgba8MipMode::SrgbColor),
-        normal: chain(maps.normal, Rgba8MipMode::Normal),
+        normal,
         surface: chain(maps.surface, Rgba8MipMode::Linear),
         albedo_mean_linear: maps.albedo_mean_linear,
     }
@@ -230,13 +235,8 @@ fn finish_regolith_bake(
     let res = maps.res;
     library.current_key = Some(pending.key);
     commands.insert_resource(RegolithDetail {
-        albedo: images.add(detail_image(
-            res,
-            maps.albedo,
-            TextureFormat::Rgba8UnormSrgb,
-        )),
-        normal: images.add(detail_image(res, maps.normal, TextureFormat::Rgba8Unorm)),
-        surface: images.add(detail_image(res, maps.surface, TextureFormat::Rgba8Unorm)),
+        normal: images.add(detail_image(res, maps.normal)),
+        surface: images.add(detail_image(res, maps.surface)),
         albedo_mean_linear: maps.albedo_mean_linear,
         tile_size_m: pending.tile_size_m,
     });
@@ -244,7 +244,7 @@ fn finish_regolith_bake(
 
 /// A mipped detail raster. The material binder owns the repeating detail
 /// sampler, so the image carries no sampler of its own.
-fn detail_image(res: usize, (data, mip_levels): (Vec<u8>, u32), format: TextureFormat) -> Image {
+fn detail_image(res: usize, (data, mip_levels): (Vec<u8>, u32)) -> Image {
     let mut image = Image::new_uninit(
         Extent3d {
             width: res as u32,
@@ -252,7 +252,7 @@ fn detail_image(res: usize, (data, mip_levels): (Vec<u8>, u32), format: TextureF
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        format,
+        TextureFormat::Rgba8Unorm,
         // Only the GPU reads the texels, so no copy stays in main memory.
         RenderAssetUsages::RENDER_WORLD,
     );
@@ -277,11 +277,17 @@ mod tests {
             spec: RegolithDetailSpec::lunar(64),
         }
         .bake();
+        let tone: Vec<u8> = maps.albedo_srgb.iter().step_by(4).copied().collect();
         let mipped = mip(maps);
-        for (data, levels) in [&mipped.albedo, &mipped.normal, &mipped.surface] {
+        for (data, levels) in [&mipped.normal, &mipped.surface] {
             assert_eq!(*levels, 7);
             assert!(data.len() > 64 * 64 * 4);
         }
+        // The alpha of the normal raster is the grey tone, down to its mean.
+        let alpha: Vec<u8> = mipped.normal.0.iter().skip(3).step_by(4).copied().collect();
+        assert_eq!(alpha[..tone.len()], tone);
+        let mean = tone.iter().map(|t| f64::from(*t)).sum::<f64>() / tone.len() as f64;
+        assert!((f64::from(*alpha.last().unwrap()) - mean).abs() < 4.0);
     }
 
     #[test]

@@ -1,0 +1,28 @@
+[package]
+name = "lunco-sign-in"
+version = "0.1.0-dev"
+edition = "2024"
+license.workspace = true
+description = "Sign-in with a Solana wallet: the host checks a signature, and may read how many coins the wallet holds"
+
+[dependencies]
+bevy = { workspace = true }
+lunco-core = { path = "../lunco-core" }
+lunco-command-contracts = { path = "../lunco-command-contracts" }
+lunco-core-session = { path = "../lunco-core-session" }
+lunco-assets-transport = { path = "../lunco-assets-transport" }
+lunco-settings = { path = "../lunco-settings" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+crossbeam-channel = { workspace = true }
+bs58 = "0.5"
+ed25519-dalek = { version = "3", default-features = false }
+getrandom = "0.3"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+tokio = { version = "1", features = ["net", "rt", "sync", "time"] }
+ureq = { workspace = true, features = ["rustls"] }
+webbrowser = "1.2"
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[lints]
+workspace = true

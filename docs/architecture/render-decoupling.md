@@ -523,8 +523,8 @@ GPU passes use the native plugin setting and device capability admission, with
 the native global prepass query conditions. The admitted GPU systems form
 a dependency chain, so this schedule uses Bevy's `SingleThreadedExecutor`
 without worker dispatch between stages. The two-pass CPU preparation mode uses
-the same executor and native early-before-late order. Frame-level Render and
-Core3d retain their existing executors. CPU preparation remains in the
+the same executor and native early-before-late order. The window also runs the
+frame-level Render schedule single-threaded; Core3d retains its executor. CPU preparation remains in the
 frame-level Render schedule. Automatic intermediate deferred flushes are off,
 as in native Core3d; final buffer application retains the preparation and draw
 order. Camera passes and post-processing do not enter this schedule. Shadow

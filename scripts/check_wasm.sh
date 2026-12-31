@@ -50,6 +50,8 @@ fi
 
 source "$SCRIPT_DIR/wasm_cargo.sh"
 
+target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+
 build_one() {
     local bin="$1"
     local crate="$2"
@@ -65,6 +67,7 @@ build_one() {
     CLIPPY_CONF_DIR="$PROJECT_DIR/ci/wasm-lint" wasm_cargo "$bin" clippy "${flags[@]}" \
         -- -A clippy::all -D clippy::disallowed_methods
     wasm_cargo "$bin" build "${flags[@]}"
+    "$SCRIPT_DIR/check_wasm_exports.py" "$target_dir/wasm32-unknown-unknown/web-dev/$bin.wasm"
 }
 
 # Build both browser applications. Failure short-circuits via `set -e`.
@@ -82,7 +85,6 @@ echo "── wasm build gate passed ──"
 if [ "$QUICK" = "1" ]; then exit 0; fi
 
 # Report sizes for context (not a gate — purely informational).
-target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
 for bin in lunica luncosim lunica_worker dem_worker; do
     wasm="$target_dir/wasm32-unknown-unknown/web-dev/$bin.wasm"
     if [ -f "$wasm" ]; then
