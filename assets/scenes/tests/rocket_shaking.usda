@@ -1,0 +1,70 @@
+#usda 1.0
+(
+    defaultPrim = "RocketShaking"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "RocketShaking" (
+    doc = "Sound of rockets, and the shaking of hulls, ground and cameras, against measurements and published limits."
+    kind = "assembly"
+)
+{
+    def Scope "Launch" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/MeasuredLaunch.mo@
+        custom double outputs:source_db = 0.0
+        custom double outputs:loudest_db = 0.0
+        custom double outputs:arrived_s = 0.0
+        custom double outputs:space_db = 0.0
+    }
+    def Scope "Hull" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/ShakenHull.mo@
+        custom double outputs:worst = 0.0
+        custom double outputs:shaken_mm = 0.0
+        custom double outputs:before_mm = 0.0
+        custom double outputs:quiet_mm = 0.0
+    }
+    def Scope "Moon" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/ShipOverMoon.mo@
+        custom double outputs:low_mps2 = 0.0
+        custom double outputs:high_mps2 = 0.0
+        custom double outputs:after_deg = 0.0
+    }
+    def Scope "Limits" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/PublishedLimits.mo@
+        custom double outputs:falcon_shaking_g = 0.0
+        custom double outputs:falcon_fast_g = 0.0
+        custom double outputs:falcon_sound_db = 0.0
+        custom double outputs:starship_shaking_g = 0.0
+        custom double outputs:starship_fast_g = 0.0
+        custom double outputs:starship_sound_db = 0.0
+    }
+    def DistantLight "Sun" (
+        references = @lunco://lighting/sun.usda@
+    )
+    {
+    }
+    def Scope "Verification" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/rocket_shaking.rhai@
+    }
+}

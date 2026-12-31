@@ -53,6 +53,14 @@ Production gates: `rocket_engine_plume_defaults`, `lander_plume_activity`,
 `rcs_feed_starvation`, plus the owning Twin's engine-out and depletion cases.
 Use windowed views and clean GPU logs to accept appearance.
 
+## Cold gas of a control thruster
+
+Place `cold_gas_jet.usda` at a thruster's nozzle, the jet along its +Y, and connect
+`Gas.inputs:open` to the valve. It has thrust and specific impulse as parameters and no
+force of its own. The gas shows only in sunlight: a jet in a planet's shadow or behind the
+vehicle is dark. How much of the gas freezes, and the size of its grains, are assumed.
+Gate: `attitude_pilot`.
+
 ## Exhaust and dust without air
 
 `vacuum_exhaust.usda` and `../environment/vacuum_dust.usda` are for landings on

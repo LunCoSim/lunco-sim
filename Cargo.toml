@@ -1143,5 +1143,6 @@ bevy_flair_css_parser = { git = "https://github.com/LunCoSim/bevy_flair", rev = 
 # unroll by mobile rank, and coupled contacts keep exact graph rows. A diverged
 # drive budget reaches body state, where escape containment reports it, instead
 # of panicking. A revolute joint's armature is a rotor on its free-axis row.
-avian3d = { git = "https://github.com/LunCoSim/avian", rev = "2c9271c4b98b63394c00ed25e912e71893e05b79" }
+# Mechanisms that share no body are solved on separate threads.
+avian3d = { git = "https://github.com/LunCoSim/avian", rev = "a7b1baa34f729d86bd3b1782584156213d7f54b5" }
 transform-gizmo-bevy = { git = "https://github.com/LunCoSim/mitchty-transform-gizmo", rev = "6d87d6c28ed1ad3bd134c444e8367ce8cf8d7e41" }
