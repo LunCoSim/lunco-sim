@@ -343,7 +343,7 @@ fn visibility_facts(
                     if hidden {
                         Visibility::Hidden
                     } else {
-                        Visibility::Inherited
+                        Visibility::Visible
                     }
                 })
         };

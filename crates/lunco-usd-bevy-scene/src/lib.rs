@@ -321,7 +321,9 @@ pub struct UsdPoseGeometryBasis(pub Quat);
 /// publishing script (or the local application).
 #[derive(Component, Debug, Clone)]
 pub struct UsdVisualVisibility {
-    /// Current effective authored visibility, including ancestor opinions.
+    /// Current effective authored visibility, including ancestor opinions:
+    /// `Hidden` or `Visible`, never `Inherited`. The purpose of a prim hides the
+    /// prim alone, so the drawn child of a hidden collision proxy is shown.
     pub authored: Visibility,
     /// Whether the authored animation sampler owns the visibility channel.
     pub animated: bool,
