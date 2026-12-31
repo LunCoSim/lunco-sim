@@ -261,6 +261,10 @@ fn add_protocol(app: &mut App) {
     app.declare_channel::<lunco_core_session::commands::UpdateProfile>(SyncChannel::CommandBus);
     // A request to the host's programs, which decide on it.
     app.declare_channel::<lunco_core_session::AskHost>(SyncChannel::CommandBus);
+    // Signing in with a wallet; the host answers this session alone.
+    app.declare_channel::<lunco_core_session::RequestSignIn>(SyncChannel::CommandBus);
+    app.declare_channel::<lunco_core_session::ProveSignIn>(SyncChannel::CommandBus);
+    app.declare_channel::<lunco_core_session::SignOut>(SyncChannel::CommandBus);
     // Pause, play and rate are one session-wide state the host owns: a client's
     // request rides the bus and the host reports the result to every peer.
     app.declare_channel::<lunco_time::SetTimeTransport>(SyncChannel::CommandBus);

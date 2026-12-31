@@ -192,6 +192,11 @@ program:
 3. The host's program calls `publish_session_value(key, value)`. Every peer, also one
    that joins later, gets a `session.value` event and `session_value(key)`.
 
+The host's program can also know who asks. After a user has signed in with a Solana
+wallet (`SignIn`), `query("NetworkStatus", #{})` on the host has the address in
+`sessions[].wallet`, and a `session.wallet` event tells of each change
+([sign-in](../../crates/lunco-sign-in/README.md)).
+
 Scene end clears the published values. Reference: `twin_navigation.rhai`.
 
 ## 3. One authoritative simulation transaction

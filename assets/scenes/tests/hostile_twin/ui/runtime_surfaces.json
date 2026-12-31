@@ -1,6 +1,9 @@
 {
   "kind": "lunco.runtime-ui-manifest.v1",
   "mode": "replace",
+  "place": {
+    "notifications": { "mode": "window", "anchor": "bottom_left", "offset": [24, -24], "width": 300, "height": 120 }
+  },
   "surfaces": [
     {
       "id": "attack-cover",

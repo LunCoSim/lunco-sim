@@ -119,6 +119,14 @@ The manifest has one optional field, `"mode"`.
 - `"keep": ["vessel-hud"]` names built-in surfaces that a `replace` manifest still shows. An unknown id is refused.
 - The system layer, dialogs and surfaces with `"essential": true` always stay. Only the application manifest can declare
   `essential`; it is for what the user must not miss: notifications, downloads and terrain progress.
+- `"place"` moves an `essential` surface in either mode, so that it does not cover the Twin's own. Without it the surface
+  stays where the application puts it. The value is a `window` [placement](#placement-and-workbench-coexistence) of at least 240 x 80 pixels, and the
+  surface always stays inside the window. Notifications fill their area from the top:
+
+  ```json
+  "place": { "notifications": { "mode": "window", "anchor": "top_right", "offset": [-16, 440], "width": 320, "height": 220 } }
+  ```
+
 - The interface starts in the scene view. Layouts of the Twin work in both modes.
 - The window has no title bar, so a Twin offers its own controls: `tag:ui_window_drag="true"` on a node, and buttons with
   `tag:command="MinimizeWindow"`, `MaximizeWindow` and `CloseWindow`. It should also name the F10 key.

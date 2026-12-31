@@ -2809,6 +2809,8 @@ impl Default for CommandPolicyRegistry {
                 "ClaimControl",
                 "ReleaseControlClaim",
                 "AskHost",
+                "SignIn",
+                "SignOut",
                 "ReplaceRuntimeObjects",
             ]),
             overrides: HashMap::new(),

@@ -589,17 +589,27 @@ pub(crate) fn sync_runtime_ui_manifest(
             .as_ref()
             .is_ok_and(|manifest| manifest.mode == RuntimeUiMode::Replace),
     ));
-    let replaced: HashSet<_> = resolved
+    // What the Twin changes about a surface of the application: hidden, or moved.
+    let arranged: HashMap<_, _> = resolved
         .iter()
         .flat_map(|manifest| &manifest.surfaces)
-        .filter(|surface| surface.replaced)
-        .map(|surface| surface.id.clone())
+        .filter(|surface| surface.owner.is_application())
+        .map(|surface| {
+            (
+                surface.id.clone(),
+                (surface.replaced, RuntimeUiPlacement::of(surface)),
+            )
+        })
         .collect();
     let mut retained = HashSet::new();
     for (entity, surface) in &roots {
         if keep_application
             && surface.owner.is_application()
-            && surface.replaced == replaced.contains(&surface.layout_id)
+            && arranged
+                .get(&surface.layout_id)
+                .is_none_or(|(replaced, placement)| {
+                    surface.replaced == *replaced && surface.placement == *placement
+                })
         {
             retained.insert(surface.layout_id.as_str());
         } else {

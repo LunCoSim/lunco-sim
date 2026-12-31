@@ -13,6 +13,7 @@
 
 use bevy::math::DVec3;
 use bevy::prelude::*;
+use bevy::tasks::AsyncComputeTaskPool;
 use celestial_core::matrix::Vector3;
 use celestial_ephemeris::{earth::Vsop2013Earth, moon::ElpMpp02Moon, planets::Vsop2013Emb};
 use celestial_time::julian::JulianDate;
@@ -21,7 +22,7 @@ use lunco_celestial::ephemeris_id::{EARTH, EARTH_MOON_BARYCENTER, MOON, SUN};
 use lunco_celestial::frames::{EclipticAu, IcrfAu};
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// The place [`sun_azimuth_elevation_deg`] is asked about.
 pub use lunco_celestial::Geodetic;
@@ -83,10 +84,40 @@ impl EpochPositionCache {
     }
 }
 
-/// Concrete implementation of the analytic [`EphemerisProvider`].
-pub struct CelestialEphemerisProvider {
+/// The two series that every position is made of.
+struct Series {
     emb: Vsop2013Emb,
     moon: ElpMpp02Moon,
+}
+
+impl Series {
+    fn emb(&self, epoch_jd: f64) -> Option<Vector3> {
+        self.emb.heliocentric_position(&tdb(epoch_jd)).ok()
+    }
+
+    fn moon(&self, epoch_jd: f64) -> Option<Vector3> {
+        let _span = bevy::log::info_span!("celestial_ephemeris_elp_mpp02").entered();
+        self.moon.geocentric_position(&tdb(epoch_jd)).ok()
+    }
+}
+
+fn tdb(epoch_jd: f64) -> TDB {
+    TDB::from_julian_date(JulianDate::new(epoch_jd, 0.0))
+}
+
+/// The series at an announced epoch. Whoever needs a value first evaluates it: the thread
+/// that prepares it, or the caller if that thread has not come to it. The other one waits.
+struct AnticipatedEpoch {
+    epoch_jd: f64,
+    emb: OnceLock<Option<Vector3>>,
+    moon: OnceLock<Option<Vector3>>,
+}
+
+/// Concrete implementation of the analytic [`EphemerisProvider`].
+pub struct CelestialEphemerisProvider {
+    series: Arc<Series>,
+    /// The epoch announced last.
+    anticipated: Mutex<Option<Arc<AnticipatedEpoch>>>,
     /// Parent relationships from the canonical body catalog.
     parents: HashMap<i32, i32>,
     /// Same-epoch consumers share ELP/MPP02 and VSOP evaluations.
@@ -106,8 +137,11 @@ impl CelestialEphemerisProvider {
     /// Build the analytic provider with the canonical body's parent tree.
     pub fn new() -> Self {
         Self {
-            emb: Vsop2013Emb,
-            moon: ElpMpp02Moon::new(),
+            series: Arc::new(Series {
+                emb: Vsop2013Emb,
+                moon: ElpMpp02Moon::new(),
+            }),
+            anticipated: Mutex::default(),
             parents: parents_from_registry(),
             position_cache: Mutex::default(),
         }
@@ -234,6 +268,29 @@ mod position_cache_tests {
     }
 
     #[test]
+    fn an_anticipated_epoch_gives_the_same_bits() {
+        AsyncComputeTaskPool::get_or_init(|| bevy::tasks::TaskPool::new());
+        let bits = |provider: &CelestialEphemerisProvider, epoch| {
+            [EARTH_MOON_BARYCENTER, EARTH, MOON].map(|body| {
+                let position = provider.position(body, epoch).unwrap().raw();
+                position.to_array().map(f64::to_bits)
+            })
+        };
+        let anticipating = CelestialEphemerisProvider::new();
+        for step in 0..32 {
+            let epoch = 2_461_395.5 + f64::from(step) / 5_184_000.0;
+            anticipating.anticipate(epoch + 1.0 / 5_184_000.0);
+            if step % 4 == 0 {
+                anticipating.anticipate(epoch);
+            }
+            assert_eq!(
+                bits(&anticipating, epoch),
+                bits(&CelestialEphemerisProvider::new(), epoch)
+            );
+        }
+    }
+
+    #[test]
     fn native_epoch_ranges_remain_independent() {
         let provider = CelestialEphemerisProvider::new();
         for epoch in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -258,7 +315,7 @@ mod position_cache_tests {
         let epochs = (0..256)
             .map(|sample| 2_461_395.5 + f64::from(sample) / 86_400.0)
             .collect::<Vec<_>>();
-        let emb_read = |tdb: &TDB| provider.emb_heliocentric(tdb);
+        let emb_read = |tdb: &TDB| Vsop2013Emb.heliocentric_position(tdb).ok();
         let earth_read = |tdb: &TDB| earth.heliocentric_position(tdb).ok();
         for (name, read) in [
             ("emb", &emb_read as &dyn Fn(&TDB) -> Option<Vector3>),
@@ -276,8 +333,7 @@ mod position_cache_tests {
         }
         let began = std::time::Instant::now();
         for &epoch in &epochs {
-            let tdb = TDB::from_julian_date(JulianDate::new(epoch, 0.0));
-            let _ = std::hint::black_box(provider.moon_geocentric_icrs_au(&tdb).unwrap());
+            let _ = std::hint::black_box(provider.moon_geocentric_icrs_au(epoch).unwrap());
         }
         println!(
             "NATIVE_EPHEMERIS owner=moon samples=256 elapsed_ns={}",
@@ -412,14 +468,26 @@ pub fn equatorial_to_ecliptic(p: IcrfAu) -> EclipticAu {
 }
 
 impl CelestialEphemerisProvider {
+    fn anticipated(&self, epoch_jd: f64) -> Option<Arc<AnticipatedEpoch>> {
+        self.anticipated
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .filter(|next| next.epoch_jd.to_bits() == epoch_jd.to_bits())
+    }
+
     /// Return no position when the analytical library cannot evaluate this epoch.
-    fn emb_heliocentric(&self, tdb: &TDB) -> Option<Vector3> {
-        self.emb.heliocentric_position(tdb).ok().or_else(|| {
+    fn emb_heliocentric(&self, epoch_jd: f64) -> Option<Vector3> {
+        let position = match self.anticipated(epoch_jd) {
+            Some(next) => *next.emb.get_or_init(|| self.series.emb(epoch_jd)),
+            None => self.series.emb(epoch_jd),
+        };
+        if position.is_none() {
             bevy::log::warn_once!(
                 "[ephemeris] VSOP2013 EMB evaluation failed — Earth and Moon will not be placed."
             );
-            None
-        })
+        }
+        position
     }
 
     fn earth_heliocentric(emb: Vector3, moon: Vector3) -> Option<Vector3> {
@@ -431,14 +499,17 @@ impl CelestialEphemerisProvider {
         })
     }
 
-    fn moon_geocentric_icrs_au(&self, tdb: &TDB) -> Option<Vector3> {
-        let _span = bevy::log::info_span!("celestial_ephemeris_elp_mpp02").entered();
-        self.moon.geocentric_position(tdb).ok().or_else(|| {
+    fn moon_geocentric_icrs_au(&self, epoch_jd: f64) -> Option<Vector3> {
+        let position = match self.anticipated(epoch_jd) {
+            Some(next) => *next.moon.get_or_init(|| self.series.moon(epoch_jd)),
+            None => self.series.moon(epoch_jd),
+        };
+        if position.is_none() {
             bevy::log::warn_once!(
                 "[ephemeris] ELP/MPP02 Moon evaluation failed — the Moon will not be placed."
             );
-            None
-        })
+        }
+        position
     }
 }
 
@@ -463,6 +534,31 @@ impl EphemerisProvider for CelestialEphemerisProvider {
         })
     }
 
+    fn anticipate(&self, epoch_jd: f64) {
+        let Some(pool) = AsyncComputeTaskPool::try_get().filter(|pool| pool.thread_num() > 0)
+        else {
+            return;
+        };
+        if !epoch_jd.is_finite() || self.anticipated(epoch_jd).is_some() {
+            return;
+        }
+        let next = Arc::new(AnticipatedEpoch {
+            epoch_jd,
+            emb: OnceLock::new(),
+            moon: OnceLock::new(),
+        });
+        *self
+            .anticipated
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(next.clone());
+        let series = self.series.clone();
+        pool.spawn(async move {
+            next.emb.get_or_init(|| series.emb(epoch_jd));
+            next.moon.get_or_init(|| series.moon(epoch_jd));
+        })
+        .detach();
+    }
+
     fn maximum_angular_rate_rad_per_day(&self) -> f64 {
         std::f64::consts::TAU / 27.321_661
     }
@@ -476,13 +572,10 @@ impl CelestialEphemerisProvider {
         cache: &mut EpochPositionCache,
     ) -> Option<EclipticAu> {
         let _span = bevy::log::info_span!("celestial_ephemeris_position", body_id).entered();
-        let julian = JulianDate::new(epoch_jd, 0.0);
-        let tdb = TDB::from_julian_date(julian);
-
         match body_id {
             EARTH_MOON_BARYCENTER => {
                 let p = cache.heliocentric_or_evaluate(EARTH_MOON_BARYCENTER, || {
-                    self.emb_heliocentric(&tdb)
+                    self.emb_heliocentric(epoch_jd)
                 })?;
                 Some(equatorial_to_ecliptic(IcrfAu::new(DVec3::new(
                     p.x, p.y, p.z,
@@ -490,10 +583,10 @@ impl CelestialEphemerisProvider {
             }
             EARTH => {
                 let p_emb = cache.heliocentric_or_evaluate(EARTH_MOON_BARYCENTER, || {
-                    self.emb_heliocentric(&tdb)
+                    self.emb_heliocentric(epoch_jd)
                 })?;
                 let p_m_geo =
-                    cache.geocentric_moon_or_evaluate(|| self.moon_geocentric_icrs_au(&tdb))?;
+                    cache.geocentric_moon_or_evaluate(|| self.moon_geocentric_icrs_au(epoch_jd))?;
                 let p_earth = cache
                     .heliocentric_or_evaluate(EARTH, || Self::earth_heliocentric(p_emb, p_m_geo))?;
                 Some(equatorial_to_ecliptic(IcrfAu::new(DVec3::new(
@@ -504,13 +597,13 @@ impl CelestialEphemerisProvider {
             }
             MOON => {
                 let p_m_geo =
-                    cache.geocentric_moon_or_evaluate(|| self.moon_geocentric_icrs_au(&tdb))?;
+                    cache.geocentric_moon_or_evaluate(|| self.moon_geocentric_icrs_au(epoch_jd))?;
                 let p_m_geo_au = equatorial_to_ecliptic(IcrfAu::new(DVec3::new(
                     p_m_geo.x, p_m_geo.y, p_m_geo.z,
                 )));
 
                 let p_emb = cache.heliocentric_or_evaluate(EARTH_MOON_BARYCENTER, || {
-                    self.emb_heliocentric(&tdb)
+                    self.emb_heliocentric(epoch_jd)
                 })?;
                 let p_earth = cache
                     .heliocentric_or_evaluate(EARTH, || Self::earth_heliocentric(p_emb, p_m_geo))?;

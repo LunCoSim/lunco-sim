@@ -1229,9 +1229,10 @@ fn on_server_disconnected(
     mut registry: ResMut<SessionRegistry>,
     mut profiles: ResMut<SessionProfiles>,
     mut rbac: ResMut<lunco_core_session::SessionRbac>,
-    (mut dedup, mut buffered): (
+    (mut dedup, mut buffered, mut wallets): (
         ResMut<lunco_networking_sync::sync::SyncDedup>,
         ResMut<lunco_core_session::BufferedClientInputs>,
+        ResMut<lunco_core_session::SessionWallets>,
     ),
     mut assigned: ResMut<AssignedSessions>,
     (mut view_centers, mut followers): (
@@ -1283,6 +1284,7 @@ fn on_server_disconnected(
     commands.trigger(change);
     profiles.profiles.remove(&session.0);
     rbac.sessions.remove(&session.0);
+    wallets.forget(session);
     dedup.forget(session);
     buffered.forget_session(session);
     // Drop AOI bookkeeping so neither map leaks across reconnects (a fresh

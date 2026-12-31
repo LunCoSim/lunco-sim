@@ -271,6 +271,8 @@ and write the limits in the Twin's
   not declare one unique class" when the asset library provides the same
   qualified name. Open it by qualified name, which gives an editable copy, and
   use the short class name from `ListCompileCandidates`.
+- **`delay()` is slow in a live scene**, and slower the longer the scene runs. Sample the
+  value into a ring and look it up, as `LunCo.Acoustics.past` does.
 - **One `when` per unit.** Several `when sample` blocks in one unit with
   different periods make the order of effects hard to see. Use one clock and
   count steps (as `SampledSensor` does with `age`).

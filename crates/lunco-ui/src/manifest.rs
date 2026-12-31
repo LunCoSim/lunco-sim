@@ -18,6 +18,10 @@ pub struct RuntimeUiManifest {
     /// Built-in surfaces, by id, that a Twin still shows in `replace` mode.
     #[serde(default)]
     pub(crate) keep: Vec<String>,
+    /// Where a Twin puts `essential` surfaces of the application, by id, so that
+    /// they do not cover its own.
+    #[serde(default)]
+    pub(crate) place: BTreeMap<String, RuntimeUiPlacementDefinition>,
     #[serde(default)]
     pub surfaces: Vec<RuntimeUiSurfaceDefinition>,
 }
@@ -68,6 +72,9 @@ pub(crate) enum RuntimeUiMode {
     /// what is `essential`.
     Replace,
 }
+
+/// Smallest area, in logical pixels, that a Twin may give an `essential` surface.
+const LEAST_ESSENTIAL_SIZE: [f32; 2] = [240.0, 80.0];
 
 /// Ownership of the authored surface and its interaction context.
 #[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -929,6 +936,7 @@ impl RuntimeUiManifest {
             ));
         }
         self.mode = layer.mode;
+        self.place_essential(&layer.place)?;
         for surface in &layer.surfaces {
             if surface.owner.is_application() || surface.built_in_hud || surface.essential {
                 return Err(format!(
@@ -968,6 +976,38 @@ impl RuntimeUiManifest {
             }
         }
         self.validate()
+    }
+
+    /// Move what the user must not miss to where the Twin has room for it. It stays
+    /// large enough to read, and the renderer keeps it inside the window.
+    fn place_essential(
+        &mut self,
+        place: &BTreeMap<String, RuntimeUiPlacementDefinition>,
+    ) -> Result<(), String> {
+        for (id, placement) in place {
+            let Some(surface) = self
+                .surfaces
+                .iter_mut()
+                .find(|surface| surface.id == *id && surface.essential)
+            else {
+                return Err(format!(
+                    "Twin runtime UI manifest places '{id}', which is no `essential` built-in surface"
+                ));
+            };
+            let RuntimeUiPlacementDefinition::Window { width, height, .. } = placement else {
+                return Err(format!(
+                    "Twin runtime UI manifest must place '{id}' with \"mode\": \"window\""
+                ));
+            };
+            let [least_width, least_height] = LEAST_ESSENTIAL_SIZE;
+            if *width < least_width || *height < least_height {
+                return Err(format!(
+                    "Twin runtime UI manifest places '{id}' in less than {least_width} x {least_height} pixels, too small to read"
+                ));
+            }
+            surface.placement = placement.clone();
+        }
+        Ok(())
     }
 
     /// Hide the application's interface for a Twin that brings its own. The system

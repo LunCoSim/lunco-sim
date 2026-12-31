@@ -202,6 +202,10 @@ pub struct ShaderMaterial {
     /// [`ShaderKey`]. It applies only to authored gprims; procedural camera
     /// backgrounds use the fullscreen pass and have no mesh faces to cull.
     pub double_sided: bool,
+    /// The normals of the mesh are also its globe directions (see
+    /// `ShaderLook::radial_normals`). Not a bind-group resource: it selects the
+    /// vertex layout through [`ShaderKey`].
+    pub radial_normals: bool,
     /// Size of the image a marched volume is drawn into. Not a bind-group
     /// resource: [`ShaderKey`] carries it to the pipeline of a see-through volume
     /// (see `volume_resolution`).
@@ -251,6 +255,7 @@ impl Default for ShaderMaterial {
             alpha_mode: AlphaMode::Opaque,
             double_sided: false,
             volume_resolution: lunco_render::VolumeResolution::Full,
+            radial_normals: false,
         }
     }
 }
@@ -361,6 +366,8 @@ pub struct ShaderKey {
     /// The volume is drawn into a small image, one texel for a block of pixels
     /// with this side.
     volume_block: Option<u32>,
+    /// `true` → the normals are also the globe directions.
+    radial_normals: bool,
 }
 
 impl From<&ShaderMaterial> for ShaderKey {
@@ -379,6 +386,7 @@ impl From<&ShaderMaterial> for ShaderKey {
             double_sided: m.double_sided,
             volume: m.volume_stage.is_some(),
             volume_block: m.volume_resolution.block().filter(|_| reducible),
+            radial_normals: m.radial_normals,
         }
     }
 }
@@ -756,7 +764,14 @@ impl Material for ShaderMaterial {
                     ATTRIBUTE_MORPH_EDGE.at_shader_location(10),
                 ])?;
                 descriptor.vertex.buffers = vec![vertex_layout];
-            } else if layout.0.contains(ATTRIBUTE_GLOBE_DIRECTION) {
+            } else if layout.0.contains(ATTRIBUTE_GLOBE_DIRECTION)
+                || key.bind_group_data.radial_normals
+            {
+                let globe_direction = if layout.0.contains(ATTRIBUTE_GLOBE_DIRECTION) {
+                    ATTRIBUTE_GLOBE_DIRECTION
+                } else {
+                    Mesh::ATTRIBUTE_NORMAL
+                };
                 let mut attributes = vec![
                     Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
                     Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
@@ -768,7 +783,7 @@ impl Material for ShaderMaterial {
                         fragment.shader_defs.push("VERTEX_UVS_A".into());
                     }
                 }
-                attributes.push(ATTRIBUTE_GLOBE_DIRECTION.at_shader_location(11));
+                attributes.push(globe_direction.at_shader_location(11));
                 let vertex_layout = layout.0.get_layout(&attributes)?;
                 descriptor.vertex.buffers = vec![vertex_layout];
 

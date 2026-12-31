@@ -46,7 +46,7 @@ import "lunco://scripting/lib/shot_list.rhai" as shots;
 ```
 
 - **VIEWS** maps a shot name to its framing: `camera`, then `eye` or `orbit`, `look`,
-  `look_on`, `lens`.
+  `look_on`, `lens`. `shaken_by` names a model of `LunCo.Acoustics` that shakes the camera.
 - **CUTS** is a list; the first that fits is on: `view`, `steps` (the `name` of mission
   steps), `from`, `to`, `when` (port conditions).
 

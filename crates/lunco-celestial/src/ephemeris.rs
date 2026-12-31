@@ -39,6 +39,10 @@ pub trait EphemerisProvider: Send + Sync + 'static {
         None
     }
 
+    /// Announce an epoch that will be asked for soon. A provider may use this to
+    /// evaluate it on another thread. The answers must not depend on it.
+    fn anticipate(&self, _epoch_jd: f64) {}
+
     /// Heliocentric position, by walking the parent tree.
     ///
     /// A missing position anywhere in the chain yields `None`; the provider does
