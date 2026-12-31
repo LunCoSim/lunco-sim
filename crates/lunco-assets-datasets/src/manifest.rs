@@ -30,9 +30,9 @@ pub struct AssetEntry {
     /// Offer this dataset during onboarding when it is missing.
     #[serde(default)]
     pub recommended: bool,
-    /// Download without being asked when the declaration is discovered and the
-    /// artifact is missing, as a browser does for a web font. Honoured only for
-    /// an `https` URL with a pinned `sha256` (see [`AssetEntry::fetches_itself`]).
+    /// Download when the declaration is discovered and the artifact is missing,
+    /// also if no scene needs it, as a browser does for a web font. Honoured only
+    /// for an `https` URL with a pinned `sha256` (see [`AssetEntry::is_pinned`]).
     #[serde(default)]
     pub auto: bool,
     /// Download again once the installed copy is older than this many hours, for
@@ -64,16 +64,9 @@ pub struct AssetEntry {
 }
 
 impl AssetEntry {
-    /// Whether a missing artifact may be downloaded without a user request.
-    ///
-    /// Opening a Twin must not fetch unverifiable files, so `auto` alone is not
-    /// enough: the transport must be `https` and the bytes pinned.
-    pub fn fetches_itself(&self) -> bool {
-        self.auto && self.is_pinned()
-    }
-
     /// Whether the downloaded bytes can be verified: fetched over `https` and
-    /// pinned by a checksum.
+    /// pinned by a checksum. Opening a Twin must not fetch unverifiable files, so
+    /// only such a download may start without a user request.
     pub fn is_pinned(&self) -> bool {
         self.url.starts_with("https://")
             && self.sha256.as_deref().is_some_and(|hash| hash.len() == 64)
@@ -1058,17 +1051,16 @@ mod auto_tests {
     }
 
     #[test]
-    fn only_a_pinned_https_entry_fetches_itself() {
+    fn only_a_checksum_over_https_makes_a_download_verifiable() {
         let pin = "a".repeat(64);
-        let base = |auto: bool, url: &str, sha: &str| {
+        let base = |url: &str, sha: &str| {
             entry(&format!(
-                "name = \"f\"\nurl = \"{url}\"\nauto = {auto}\nsha256 = \"{sha}\""
+                "name = \"f\"\nurl = \"{url}\"\nsha256 = \"{sha}\""
             ))
-            .fetches_itself()
+            .is_pinned()
         };
-        assert!(base(true, "https://example.invalid/f.ttf", &pin));
-        assert!(!base(false, "https://example.invalid/f.ttf", &pin));
-        assert!(!base(true, "http://example.invalid/f.ttf", &pin));
-        assert!(!base(true, "https://example.invalid/f.ttf", ""));
+        assert!(base("https://example.invalid/f.ttf", &pin));
+        assert!(!base("http://example.invalid/f.ttf", &pin));
+        assert!(!base("https://example.invalid/f.ttf", ""));
     }
 }

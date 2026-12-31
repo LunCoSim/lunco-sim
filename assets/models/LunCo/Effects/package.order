@@ -4,5 +4,10 @@ tileConductivity
 CloudGrowth
 GroundCloud
 VentPuff
+VentPlume
 ColdWallFog
 VacuumDust
+CloudLumps
+cloudPuffs
+latticeNoise
+latticeMix

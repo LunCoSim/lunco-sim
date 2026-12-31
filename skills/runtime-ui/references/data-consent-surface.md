@@ -1,6 +1,6 @@
 # Dataset consent surface
 
-`asset-consent` asks for missing scene data. `startup-assets` shows desktop startup
+`asset-consent` shows the progress of the scene's data and asks for what cannot start by itself. `startup-assets` shows desktop startup
 downloads. The pipeline is in
 [asset processing](../../../docs/architecture/asset-processing.md#desktop-startup-assets).
 
@@ -10,13 +10,14 @@ downloads. The pipeline is in
   `preparation_status`, `detail`, `source_url` and actions. Rust publishes typed worker
   snapshots. Templates never read files. The Data & libraries settings page uses the
   same policy.
-- `assets/scripting/policy/startup_assets.rhai` chooses the startup datasets.
+- `assets/scripting/policy/startup_assets.rhai` chooses the startup datasets, and `dataset_start.rhai`
+  what downloads or prepares without a request.
 - Use `DatasetScope::id()` as the selector in `ListDatasets`, row actions and
   `assets::request_required`: `engine` or `twin:<source_identity>`, where a Twin with a
   UUID is `uuid-<simple-uuid>`. Never use a display label.
 - Only composed scene dependencies (`required_for_scene`) are mandatory. A dataset the
   `readiness.presentation` policy marks optional opens no prompt.
-- Dismissing the prompt keeps the scene held and starts no transfer. Work continues in
+- Dismissing the prompt keeps the scene held and neither starts nor stops a transfer. Work continues in
   the background and completion stays visible. A manual pause must survive. Another
   scene can still be opened; the held load then ends.
 - Show phase, bytes, speed and retry. An unknown length is not zero progress. Verified

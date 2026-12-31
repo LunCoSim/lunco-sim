@@ -23,7 +23,7 @@ rg -n "^ *(model|function|block|connector) " assets/models/LunCo   # Modelica cl
 | `Aerodynamics` | `SlenderBodyDrag`: drag of a long body at any angle, from a Mach table and cross-flow, and damping when it turns; `ControlSurfaces`: torque and force of fins or flaps; `tableValue` |
 | `Atmosphere` | `standardAtmosphere1976`, `speedOfSound1976` (-5 to 120 km); `marsAtmosphere`, `marsSpeedOfSound` (0 to 60 km); `windPowerLaw`. A height outside the range stops the run |
 | `Comms` | `CommsLink` (Friis budget and telemetry queue), `Transmitter`, `AntennaGain`, `BoundedDataStore`, `DataBuffer` |
-| `Effects` | State that the volume shaders draw; no force on anything. `EntryShockLayer`, `HeatShieldTile`, `CloudGrowth`, `GroundCloud`, `VentPuff`, `ColdWallFog`, `VacuumDust` |
+| `Effects` | State that the volume shaders draw; no force on anything. `EntryShockLayer`, `HeatShieldTile`, `CloudGrowth`, `GroundCloud`, `VentPuff`, `VentPlume`, `ColdWallFog`, `VacuumDust` |
 | `Electrical` | `Pin`, `Battery`, `SolarPanel`, `SolarChargeController`, `DCMotor`, `RegulatedLoad`, `EquipmentLoad`, `OnboardComputer`, `CameraPayload`, `HeadlightController`, `IdealVoltageSource` |
 | `Flight` | `PlanetFixedFlight`: a point mass in axes that turn with the planet |
 | `GNC` | `GatedLandingGuidance` (braking burn, gate, descent, cutoff), `PoweredDescentGuidance`, `GravityTurnGuidance`, `PositionPID3D`, `PropellantLimitedHop`, `LanderNavigation`, `LanderPID`, `ThrusterMapper`; `PIDAxis` and `AccelerationLimiter` as blocks |
@@ -66,7 +66,7 @@ rg -n "^ *(model|function|block|connector) " assets/models/LunCo   # Modelica cl
 | `cameras/` | `rover_front_camera.usda`, `inspection_head.usda` (stereo housing), `lunar_surface_camera.usda`, `visual_review_camera.usda` |
 | `collision/` | `ellipsoid_hull.usda`: hidden collider for a stretched Sphere |
 | `comms/` | `antenna.usda` (fixed dish), `antenna_tracking.usda` (two-axis), `radio.usda`, `wifi_radio.usda`, `ground_station.usda`, `link_beam.usda` |
-| `environment/` | Sky: `catalogue_sky.usda` (NASA star maps; needs the `engine/celestial/stars` dataset), `starfield_sky.usda` (procedural). Air and dust: `entry_glow.usda`, `ground_cloud.usda`, `vent_puff.usda`, `tank_fog.usda`, `vacuum_dust.usda` (dust that engines blow off airless ground). Signals: `probe.usda` |
+| `environment/` | Sky: `catalogue_sky.usda` (NASA star maps; needs the `engine/celestial/stars` dataset), `starfield_sky.usda` (procedural). Air and dust: `entry_glow.usda`, `ground_cloud.usda`, `vent_puff.usda`, `vent_plume.usda` (a vent in wind or on a flying hull), `tank_fog.usda`, `vacuum_dust.usda` (dust that engines blow off airless ground). Signals: `probe.usda` |
 | `gnc/` | `descent_guidance.usda`, `position_pid_guidance.usda`, `propellant_limited_hop.usda`, `landing_target.usda`, `sun_sensor.usda` |
 | `interfaces/` | `single_precision.usda`, `double_precision.usda` |
 | `lights/` | `headlight.usda` with `headlight_controller.usda` |

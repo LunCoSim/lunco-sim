@@ -102,5 +102,6 @@ def Xform "TankFog" (
         double inputs:drift_phase_sin.connect = </TankFog/Fog.outputs:drift_phase_sin>
         custom double inputs:drift_phase_cos
         double inputs:drift_phase_cos.connect = </TankFog/Fog.outputs:drift_phase_cos>
+        double lunco:surface:volumeResolution = 0.5
     }
 }

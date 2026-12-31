@@ -1717,7 +1717,7 @@ dependencies = [
 [[package]]
 name = "bevy_flair_css_parser"
 version = "0.9.0"
-source = "git+https://github.com/LunCoSim/bevy_flair?rev=9e8601ecbbee28b7b965400c2b7067a59aa87f57#9e8601ecbbee28b7b965400c2b7067a59aa87f57"
+source = "git+https://github.com/LunCoSim/bevy_flair?rev=747e715770b7addf0b85ada02956e6b9e88855dc#747e715770b7addf0b85ada02956e6b9e88855dc"
 dependencies = [
  "ariadne",
  "bevy_app",
@@ -1749,7 +1749,7 @@ dependencies = [
 [[package]]
 name = "bevy_flair_style"
 version = "0.9.0"
-source = "git+https://github.com/LunCoSim/bevy_flair?rev=9e8601ecbbee28b7b965400c2b7067a59aa87f57#9e8601ecbbee28b7b965400c2b7067a59aa87f57"
+source = "git+https://github.com/LunCoSim/bevy_flair?rev=747e715770b7addf0b85ada02956e6b9e88855dc#747e715770b7addf0b85ada02956e6b9e88855dc"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -9728,7 +9728,9 @@ dependencies = [
  "rumoca-core",
  "rumoca-eval-dae",
  "rumoca-ir-dae",
+ "rumoca-ir-solve",
  "rumoca-sim",
+ "rumoca-solver",
  "workspace-hack",
 ]
 
@@ -10389,6 +10391,7 @@ dependencies = [
  "lunco-cosim-core",
  "lunco-doc",
  "lunco-doc-bevy",
+ "lunco-hash",
  "lunco-hooks",
  "lunco-luncosim-core",
  "lunco-luncosim-edit-ui",

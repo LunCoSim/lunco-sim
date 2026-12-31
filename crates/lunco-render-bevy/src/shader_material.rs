@@ -79,6 +79,7 @@ use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
+use crate::volume_grid::GRID_BINDING;
 use lunco_materials::dyn_params::{self, ParamSchema, ParamValue, shader_capabilities};
 use lunco_materials::{
     ATTRIBUTE_GLOBE_DIRECTION, ATTRIBUTE_MORPH_EDGE, ATTRIBUTE_MORPH_NORMAL,
@@ -165,6 +166,9 @@ pub struct ShaderMaterial {
     /// shader (`volume_stage`). It drives the pipeline; the schema and the
     /// parameters stay those of `shader`.
     pub volume_stage: Option<Handle<Shader>>,
+    /// The texture that holds the grid of a volume shader that declares one. The
+    /// renderer gives and fills it (`volume_grid`).
+    pub volume_grid: Option<Handle<Image>>,
     /// Optional per-instance **vertex** shader (e.g. the CDLOD geomorph). Like
     /// [`shader`](Self::shader) it drives pipeline specialization, not the bind
     /// group. When `Some`, [`specialize`](Self::specialize) swaps
@@ -243,6 +247,7 @@ impl Default for ShaderMaterial {
             terrain_relief_map: None,
             shader: Handle::default(),
             volume_stage: None,
+            volume_grid: None,
             vertex_shader: None,
             vertex_lod_morph: false,
             schema: empty_schema_arc(),
@@ -429,7 +434,7 @@ fn validate_filterable_image(
 /// and `WEBGL2` removes the layers that read them. A shader cannot load the
 /// scene's depth either, so there the near side of a volume draws it and the depth
 /// test decides: a solid part inside does not cut it, and a camera inside sees none.
-const WEBGL: bool = cfg!(target_arch = "wasm32");
+pub(crate) const WEBGL: bool = cfg!(target_arch = "wasm32");
 
 // One table supplies both the layout and the texture resources.
 // Binding, material field, filterable, left out with WebGL.
@@ -533,6 +538,16 @@ impl AsBindGroup for ShaderMaterial {
             };
         }
         material_textures!(bind_textures);
+        if !WEBGL {
+            let grid = image_for_binding(self.volume_grid.as_ref(), images, &fallback.d3)?;
+            output.binding_resources.push((
+                GRID_BINDING,
+                UnpreparedBindingResource::TextureView(
+                    TextureViewDimension::D3,
+                    grid.texture_view.clone(),
+                ),
+            ));
+        }
         let profiles = samplers.entry(quality.0).or_insert_with(|| {
             SAMPLER_PROFILES.map(|(_, repeat_u, repeat_v, anisotropic)| {
                 use bevy::image::{ImageAddressMode, ImageSamplerDescriptor};
@@ -607,6 +622,18 @@ impl AsBindGroup for ShaderMaterial {
             };
         }
         material_textures!(texture_layout);
+        if !WEBGL {
+            entries.push(BindGroupLayoutEntry {
+                binding: GRID_BINDING,
+                visibility: ShaderStages::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: TextureViewDimension::D3,
+                    multisampled: false,
+                },
+                count: None,
+            });
+        }
         entries.extend(
             SAMPLER_PROFILES
                 .iter()

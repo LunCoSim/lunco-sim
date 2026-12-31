@@ -1,0 +1,100 @@
+#usda 1.0
+(
+    defaultPrim = "VentPlume"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "VentPlume" (
+    doc = "Cold gas from a vent in damp air: a white plume that the passing air bends and thins out. Place it at the vent, +Y out of it. Connect flow_kgs and the stream of Plume, and the air's temperature, humidity and pressure if they are not those of a warm day at sea level. On the side of a hull with its long axis on Y, set on_hull to 1 and around_deg to the place round the hull from +X towards +Z, give the stream in the hull's axes, and rotate this prim by (180 - around_deg, 0, 90) degrees. Without air there is no fog: use cold_gas_jet.usda there. Another size needs bound_m and top_m of the Shader, and of Bound the radius bound_m, the height top_m and the offset top_m/2. Bound is never scaled."
+    kind = "component"
+)
+{
+    def Scope "Plume" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Effects/VentPlume.mo@
+        custom double parameters:on_hull = 0.0
+        custom double parameters:around_deg = 0.0
+        custom double inputs:flow_kgs = 0.0
+        custom double inputs:air_k = 295.15
+        custom double inputs:humidity = 0.65
+        custom double inputs:air_pressure_pa = 101325.0
+        custom double inputs:stream_x = 0.0
+        custom double inputs:stream_y = 0.0
+        custom double inputs:stream_z = 0.0
+        custom double outputs:fog_per_m = 0.0
+        custom double outputs:thin = 0.0
+        custom double outputs:push_per_m = 0.0
+        custom double outputs:sweep_per_m2 = 0.0
+        custom double outputs:bend_m = 0.0
+        custom double outputs:lee_x = 0.0
+        custom double outputs:lee_z = 0.0
+        custom double outputs:way_sin = 0.0
+        custom double outputs:way_cos = 0.0
+    }
+    def Scope "Looks"
+    {
+        def Material "Gas"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </VentPlume/Looks/Gas/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                custom asset info:wesl:sourceAsset = @lunco://shaders/vent_plume.wesl@
+                custom float inputs:fog_per_m = 0.0
+                custom float inputs:thin = 0.032999999821186066
+                custom float inputs:push_per_m = 5.0
+                custom float inputs:sweep_per_m2 = 0.0
+                custom float inputs:bend_m = 200.0
+                custom float inputs:lee_x = 1.0
+                custom float inputs:lee_z = 0.0
+                custom float inputs:way_sin = 0.0
+                custom float inputs:way_cos = 1.0
+                custom float inputs:bound_m = 24.0
+                custom float inputs:top_m = 16.0
+                custom float inputs:vent_m = 0.25
+                custom float inputs:widen = 0.15000000596046448
+                custom float inputs:steps = 72.0
+                custom float inputs:asymmetry = 0.8500000238418579
+                custom token outputs:volume = ""
+            }
+        }
+    }
+    def Cylinder "Bound" (
+        prepend apiSchemas = ["MaterialBindingAPI", "LunCoSurfaceAPI"]
+    )
+    {
+        uniform bool doubleSided = true
+        uniform token axis = "Y"
+        double radius = 24.0
+        double height = 16.0
+        float3[] extent = [(-24.0, -8.0, -24.0), (24.0, 8.0, 24.0)]
+        custom double3 xformOp:translate = (0.0, 8.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform token purpose = "render"
+        custom bool primvars:doNotCastShadows = true
+        custom rel material:binding = </VentPlume/Looks/Gas>
+        custom double inputs:fog_per_m
+        double inputs:fog_per_m.connect = </VentPlume/Plume.outputs:fog_per_m>
+        custom double inputs:thin
+        double inputs:thin.connect = </VentPlume/Plume.outputs:thin>
+        custom double inputs:push_per_m
+        double inputs:push_per_m.connect = </VentPlume/Plume.outputs:push_per_m>
+        custom double inputs:sweep_per_m2
+        double inputs:sweep_per_m2.connect = </VentPlume/Plume.outputs:sweep_per_m2>
+        custom double inputs:bend_m
+        double inputs:bend_m.connect = </VentPlume/Plume.outputs:bend_m>
+        custom double inputs:lee_x
+        double inputs:lee_x.connect = </VentPlume/Plume.outputs:lee_x>
+        custom double inputs:lee_z
+        double inputs:lee_z.connect = </VentPlume/Plume.outputs:lee_z>
+        custom double inputs:way_sin
+        double inputs:way_sin.connect = </VentPlume/Plume.outputs:way_sin>
+        custom double inputs:way_cos
+        double inputs:way_cos.connect = </VentPlume/Plume.outputs:way_cos>
+    }
+}

@@ -270,7 +270,7 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-modelica-library`** | Installed source libraries: root setting, parsed bundles, browser fetch, the worker bridge. |
 | **`lunco-modelica-source-roots`** | Twin and workspace source roots, loaded on demand (`LoadSourceRoot`). |
 | **`lunco-modelica-compiler`** | `ModelicaCompiler`: the Rumoca session, source admission, reachable-DAE compile, diagnostics. No Bevy. |
-| **`lunco-modelica-solver`** | Solver registration, options and live sessions. |
+| **`lunco-modelica-solver`** | Solver registration, options and live sessions; `shader_function` makes a WESL module of a Modelica model. |
 | **`lunco-modelica-worker`** | The worker engine: compile actor, live sessions, DAE cache, `ModelicaWorkerLimits`, and the Bevy co-simulation bridge. |
 | **`lunco-modelica-execution`** | Assembles workers for native and web. Binaries `lunica_worker`, `modelica_run`, `modelica_tester`. |
 | **`lunco-modelica-runner`** | `ModelicaRunner`: the `ExperimentRunner` for Modelica. |

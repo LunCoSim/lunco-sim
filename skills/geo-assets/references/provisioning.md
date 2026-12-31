@@ -5,15 +5,17 @@ Contracts: [publication](../../../docs/architecture/asset-processing.md#publicat
 
 ## How it works
 
-- Opening a Twin reads its manifest. Scene data downloads only after the user agrees in the dialog or
-  a command asks. Entries with `auto = true` and a pinned hash download by themselves.
+- Opening a Twin reads its manifest. What the scene needs downloads by itself if each file has
+  `https` and a `sha256`; so declare the hash. Without it the dialog waits for the user. `auto = true` also
+  downloads what no scene needs. Files that are downloaded and not prepared are prepared at the next start.
+  Failed or cancelled work waits for the user. The rule is `assets/scripting/policy/dataset_start.rhai`.
 - The composed USD decides what a scene needs. Do not add a second list to a manifest.
   `recommended` only orders optional content. `ListDatasets.required_for_scene` shows the result.
 - Missing required data holds the simulation while the interface stays usable. Closing the dialog
   releases nothing. When the data arrives the terrain continues by itself, and the user's own pause
   stays.
 - A USD layer can be a dataset too, for example binary CAD geometry that is not kept in Git: set
-  `dest` to the path that the scene references, with `auto = true` and `sha256`. The first opening waits
+  `dest` to the path that the scene references, with `sha256`. The first opening waits
   for it and shows the progress.
 - Code that chooses a URI while it runs calls `assets::require(uri)`. The reply means accepted, not
   ready: use the data after `DATASET_INSTALLED`, through its normal loader.

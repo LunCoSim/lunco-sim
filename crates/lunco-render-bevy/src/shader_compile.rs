@@ -8,6 +8,7 @@
 //! pipeline, and `luncosim --validate` to check a shader without a GPU.
 
 use crate::traced_functions::check_traced_functions;
+use crate::volume_grid::{grid_definitions, grid_shader};
 use crate::volume_stage::{VOLUME_STAGE_SHADER, compile_stage, volume_stage};
 use bevy::asset::AssetId;
 use bevy::platform::collections::{HashMap, HashSet};
@@ -365,8 +366,8 @@ pub fn check_shaders(
         .collect()
 }
 
-/// Compile what the pipeline of a shader's prim runs: for a volume shader, the
-/// stage that the renderer makes from it.
+/// Compile what the pipelines of a shader's prim run: for a volume shader, the
+/// stage and the grid that the renderer makes from it.
 fn compile_picture(
     library: &mut ShaderLibrary,
     assets: &mut bevy::asset::Assets<Shader>,
@@ -387,7 +388,14 @@ fn compile_picture(
             .ok_or_else(|| format!("{}: a volume shader is a .wesl file", shader.path))?;
         let stage_id = assets.add(stage.clone()).id();
         library.insert(stage_id, stage);
-        compile_stage(library, stage_id, definitions, shader)
+        compile_stage(library, stage_id, definitions, shader).and_then(|()| {
+            let Some((grid, _)) = grid_shader(shader) else {
+                return Ok(());
+            };
+            let grid_id = assets.add(grid.clone()).id();
+            library.insert(grid_id, grid);
+            compile_stage(library, grid_id, &grid_definitions(), shader)
+        })
     } else {
         library.compile(id, definitions)
     };
