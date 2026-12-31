@@ -25,19 +25,15 @@ allowed for lookups and for work whose result does not depend on order. The code
 | A2 | Avian `solver/xpbd/articulated.rs` | rows of the articulated system and its contacts |
 | A3 | Avian `solver/islands/sleeping.rs` | which island splits when two have slept equally long |
 | A4 | `crates/lunco-physics/src/assembly.rs` | members of an assembly and the order of its mass sums |
-| A5 | `crates/lunco-physics/src/escape.rs` | joints and bodies in the escape check |
-| A6 | `crates/lunco-physics/src/readiness.rs` | the order in which roots and bodies are admitted |
-| A7 | `crates/lunco-fmi/src/runtime.rs` | the order in which FMUs are stepped |
-| A8 | `crates/lunco-cosim/src/object_pause.rs` | bodies held and released by an object pause |
-| A9 | `crates/lunco-port-core/src/ports.rs` | which of several owners of a port comes first |
-| A10 | `crates/lunco-usd-sim-cosim-api/src/shadow_inputs.rs` | the order of shadow inputs |
-| A11 | `crates/lunco-terrain-surface/src/surface_query.rs` | which surface answers when several match |
 | A12 | `crates/lunco-celestial-spatial/src/globe_collision.rs` | globes with the same ephemeris id |
 | A13 | `crates/lunco-scripting/src/scenario.rs` | scenario entities without a global identity |
 
 **Next step:** A1 and A2 first, because they act on every vehicle at every step. The fork needs a generic order
-component that LunCoSim fills from the authored identity. For A4 to A13, read each consumer first: where order does not
+component that LunCoSim fills from the authored identity. For the others, read each consumer first: where order does not
 matter, the sort may stay.
+
+Measured with `--state-trace` and `--entity-seed`: `multi_rover_stress_4` differs from step 59 when the entities have
+other numbers.
 
 ## B. Order that follows insertion or ties
 
@@ -63,6 +59,7 @@ Thread count is not a source by itself: the broad and narrow phases combine thre
 | # | Place | What can differ | Wanted |
 |---|---|---|---|
 | D1 | `make_id_53` (`crates/lunco-id/src/lib.rs`), `allocate_authoritative` (`crates/lunco-core/src/lib.rs`) | an entity without an authored source gets an id from the clock and random bits. A sort by `GlobalEntityId` and Rhai random values follow it | take the id from the source or from the ordered spawn command |
+| D4 | `PhysicsOrderKey` (`crates/lunco-usd-avian/src/lib.rs`) | the key of a referenced body contains the id of its Twin, which is drawn anew for a scene opened by path. With several such Twins open, their order differs between processes | order Twins by an authored name |
 | D2 | `crates/lunco-usd-sim-celestial/src/lib.rs` | a scene without a root epoch starts at the computer's UTC | author the epoch in a scene used for comparison; `epoch-api-missing-time` reports a missing value |
 | D3 | `wall_dt_s`, `wall_elapsed_s` (`crates/lunco-scripting-bridge-time/src/lib.rs`) | a script on the simulation clock can decide by wall time | block it, or report it with a lint rule |
 
@@ -78,14 +75,13 @@ Thread count is not a source by itself: the broad and narrow phases combine thre
 
 ## Missing tests, in order of value
 
-1. A state hash for each tick, so that a failure names the first tick and body.
-2. Two processes on one computer, compared exactly, without a stored reference.
-3. Another entity numbering: spawn and remove entities before the scene loads (A, B1).
-4. A second load in one process gives the trace of the first.
-5. A shuffled order must make the gate fail. Without it, a pass does not show that the gate sees disorder.
-6. A wheel on the seam of two colliders, spawned in both orders (B2, B3).
-7. Snapshot and restore against a continuous run.
-8. Other domains: regolith, a rocket with plume, many sleeping bodies, an FMU. The references cover rigid rovers on
+1. A gate that compares the `--state-trace` of two processes on one computer.
+2. A gate that repeats it with `--entity-seed` (A, B1).
+3. A second load in one process gives the trace of the first.
+4. A shuffled order must make the gate fail. Without it, a pass does not show that the gate sees disorder.
+5. A wheel on the seam of two colliders, spawned in both orders (B2, B3).
+6. Snapshot and restore against a continuous run.
+7. Other domains: regolith, a rocket with plume, many sleeping bodies, an FMU. The references cover rigid rovers on
    flat ground only.
-9. `scripts/test-deterministic-physics-profiles.sh` (ten profiles) in a workflow. None runs it.
-10. A source check for new `to_bits` sorts, unordered map iteration and wall-clock reads in simulation crates.
+8. `scripts/test-deterministic-physics-profiles.sh` (ten profiles) in a workflow. None runs it.
+9. A source check for new `to_bits` sorts, unordered map iteration and wall-clock reads in simulation crates.

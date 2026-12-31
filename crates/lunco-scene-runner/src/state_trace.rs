@@ -52,6 +52,17 @@ pub(crate) fn install(app: &mut App, output: PathBuf) {
     );
 }
 
+/// The key of a body without the id of its Twin, which every process draws anew.
+fn scene_name(key: &str) -> String {
+    let mut parts = key.split("twin://");
+    let mut name = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        name.push_str("twin:/");
+        name.push_str(part.find('/').map_or("", |end| &part[end..]));
+    }
+    name
+}
+
 fn record_step(
     mut trace: ResMut<StateTrace>,
     tick: Res<lunco_core_runtime::SimTick>,
@@ -68,7 +79,7 @@ fn record_step(
         return;
     }
     trace.last_tick = tick.0;
-    let mut rows: Vec<(&str, u64)> = bodies
+    let mut rows: Vec<(String, u64)> = bodies
         .iter()
         .filter(|(body, ..)| body.is_dynamic())
         .map(|(_, key, position, rotation, linear, angular)| {
@@ -83,7 +94,7 @@ fn record_step(
                 hash.write_u64(value.to_bits().into());
             }
             (
-                key.map_or("(no order key)", |key| key.0.as_str()),
+                key.map_or_else(|| "(no order key)".to_owned(), |key| scene_name(&key.0)),
                 hash.finish(),
             )
         })
@@ -113,6 +124,14 @@ pub(crate) fn write(world: &World) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_body_has_one_name_in_every_process() {
+        let named = |id: &str| scene_name(&format!("21:twin://{id}/a.usda4:/Car|/Car/Wheel"));
+        assert_eq!(named("0f"), named("a7"));
+        assert_eq!(named("0f"), "21:twin://a.usda4:/Car|/Car/Wheel");
+        assert_eq!(scene_name("|/Car"), "|/Car");
+    }
 
     #[test]
     fn a_seed_gives_new_entities_other_numbers_and_repeats_them() {
