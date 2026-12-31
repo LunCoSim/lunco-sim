@@ -19629,6 +19629,7 @@ dependencies = [
  "stable_deref_trait",
  "strict-num",
  "subtle",
+ "syn 1.0.109",
  "syn 2.0.118",
  "syn 3.0.8",
  "textwrap",
