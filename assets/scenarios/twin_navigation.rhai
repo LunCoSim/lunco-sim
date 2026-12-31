@@ -18,6 +18,9 @@
 // autopilot_target_x/z) gets one waypoint and its Modelica law drives it; one without them is driven toward the point
 // by the generic navigation bridge (nav_to) each tick. A vehicle with neither takes no orders and says so.
 //
+// The simple interface has one button for all of this: it drives the selected vehicle, or the nearest rover that nobody
+// has, and while driving it leaves the vehicle.
+//
 // In a network session every computer runs this program for its own user: the view, the selection and driving are
 // theirs. Orders are the host's: a program asks it (navigation.send, navigation.stop), the host's copy steers the
 // vehicle or refuses with a reason, and publishes the orders, from which every computer draws the destinations.
@@ -232,6 +235,18 @@ fn drive(vehicle) {
     this.plan=false;
     this.say("Driving "+this.name_of(vehicle)+". "+input_hint("cancel")+" leaves it.");
 }
+// The vehicle on wheels nearest to the middle of the view that nobody drives, or ().
+fn nearest_free_rover() {
+    let held=query("NetworkStatus").control.map(|c| c.gid);
+    let free=[];
+    for e in list_entities() {
+        if e.control_bound && e.pos!=() && !held.contains(e.id) && this.order_kind(e.id)!=() {free.push(e);}
+    }
+    if free.is_empty() {return ();}
+    let view=pivot_camera();
+    if view==() {return free[0].id;}
+    min_by(free,|e| vlen(vsub(e.pos,view.goal.pivot))).id
+}
 // Possession ended (the cancel key, the vehicle's own panel or another program): the view goes back to where it was.
 fn released() {
     if this.driving==() {return;}
@@ -369,6 +384,19 @@ fn show() {
         view:if this.driving!=() {"Driving"} else if plan {"3D view (C)"} else {"Plan view (C)"},
         hint:if this.message!="" {this.message} else if plan {tool_hint(this.tool)} else {"Free flight: W A S D move, right drag looks. C returns to the plan view."},
         unit:unit}});
+    this.show_first_steps(plan);
+}
+
+// The simple interface: one button and one line.
+fn show_first_steps(plan) {
+    let step=if this.driving==() {#{action:"navigation.drive",label:"Drive a rover"}} else {#{action:"navigation.leave",label:"Leave the rover"}};
+    cmd("SetRuntimeUiDataSource",#{namespace:"visitor",source:"actions",items:[step]});
+    let hint=if this.driving!=() {
+        input_hint("forward")+" "+input_hint("left")+" "+input_hint("backward")+" "+input_hint("right")+" to drive. Drag to look around."
+    } else if this.message!="" {this.message}
+      else if plan {"Drag to move, wheel to zoom, click a rover to select it."}
+      else {"W A S D to fly, right drag to look around."};
+    cmd("SetRuntimeUiDataSource",#{namespace:"visitor",source:"hints",items:[#{id:"hint",text:hint}]});
 }
 
 fn on_event(me,evt,ctx) {
@@ -395,8 +423,15 @@ fn on_event(me,evt,ctx) {
     }
     if a=="navigation.view" {this.toggle_view(); return;}
     if a=="navigation.drive" {
-        if this.unit==() {this.say("Select a vehicle first: click it."); return;}
-        this.drive(this.unit); return;
+        let vehicle=this.unit ?? this.nearest_free_rover();
+        if vehicle==() {this.say("Every rover here is being driven."); return;}
+        this.drive(vehicle); return;
+    }
+    if a=="navigation.leave" {
+        if this.driving==() {return;}
+        let r=cmd("ReleaseControlSource",#{});
+        if cmd_refused(r) {this.say(this.name_of(this.driving.vehicle)+" could not be left: "+r.to_string());}
+        return;
     }
     if a=="navigation.stop" {this.stop_selected(); return;}
     // An order without a pointer, from a panel, a map or another program: #{x, z} and optionally the vehicle's entity

@@ -1016,11 +1016,9 @@ fn reflected_surface(world: &World) -> Vec<ApiValue> {
 }
 
 fn prelude_surface(world: &World) -> Vec<ApiValue> {
-    let mut engine = rhai::Engine::new();
     // This engine only introspects prelude text already admitted by the shared
-    // asset registry. Keep imports fail-closed: completion must not read
-    // arbitrary files from the process working directory.
-    engine.set_module_resolver(rhai::module_resolvers::StaticModuleResolver::new());
+    // asset registry, so it resolves no `import`.
+    let mut engine = lunco_hooks_rhai::new_engine();
     lunco_hooks_rhai::rhai_limits::apply(&mut engine);
     let Some(sources) = world.get_resource::<lunco_assets_runtime::script_source::ScriptSources>()
     else {

@@ -73,9 +73,8 @@ impl FileKind {
 
             // ── File references (opaque) ─────────────────────────────
             // Textures
-            "png" | "jpg" | "jpeg" | "exr" | "hdr" | "tiff" | "tif" | "bmp" | "tga" | "webp" => {
-                FileKind::FileReference
-            }
+            "png" | "jpg" | "jpeg" | "exr" | "hdr" | "tiff" | "tif" | "bmp" | "tga" | "webp"
+            | "ktx2" => FileKind::FileReference,
             // Meshes
             "glb" | "gltf" | "obj" | "stl" | "fbx" | "ply" => FileKind::FileReference,
             // Audio

@@ -12,7 +12,7 @@ use lunco_assets_datasets::{
 };
 use lunco_hooks::{HookInvocation, HookValue, ScriptHook};
 
-use crate::process::{ProcessControl, ProcessorRegistry, create_directory, file_error};
+use crate::process::{ProcessControl, ProcessorRegistry, create_directory, file_error, is_ktx2};
 
 fn invalid(message: impl Into<String>) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidInput, message.into())
@@ -437,6 +437,11 @@ fn validate_artifact(path: &Path, artifact: &pipeline::PipelineArtifact) -> std:
                 .map_err(|e| invalid(e.to_string()))?;
             lunco_geotiff::read_geo_tags(&mut decoder).map_err(|e| invalid(e.to_string()))?;
             Some([w as u32, h as u32])
+        }
+        "image" if is_ktx2(path) => {
+            let dimensions = lunco_texture::ktx2_dimensions(&std::fs::read(path)?)
+                .map_err(|error| invalid(error.to_string()))?;
+            Some(dimensions)
         }
         "image" => {
             let image = image::open(path).map_err(|e| invalid(e.to_string()))?;

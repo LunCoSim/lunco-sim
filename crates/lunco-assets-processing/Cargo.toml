@@ -9,6 +9,7 @@ description = "Native offline image, DEM, map, albedo, normal-map, and glTF asse
 lunco-assets-datasets = { path = "../lunco-assets-datasets" }
 lunco-celestial-data = { path = "../lunco-celestial-data" }
 lunco-geotiff = { path = "../lunco-geotiff" }
+lunco-texture = { path = "../lunco-texture" }
 lunco-terrain-core = { workspace = true }
 libm = { workspace = true }
 rand = { workspace = true }

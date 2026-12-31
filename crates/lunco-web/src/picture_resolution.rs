@@ -1,19 +1,19 @@
-//! How sharp the page draws.
+//! How sharp the page draws the 3D scene.
 //!
-//! A screen with two device pixels per CSS pixel asks for four times the work
-//! of a plain one, which a small graphics card cannot do at a smooth rate. The
-//! page starts at the resolution of the screen. When its frames are slow it
-//! draws with fewer pixels, and keeps that only if the frames become faster:
-//! a page that waits for its processor stays sharp. Later it tries the sharp
-//! picture again, each time after a longer wait.
-//!
-//! The page (`lunco-boot.js`) gives the canvas fewer CSS pixels and enlarges it
-//! to its place. Here the window's scale factor follows, so the interface keeps
-//! its size.
+//! A small graphics card cannot draw every pixel of a dense screen at a smooth
+//! rate. The page draws the scene on a ladder of resolutions and enlarges it to
+//! its place; the interface is always drawn at the resolution of the screen.
+//! Slow frames lead to a lower rung, which stays only if the frames become
+//! faster: a page that waits for its processor keeps its sharp scene. Smooth
+//! frames lead to a higher rung, and one that turns out slow is tried again
+//! after ever longer waits.
 
 use bevy::prelude::*;
 
-/// When the page changes its resolution.
+/// Resolutions of the scene, as shares of the screen's pixels per side.
+const SHARES: [f32; 5] = [1.0, 0.85, 0.7, 0.6, 0.5];
+
+/// When the page changes the resolution of the scene.
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct PictureResolutionLimits {
     /// Mean frame time, in seconds, above which the picture is not smooth.
@@ -22,23 +22,32 @@ pub struct PictureResolutionLimits {
     pub sample: f32,
     /// Time after a change that is left out of the average, in seconds.
     pub settle: f32,
-    /// Share of the earlier frame time that fewer pixels must reach to stay.
+    /// Share of the earlier frame time that a lower rung must reach to stay.
     pub worthwhile: f32,
-    /// First wait before the other resolution is tried again, in seconds.
+    /// Smooth time before a higher rung that never failed, in seconds.
+    pub climb: f32,
+    /// First wait after a rung that did not help, in seconds.
     pub retry: f32,
-    /// Fewest pixels per CSS pixel, as a share of the screen's.
-    pub least_share: f32,
+    /// Fewest pixels of the scene per CSS pixel, per side.
+    pub least_density: f32,
+    /// Screens with this many pixels per CSS pixel begin with `dense_share`.
+    pub dense_screen: f32,
+    /// Share of the pixels per side that a dense screen begins with.
+    pub dense_share: f32,
 }
 
 impl Default for PictureResolutionLimits {
     fn default() -> Self {
         Self {
-            slow_frame: 0.022,
-            sample: 3.0,
-            settle: 1.0,
-            worthwhile: 0.85,
+            slow_frame: 0.0185,
+            sample: 2.0,
+            settle: 0.5,
+            worthwhile: 0.9,
+            climb: 6.0,
             retry: 60.0,
-            least_share: 0.5,
+            least_density: 0.7,
+            dense_screen: 1.5,
+            dense_share: 0.7,
         }
     }
 }
@@ -46,62 +55,88 @@ impl Default for PictureResolutionLimits {
 /// A frame this long is a pause of the page (a hidden tab), not a slow picture.
 const PAUSE: f32 = 0.5;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Phase {
-    Sharp,
-    /// Fewer pixels on trial, with the frame time of the sharp picture.
-    TryingCoarse(f32),
-    Coarse,
-    TryingSharp,
+/// The highest rung that draws at most `share` of the pixels per side.
+fn rung(share: f32) -> usize {
+    SHARES
+        .iter()
+        .position(|candidate| *candidate <= share + 1e-3)
+        .unwrap_or(SHARES.len() - 1)
 }
 
-/// Decides between the sharp and the coarse picture from the frame times.
+/// The lowest rung that still draws `least` of the pixels per side.
+fn lowest_rung(least: f32) -> usize {
+    SHARES
+        .iter()
+        .rposition(|candidate| *candidate >= least - 1e-3)
+        .unwrap_or(0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Phase {
+    Steady,
+    /// A lower rung on trial, with the rung before it and its frame time.
+    Lowering {
+        from: usize,
+        before: f32,
+    },
+    /// A higher rung on trial, with the rung before it.
+    Raising {
+        from: usize,
+    },
+}
+
+/// Chooses the rung from the frame times.
 #[derive(Debug)]
 struct Pilot {
+    rung: usize,
+    lowest: usize,
     phase: Phase,
-    /// Time in the phase, in seconds.
-    elapsed: f32,
-    /// Time to stay in the phase before its frames count.
-    rest: f32,
-    /// The next wait before another trial.
-    retry: f32,
+    /// Time until frames count again, in seconds.
+    settle: f32,
+    /// Time until a lower or a higher rung may be tried, in seconds.
+    lower_in: f32,
+    raise_in: f32,
+    /// The next wait after a rung that did not help.
+    lower_retry: f32,
+    raise_retry: f32,
     time: f32,
     frames: u32,
 }
 
 impl Pilot {
-    /// `fragile` keeps the coarse picture: the graphics already failed once.
-    fn new(limits: &PictureResolutionLimits, fragile: bool) -> Self {
+    /// `density` is the screen's pixels per CSS pixel. `fragile` stays on the
+    /// lowest rung: the graphics already failed once.
+    fn new(limits: &PictureResolutionLimits, density: f32, fragile: bool) -> Self {
+        let lowest = lowest_rung(limits.least_density / density.max(1.0));
+        let first = if density >= limits.dense_screen {
+            rung(limits.dense_share).min(lowest)
+        } else {
+            0
+        };
         Self {
-            phase: if fragile { Phase::Coarse } else { Phase::Sharp },
-            elapsed: 0.0,
-            rest: if fragile {
-                f32::INFINITY
-            } else {
-                limits.settle
-            },
-            retry: limits.retry,
+            rung: if fragile { lowest } else { first },
+            lowest,
+            phase: Phase::Steady,
+            settle: limits.settle,
+            lower_in: 0.0,
+            raise_in: if fragile { f32::INFINITY } else { limits.climb },
+            lower_retry: limits.retry,
+            raise_retry: limits.retry,
             time: 0.0,
             frames: 0,
         }
     }
 
-    fn enter(&mut self, phase: Phase, rest: f32) {
+    fn share(&self) -> f32 {
+        SHARES[self.rung]
+    }
+
+    fn enter(&mut self, phase: Phase, rung: usize, limits: &PictureResolutionLimits) {
         self.phase = phase;
-        self.elapsed = 0.0;
-        self.rest = rest;
+        self.rung = rung;
+        self.settle = limits.settle;
         self.time = 0.0;
         self.frames = 0;
-    }
-
-    fn next_retry(&mut self) -> f32 {
-        let wait = self.retry;
-        self.retry *= 2.0;
-        wait
-    }
-
-    fn is_coarse(&self) -> bool {
-        matches!(self.phase, Phase::TryingCoarse(_) | Phase::Coarse)
     }
 
     fn observe(&mut self, frame: f32, limits: &PictureResolutionLimits) {
@@ -110,8 +145,10 @@ impl Pilot {
             self.frames = 0;
             return;
         }
-        self.elapsed += frame;
-        if self.elapsed < self.rest {
+        self.lower_in -= frame;
+        self.raise_in -= frame;
+        self.settle -= frame;
+        if self.settle > 0.0 {
             return;
         }
         self.time += frame;
@@ -124,30 +161,42 @@ impl Pilot {
         self.frames = 0;
         let slow = mean > limits.slow_frame;
         match self.phase {
-            Phase::Sharp if slow => self.enter(Phase::TryingCoarse(mean), limits.settle),
-            Phase::TryingCoarse(before) => {
-                let wait = self.next_retry();
-                let phase = if mean <= before * limits.worthwhile {
-                    Phase::Coarse
-                } else {
-                    Phase::Sharp
-                };
-                self.enter(phase, wait);
+            Phase::Lowering { from, before } if slow && mean > before * limits.worthwhile => {
+                self.lower_in = self.lower_retry;
+                self.lower_retry *= 2.0;
+                self.enter(Phase::Steady, from, limits);
+                return;
             }
-            Phase::Coarse if !slow => self.enter(Phase::TryingSharp, limits.settle),
-            Phase::TryingSharp if slow => {
-                let wait = self.next_retry();
-                self.enter(Phase::Coarse, wait);
+            Phase::Lowering { .. } => {
+                self.phase = Phase::Steady;
+                self.raise_in = self.raise_retry;
             }
-            Phase::TryingSharp => self.enter(Phase::Sharp, 0.0),
-            Phase::Sharp | Phase::Coarse => {}
+            Phase::Raising { from } if slow => {
+                self.raise_retry *= 2.0;
+                self.raise_in = self.raise_retry;
+                self.enter(Phase::Steady, from, limits);
+                return;
+            }
+            Phase::Raising { .. } => {
+                self.phase = Phase::Steady;
+                self.raise_in = limits.climb;
+            }
+            Phase::Steady => {}
+        }
+        if slow && self.rung < self.lowest && self.lower_in <= 0.0 {
+            // The time of a frame follows its pixels at most.
+            let wanted = self.share() * (limits.slow_frame / mean).sqrt();
+            let next = rung(wanted).clamp(self.rung + 1, self.lowest);
+            let trial = Phase::Lowering {
+                from: self.rung,
+                before: mean,
+            };
+            self.enter(trial, next, limits);
+        } else if !slow && self.rung > 0 && self.raise_in <= 0.0 {
+            let trial = Phase::Raising { from: self.rung };
+            self.enter(trial, self.rung - 1, limits);
         }
     }
-}
-
-/// Share of the screen's pixels per side that the coarse picture draws.
-fn coarse_share(density: f32, limits: &PictureResolutionLimits) -> f32 {
-    (1.0 / density.max(1.0)).max(limits.least_share)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -156,67 +205,56 @@ pub(crate) fn install(app: &mut App) {
         .add_systems(Update, follow_frame_rate);
 }
 
-/// Ask the page for the share its canvas has to draw, and scale the interface
-/// once the canvas has that size.
+/// Scale the pictures of the cameras that draw a 3D scene into the window.
 #[cfg(target_arch = "wasm32")]
 fn follow_frame_rate(
     time: Res<Time<Real>>,
     limits: Res<PictureResolutionLimits>,
-    mut resized: MessageReader<bevy::window::WindowResized>,
-    mut window: Single<&mut Window, With<bevy::window::PrimaryWindow>>,
+    window: Single<&Window, With<bevy::window::PrimaryWindow>>,
+    cameras: Query<
+        (
+            Entity,
+            &bevy::camera::RenderTarget,
+            Option<&bevy::camera::CameraPictureScale>,
+        ),
+        With<Camera3d>,
+    >,
     mut pilot: Local<Option<Pilot>>,
-    mut asked: Local<Option<f32>>,
-    mut drawn: Local<Option<f32>>,
+    mut commands: Commands,
 ) {
-    let Some(page) = web_sys::window() else {
-        return;
-    };
     if pilot.is_none() {
         // The page sets this when the first scene is on the screen.
-        match js_sys::Reflect::get(&page, &"__lc_graphics".into())
-            .ok()
-            .and_then(|state| state.as_string())
-            .as_deref()
-        {
-            Some("fresh") => *pilot = Some(Pilot::new(&limits, false)),
-            Some("fragile") => *pilot = Some(Pilot::new(&limits, true)),
+        let state = web_sys::window()
+            .and_then(|page| js_sys::Reflect::get(&page, &"__lc_graphics".into()).ok())
+            .and_then(|state| state.as_string());
+        let fragile = match state.as_deref() {
+            Some("fresh") => false,
+            Some("fragile") => true,
             _ => return,
-        }
+        };
+        *pilot = Some(Pilot::new(
+            &limits,
+            window.resolution.base_scale_factor(),
+            fragile,
+        ));
     }
     let Some(pilot) = pilot.as_mut() else { return };
-    let density = window.resolution.base_scale_factor();
-    let coarse = coarse_share(density, &limits);
-    // A plain screen has no pixels to spare.
-    if coarse < 0.95 {
-        pilot.observe(time.delta_secs(), &limits);
-    }
-    let share = if pilot.is_coarse() { coarse } else { 1.0 };
-    let arrived = resized.read().count() > 0;
-    if asked.unwrap_or(1.0) != share {
-        use wasm_bindgen::JsCast;
-        let Some(resize) = js_sys::Reflect::get(&page, &"__lc_draw_share".into())
-            .ok()
-            .and_then(|hook| hook.dyn_into::<js_sys::Function>().ok())
-        else {
-            return;
-        };
-        if let Err(error) = resize.call1(&page, &share.into()) {
-            warn!("[page] the canvas keeps its resolution: {error:?}");
-            return;
-        }
+    let before = pilot.share();
+    pilot.observe(time.delta_secs(), &limits);
+    let share = pilot.share();
+    if share != before {
         info!(
-            "[page] draws {:.0}% of the screen's pixels per side",
+            "[page] draws the scene with {:.0}% of the screen's pixels per side",
             share * 100.0
         );
-        *asked = Some(share);
-    } else if arrived {
-        *drawn = *asked;
     }
-    let scale = drawn
-        .filter(|share| *share < 1.0)
-        .map(|share| share * density);
-    if window.resolution.scale_factor_override() != scale {
-        window.resolution.set_scale_factor_override(scale);
+    for (camera, target, scale) in &cameras {
+        let in_window = matches!(target, bevy::camera::RenderTarget::Window(_));
+        if in_window && scale.map_or(1.0, |scale| scale.0) != share {
+            commands
+                .entity(camera)
+                .insert(bevy::camera::CameraPictureScale(share));
+        }
     }
 }
 
@@ -224,77 +262,94 @@ fn follow_frame_rate(
 mod tests {
     use super::*;
 
-    /// Show `seconds` of frames whose time depends on the resolution.
-    fn run(pilot: &mut Pilot, seconds: f32, sharp: f32, coarse: f32) {
+    /// Show `seconds` of frames that take `fixed` plus, for a full picture,
+    /// `pixels` seconds. A frame is never shorter than the screen's.
+    fn run(pilot: &mut Pilot, seconds: f32, fixed: f32, pixels: f32) {
         let limits = PictureResolutionLimits::default();
         let mut shown = 0.0;
         while shown < seconds {
-            let frame = if pilot.is_coarse() { coarse } else { sharp };
+            let frame = (fixed + pixels * pilot.share().powi(2)).max(0.0167);
             pilot.observe(frame, &limits);
             shown += frame;
         }
     }
 
-    fn pilot() -> Pilot {
-        Pilot::new(&PictureResolutionLimits::default(), false)
+    fn pilot(density: f32) -> Pilot {
+        Pilot::new(&PictureResolutionLimits::default(), density, false)
     }
 
     #[test]
     fn a_smooth_page_stays_sharp() {
-        let mut pilot = pilot();
-        run(&mut pilot, 30.0, 0.0167, 0.0167);
-        assert_eq!(pilot.phase, Phase::Sharp);
+        let mut pilot = pilot(1.0);
+        run(&mut pilot, 30.0, 0.0, 0.010);
+        assert_eq!(pilot.share(), 1.0);
     }
 
     #[test]
-    fn a_slow_card_gets_fewer_pixels_and_retries_ever_more_rarely() {
-        let mut pilot = pilot();
-        run(&mut pilot, 10.0, 0.06, 0.018);
-        assert_eq!(pilot.phase, Phase::Coarse);
-        assert_eq!(pilot.rest, 60.0);
-        run(&mut pilot, 75.0, 0.06, 0.018);
-        assert_eq!(pilot.phase, Phase::Coarse);
-        assert_eq!(pilot.rest, 120.0);
+    fn a_dense_screen_begins_lower_and_climbs_while_frames_are_smooth() {
+        let mut pilot = pilot(2.0);
+        assert_eq!(pilot.share(), 0.7);
+        run(&mut pilot, 30.0, 0.002, 0.010);
+        assert_eq!(pilot.share(), 1.0);
+    }
+
+    #[test]
+    fn a_slow_card_gets_the_rung_that_is_smooth() {
+        let mut pilot = pilot(1.0);
+        run(&mut pilot, 10.0, 0.002, 0.022);
+        assert_eq!(pilot.share(), 0.85);
+        let mut pilot = self::pilot(2.0);
+        run(&mut pilot, 10.0, 0.002, 0.040);
+        assert_eq!(pilot.share(), 0.6);
+    }
+
+    #[test]
+    fn a_rung_that_was_slow_is_tried_again_ever_more_rarely() {
+        let mut pilot = pilot(1.0);
+        run(&mut pilot, 10.0, 0.002, 0.022);
+        run(&mut pilot, 65.0, 0.002, 0.022);
+        assert_eq!(pilot.share(), 0.85);
+        assert_eq!(pilot.raise_retry, 120.0);
     }
 
     #[test]
     fn a_page_that_waits_for_its_processor_stays_sharp() {
-        let mut pilot = pilot();
-        run(&mut pilot, 12.0, 0.05, 0.048);
-        assert_eq!(pilot.phase, Phase::Sharp);
-        assert_eq!(pilot.rest, 60.0);
+        let mut pilot = pilot(1.0);
+        run(&mut pilot, 12.0, 0.048, 0.002);
+        assert_eq!(pilot.share(), 1.0);
+        assert_eq!(pilot.lower_retry, 120.0);
     }
 
     #[test]
     fn the_sharp_picture_returns_when_the_card_is_free_again() {
-        let mut pilot = pilot();
-        run(&mut pilot, 10.0, 0.06, 0.018);
-        run(&mut pilot, 75.0, 0.0167, 0.0167);
-        assert_eq!(pilot.phase, Phase::Sharp);
+        let mut pilot = pilot(1.0);
+        run(&mut pilot, 10.0, 0.002, 0.030);
+        assert!(pilot.share() < 1.0);
+        run(&mut pilot, 90.0, 0.002, 0.010);
+        assert_eq!(pilot.share(), 1.0);
     }
 
     #[test]
     fn a_hidden_tab_is_not_a_slow_picture() {
-        let mut pilot = pilot();
+        let mut pilot = pilot(1.0);
         for _ in 0..20 {
             pilot.observe(1.0, &PictureResolutionLimits::default());
         }
-        assert_eq!(pilot.phase, Phase::Sharp);
+        assert_eq!(pilot.share(), 1.0);
     }
 
     #[test]
-    fn a_page_whose_graphics_failed_stays_coarse() {
-        let mut pilot = Pilot::new(&PictureResolutionLimits::default(), true);
-        run(&mut pilot, 600.0, 0.0167, 0.0167);
-        assert!(pilot.is_coarse());
+    fn a_page_whose_graphics_failed_stays_on_the_lowest_rung() {
+        let mut pilot = Pilot::new(&PictureResolutionLimits::default(), 1.0, true);
+        run(&mut pilot, 600.0, 0.0, 0.010);
+        assert_eq!(pilot.share(), 0.7);
     }
 
     #[test]
-    fn the_coarse_picture_has_a_pixel_per_css_pixel_and_at_least_half_the_screens() {
-        let limits = PictureResolutionLimits::default();
-        assert_eq!(coarse_share(1.0, &limits), 1.0);
-        assert_eq!(coarse_share(2.0, &limits), 0.5);
-        assert_eq!(coarse_share(1.25, &limits), 0.8);
-        assert_eq!(coarse_share(3.0, &limits), 0.5);
+    fn the_lowest_rung_keeps_enough_pixels_per_css_pixel() {
+        assert_eq!(pilot(1.0).lowest, rung(0.7));
+        assert_eq!(pilot(1.25).lowest, rung(0.6));
+        assert_eq!(pilot(2.0).lowest, rung(0.5));
+        assert_eq!(pilot(3.0).lowest, rung(0.5));
     }
 }

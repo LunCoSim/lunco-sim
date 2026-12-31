@@ -417,6 +417,33 @@ example, a Twin can set `assets.texture_decode_max_bytes = 1073741824` (1 GiB) f
 elevation source, and use `color_space = "linear"` with a `target_resolution` inside the
 renderer's texture limit. The budget covers the decoder, not later resampling or other allocations.
 
+### Block-compressed textures
+
+`compression = "bc7"` on a `kind = "texture"` recipe or step writes a KTX2 file
+with the complete mip chain in BC7 blocks, and `output` must end in `.ktx2`:
+
+```toml
+[earth.process]
+kind = "texture"
+target_resolution = [4096, 2048]
+compression = "bc7"
+compression_quality = "fast"     # default; "basic" and "slow" search longer
+output = "textures/earth.ktx2"
+```
+
+The GPU reads the blocks as they are, so such a map takes a quarter of the
+graphics memory of a PNG and loads without decoding. The width and height must be
+divisible by 4. Compression loses a little: use it for color maps, and compare the
+result before you use it for others. It holds 8 bits a channel, so a 16-bit
+`linear` source is refused. For `linear` data the mip chain averages the plain
+values. All qualities give files of the same size; the longer ones gain less than
+half a decibel on the stock maps.
+
+Like every product, the file lies in the cache and its receipt records the
+parameters, so a changed parameter prepares it again. `lunco-texture` owns the
+encoder. A shader texture is unpacked while loading for a device that cannot read
+BC blocks, such as most phones; a map on a `UsdUVTexture` needs a device that can.
+
 ### WESL image steps
 
 The desktop composition (`lunco-luncosim-ui`) enables `shader-processing`;
@@ -600,6 +627,13 @@ asserting completeness. A `SceneDatasets` progress hold persists until every
 required declaration has a verified artifact available, independently of an
 optional rebuild in progress. Teardown releases the exact scene hold and
 clears requirements; byte/worker completion never controls transport Play/Pause.
+
+A USD layer that a dataset delivers can be missing when the scene is composed.
+The load then waits for it like for other required data, and the loading notice
+names the file and the received size. When the layer is installed, the load reads
+its sources again and builds the scene a second time before it commits, so no
+script or physics step sees the incomplete scene. A layer that arrives but still
+cannot be read is tried once; the `usd.scene_composition` policy then decides.
 
 Installation publishes a dataset ID and its exact owning scope after verifying
 the committed artifact. The registry resolves that lease to the live asset

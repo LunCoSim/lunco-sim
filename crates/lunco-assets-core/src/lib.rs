@@ -26,7 +26,7 @@
 //!
 //! ```text
 //! ~/.cache/lunco/             # Shared across ALL worktrees and Twins
-//! ├── textures/               # Large binaries (earth.jpg, moon.png)
+//! ├── textures/               # Large binaries (earth.ktx2, moon.ktx2)
 //! ├── remote/                 # HTTP-downloaded assets
 //! └── processed/              # AssetProcessor output
 //! ```

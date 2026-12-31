@@ -1,0 +1,17 @@
+[package]
+name = "lunco-texture"
+version = "0.1.0-dev"
+edition = "2024"
+license.workspace = true
+description = "Mip chains and block compression of textures, without a renderer"
+
+[dependencies]
+# The same encoder and decoder for every platform, in pure Rust. Its `wgpu` feature
+# compresses on the GPU and is left out: preparation also runs without one.
+block_compression = { version = "0.11", default-features = false, features = ["bc7"] }
+ktx2 = "0.5"
+thiserror = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[lints]
+workspace = true

@@ -195,6 +195,7 @@
         }
       ],
       "gate": "interactive_scene_view",
+      "interface": "full",
       "draggable": true,
       "placement": {
         "mode": "window",
@@ -311,6 +312,7 @@
       "stylesheet": "ui/twin_navigation.css",
       "interactive": true,
       "gate": "interactive_scene_view",
+      "interface": "full",
       "draggable": true,
       "collections": [
         {
@@ -328,6 +330,39 @@
         "offset": [-12, 92],
         "width": 380,
         "height": 200
+      }
+    },
+    {
+      "id": "visitor",
+      "requires": "simulator",
+      "title": "First steps",
+      "namespace": "visitor",
+      "template": "ui/visitor.html",
+      "stylesheet": "ui/visitor.css",
+      "interactive": true,
+      "gate": "interactive_scene_view",
+      "interface": "simple",
+      "collections": [
+        {
+          "source": "actions",
+          "container": "visitor-actions",
+          "template": "ui/visitor_action.html",
+          "key": "action"
+        },
+        {
+          "source": "hints",
+          "container": "visitor-hints",
+          "template": "ui/visitor_hint.html",
+          "key": "id"
+        }
+      ],
+      "placement": {
+        "mode": "window",
+        "region": "scene_viewport",
+        "anchor": "bottom_center",
+        "offset": [0, -28],
+        "width": 640,
+        "height": 88
       }
     }
   ]

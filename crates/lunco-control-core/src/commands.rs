@@ -27,6 +27,10 @@ fn default_true() -> bool {
 /// Release the control relationship held by a producer.
 #[Command(simulation)]
 pub struct ReleaseControlSource {
-    /// The producer releasing its control relationship.
-    pub source: Entity,
+    /// The producer releasing its control relationship. `None` resolves to the
+    /// local embodiment on the application that sent the command.
+    #[sync_local]
+    #[serde(default)]
+    #[reflect(default)]
+    pub source: Option<Entity>,
 }

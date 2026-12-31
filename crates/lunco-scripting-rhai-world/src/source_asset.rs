@@ -134,7 +134,7 @@ fn compile_rhai_source(
     text: String,
     importer: String,
 ) -> Result<(String, rhai::AST), anyhow::Error> {
-    let mut engine = rhai::Engine::new();
+    let mut engine = lunco_hooks_rhai::new_engine();
     lunco_hooks_rhai::rhai_limits::apply(&mut engine);
     let mut ast = lunco_scripting_rhai_core::compile_with_script_consts(&engine, &text)?;
     ast.set_source(&importer);

@@ -1,0 +1,10 @@
+@import "runtime_fonts.css";
+/* The first steps of the simple interface (scenarios/twin_navigation.rhai). */
+#visitor-root { display: flex; flex-direction: column; width: 100%; height: 100%; justify-content: flex-end; align-items: center; row-gap: 12px; font-family: "LunCo UI"; }
+#visitor-actions, #visitor-hints { display: flex; justify-content: center; }
+.visitor-action-root { display: flex; }
+.visitor-action { height: 44px; padding: 0px 28px; align-items: center; justify-content: center; background-color: var(--panel-background); border-width: 1px; border-color: var(--accent-color); border-radius: 22px; }
+.visitor-action:hover, .visitor-action:focus { background-color: var(--button-background); }
+.visitor-action text { color: var(--text-color); font-size: var(--font-section); -bevy-line-break: no-wrap; }
+.visitor-hint { padding: 4px 12px; background-color: var(--panel-background); border-radius: 12px; }
+.visitor-hint text { color: var(--text-color); font-size: var(--font-label); }

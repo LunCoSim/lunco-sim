@@ -40,12 +40,6 @@ body {
     font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
-#lc-picture {
-    width: 100%;
-    height: 100%;
-    transform-origin: 0 0;
-}
-
 #bevy {
     width: 100%;
     height: 100%;
@@ -78,7 +72,23 @@ body {
     visibility: hidden;
 }
 
+/* The scene that is loading, dark enough for the text over it. */
+#lc-loading .picture {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 1s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+#lc-loading .picture.shown {
+    opacity: 0.35;
+}
+
 #lc-loading .screen {
+    position: relative;
     width: 100%;
     max-width: 440px;
 }
@@ -119,8 +129,10 @@ body {
     color: var(--lc-ink-secondary);
 }
 
-#lc-loading .detail {
-    color: var(--lc-ink-tertiary);
+#lc-loading .numbers {
+    display: flex;
+    gap: 16px;
+    color: var(--lc-ink-secondary);
     font-variant-numeric: tabular-nums;
     text-align: right;
     white-space: nowrap;
@@ -140,7 +152,7 @@ body {
     font-size: 18px;
 }
 
-#lc-loading.error .detail {
+#lc-loading.error .numbers {
     margin-top: 8px;
     color: var(--lc-ink-secondary);
     text-align: left;

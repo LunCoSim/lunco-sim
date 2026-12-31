@@ -462,6 +462,9 @@ comes from `lunco-terrain-globe::GlobeSurfaceGeometry` in f64; only its renderin
 adapter narrows vertices for the GPU. The exact DEM crop remains owned by its
 terrain collider ring, and the shared `GlobeHandoff` supplies the physical and
 visible cutout, datum and collar. The celestial picking sphere stays pick-only.
+Only the finest tiles and the collar carry the edge normals of
+`FIX_INTERNAL_EDGES`: every tile near a demand has the finest level, and a
+coarser tile serves rays only.
 
 Collider cooking runs asynchronously with a bounded admission budget. Results
 publish in source-key order; replacement native AABBs must be live before old

@@ -723,7 +723,7 @@ def earth(c=(-3300.0,760.0,-2100.0),r=150.0,nu=64,nv=32):
                 def Shader "Map"
                 {{
                     uniform token info:id = "UsdUVTexture"
-                    asset inputs:file = @lunco://textures/earth.png@
+                    asset inputs:file = @lunco://textures/earth.ktx2@
                     float2 inputs:st.connect = <{R}/EarthLook/St.outputs:result>
                     float3 outputs:rgb
                 }}

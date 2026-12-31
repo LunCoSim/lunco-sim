@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 use lunco_assets_datasets::{
-    DatasetEntry, DatasetRegistry, DatasetScope, SceneDatasetRequirements,
+    DatasetEntry, DatasetRegistry, DatasetScope, DatasetState, SceneDatasetRequirements,
 };
 use lunco_core::{AppSceneExt, SceneResource};
 use lunco_core_runtime::{SimulationProgress, SimulationProgressKey};
@@ -40,6 +40,30 @@ fn names(entries: &[&DatasetEntry]) -> String {
         .map(|entry| entry.name.as_str())
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Received and expected bytes of the running transfers, when all are known.
+fn received(entries: &[&DatasetEntry]) -> String {
+    let (mut done, mut total) = (0, 0);
+    for entry in entries {
+        if let DatasetState::Downloading {
+            bytes_done,
+            bytes_total,
+            ..
+        } = &entry.state
+        {
+            if *bytes_total == 0 {
+                return String::new();
+            }
+            done += bytes_done;
+            total += bytes_total;
+        }
+    }
+    if total == 0 {
+        return String::new();
+    }
+    let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
+    format!(" · {:.1} of {:.1} MiB", mib(done), mib(total))
 }
 
 fn update(
@@ -211,7 +235,11 @@ fn update(
             names(&to_request)
         ))
     } else if !in_progress.is_empty() {
-        Some(format!("Getting scene data: {}", names(&in_progress)))
+        Some(format!(
+            "Getting scene data: {}{}",
+            names(&in_progress),
+            received(&in_progress)
+        ))
     } else {
         None
     };

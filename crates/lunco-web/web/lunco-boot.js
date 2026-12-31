@@ -122,6 +122,11 @@ const STEPS = {
     draw: { end: 99, seconds: 6 },
 };
 
+// How long the last visit took from the end of the download to the scene, in
+// seconds, and the time to expect on a first visit.
+const OPENING_TIME = 'lc-opening-seconds';
+const FIRST_OPENING_S = 20;
+
 // When this tab last lost its graphics, in milliseconds since 1970.
 const GRAPHICS_LOST = 'lc-graphics-lost';
 // A second loss within this time is not answered with another start.
@@ -130,8 +135,11 @@ const GRAPHICS_REST_MS = 120_000;
 /** The loading screen: one step at a time, or the reason why there is none. */
 class LoadingScreen {
     /** `report(reason)` gives the details of a failure as text. */
-    constructor(title, report) {
+    constructor(title, report, picture) {
         this.report = report;
+        // Seconds from the end of the download to the scene, and when it ended.
+        this.opening = Number(localStorage.getItem(OPENING_TIME)) || FIRST_OPENING_S;
+        this.arrived = undefined;
         this.root = document.createElement('div');
         this.root.id = 'lc-loading';
         this.root.setAttribute('role', 'status');
@@ -139,19 +147,49 @@ class LoadingScreen {
             '<div class="screen">' +
             '<div class="title"></div>' +
             '<div class="bar"><div class="fill"></div></div>' +
-            '<div class="line"><div class="phase"></div><div class="detail"></div></div>' +
+            '<div class="line"><div class="phase"></div>' +
+            '<div class="numbers"><span class="detail"></span><span class="time"></span></div></div>' +
             '<div class="actions"></div>' +
             '<details class="details"><summary>Details</summary><pre></pre></details>' +
             '</div>';
         const part = (name) => this.root.querySelector(`.${name}`);
         this.phase = part('phase');
         this.detail = part('detail');
+        this.time = part('time');
         this.fill = part('fill');
         this.actions = part('actions');
         this.details = this.root.querySelector('pre');
         part('title').textContent = title;
         this.reached = 0;
+        if (picture) this.showPicture(picture);
         document.body.appendChild(this.root);
+        this.clock = setInterval(() => this.showTime(), 1000);
+    }
+
+    /** Put a picture of the scene behind the steps once it is there. */
+    showPicture(url) {
+        const image = new Image();
+        image.className = 'picture';
+        image.alt = '';
+        image.addEventListener('load', () => image.classList.add('shown'));
+        image.src = url;
+        this.root.prepend(image);
+    }
+
+    /** The download is there: from now on the time counts down to the scene. */
+    downloaded() {
+        this.arrived = performance.now();
+        this.step('start', 'Starting');
+    }
+
+    /** Show the time left until the scene, when it is known. */
+    showTime(download) {
+        if (this.failed) return;
+        const left = this.arrived === undefined
+            ? download + this.opening
+            : this.opening - (performance.now() - this.arrived) / 1000;
+        if (left > 0) this.time.textContent = formatTime(left);
+        else if (this.arrived !== undefined) this.time.textContent = '';
     }
 
     get failed() {
@@ -192,6 +230,7 @@ class LoadingScreen {
         this.root.classList.remove('hidden');
         this.phase.textContent = title;
         this.detail.textContent = reason;
+        this.time.textContent = '';
         const report = this.report(`${title}. ${reason}`);
         this.details.textContent = report;
         const button = (text, run) => {
@@ -231,7 +270,16 @@ class LoadingScreen {
     }
 
     hide() {
-        if (!this.failed) this.root.classList.add('hidden');
+        if (this.failed) return;
+        this.root.classList.add('hidden');
+        clearInterval(this.clock);
+    }
+
+    /** The scene is on the screen: the next visit takes about as long. */
+    opened() {
+        if (this.failed || this.arrived === undefined) return;
+        const seconds = (performance.now() - this.arrived) / 1000;
+        localStorage.setItem(OPENING_TIME, seconds.toFixed(1));
     }
 }
 
@@ -247,7 +295,7 @@ const formatTime = (seconds) => {
  * Fetch the wasm and show its progress. The browser compiles the chunks as
  * they arrive.
  */
-async function streamWasm(url, unpackedSize, screen, arrived) {
+async function streamWasm(url, unpackedSize, screen) {
     screen.step('download', 'Downloading', '', 0);
     const response = await fetch(url);
     if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
@@ -266,16 +314,14 @@ async function streamWasm(url, unpackedSize, screen, arrived) {
             received += chunk.byteLength;
             const elapsed = (performance.now() - start) / 1000;
             const done = packing > 0 ? formatBytes(received * packing) : '';
-            const left = elapsed > 1 && total > 0 ? (total - received) * elapsed / received : 0;
-            screen.step('download', 'Downloading', [
+            screen.step('download', 'Downloading',
                 done && total > 0 ? `${done} of ${formatBytes(total * packing)}` : done,
-                formatTime(left),
-            ].filter(Boolean).join(' · '), total > 0 ? received / total : 0);
+                total > 0 ? received / total : 0);
+            if (elapsed > 1 && total > 0) screen.showTime((total - received) * elapsed / received);
             controller.enqueue(chunk);
         },
         flush() {
-            screen.step('start', 'Starting');
-            arrived();
+            screen.downloaded();
         },
     });
     // Some servers omit `Content-Type: application/wasm`; without it
@@ -295,35 +341,29 @@ async function streamWasm(url, unpackedSize, screen, arrived) {
  * @param {string} cfg.bundleUrl   origin-relative URL of the bundle's JavaScript, for its threads
  * @param {string} cfg.wasmUrl     origin-relative URL of the `*_bg.wasm`
  * @param {number} [cfg.wasmSize]  unpacked wasm bytes, for the progress of a packed download
+ * @param {string[]} [cfg.early] files the application asks for when it starts;
+ *     the browser's cache gets them during the download of the wasm
  * @param {string} [cfg.workerWasmUrl] wasm that the application's workers load
- *     later; the browser's cache gets it while the application starts
+ *     later; the browser's cache gets it when the scene is on the screen
+ * @param {string} [cfg.picture]   picture of the scene, shown while it loads
  * @param {string} [cfg.title]     name on the loading screen
  * @param {string} [cfg.build]     version, for the details of a failure
  * @param {string} [cfg.accent]    CSS colour override for --lc-accent
  * @param {(screen:LoadingScreen)=>Promise<void>} [cfg.start]  opens the first
  *     scene once the application answers; the screen stays until it returns
  */
-export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, workerWasmUrl, title = 'LunCoSim', build = 'unknown', accent, start } = {}) {
+export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, early = [], workerWasmUrl, picture, title = 'LunCoSim', build = 'unknown', accent, start } = {}) {
     if (accent) document.documentElement.style.setProperty('--lc-accent', accent);
     const journal = new Journal(build);
     // `lunco-wasm-thread` hands this mark to the threads of the page.
     window.__lc_journal_page = journal.page;
     let memory;
-    const screen = new LoadingScreen(title, (reason) => journal.report(reason, canvas, memory));
+    const screen = new LoadingScreen(title, (reason) => journal.report(reason, canvas, memory), picture);
 
     // Bevy's WindowPlugin targets canvas:"#bevy" and fits it to its parent.
     const canvas = document.getElementById('bevy') ?? document.createElement('canvas');
     canvas.id = 'bevy';
-    const picture = document.createElement('div');
-    picture.id = 'lc-picture';
-    picture.appendChild(canvas);
-    document.body.appendChild(picture);
-    // Called by the wasm side: draw this share of the screen's pixels per side.
-    // The canvas gets that share of the page and is enlarged to fill it.
-    window.__lc_draw_share = (share) => {
-        picture.style.width = picture.style.height = `${100 * share}%`;
-        picture.style.transform = share < 1 ? `scale(${1 / share})` : '';
-    };
+    document.body.appendChild(canvas);
 
     // Each thread of the application imports the bundle again.
     window.__lc_bundle_url = new URL(bundleUrl, location.href).href;
@@ -362,6 +402,11 @@ export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, workerWasmU
     // Bevy's `fit_canvas_to_parent` owns the size of the canvas; a handler here
     // would fight it on every resize.
 
+    // The browser's cache answers when the application asks for the file.
+    const keepInCache = (url) => fetch(url)
+        .then((response) => response.arrayBuffer())
+        .catch((error) => console.warn(`[boot] ${url} is not cached`, error));
+
     // Called by WebReadyPlugin (Rust) when the application answers.
     window.__lc_app_ready = async () => {
         try {
@@ -376,8 +421,10 @@ export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, workerWasmU
                 },
             });
         }
+        screen.opened();
         screen.hide();
         journal.noteGraphics(canvas);
+        if (workerWasmUrl) keepInCache(workerWasmUrl);
         // From here on the wasm side fits the resolution to the frame rate.
         window.__lc_graphics = Number.isFinite(lastLoss) ? 'fragile' : 'fresh';
     };
@@ -386,14 +433,9 @@ export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, workerWasmU
         cannotStart('This browser offers no WebGL 2. Turn on hardware acceleration in its settings, or use another browser.');
         return;
     }
-    const cacheWorker = () => {
-        if (!workerWasmUrl) return;
-        fetch(workerWasmUrl)
-            .then((response) => response.arrayBuffer())
-            .catch((error) => console.warn('[boot] the worker file is not cached', error));
-    };
+    early.forEach(keepInCache);
     try {
-        ({ memory } = await init({ module_or_path: await streamWasm(wasmUrl, wasmSize, screen, cacheWorker) }));
+        ({ memory } = await init({ module_or_path: await streamWasm(wasmUrl, wasmSize, screen) }));
         // The screen stays until the wasm side calls __lc_app_ready().
     } catch (error) {
         console.error(error);

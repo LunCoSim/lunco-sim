@@ -21,7 +21,7 @@ def Xform "CatalogueSky" (
             over "Shader"
             {
                 uniform asset info:wesl:sourceAsset = @lunco://shaders/catalogue_sky.wesl@
-                custom asset inputs:albedo_map = @lunco://textures/stars.png@
+                custom asset inputs:albedo_map = @lunco://textures/stars.ktx2@
             }
         }
     }

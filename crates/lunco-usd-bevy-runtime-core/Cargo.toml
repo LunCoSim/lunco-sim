@@ -47,6 +47,7 @@ serde = { workspace = true }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 tempfile = { workspace = true }
 avian3d = { workspace = true }
 lunco-usd-sim-core = { path = "../lunco-usd-sim-core" }

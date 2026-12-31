@@ -210,6 +210,7 @@ An unknown field or version is refused by name.
 | `visible_in_perspective` | one id or 1–32 distinct ids; omitted means all |
 | `expected_in_scenes` | 1–32 Twin-relative scene patterns. Other scenes may leave the namespace unpublished without `surface-unbound`. It decides only that finding |
 | `gate` | a named host gate; an unknown one is closed. `interactive_scene_view` follows the main viewport and stays closed on the loading backdrop. Gates are open for a Twin's surfaces in a `--record-ui` take |
+| `interface` | `full` or `simple`: only with [that interface](11-workbench.md#the-simple-interface); omitted means both |
 | `setting`, `setting_default` | a boolean in the Twin's `[settings]`, and its value when absent |
 | `owner`, `overlay` | see [ownership](#application-and-workspace-surface-ownership) |
 | `requires` | application only: a capability from `RuntimeUiCapabilities::provide`, such as `simulator`, `scene-editor` or `modelica` |
@@ -756,7 +757,7 @@ and state the reason in its module documentation.
 | `inset` | margin inside the tab, in logical points |
 
 The surface `id` is the panel id. Policies, layouts, the View menu and `FocusPanel` treat it as any other tab. The dock decides
-when it shows, so `overlay`, `setting`, `gate`, `visible_in_perspective`, `dismiss_action`, `built_in_hud`, dragging and
+when it shows, so `overlay`, `setting`, `gate`, `interface`, `visible_in_perspective`, `dismiss_action`, `built_in_hud`, dragging and
 resizing are refused, and so is the id of a compiled panel. Paint the root with `background-color: var(--dock-background)` and
 set its padding, or the scene shows through. Until the HTML is ready the tab shows “Waiting for data” or the failure reason.
 Gates: `workbench_html_panel`, `workbench_html_panel_invalid`.

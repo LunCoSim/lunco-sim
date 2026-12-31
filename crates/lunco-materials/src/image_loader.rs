@@ -1,13 +1,14 @@
 //! Owned shader-raster preparation inside the native asynchronous asset pipeline.
 //! Native image requests and codecs retain their native loader/settings contract.
 
-use crate::{Rgba8MipMode, TextureLayer, rgba8_mip_chain, rgba16_mip_chain};
+use crate::TextureLayer;
 use bevy::asset::{AssetApp, AssetLoader, AssetPath, LoadContext, io::Reader};
 use bevy::image::{
     CompressedImageFormatSupport, CompressedImageFormats, ImageLoader, ImageLoaderError,
     ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor,
 };
 use bevy::prelude::*;
+use lunco_texture::{Rgba8MipMode, decode_bc7_chain, rgba8_mip_chain, rgba16_mip_chain};
 use std::marker::PhantomData;
 use wgpu_types::{TextureDimension, TextureFormat};
 
@@ -180,13 +181,18 @@ struct PreparedImageLoader<M: ImageMipRole> {
     /// Whether this World draws. Without a renderer an image keeps its checked
     /// descriptor and sampler, but no pixels.
     drawn: bool,
+    /// Whether the device reads BC blocks. For one that does not, such as most
+    /// phones, a BC7 image is unpacked.
+    reads_bc: bool,
     role: PhantomData<M>,
 }
 impl<M: ImageMipRole> PreparedImageLoader<M> {
     fn new(formats: Option<CompressedImageFormats>) -> Self {
+        let supported = formats.unwrap_or(CompressedImageFormats::NONE);
         Self {
-            decoder: ImageLoader::new(formats.unwrap_or(CompressedImageFormats::NONE)),
+            decoder: ImageLoader::new(supported | CompressedImageFormats::BC),
             drawn: formats.is_some(),
+            reads_bc: supported.contains(CompressedImageFormats::BC),
             role: PhantomData,
         }
     }
@@ -197,6 +203,10 @@ enum ImagePreparationError {
     Decode(#[from] ImageLoaderError),
     #[error("invalid RGBA base pixels for role-aware mip preparation")]
     InvalidBase,
+    #[error("the device reads no {0:?} texture, and only BC7 is unpacked for it")]
+    Unsupported(TextureFormat),
+    #[error("unpacking BC7: {0}")]
+    Unpack(#[from] lunco_texture::Bc7Error),
 }
 impl<M: ImageMipRole> AssetLoader for PreparedImageLoader<M> {
     type Asset = PreparedShaderImage<M>;
@@ -209,13 +219,16 @@ impl<M: ImageMipRole> AssetLoader for PreparedImageLoader<M> {
         context: &mut LoadContext<'_>,
     ) -> Result<Self::Asset, Self::Error> {
         let image = self.decoder.load(reader, settings, context).await?;
-        let drawn = self.drawn;
+        let (drawn, reads_bc) = (self.drawn, self.reads_bc);
         // Await owned CPU work without occupying an I/O worker or borrowing ECS.
         let image = bevy::tasks::AsyncComputeTaskPool::get()
             .spawn(async move {
                 let _span =
                     bevy::log::info_span!("lunco_shader_raster_prepare", mode = ?M::MODE).entered();
                 let mut image = image;
+                if drawn && !reads_bc {
+                    unpack_bc(&mut image)?;
+                }
                 if drawn {
                     prepare_image(&mut image, M::MODE)?;
                 } else {
@@ -235,6 +248,32 @@ impl<M: ImageMipRole> AssetLoader for PreparedImageLoader<M> {
             role: PhantomData,
         })
     }
+}
+/// Replaces the BC7 blocks of `image` with RGBA8 texels of the same mip levels.
+fn unpack_bc(image: &mut Image) -> Result<(), ImagePreparationError> {
+    let descriptor = &mut image.texture_descriptor;
+    descriptor.format = match descriptor.format {
+        TextureFormat::Bc7RgbaUnorm => TextureFormat::Rgba8Unorm,
+        TextureFormat::Bc7RgbaUnormSrgb => TextureFormat::Rgba8UnormSrgb,
+        other if CompressedImageFormats::BC.supports(other) && other.is_compressed() => {
+            return Err(ImagePreparationError::Unsupported(other));
+        }
+        _ => return Ok(()),
+    };
+    if descriptor.dimension != TextureDimension::D2 || descriptor.size.depth_or_array_layers != 1 {
+        return Err(ImagePreparationError::Unsupported(descriptor.format));
+    }
+    let blocks = image
+        .data
+        .take()
+        .ok_or(ImagePreparationError::InvalidBase)?;
+    image.data = Some(decode_bc7_chain(
+        &blocks,
+        descriptor.size.width as usize,
+        descriptor.size.height as usize,
+        descriptor.mip_level_count,
+    )?);
+    Ok(())
 }
 /// Whether `image` is a base level that needs a mip chain for `mode`. Native
 /// compressed chains, arrays and other formats retain their layout.
@@ -569,6 +608,72 @@ mod tests {
                 .get_load_state(invalid.id())
                 .is_some_and(|state| state.is_failed())
         });
+    }
+
+    #[test]
+    fn compressed_images_keep_their_blocks_or_are_unpacked_for_the_device() {
+        let texels = [40, 80, 120, 255].repeat(8 * 4);
+        let file = lunco_texture::encode_bc7_ktx2(
+            texels,
+            8,
+            4,
+            Rgba8MipMode::SrgbColor,
+            lunco_texture::Bc7Quality::Fast,
+            || Ok::<_, std::convert::Infallible>(()),
+        )
+        .unwrap();
+        for (formats, format, length) in [
+            (
+                CompressedImageFormats::BC,
+                TextureFormat::Bc7RgbaUnormSrgb,
+                (2 + 1 + 1 + 1) * 16,
+            ),
+            (
+                CompressedImageFormats::NONE,
+                TextureFormat::Rgba8UnormSrgb,
+                (32 + 8 + 2 + 1) * 4,
+            ),
+        ] {
+            let dir = Dir::default();
+            dir.insert_asset(Path::new("map.ktx2"), file.clone());
+            let mut app = App::new();
+            app.register_asset_source(
+                AssetSourceId::Default,
+                AssetSourceBuilder::new(move || Box::new(MemoryAssetReader { root: dir.clone() })),
+            );
+            app.add_plugins((
+                MinimalPlugins,
+                AssetPlugin::default(),
+                bevy::image::ImagePlugin::default(),
+            ))
+            .insert_resource(CompressedImageFormatSupport(formats))
+            .add_plugins(LuncoImagePlugin);
+            app.finish();
+            app.cleanup();
+            let server = app.world().resource::<AssetServer>().clone();
+            let texture =
+                ShaderTexture::load_raster(&server, "map.ktx2".into(), TextureLayer::Albedo, 8)
+                    .unwrap();
+            let ShaderTexture::Color(source) = &texture else {
+                unreachable!()
+            };
+            update_until(&mut app, |world| {
+                let state = server.get_load_state(source.id());
+                assert!(!state.is_some_and(|state| state.is_failed()), "{formats:?}");
+                let Some(prepared) = world
+                    .resource::<Assets<PreparedShaderImage<ColorMip>>>()
+                    .get(source)
+                else {
+                    return false;
+                };
+                let images = world.resource::<Assets<Image>>();
+                let image = images.get(&prepared.image).expect("published child");
+                assert_eq!(image.texture_descriptor.format, format);
+                assert_eq!(image.texture_descriptor.mip_level_count, 4);
+                assert_eq!(image.data.as_ref().unwrap().len(), length);
+                true
+            });
+        }
     }
 
     #[derive(Asset, TypePath)]

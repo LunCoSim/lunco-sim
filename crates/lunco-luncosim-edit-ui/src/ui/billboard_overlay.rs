@@ -333,12 +333,7 @@ pub fn draw_billboard_overlay(
     surface_pose: lunco_celestial_spatial_core::SurfacePoseQuery,
     scene_viewport: Res<lunco_viewport_core::SceneViewport>,
     panel_rects: Option<Res<PanelRects>>,
-    retained_surfaces: Query<(
-        &lunco_ui::RuntimeUiSurface,
-        &ComputedNode,
-        &UiGlobalTransform,
-        &InheritedVisibility,
-    )>,
+    painted_surfaces: lunco_ui::PaintedSurfaces,
     mut overlay: Query<
         &mut bevy_egui::EguiContext,
         With<lunco_workbench_core::SceneOverlayEguiContext>,
@@ -512,10 +507,9 @@ pub fn draw_billboard_overlay(
     // HUD rectangles are retained-UI points (they include the interface
     // scale); this overlay context draws in unzoomed window points.
     let ui_scale = ui_scale.map_or(UiScale(1.0), |scale| UiScale(scale.0));
-    let occluders: Vec<_> = retained_surfaces
-        .iter()
-        .filter(|(surface, _, _, visibility)| visibility.get() && surface.occludes_scene_labels())
-        .filter_map(|(_, node, transform, _)| lunco_ui::runtime_ui_input_rect(node, transform))
+    let occluders: Vec<_> = painted_surfaces
+        .rects()
+        .into_iter()
         .map(|rect| lunco_ui::runtime_ui_rect_in_window_points(rect, &ui_scale))
         .collect();
     for label in placed {
@@ -555,11 +549,10 @@ struct Placed {
 }
 
 /// Opacity of a label at `distance`, so far labels recede instead of all
-/// shouting equally. The first half of the range keeps full strength: a label
-/// that dims from the start cannot be read long before `fade_end`, where it is
-/// dropped outright.
+/// shouting equally. The first half of the range keeps full strength, and a label
+/// stays readable up to `fade_end`, where it is dropped outright.
 fn label_fade(distance: f64, fade_end: f32) -> f32 {
-    (2.0 * (1.0 - distance as f32 / fade_end)).clamp(0.25, 1.0)
+    (1.4 - 0.8 * distance as f32 / fade_end).clamp(0.6, 1.0)
 }
 
 /// Pick a bounded, non-overlapping screen-space slot for one label.
@@ -808,8 +801,8 @@ mod tests {
         // A ground station seen by a camera that shows the whole Earth.
         assert_eq!(super::label_fade(42.4e6, 150.0e6), 1.0);
         assert_eq!(super::label_fade(75.0e6, 150.0e6), 1.0);
-        assert!((super::label_fade(112.5e6, 150.0e6) - 0.5).abs() < 1.0e-6);
-        assert_eq!(super::label_fade(150.0e6, 150.0e6), 0.25);
+        assert!((super::label_fade(112.5e6, 150.0e6) - 0.8).abs() < 1.0e-6);
+        assert!((super::label_fade(150.0e6, 150.0e6) - 0.6).abs() < 1.0e-6);
     }
 
     #[test]

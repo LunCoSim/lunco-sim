@@ -12,6 +12,9 @@ Contracts: [publication](../../../docs/architecture/asset-processing.md#publicat
 - Missing required data holds the simulation while the interface stays usable. Closing the dialog
   releases nothing. When the data arrives the terrain continues by itself, and the user's own pause
   stays.
+- A USD layer can be a dataset too, for example binary CAD geometry that is not kept in Git: set
+  `dest` to the path that the scene references, with `auto = true` and `sha256`. The first opening waits
+  for it and shows the progress.
 - Code that chooses a URI while it runs calls `assets::require(uri)`. The reply means accepted, not
   ready: use the data after `DATASET_INSTALLED`, through its normal loader.
 - Every texture that a startup material binds needs its artifact, also with weight 0.

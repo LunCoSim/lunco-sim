@@ -24,6 +24,7 @@ Crater Cup demo, start one with `RunScenarioAsset`, owned by the active Twin.
 | `crater_cup_camera.rhai` | `CRATER CAMERA` | return of the free camera |
 | `crater_cup_vehicle_controls.rhai` | `CRATER CUP VEHICLE CONTROLS` | handover after an upward look, steering, saved pose |
 | `crater_cup_mast_keys.rhai` | `CRATER CUP MAST KEYS` | mast keys work after a UI button press |
+| `crater_cup_simple_interface.rhai` | `CRATER CUP SIMPLE INTERFACE` | the simple interface shows only its own buttons, and they drive and leave a rover |
 | `crater_cup_scout_view.rhai` | `CRATER CUP SCOUT VIEW` | V and Shift+V, and every tick shown once |
 
 The last one needs an idle machine: it fails when the simulation falls behind real time.

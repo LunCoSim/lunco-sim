@@ -106,6 +106,7 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-terrain-surface`** | Local DEM ground: height queries, collider ring, per-camera visual LOD, layers, scatter, terrain shadows and solar occlusion, `SetTerrainImagery`, `LoadRasterLayer`, annotations, and `TerrainVisualSource` for a presentation World. |
 | **`lunco-terrain-bake`** | Pure DEM bake (decode, crop, craters, `HeightGrid`), shared by the native task and the `dem_worker` Web Worker. |
 | **`lunco-geotiff`** | GeoTIFF georeferencing: read and write tags, `CropLattice`, `GeoRaster` sampling, windows, `composite`. A raster states its own extent; no sidecar restates it. See [DEM georeferencing](architecture/57-dem-georeferencing.md). |
+| **`lunco-texture`** | Mip chains, and BC7 compression in KTX2 files, without a renderer. See [block-compressed textures](architecture/asset-processing.md#block-compressed-textures). |
 | **`lunco-obstacle-field`** | Deterministic crater and rock fields from an `ObstacleFieldSpec` and a seed. |
 | **`lunco-experiments`** | Batch runs as artifacts: `ExperimentRegistry`, `RunBounds`, `RunStatus`, `RunResultLimits`, versioned results, and the `ExperimentRunner` trait that a backend implements. |
 | **`lunco-experiments-ui`** | View state of experiment plots: selections, active plot, sample cache. No egui. |

@@ -419,7 +419,11 @@ pub fn add_runtime_ui_layer(app: &mut App) {
         .add_systems(Update, sync_runtime_ui_capture_state)
         .add_systems(
             Update,
-            update_runtime_ui_gates.before(runtime_ui::mount_runtime_ui_surfaces),
+            (
+                update_runtime_ui_gates,
+                show_first_steps.run_if(resource_changed::<lunco_exposure_core::EngineExposures>),
+            )
+                .before(runtime_ui::mount_runtime_ui_surfaces),
         );
 }
 
@@ -730,6 +734,7 @@ fn update_runtime_ui_gates(
     overlays: Option<Res<overlays::OverlaySettings>>,
     recording: Option<Res<lunco_capture::screenshot::OfflineRecordingState>>,
     picture: Option<Res<PictureInterface>>,
+    simple: Option<Res<lunco_workbench::SimpleInterface>>,
     mut gates: ResMut<runtime_ui::RuntimeUiGates>,
     mut initialized: Local<bool>,
 ) {
@@ -738,7 +743,8 @@ fn update_runtime_ui_gates(
         || viewport.as_ref().is_some_and(|value| value.is_changed())
         || placeholder.as_ref().is_some_and(|value| value.is_changed())
         || overlays.as_ref().is_some_and(|value| value.is_changed())
-        || recording.as_ref().is_some_and(|value| value.is_changed());
+        || recording.as_ref().is_some_and(|value| value.is_changed())
+        || simple.as_ref().is_some_and(|value| value.is_changed());
     if !changed {
         return;
     }
@@ -757,11 +763,31 @@ fn update_runtime_ui_gates(
     next.audience = picture
         .map(|picture| picture.audience(recording))
         .unwrap_or_default();
+    next.interface = if simple.is_some_and(|simple| simple.shown()) {
+        runtime_ui::RuntimeUiInterface::Simple
+    } else {
+        runtime_ui::RuntimeUiInterface::Full
+    };
     next.set(
         "view_switcher",
         scene_visible && overlay_enabled && !recording,
     );
     gates.set_if_neq(next);
+}
+
+/// The first steps of the simple interface come from the navigation program, and
+/// show while that program runs.
+fn show_first_steps(mut exposures: ResMut<lunco_exposure_core::EngineExposures>) {
+    let visible = |namespace: &str| {
+        exposures
+            .surfaces
+            .get(namespace)
+            .is_some_and(|surface| surface.visible)
+    };
+    let navigates = visible("twin-navigation");
+    if visible("visitor") != navigates {
+        exposures.writer("visitor").visible(navigates);
+    }
 }
 
 fn recording_offline(

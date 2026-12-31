@@ -9,7 +9,8 @@
 //!
 //! [earth.process]
 //! target_resolution = [4096, 2048]
-//! output = "textures/earth.png"
+//! compression = "bc7"
+//! output = "textures/earth.ktx2"
 //! ```
 
 use image::GenericImageView;
@@ -17,6 +18,7 @@ use lunco_assets_datasets::{
     BakeIdentity, ProcessConfig, bake_identity, bake_stamp_path, default_dem_pixel_scale_m,
     prepared_cache_key, process_output_path, processed_output_present, write_leaf_receipt,
 };
+use lunco_texture::{Bc7Error, Bc7Quality, Rgba8MipMode};
 use resvg::tiny_skia;
 use std::collections::BTreeMap;
 use std::io;
@@ -678,11 +680,15 @@ fn process_texture(
             "texture pipeline requires `target_resolution = [w, h]`",
         )
     })?;
+    let compression = texture_compression(output, config)?;
     let ext = source
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or("");
     match ext {
+        "svg" if compression.is_some() => Err(io_err(
+            "texture compression needs a raster source, not an SVG".into(),
+        )),
         "svg" => process_svg(source, output, tw, th),
         "jpg" | "jpeg" | "png" | "tiff" | "tif" | "bmp" | "webp" => {
             let color_space = match config
@@ -723,7 +729,13 @@ fn process_texture(
                     "texture decode allocation budget must be positive",
                 ));
             }
-            process_image(source, output, tw, th, color_space, max_decode_bytes)
+            let processed = process_image(source, tw, th, color_space, max_decode_bytes)?;
+            match compression {
+                Some(quality) => save_bc7(processed, output, color_space, quality, control),
+                None => processed
+                    .save(output)
+                    .map_err(|e| std::io::Error::other(e.to_string())),
+            }
         }
         _ => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -815,14 +827,90 @@ fn process_svg(source: &Path, output: &Path, tw: u32, th: u32) -> Result<(), std
         .map_err(|e| std::io::Error::other(e.to_string()))
 }
 
+pub(crate) fn is_ktx2(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == "ktx2")
+}
+
+/// The block compression that a texture recipe asks for: `compression = "bc7"`, with
+/// `compression_quality` as the time spent on it. The file format and the parameter
+/// must agree, so that neither is a surprise.
+fn texture_compression(
+    output: &Path,
+    config: &ProcessConfig,
+) -> std::io::Result<Option<Bc7Quality>> {
+    let text = |name: &str| match config.parameters.get(name) {
+        None => Ok(None),
+        Some(value) => value
+            .as_str()
+            .map(Some)
+            .ok_or_else(|| io_err(format!("texture {name} must be a string"))),
+    };
+    let quality = text("compression_quality")?;
+    match text("compression")? {
+        None if is_ktx2(output) => {
+            Err(io_err("a .ktx2 texture needs compression = \"bc7\"".into()))
+        }
+        None if quality.is_some() => Err(io_err(
+            "texture compression_quality needs compression = \"bc7\"".into(),
+        )),
+        None => Ok(None),
+        Some("bc7") if !is_ktx2(output) => Err(io_err(
+            "texture compression = \"bc7\" needs an output that ends in .ktx2".into(),
+        )),
+        Some("bc7") => match quality {
+            None => Ok(Some(Bc7Quality::default())),
+            Some(name) => Bc7Quality::parse(name).map(Some).ok_or_else(|| {
+                io_err("texture compression_quality must be \"fast\", \"basic\" or \"slow\"".into())
+            }),
+        },
+        Some(other) => Err(io_err(format!(
+            "unknown texture compression \"{other}\"; use \"bc7\""
+        ))),
+    }
+}
+
+/// Writes the picture with its mip chain as BC7 blocks in a KTX2 file.
+fn save_bc7(
+    picture: image::DynamicImage,
+    output: &Path,
+    color_space: &str,
+    quality: Bc7Quality,
+    control: &ProcessControl,
+) -> std::io::Result<()> {
+    if picture.color().bytes_per_pixel() > picture.color().channel_count() {
+        return Err(io_err(
+            "BC7 holds 8 bits a channel; a 16-bit data texture stays a PNG or TIFF".into(),
+        ));
+    }
+    let (width, height) = picture.dimensions();
+    let mode = if color_space == "srgb" {
+        Rgba8MipMode::SrgbColor
+    } else {
+        Rgba8MipMode::Linear
+    };
+    let file = lunco_texture::encode_bc7_ktx2(
+        picture.into_rgba8().into_raw(),
+        width as usize,
+        height as usize,
+        mode,
+        quality,
+        || control.check(),
+    )
+    .map_err(|error| match error {
+        Bc7Error::Stopped(error) => error,
+        error => io_err(error.to_string()),
+    })?;
+    std::fs::write(output, file)
+}
+
 fn process_image(
     source: &Path,
-    output: &Path,
     tw: u32,
     th: u32,
     color_space: &str,
     max_decode_bytes: u64,
-) -> Result<(), std::io::Error> {
+) -> Result<image::DynamicImage, std::io::Error> {
     let mut reader = image::ImageReader::open(source)?.with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(max_decode_bytes);
@@ -842,15 +930,11 @@ fn process_image(
     // 16-bit ones LINEAR, so a 16-bit sRGB source (the LROC moon map) skips
     // gamma decode in the engine and renders washed-out white. 8 bits is
     // plenty for albedo, and it quarters the file.
-    let processed = if color_space == "srgb" {
+    Ok(if color_space == "srgb" {
         image::DynamicImage::ImageRgb8(processed.to_rgb8())
     } else {
         processed
-    };
-
-    processed
-        .save(output)
-        .map_err(|e| std::io::Error::other(e.to_string()))
+    })
 }
 
 /// `kind = "dem"` pipeline — produce a runtime-loadable terrain site folder.
@@ -2452,6 +2536,66 @@ mod tests {
             assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
             assert!(error.to_string().contains("max_decode_bytes"));
         }
+    }
+
+    #[test]
+    fn a_recipe_writes_a_compressed_texture_and_names_wrong_parameters() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("map.png");
+        image::RgbImage::from_fn(16, 8, |x, y| {
+            image::Rgb([(x * 16) as u8, (y * 32) as u8, 9])
+        })
+        .save(&source)
+        .unwrap();
+        let run = |output: &str, extra: &str, control: &super::ProcessControl| {
+            let output = dir.path().join(output);
+            let config: super::ProcessConfig = toml::from_str(&format!(
+                "kind='texture'\noutput='map'\ntarget_resolution=[8,4]\n{extra}"
+            ))
+            .unwrap();
+            super::process_texture(&source, &output, &config, control).map(|()| output)
+        };
+        let control = super::ProcessControl::unrestricted();
+        let file = run("map.ktx2", "compression='bc7'", &control).unwrap();
+        let bytes = std::fs::read(&file).unwrap();
+        assert_eq!(lunco_texture::ktx2_dimensions(&bytes).unwrap(), [8, 4]);
+        for (output, extra, reason) in [
+            ("map.ktx2", "", "needs compression"),
+            ("map.png", "compression='bc7'", "ends in .ktx2"),
+            ("map.png", "compression_quality='fast'", "needs compression"),
+            (
+                "map.ktx2",
+                "compression='bc9'",
+                "unknown texture compression",
+            ),
+            (
+                "map.ktx2",
+                "compression='bc7'\ncompression_quality='best'",
+                "compression_quality",
+            ),
+            ("map.ktx2", "compression=7", "must be a string"),
+        ] {
+            let error = run(output, extra, &control).unwrap_err().to_string();
+            assert!(error.contains(reason), "{output} {extra}: {error}");
+        }
+        let cancelled = super::ProcessControl::unrestricted();
+        cancelled
+            .cancel
+            .store(true, std::sync::atomic::Ordering::Release);
+        let error = run("map.ktx2", "compression='bc7'", &cancelled).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+
+        let deep = dir.path().join("deep.png");
+        image::ImageBuffer::<image::Luma<u16>, _>::from_raw(8, 4, vec![500u16; 32])
+            .unwrap()
+            .save(&deep)
+            .unwrap();
+        let config: super::ProcessConfig = toml::from_str(
+            "kind='texture'\noutput='map'\ntarget_resolution=[8,4]\ncolor_space='linear'\ncompression='bc7'",
+        )
+        .unwrap();
+        let error = super::process_texture(&deep, &file, &config, &control).unwrap_err();
+        assert!(error.to_string().contains("8 bits"), "{error}");
     }
 
     #[test]
