@@ -11,7 +11,9 @@ axes, and the light of the hot air.</li>
 temperature through one tile and the steel behind it.</li>
 <li><code>GroundCloud</code>, for <code>smoke.wesl</code>: dust and steam that a jet raises
 from the ground, in air.</li>
-<li><code>VentPuff</code>, for <code>smoke.wesl</code>: the white cloud at an open vent.</li>
+<li><code>VentPuff</code>, for <code>smoke.wesl</code>: the white cloud at an open vent in air that hardly moves.</li>
+<li><code>VentPlume</code>, for <code>vent_plume.wesl</code>: cold gas that a vent blows
+into passing air, for example on the side of a flying stage.</li>
 <li><code>ColdWallFog</code>, for <code>mist.wesl</code>: the fog that damp air makes on a
 cold tank wall.</li>
 <li><code>CloudLumps</code>, the lumps of the cloud in <code>smoke.wesl</code>. This

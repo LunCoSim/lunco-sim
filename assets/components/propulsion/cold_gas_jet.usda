@@ -39,6 +39,7 @@ def Xform "ColdGasJet" (
                 custom float inputs:asymmetry = 0.6000000238418579
                 custom float inputs:steps = 48.0
                 custom token outputs:volume = ""
+                custom float inputs:planet_share = 0.0
             }
         }
     }
