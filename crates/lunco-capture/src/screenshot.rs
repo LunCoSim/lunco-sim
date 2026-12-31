@@ -3538,7 +3538,10 @@ fn drive_offline_clock(
         Option<Res<lunco_core_runtime::SimulationTimeline>>,
     ),
     (signal_sample, mut signal_log): (Option<Res<RecordSignalSample>>, Option<ResMut<SignalLog>>),
-    (limit, video): (Option<Res<OfflineRecordLimit>>, Option<Res<OfflineVideoSettings>>),
+    (limit, video): (
+        Option<Res<OfflineRecordLimit>>,
+        Option<Res<OfflineVideoSettings>>,
+    ),
     mut commands: Commands,
 ) {
     // PHASE 0 — armed, waiting for the scene. A CLI request can arrive before
@@ -3586,8 +3589,7 @@ fn drive_offline_clock(
     // The viewers of a broadcast watch while the pictures are made: once it has
     // begun, ground that is still being refined is shown as it is, because a film
     // that stands still is worse than a coarse stone.
-    let broadcast =
-        state.requested > 0 && video.is_some_and(|video| video.bitrate.is_some());
+    let broadcast = state.requested > 0 && video.is_some_and(|video| video.bitrate.is_some());
     // Renderer faults, visual refinement and the rendered loading-overlay
     // acknowledgement keep this logical image fixed: the held clock receives
     // no grant and no dirty image is numbered.

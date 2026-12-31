@@ -527,9 +527,12 @@ impl Encoder {
         self.quality = effort;
         match self.name {
             "h264_nvenc" => self.quality.extend(owned(&["-rc", "cbr"])),
-            "libx264" => self
-                .quality
-                .extend(owned(&["-x264-params", "nal-hrd=cbr", "-tune", "zerolatency"])),
+            "libx264" => self.quality.extend(owned(&[
+                "-x264-params",
+                "nal-hrd=cbr",
+                "-tune",
+                "zerolatency",
+            ])),
             _ => self.quality.extend(owned(&["-rc_mode", "CBR"])),
         }
         self.quality.extend([
