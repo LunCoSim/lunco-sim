@@ -60,6 +60,19 @@ def Xform "RocketWavesTest" (
         custom double outputs:pitch = 0.0
         custom double outputs:thrust_share = 0.0
     }
+    def Scope "Beside" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/LandingBoom.mo@
+        custom double parameters:fall_mps = 250.0
+        custom double parameters:follow = 1.0
+        custom double outputs:noise_pa = 0.0
+        custom double outputs:wave_pa = 0.0
+        custom double outputs:pitch = 0.0
+        custom double outputs:thrust_share = 0.0
+    }
     def Scope "Climbing" (
         prepend apiSchemas = ["LunCoProgramAPI"]
     )
