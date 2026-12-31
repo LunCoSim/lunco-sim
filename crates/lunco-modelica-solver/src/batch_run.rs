@@ -47,7 +47,7 @@ pub fn run_batch(
     .map_err(BatchRunFailure::Failed)?;
     let result = drive(component, options, times, proceed)?;
     let end = times.last().copied();
-    if result.times.last().copied() != end {
+    if !reaches(result.times.last().copied(), end) {
         return Err(BatchRunFailure::Failed(match &result.termination {
             Some(stop) => format!(
                 "the model terminated the run at t={}: {}",
@@ -60,6 +60,17 @@ pub fn run_batch(
         }));
     }
     Ok(result)
+}
+
+/// Whether the last row stands at the end of the grid. An event may end a step
+/// within roundoff of an output time; the solver records that row as the output.
+fn reaches(last: Option<f64>, end: Option<f64>) -> bool {
+    match (last, end) {
+        (Some(last), Some(end)) => {
+            (end - last).abs() <= rumoca_solver::fmi_me::accepted_step_roundoff(end, 0.0)
+        }
+        (last, end) => last == end,
+    }
 }
 
 /// A browser run owns its worker, which a cancellation terminates, and Rumoca
@@ -209,6 +220,34 @@ mod tests {
                 assert!(result.times.contains(&time), "{mode:?} lost t={time}");
             }
         }
+    }
+
+    #[test]
+    fn a_run_whose_last_event_falls_within_roundoff_of_the_end_is_complete() {
+        // The charge runs out at t = 36000, the end of the run, up to roundoff.
+        let dae = dae(
+            "model D Real q(start=1,fixed=true); Boolean empty; equation \
+             empty = q <= 0; der(q) = if empty then 0 else -1/36000; end D;",
+            "D",
+        );
+        let options = SimOptions {
+            solver_mode: rumoca_sim::SimSolverMode::Bdf,
+            t_end: 36000.0,
+            dt: Some(60.0),
+            rtol: 1e-9,
+            atol: 1e-9,
+            ..Default::default()
+        };
+        let grid = (0..=600).map(|i| f64::from(i) * 60.0).collect::<Vec<_>>();
+        let result = run_batch(&dae, &options, &grid, |_| Ok(()), |_| true).unwrap();
+        assert!((result.times.last().unwrap() - 36000.0).abs() < 1e-8);
+    }
+
+    #[test]
+    fn the_end_of_the_grid_is_reached_within_roundoff_only() {
+        assert!(reaches(Some(35999.99999999996), Some(36000.0)));
+        assert!(!reaches(Some(35999.999), Some(36000.0)));
+        assert!(!reaches(None, Some(1.0)));
     }
 
     #[test]

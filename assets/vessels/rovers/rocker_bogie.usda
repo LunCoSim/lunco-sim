@@ -1547,6 +1547,7 @@ def Xform "RockerBogie" (
         prepend references = @lunco://components/power/battery.usda@</Battery>
     )
     {
+        custom bool parameters:delayed_drop = true
         over "Body"
         {
             custom double3 xformOp:scale = (0.8, 0.3, 1.2)

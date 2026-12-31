@@ -71,6 +71,33 @@ package BatteryEnergyContracts
     terminal_power_w = battery.net_power_w;
     heat_w = battery.heat_w;
   end Cycle;
+  model Delay
+    "The delayed series drop beside the one that acts at once, under a step of current"
+    parameter Real resistance_ohm = 0.1;
+    LunCo.Electrical.Battery instant(capacity=1.0, R_internal=resistance_ohm);
+    LunCo.Electrical.Battery delayed(capacity=1.0, R_internal=resistance_ohm,
+      delayed_drop=true, response_time=0.02);
+    CurrentDemand instant_load(current_a=if time < 1.0 then 10.0 else 0.0);
+    CurrentDemand delayed_load(current_a=if time < 1.0 then 10.0 else 0.0);
+    output Real missing_drop_v = delayed.terminal_voltage_v - instant.terminal_voltage_v;
+    output Real heat_w = delayed.heat_w;
+    output Real energy_error_j "Terminal energy less stored, thermal and double-layer energy";
+    Real absorbed_energy_j(unit="J", start=0.0, fixed=true);
+    Real heat_energy_j(unit="J", start=0.0, fixed=true);
+    Real initial_energy_j(unit="J", start=delayed.capacity*3600.0*delayed.voltage_nom);
+  equation
+    connect(instant.p,instant_load.p);
+    connect(delayed.p,delayed_load.p);
+    der(absorbed_energy_j) = delayed.net_power_w;
+    der(heat_energy_j) = delayed.heat_w;
+    der(initial_energy_j) = 0.0;
+    energy_error_j = absorbed_energy_j - heat_energy_j
+      - 0.5*delayed.response_time/resistance_ohm*delayed.series_drop_v^2
+      - (delayed.stored_energy_j - initial_energy_j);
+  initial equation
+    initial_energy_j = delayed.stored_energy_j;
+  end Delay;
+
   model PassiveLoad
     parameter Real resistance_ohm = 10.0;
     LunCo.Electrical.Pin p;

@@ -13,6 +13,16 @@ model Battery
   parameter Real soc_init(unit="1") = 0.8 "State of charge at t=0, 0..1";
   parameter Real soc_empty_threshold(unit="1", min=1e-6) = 1e-3
     "Normalized charge reserve for the empty-voltage taper and boundary signal";
+  // A drop that follows the current at once makes every load on the bus solve its
+  // current together with the battery's voltage. With the delay of a real cell the
+  // voltage is known at each instant, so each load is solved alone. The settled
+  // voltage is the same. Batteries in parallel share one voltage and need the drop
+  // that acts at once.
+  parameter Boolean delayed_drop = false
+    "true: the series drop builds up within response_time; only for the one battery of a bus"
+    annotation(Evaluate=true);
+  parameter Real response_time(unit="s") = 0.02
+    "Time constant of the delayed drop: double-layer relaxation of a cell, 10 to 100 ms";
 
   Pin p annotation(Placement(transformation(extent={{90,-10},{110,10}})));
   Real soc(unit="1", start = soc_init, fixed = true, min = 0.0, max = 1.0) "State of charge, 0..1";
@@ -38,11 +48,13 @@ model Battery
   Real reserve_ocv_v(unit="V") "Open-circuit voltage at the top of the empty reserve";
   Real curve_integral "Charge-integral of the unscaled curve from empty to the bounded SOC";
   Real storage_current_a(unit="A");
+  Real series_drop_v(unit="V", start = 0.0) "Voltage across the series resistance; positive charges";
 equation
   assert(capacity > 0.0 and voltage_nom > 0.0 and R_internal >= 0.0
       and soc_init >= 0.0 and soc_init <= 1.0
       and soc_empty_threshold > 0.0 and soc_empty_threshold < 1.0,
     "Battery requires positive capacity and voltage, nonnegative resistance, initial SOC in [0,1] and reserve in (0,1)");
+  assert(response_time > 0.0, "Battery response time must be positive");
   assert(ocv_span_fraction >= 0.0 and ocv_span_fraction < 2.0,
     "Battery OCV span fraction must be in [0,2)");
   // Mission-level OCV law, not a measured cell curve. Above the empty reserve
@@ -66,7 +78,12 @@ equation
     else plateau_voltage_v * (1.0 + ocv_span_fraction * (bounded_soc - 0.5));
   // Preserve the signed series-resistor law. An externally forced reverse
   // bus at empty absorbs power; clipping its voltage would hide that loss.
-  p.v = open_circuit_voltage_v + p.i * R_internal;
+  p.v = open_circuit_voltage_v + series_drop_v;
+  if delayed_drop then
+    der(series_drop_v) = (p.i * R_internal - series_drop_v) / response_time;
+  else
+    series_drop_v = p.i * R_internal;
+  end if;
   // Reject storage flux only at the actual bounds, rather than slowing the
   // charge state over an implicit one-second interval near either bound.
   storage_current_a = if soc <= 0.0 then max(0.0, p.i)
@@ -84,7 +101,9 @@ equation
   stored_power_w = open_circuit_voltage_v * storage_current_a;
   // At full charge this simple model dissipates rejected charging power in
   // an ideal shunt. It does not represent a calibrated BMS or charge controller.
-  heat_w = p.i^2 * R_internal + open_circuit_voltage_v * (p.i - storage_current_a);
+  heat_w = (if delayed_drop then
+      (if R_internal > 0.0 then series_drop_v^2 / R_internal else 0.0)
+    else p.i^2 * R_internal) + open_circuit_voltage_v * (p.i - storage_current_a);
   soc_out = soc;
   soc_percent = 100.0 * soc;
   capacity_ah = capacity;

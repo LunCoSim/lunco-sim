@@ -131,6 +131,7 @@ def Xform "Rucheyok" (
         double3 xformOp:translate = (0.0, 0.15, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         float physics:mass = 50.0
+        custom bool parameters:delayed_drop = true
     }
     def LunCoEvent "BatteryDrained"
     {
