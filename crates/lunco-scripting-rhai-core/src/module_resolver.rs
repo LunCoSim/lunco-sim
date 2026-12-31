@@ -10,12 +10,10 @@
 //!
 //! # Why this must exist
 //!
-//! `Engine::new()` installs rhai's `FileModuleResolver`, which reads **arbitrary
-//! files relative to the process working directory**. In a system that otherwise
-//! routes every asset through a scoped source, that is a sandbox hole: a scenario
-//! script could `import "../../../etc/passwd"`. Installing this resolver closes it
-//! — nothing outside the registry is reachable, and the registry is filled only
-//! from real asset sources.
+//! `lunco_hooks_rhai::new_engine` resolves no `import`, because rhai's own file
+//! resolver reads **arbitrary files relative to the process working directory**.
+//! With this resolver a script reaches the registry and nothing outside it, and the
+//! registry is filled only from real asset sources.
 //!
 //! # Synchronous resolution over asynchronous loading
 //!

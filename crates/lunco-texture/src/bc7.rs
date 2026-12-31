@@ -162,8 +162,8 @@ fn level_sizes(width: usize, height: usize, count: u32) -> impl Iterator<Item = 
 
 /// Compresses one level. Its last blocks repeat the texels of the edge.
 ///
-/// Half of the processors take rows of blocks in turn: a map is prepared while the
-/// application draws.
+/// On a desktop half of the processors take rows of blocks in turn: a map is prepared
+/// while the application draws.
 fn encode_level<E: Send>(
     texels: &[u8],
     width: usize,
@@ -208,15 +208,21 @@ fn encode_level<E: Send>(
             );
         }
     };
-    let workers = std::thread::available_parallelism()
-        .map_or(1, |count| count.get().div_ceil(2))
-        .min(rows);
-    std::thread::scope(|scope| {
-        for _ in 1..workers {
-            scope.spawn(work);
-        }
-        work();
-    });
+    // A page may not wait for another thread, so there the caller does all rows.
+    #[cfg(target_family = "wasm")]
+    work();
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let workers = std::thread::available_parallelism()
+            .map_or(1, |count| count.get().div_ceil(2))
+            .min(rows);
+        std::thread::scope(|scope| {
+            for _ in 1..workers {
+                scope.spawn(work);
+            }
+            work();
+        });
+    }
     match stopped.into_inner().expect("a worker does not panic") {
         Some(error) => Err(Bc7Error::Stopped(error)),
         None => Ok(blocks),
