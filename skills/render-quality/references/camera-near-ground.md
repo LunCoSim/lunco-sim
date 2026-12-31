@@ -26,8 +26,14 @@ Do not enlarge the skin into a second shell, raise the work budget to hide poor 
 
 ## Gates
 
-- `camera_freeflight_terrain.rhai` with explicit clearance, tolerance, drift, extent and support distance.
-- `camera_terrain_capacity.rhai`, `camera_terrain_zoom.rhai`, and the editor scene `camera_rebase_terrain`.
-- `scripts/api/test_camera_terrain_views.py` for main, mounted and feed views, including invalid quality requests.
-- Then by hand: steep slopes, ridges off the path, thin features at speed, tile-ring borders, navigation while paused, props.
+Run each with `scripts/run_editor_scene_tests.sh --exact <name>`:
+
+- `camera_freeflight_terrain`, `camera_terrain_follow` and `camera_rapid_terrain_motion` for motion near the ground.
+- `camera_terrain_capacity`, `camera_terrain_zoom` and `camera_rebase_terrain` for the ground that is drawn.
+- `camera_terrain_policy` for `avatar.allow_through_soil`, `camera_terrain_quality_rejection` for impossible qualities.
+
+Then:
+
+- `scripts/api/test_camera_terrain_views.py` for main, mounted and feed views, on a scene with a rover that you name.
+- By hand: steep slopes, ridges off the path, thin features at speed, tile-ring borders, navigation while paused, props.
   Compare poses across frames with the sweep tolerance.

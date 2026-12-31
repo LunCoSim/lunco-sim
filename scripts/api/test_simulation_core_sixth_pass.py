@@ -13,16 +13,16 @@ from runtime import BINARY, ROOT, ProductionSession, run_authored_scenario, asse
 from test_simulation_core_fifth_pass import operation, attribute
 
 CASES = {
-    "numeric-finite": ("numeric", "finite", 5, False),
-    "numeric-overflow": ("numeric", "overflow", 12, True),
-    "numeric-inertia": ("numeric", "inertia", 7, False),
-    "numeric-inertia-small": ("numeric", "inertia", 7, False),
-    "material-static": ("material", "static", 7, True),
-    "material-terrain": ("material", "terrain", 7, True),
-    "hinge": ("hinge", "", 15, True),
-    "pause": ("pause", "", 11, False),
-    "prescribed": ("prescribed", "", 16, False),
-    "modelica": ("modelica", "", 10, True),
+    "numeric-finite": ("simulation_core_sixth_numeric", "finite", 5, False),
+    "numeric-overflow": ("simulation_core_sixth_numeric", "overflow", 12, True),
+    "numeric-inertia": ("simulation_core_sixth_numeric", "inertia", 7, False),
+    "numeric-inertia-small": ("simulation_core_sixth_numeric", "inertia", 7, False),
+    "material-static": ("simulation_core_sixth_material", "static", 7, True),
+    "material-terrain": ("simulation_core_sixth_material", "terrain", 7, True),
+    "hinge": ("simulation_core_sixth_hinge", "", 15, True),
+    "pause": ("simulation_core_sixth_pause", "", 11, False),
+    "prescribed": ("simulation_core_sixth_prescribed", "", 16, False),
+    "modelica": ("simulation_core_sixth_modelica", "", 10, True),
 }
 
 
@@ -75,10 +75,10 @@ def main() -> None:
     results = []
     for case in args.case or CASES:
         scenario, mode, count, negative = CASES[case]
-        title = "SIMULATION CORE SIXTH " + scenario.upper() + (" " + mode if mode else "")
-        if scenario == "modelica":
+        title = scenario.replace("_", " ").upper() + (" " + mode if mode else "")
+        if scenario == "simulation_core_sixth_modelica":
             title = "MODELICA SIXTH PASS"
-        scenario_path = ROOT / "assets/scenarios/tests" / ("simulation_core_sixth_" + scenario + ".rhai")
+        scenario_path = ROOT / "assets/scenarios/tests" / (scenario + ".rhai")
         hashes = {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in [scene, scenario_path]}
         os.environ["LUNCOSIM_CONFIG"] = str(evidence / (case + "-config"))
         with ProductionSession(args.port, windowed=True, extra_args=["--scene", str(scene)],
@@ -115,12 +115,12 @@ def main() -> None:
                        if d.get("origin", {}).get("path") == str(scene))
             scope_id = execute("ReadActiveWorkspace")["scope_id"]
             params = {"doc_id": doc, "mode": mode}
-            if scenario in ("numeric", "pause", "prescribed"):
-                if scenario == "numeric":
+            if scenario in ("simulation_core_sixth_numeric", "simulation_core_sixth_pause", "simulation_core_sixth_prescribed"):
+                if scenario == "simulation_core_sixth_numeric":
                     ops, fixture = numeric_fixture(mode, case.endswith("-small"))
                 else:
                     from simulation_core_sixth_mobility_fixtures import pause_ops, prescribed_ops
-                    ops, fixture = pause_ops() if scenario == "pause" else prescribed_ops()
+                    ops, fixture = pause_ops() if scenario == "simulation_core_sixth_pause" else prescribed_ops()
                 params.update(fixture)
                 execute("SetTimeTransport", playing=False)
                 execute("ApplyUsdOps", doc_id=doc, ops=ops)
@@ -129,7 +129,7 @@ def main() -> None:
                      and admitted(), "runtime body admission")
                 (evidence / (case + "-operations.json")).write_text(json.dumps(ops, indent=2) + "\n")
             execute("SetTimeTransport", playing=True)
-            run_authored_scenario(session, f"lunco://scenarios/tests/simulation_core_sixth_{scenario}.rhai",
+            run_authored_scenario(session, f"lunco://scenarios/tests/{scenario}.rhai",
                                   title=title, check_count=count, params=params, owner_twin_id=scope_id,
                                   allow_runtime_fault=negative, timeout_s=150)
             result = {"case": case, "verdict": "PASS", "checks": count, "pid": pid, "port": args.port,

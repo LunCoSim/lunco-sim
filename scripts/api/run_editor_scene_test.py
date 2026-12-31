@@ -153,11 +153,14 @@ def run(port: int, timeout: float, scene: str, log_path: Path, scenario: str | N
                 offset = log_path.stat().st_size
                 library = session.post({"type": "ExecuteCommand", "command": "GetToolLibrary",
                                         "params": {"name": "runtime_ui"}})
+                launch = {"source_asset": scenario}
+                # A scene in a plain folder has no Twin; the scenario then
+                # belongs to the scene.
                 owner = library.get("data", {}).get("active_twin")
-                if owner is None:
-                    raise RuntimeError("scenario fixture requires an admitted Twin owner")
+                if owner is not None:
+                    launch["owner_twin_id"] = owner
                 attached = session.post({"type": "ExecuteCommand", "command": "RunScenarioAsset",
-                                         "params": {"source_asset": scenario, "owner_twin_id": owner}})
+                                         "params": launch})
                 if attached.get("error"):
                     raise RuntimeError(f"could not attach authored scenario: {attached!r}")
             deadline = time.monotonic() + timeout

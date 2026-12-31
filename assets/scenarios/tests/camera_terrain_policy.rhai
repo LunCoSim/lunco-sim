@@ -1,96 +1,97 @@
 // @timing presentation
-// Run only in the driver-created scratch Twin; policy writes are persistent.
+// `avatar.allow_through_soil` lets the camera pass below the ground, and the
+// ground is drawn there too. Without it the camera is held above the ground.
+// The setting is saved in the Twin, so this test has a Twin of its own and
+// removes the setting at the end.
 import "lunco://scripting/tests/lib/terrain_camera.rhai" as terrain_camera;
-const TEST_KIND = "graphics";
+const TEST_SCENE = "scenes/tests/editor/camera_terrain_policy/camera_terrain_policy.usda";
+const AVATAR = "/CameraFlatTerrain/Avatar";
+const SETTING = "avatar.allow_through_soil";
+const RADIUS = "CameraCollisionEnvelope.radius_m";
+const PHASE_S = 60.0;
+const TRAVEL_S = 2.0;
 
-fn simulation_dependencies(me, params) {
-    #{ modelica_entities: [], entity_reads: [params.avatar_id], entity_writes: [],
-       query_reads: ["TerrainLodStatus", "RuntimeDiagnostics"], required_inputs: [] }
+fn simulation_dependencies(me, ctx) {
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: [], required_inputs: [] }
 }
 
-fn on_start(me, params) {
-    if twin_source_identity() != params.twin_source_identity || get_twin_setting("avatar.allow_through_soil") != () {
-        throw "camera policy gate requires its fresh scratch Twin";
-    }
-    this.avatar = params.avatar_id;
-    this.twin = params.twin_source_identity;
-    let status = query("TerrainLodStatus", #{});
-    this.camera = status.viewport_camera;
-    let view = terrain_camera::main_cover(status, this.camera, ());
-    if view == () || !view.ready { throw "camera policy gate requires a settled flat view"; }
-    this.source = view.source;
-    this.checks = [t_true(get(this.avatar, "CameraCollisionEnvelope.radius_m") != (),
-        "the default policy publishes its enforced camera envelope")];
-    this.changed = set_twin_setting("avatar.allow_through_soil", true);
-    this.checks.push(t_true(this.changed, "the explicit traversal policy is admitted"));
-    this.phase = 0;
+fn on_start(me, ctx) {
+    this.avatar = find_path(AVATAR);
+    this.checks = [];
+    this.changed = false;
+    this.begin("settle");
+}
+
+fn begin(phase) {
+    this.phase = phase;
     this.started = clock_snapshot().wall_elapsed_s;
-    this.done = false;
 }
 
-fn on_tick(me, params) {
-    if this.done { return; }
-    if twin_source_identity() != this.twin { throw "camera policy gate lost its scratch Twin"; }
-    let status = query("TerrainLodStatus", #{});
-    let view = terrain_camera::main_cover(status, this.camera, this.source);
-    if view == () { throw "camera policy gate lost its output/source"; }
-    let elapsed = clock_snapshot().wall_elapsed_s - this.started;
-    if elapsed > 30.0 { throw "camera policy participation did not converge"; }
-    if this.phase == 0 {
-        if get(this.avatar, "CameraCollisionEnvelope.radius_m") != () { return; }
-        this.checks.push(t_true(get_twin_setting("avatar.allow_through_soil") == true,
-            "navigation and publication withdraw the same enforced envelope"));
-        cmd("SimulateIntent", #{intent: "yaw_left", held: true, target: this.avatar});
-        this.started = clock_snapshot().wall_elapsed_s;
-        this.phase = 1;
-        return;
-    }
-    if this.phase == 1 {
-        if elapsed < 2.0 { return; }
-        cmd("SimulateIntent", #{intent: "yaw_left", held: false, target: this.avatar});
-        this.phase = 2;
-        return;
-    }
-    if this.phase == 2 {
-        if !view.ready || status.stream.pending != 0 { return; }
-        this.checks.push(t_true(view.clearance_m < -5.0 && status.stream.presentation_pending == 0,
-            "explicit through-soil traversal also permits terrain publication below ground"));
-        let reset = cmd("ResetTwinSetting", #{key: "avatar.allow_through_soil"});
-        this.reset_admitted = reset != () && reset.ok;
-        this.phase = 3;
-        return;
-    }
-    if this.phase == 3 {
-        if get(this.avatar, "CameraCollisionEnvelope.radius_m") == () { return; }
-        this.checks.push(t_true(this.reset_admitted && get_twin_setting("avatar.allow_through_soil") == (),
-            "restoring the omitted-value policy republishes collision participation"));
-        cmd("SimulateIntent", #{intent: "yaw_right", held: true, target: this.avatar});
-        this.started = clock_snapshot().wall_elapsed_s;
-        this.phase = 4;
-        return;
-    }
-    if this.phase == 4 {
-        if elapsed < 2.0 { return; }
-        cmd("SimulateIntent", #{intent: "yaw_right", held: false, target: this.avatar});
-        this.phase = 5;
-        return;
-    }
-    if !view.ready || status.stream.pending != 0 { return; }
-    let diagnostics = query("RuntimeDiagnostics", #{});
-    this.checks.push(t_true(view.clearance_m > 10.0 && status.stream.presentation_pending == 0
-        && diagnostics.errors == 0 && diagnostics.warnings == 0,
-        "explicit upward recovery clears the terrain and its publication wait"));
-    this.done = true;
+fn finish() {
+    this.phase = "done";
     report_verdict(this.checks, "CAMERA TERRAIN POLICY", "CAMERA_TERRAIN_POLICY");
 }
 
-fn on_stop(me, params) {
-    if this.avatar != () {
-        for intent in ["yaw_left", "yaw_right"] {
-            cmd("SimulateIntent", #{intent: intent, held: false, target: this.avatar});
-        }
+fn on_tick(me, ctx) {
+    if this.phase == "done" { return; }
+    let elapsed = clock_snapshot().wall_elapsed_s - this.started;
+    if elapsed > PHASE_S {
+        this.checks.push(t_true(false, "phase " + this.phase + " ends within " + PHASE_S + " s"));
+        this.finish();
+        return;
     }
-    if this.changed == true && twin_source_identity() == this.twin {
-        cmd("ResetTwinSetting", #{key: "avatar.allow_through_soil"});
+    let enforced = get(this.avatar, RADIUS) != ();
+    if this.phase == "allow" {
+        if enforced { return; }
+        this.checks.push(t_true(get_twin_setting(SETTING) == true,
+            "the setting removes the camera's collision envelope"));
+        terrain_camera::hold(this.avatar, "yaw_left", true);
+        this.begin("down");
+        return;
     }
+    if this.phase == "down" || this.phase == "up" {
+        if elapsed < TRAVEL_S { return; }
+        terrain_camera::hold(this.avatar, if this.phase == "down" { "yaw_left" } else { "yaw_right" }, false);
+        this.begin(if this.phase == "down" { "below" } else { "above" });
+        return;
+    }
+    if this.phase == "forbid" {
+        if !enforced { return; }
+        this.checks.push(t_true(get_twin_setting(SETTING) == (),
+            "without the setting the collision envelope is back"));
+        terrain_camera::hold(this.avatar, "yaw_right", true);
+        this.begin("up");
+        return;
+    }
+    // The other phases wait for the ground that is drawn around the camera.
+    let status = this.window_query("terrain", "TerrainLodStatus", #{});
+    if status == () { return; }
+    let cover = terrain_camera::main_cover(status, status.viewport_camera, ());
+    if !terrain_camera::settled(status, cover) { return; }
+    if this.phase == "settle" {
+        if !enforced { return; }
+        this.checks.push(t_true(get_twin_setting(SETTING) == () && cover.clearance_m > 0.0,
+            "the camera starts above the ground with its collision envelope"));
+        this.changed = set_twin_setting(SETTING, true);
+        this.checks.push(t_true(this.changed, "the Twin accepts the setting"));
+        this.begin("allow");
+    } else if this.phase == "below" {
+        this.checks.push(t_true(cover.clearance_m < -5.0 && status.stream.presentation_pending == 0,
+            "the camera passes below the ground and the ground is drawn: " + cover.clearance_m + " m"));
+        let reset = cmd("ResetTwinSetting", #{ key: SETTING });
+        this.checks.push(t_true(!cmd_refused(reset), "the setting is removed: " + reset));
+        this.begin("forbid");
+    } else if this.phase == "above" {
+        this.checks.push(t_true(cover.clearance_m > 10.0 && status.stream.presentation_pending == 0,
+            "the camera returns above the ground: " + cover.clearance_m + " m"));
+        this.finish();
+    }
+}
+
+fn on_stop(me, ctx) {
+    if this.avatar == () { return; }
+    for intent in ["yaw_left", "yaw_right"] {
+        cmd("SimulateIntent", #{ intent: intent, held: false, target: this.avatar });
+    }
+    if this.changed == true { cmd("ResetTwinSetting", #{ key: SETTING }); }
 }

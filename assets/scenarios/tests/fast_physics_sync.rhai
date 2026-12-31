@@ -1,11 +1,9 @@
 // @timing presentation
-// TEST-ONLY. Run in a rendered production session against a scene with
-// moving bodies that physics can step at 4x real time even in a debug
-// build, for example scenes/tests/continuous_contacts.usda.
 // Physics runs faster than real time on its own thread and the window stays
 // in sync: it presents the simulation's transport, eases at the same rate,
 // keeps the presented tick close to the simulated tick, survives a stalled
 // window without slowing physics, and holds its poses while paused.
+const TEST_KIND = "editor";
 const RATE = 4.0;
 // Largest presented-tick lag, in simulation ticks, after the window settles.
 const MAX_LAG_TICKS = 30;

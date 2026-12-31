@@ -1,3 +1,4 @@
+const TEST_NOT_RUN = "needs a program outside the application that holds an input through the API";
 // Production API acceptance for fixed-tick admission of a held semantic input.
 
 fn simulation_dependencies(me, ctx) {

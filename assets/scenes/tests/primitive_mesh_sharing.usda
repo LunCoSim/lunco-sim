@@ -1,0 +1,20 @@
+#usda 1.0
+(
+    defaultPrim = "SandboxScene"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+def Xform "SandboxScene" (
+    prepend references = @lunco://scenes/luncosim/sandbox_scene.usda@</SandboxScene>
+)
+{
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/primitive_mesh_sharing.rhai@
+        uniform bool lunco:program:realtimeSafe = false
+    }
+}

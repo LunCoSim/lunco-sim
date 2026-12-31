@@ -1,41 +1,47 @@
-// Production GUI gate, attached to an addressable scene entity with RunScenarioAsset.
-// params: #{ doc_id: document_id, route_path: "/scene/route", view_owner: program_entity_id }.
+// A route over a terrain is painted on it.
 // Pause the explicit view writer while checking disposable publication; restore its pause state.
 // Leaves authored route facts unchanged.
 const TEST_KIND = "editor";
+const ROUTE = "/CameraFlatTerrain/Route";
+// A program runs on the prim that holds it.
+const VIEW_OWNER = ROUTE;
 import "lunco://scripting/tools/waypoint_editor" as waypoint_editor;
 
 fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [], entity_reads: [ctx.view_owner], entity_writes: [ctx.view_owner],
-       query_reads: ["QueryUsdPrim", "QueryUsdPrims", "ResolveUsdTarget", "InspectUsdCurveView", "ScriptInspect"],
+    #{ modelica_entities: [], entity_reads: [find_path(VIEW_OWNER)], entity_writes: [find_path(VIEW_OWNER)],
+       query_reads: ["QueryUsdPrim", "QueryUsdPrims", "ResolveUsdTarget", "InspectSceneViewObject", "InspectUsdCurveView", "ScriptInspect", "ReadExposures"],
        required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
-    this.done = true;
+    this.done = false;
+    this.ready = false;
+    this.last = ();
+    this.checks = [];
     this.view_owner = ();
-    if ctx.view_owner == () { throw "view_owner is required for exclusive presentation inspection"; }
-    if ctx.route_path == () || ctx.doc_id == () { throw "doc_id and route_path are required"; }
-    let owner = query("QueryUsdPrim", #{ doc_id: ctx.doc_id, path: ctx.route_path });
+}
+
+// The route's own program draws the ribbon first. Answers `false` until it has.
+fn take_over_the_view() {
+    let writer = query("ScriptInspect", #{ target: find_path(VIEW_OWNER) });
+    if writer == () || writer.scripted != true { return false; }
+    let owner = query("QueryUsdPrim", #{ path: ROUTE });
     if owner == () || owner.doc_id == () { throw "route document is unavailable: " + owner.to_string(); }
-    let route = waypoint_editor::route_positions(owner.doc_id, ctx.route_path);
+    let route = waypoint_editor::route_positions(owner.doc_id, ROUTE);
     if route.ok != true || route.points.len() < 2 { throw "gate needs at least two authored route points"; }
     this.doc = owner.doc_id;
-    this.route_path = ctx.route_path;
+    this.route_path = ROUTE;
     this.points = route.points;
     this.paths = route.paths;
     this.curve = waypoint_editor::ribbon_entity(this.doc, this.route_path);
+    if this.curve < 0 { return false; }
     this.root = this.curve;
-    this.checks = [];
     this.phase = 0;
-    this.ticks = 0;
-    let writer = query("ScriptInspect", #{ target: ctx.view_owner });
-    if writer == () || writer.scripted != true { throw "view_owner has no live scenario"; }
     this.owner_was_paused = writer.paused;
-    let paused = cmd("SetScenarioPaused", #{ target: ctx.view_owner, paused: true });
+    let paused = cmd("SetScenarioPaused", #{ target: find_path(VIEW_OWNER), paused: true });
     if paused.ok != true { throw "view_owner could not be paused"; }
-    this.view_owner = ctx.view_owner;
-    this.done = false;
+    this.view_owner = find_path(VIEW_OWNER);
+    true
 }
 
 fn restore_view_owner(state) {
@@ -52,8 +58,8 @@ fn on_stop(me, ctx) {
     this = restore_view_owner(this);
 }
 
-fn inspect_view(state) {
-    query("InspectUsdCurveView", #{ doc_id: state.doc, entity_id: state.curve })
+fn inspect_view() {
+    this.window_query("curve", "InspectUsdCurveView", #{ doc_id: this.doc, entity_id: this.curve })
 }
 
 fn submit_view(state, points) {
@@ -63,16 +69,22 @@ fn submit_view(state, points) {
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.ticks += 1;
-    if this.ticks > 3600 {
-        this.checks.push(t_true(false, "surface annotation gate timed out"));
-        submit_view(this, this.points);
-        this = restore_view_owner(this);
+    if this.window_overdue(3600) {
+        this.checks.push(t_true(false, "surface annotation gate timed out in phase " + (if this.ready { this.phase } else { "setup" }) + ": " + this.last));
+        if this.ready {
+            submit_view(this, this.points);
+            this = restore_view_owner(this);
+        }
         report_verdict(this.checks, "ROUTE SURFACE ANNOTATION", "ROUTE_SURFACE_ANNOTATION");
         this.done = true;
         return;
     }
-    let view = inspect_view(this);
+    if !this.ready {
+        this.ready = this.take_over_the_view();
+        return;
+    }
+    let view = this.inspect_view();
+    if view != () { this.last = view; }
     if this.phase == 4 && view != () {
         this.retained_bindings = this.retained_bindings
             && to_int(view.displayed_surface_binding_count) > 0;
@@ -111,12 +123,12 @@ fn on_tick(me, ctx) {
             "all five-kilometre path legs publish without density retirement"));
         this.checks.push(t_true(this.retained_bindings && this.retained_texture,
             "snapshot replacement keeps the displayed terrain bindings and texture identity"));
-        this.long_ready_tick = this.ticks;
+        this.long_ready_beat = this.window_beats;
         print("[route-gate] long path published");
         this.phase = 5; return;
     }
     if this.phase == 5 {
-        if this.ticks - this.long_ready_tick < 600 { return; }
+        if this.window_beats - this.long_ready_beat < 600 { return; }
         this.full_uploads = view.index_full_uploads;
         this.previous_revision = view.requested_revision;
         this.patch_batches = view.uploaded_patch_batches;
@@ -132,11 +144,11 @@ fn on_tick(me, ctx) {
             "one vertex edits local index ranges without full upload or texture replacement"));
         print("[route-gate] local edit work " + [view.index_updated_segments, view.index_touched_nodes, view.index_patch_bytes, view.index_full_uploads].to_string());
         this.upload_sequence = view.index_upload_sequence;
-        this.local_ready_tick = this.ticks;
+        this.local_ready_beat = this.window_beats;
         this.phase = 7; return;
     }
     if this.phase == 7 {
-        if this.ticks - this.local_ready_tick < 60 { return; }
+        if this.window_beats - this.local_ready_beat < 60 { return; }
         this.checks.push(t_true(view.uploaded_patch_sequence != ()
             && to_int(view.uploaded_patch_sequence) >= to_int(this.upload_sequence)
             && view.uploaded_patch_batches != ()
@@ -176,7 +188,7 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == 3 {
-        let writer = query("ScriptInspect", #{ target: ctx.view_owner });
+        let writer = query("ScriptInspect", #{ target: find_path(VIEW_OWNER) });
         this.checks.push(t_true(writer != () && writer.paused == this.owner_was_paused,
             "the explicit view writer retains its original pause state after the gate"));
         report_verdict(this.checks, "ROUTE SURFACE ANNOTATION", "ROUTE_SURFACE_ANNOTATION");

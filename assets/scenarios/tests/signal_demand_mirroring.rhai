@@ -1,11 +1,10 @@
 // @timing presentation
-// TEST-ONLY. Run in a rendered production session against
-// scenes/tests/modelica_initialization_network.usda, which shows no plots of
-// its own, so every demand comes from this test.
+// The scene shows no plots of its own, so every demand comes from this test.
 // The window mirrors only the signal histories it shows: a graph HUD plot
 // demands its signal, the simulation backfills the whole history and then
 // follows it, and a closed plot releases the demand. A hidden plot releases it
 // too, but keeps the curve it had, so showing it again never starts empty.
+const TEST_KIND = "editor";
 fn on_start(me, ctx) {
     this.failures = [];
     this.receipt_id = ();

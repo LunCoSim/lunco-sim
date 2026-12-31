@@ -7,34 +7,27 @@
 //!
 //! ## What this measures
 //!
-//! `sink = TerrainHeight(x,z) − roverY` at each tick. There is an AUTHOR'd
-//! spawn droop (~4.5 m on apollo15: the rover spawns below the analytic surface
-//! to account for wheel radius + suspension + the collider-band offset), so the
-//! absolute sink is not meaningful on its own. The wheel-sinking signature is
-//! the sink **growing without bound** as the rover drives — i.e. the drift
-//! (max − min over the drive) blowing out. A healthy drive keeps drift under a
-//! few metres (the rover following real relief); a sinking drive sees drift
-//! climb to tens of metres.
+//! `sink = TerrainHeight(x,z) − roverY` at each tick. The rover rides above the
+//! ground, so only the drift (max − min over the drive) counts. The ground is
+//! level, so a rover that rides on it keeps its height.
 //!
-//! Verdict on channel "wheel_sinking":
-//!   PASS — drove DRIVE_TICKS with sink drift under DRIFT_FAIL.
-//!   FAIL — sink drift exceeded DRIFT_FAIL (rover is progressively sinking).
-//!
-//! Baseline (unmodified code) measured: first≈4.4m, drift 0.8–0.9m, max≈5.3m.
+//! `wheel_sinking` carries the measured values.
 
-const DRIFT_FAIL = 8.0;        // m — healthy drive stays well under this; a
-                               // sinking rover (the bug) drifts 20m+
+const ROVER = "/CameraFlatTerrain/Rover";
+const DRIFT_FAIL = 0.3;        // m
+const SETTLE_TICKS = 300;      // the drop to the ground and the suspension
 const DRIVE_TICKS = 360;       // ~6 s at 60 Hz — crosses several collider tiles
-const SPEED = 1.2;             // m/s forward
+const THROTTLE = 0.5;
 
 fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [], entity_reads: [], entity_writes: [],
+    #{ modelica_entities: [find_path(ROVER)], entity_reads: [], entity_writes: [],
        query_reads: ["TerrainHeight"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
-    this.rover = find("/Traverse/Rover");
+    this.rover = find_path(ROVER);
     this.tick = 0;
+    this.start = ();
     this.min_sink = 9999.0;
     this.max_sink = -9999.0;
     this.first_sink = ();
@@ -44,8 +37,8 @@ fn on_start(me, ctx) {
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    if this.rover == 0 { return; }
     this.tick += 1;
+    if this.tick < SETTLE_TICKS { return; }
 
     let pos = world_pos(this.rover);
     if pos == () { return; }
@@ -54,8 +47,9 @@ fn on_tick(me, ctx) {
     let py = pos[1];
     let pz = pos[2];
 
-    // Drive forward (+X) each tick: aim 10 m ahead.
-    nav_to(this.rover, [px + 10.0, py, pz], SPEED, 2.0);
+    if this.start == () { this.start = pos; }
+
+    if cmd_refused(drive(this.rover, THROTTLE, 0.0)) { throw "the rover refuses to drive"; }
 
     // Sample the analytic terrain height under the rover.
     let terrain = query("TerrainHeight", #{ x: px, z: pz });
@@ -73,25 +67,22 @@ fn on_tick(me, ctx) {
         });
     }
 
-    // Early FAIL: drift has blown out — the rover is progressively sinking.
-    if this.max_sink - this.min_sink > DRIFT_FAIL {
-        this.done = true;
-        emit("wheel_sinking", #{
-            verdict: "FAIL", first: this.first_sink, min_sink: this.min_sink,
-            max_sink: this.max_sink, drift: this.max_sink - this.min_sink,
-        });
-        print(`wheel_sinking FAIL: drift ${this.max_sink - this.min_sink}m > ${DRIFT_FAIL} at tick ${this.tick} (x=${px})`);
-        return;
-    }
-
     // Drove long enough → verdict.
-    if this.tick >= DRIVE_TICKS {
+    if this.tick >= SETTLE_TICKS + DRIVE_TICKS {
+        let dx = px - this.start[0];
+        let dz = pz - this.start[2];
+        let travelled = sqrt(dx * dx + dz * dz);
         let drift = this.max_sink - this.min_sink;
         this.done = true;
         emit("wheel_sinking", #{
-            verdict: "PASS", first: this.first_sink, min_sink: this.min_sink,
+            first: this.first_sink, min_sink: this.min_sink,
             max_sink: this.max_sink, drift: drift, sampled: this.sampled,
         });
-        return;
+        report_verdict([
+            t_true(this.sampled > DRIVE_TICKS / 2, "the ground height is known along the drive: " + this.sampled),
+            t_true(travelled > 3.0, "the rover drives over the terrain: " + travelled + " m"),
+            t_true(this.first_sink < 0.0, "the rover rides above the ground: " + this.first_sink + " m"),
+            t_true(drift <= DRIFT_FAIL, "the rover keeps its height above the ground: " + drift + " m")
+        ], "WHEEL SINKING PARITY", "WHEEL_SINKING_PARITY");
     }
 }

@@ -22,7 +22,7 @@ package CompileIdentity
   model Plain
     output Temperature answer=1;
   end Plain;
-  model 'Quoted.Name' output Real answer(unit="m")=2; end 'Quoted.Name';
+  model 'Quoted Name' output Real answer(unit="m")=2; end 'Quoted Name';
 end CompileIdentity;`,"Class compile identity");
     if opened.ok!=true { this=finish(this,["scratch source admission failed"]); return; }
     this.doc=opened.doc_id; this.docs.push(this.doc);
@@ -67,9 +67,9 @@ fn on_tick(me, ctx) {
         if this.target==0 {
             this.pending=cmd("RunExperiment",#{doc_id:this.doc,class:"Plain",t_end:0.02,n_intervals:2});
         } else if this.target==1 {
-            this.pending=cmd("RunExperiment",#{doc_id:this.doc,class:"CompileIdentity.'Quoted.Name'",t_end:0.02,n_intervals:2});
+            this.pending=cmd("RunExperiment",#{doc_id:this.doc,class:"CompileIdentity.'Quoted Name'",t_end:0.02,n_intervals:2});
         } else if this.target==2 {
-            this.pending=cmd("RunExperiment",#{doc_id:this.doc,class:"'Quoted.Name'",t_end:0.02,n_intervals:2});
+            this.pending=cmd("RunExperiment",#{doc_id:this.doc,class:"'Quoted Name'",t_end:0.02,n_intervals:2});
         } else if this.target==3 {
             let source=query("GetDocumentSource",#{doc_id:this.doc});
             this.pending=cmd("RunModelicaSolve",#{doc_id:this.doc,class:"Plain",

@@ -9,15 +9,18 @@ from pathlib import Path
 from runtime import BINARY, ROOT, ProductionSession, wait_for_authored_verdict, wait_for_ready
 
 
+SCENARIOS = {"clock": "joint_detach_clock", "paused": "joint_detach_paused"}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=4396)
     parser.add_argument("--windowed", action="store_true")
-    parser.add_argument("--case", choices=("clock", "paused"))
+    parser.add_argument("--case", choices=tuple(SCENARIOS))
     args = parser.parse_args()
     os.environ.update(LUNCOSIM_EPHEMERAL_SETTINGS="1", LUNCOSIM_ISOLATED_RUN="1")
     host = "ui" if args.windowed else "headless"
-    for mode in ((args.case,) if args.case else ("clock", "paused")):
+    for mode in ((args.case,) if args.case else SCENARIOS):
         run(args.port, args.windowed, mode, ROOT / "target" / f"joint-detach-{mode}-{host}.log")
 
 
@@ -41,7 +44,7 @@ def run(port, windowed, mode, log):
         execute("SetTimeTransport", playing=False)
         execute("StepSimulation", hold=True)
         offset = log.stat().st_size
-        execute("RunScenarioAsset", source_asset=f"lunco://scenarios/tests/joint_detach_{mode}.rhai",
+        execute("RunScenarioAsset", source_asset=f"lunco://scenarios/tests/{SCENARIOS[mode]}.rhai",
                 reload_policy="retain")
         wait_for_ready(port)
         if mode == "clock":

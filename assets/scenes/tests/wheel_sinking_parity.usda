@@ -1,0 +1,27 @@
+#usda 1.0
+(
+    defaultPrim = "CameraFlatTerrain"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+def Xform "CameraFlatTerrain" (
+    prepend references = @lunco://scenes/tests/camera_flat_terrain.usda@</CameraFlatTerrain>
+)
+{
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/wheel_sinking_parity.rhai@
+        uniform bool lunco:program:realtimeSafe = false
+    }
+    def Xform "Rover" (
+        prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+    )
+    {
+        double3 xformOp:translate = (-60, -1916.4, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}

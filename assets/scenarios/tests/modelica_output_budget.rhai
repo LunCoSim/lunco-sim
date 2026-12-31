@@ -1,6 +1,5 @@
-// Production output-storage admission regression. Attach to an existing scene
-// root in an owned Modelica host with experiments.max_parallel=1 and the
-// documented default 8,000,000 scalar-value budget.
+// A run whose output does not fit the default limit of 8,000,000 values is
+// refused before memory is allocated, and the next run works.
 import "lunco://scripting/tools/modelica_editor" as editor;
 
 fn simulation_dependencies(me, params) {
@@ -69,7 +68,7 @@ fn on_tick(me, params) {
             && result.series["x"] != () && result.series["x"].len() > 0;
         if valid { for x in result.series["x"] { valid = valid && x.is_finite() && (x - 5.0).abs() < 1.0e-10; } }
         this = finish(this, [
-            t_true(bad.state == "failed" && bad.error != () && bad.error.contains("output budget"),
+            t_true(bad.state == "failed" && bad.error != () && bad.error.contains("configured limit is 8000000"),
                 "actual lowered output dimensions fail visibly before trajectory allocation: " + bad.to_string()),
             t_true(bad.has_result == false, "over-budget admission publishes no trajectory"),
             t_true(good.state == "done" && valid, "valid successor completes after failed run releases its only scheduler slot")

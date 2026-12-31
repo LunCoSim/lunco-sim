@@ -1,3 +1,4 @@
+const TEST_NOT_RUN = "needs an open Connections view with an expanded group";
 // TEST-ONLY: run on a loaded Connections view with an expanded inferred group.
 // Source identity and member paths come from the production query, never fixtures.
 fn simulation_dependencies(me,ctx) {#{modelica_entities:[],entity_reads:[],entity_writes:[],query_reads:["InspectConnectionDiagram"],required_inputs:[]}}

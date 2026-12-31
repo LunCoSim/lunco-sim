@@ -45,8 +45,8 @@ admission decision belongs to this policy. Keep both.
   bindings as `[intent, port, factor]` rows. The rig has no USD prim and is never saved. Camera selection is a
   separate decision.
   Verify with and without an authored avatar:
-  [`scene_avatar_presence.rhai`](../../../assets/scenarios/tests/scene_avatar_presence.rhai), run in your own window
-  with the exact `doc_id` and `authored_avatar_path` (unit for a transient avatar).
+  [`scene_avatar_presence.rhai`](../../../assets/scenarios/tests/scene_avatar_presence.rhai) runs on the
+  editor scenes `scene_avatar_presence` and `scene_avatar_authored`.
 - `camera.follow` runs once per presented frame. An invalid answer holds the camera and reports `camera-follow`.
   Contract: [camera follow policy](../../../docs/architecture/camera-follow-policy.md).
 

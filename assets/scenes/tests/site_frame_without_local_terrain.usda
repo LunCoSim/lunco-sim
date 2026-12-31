@@ -1,0 +1,30 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+def Xform "World" (
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoEpochAPI"]
+)
+{
+    int lunco:anchor:body = 301
+    double lunco:anchor:lat = 26.0371
+    double lunco:anchor:lon = 3.6584
+    double lunco:anchor:height = 0
+    double lunco:time:epochJd = 2461395.5
+    def Xform "SolarSystem" (
+        prepend references = @lunco://celestial/solar_system.usda@</SolarSystem>
+    )
+    {
+    }
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/site_frame_without_local_terrain.rhai@
+        uniform bool lunco:program:realtimeSafe = false
+    }
+}

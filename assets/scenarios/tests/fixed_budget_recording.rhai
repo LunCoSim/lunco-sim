@@ -1,7 +1,7 @@
-// TEST-ONLY. Run in a rendered production session with a writable output_dir.
-// A 25 FPS frame at 64x admits more than 64 fixed cycles; the recorder must
+// A 25 FPS frame at 64x admits 153 fixed cycles, more than one update serves (128); the recorder must
 // finish draining that frame's duration before requesting its readback.
 const TEST_KIND = "editor";
+const OUTPUT = "target/scene-tests/fixed-budget-recording";
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
@@ -10,9 +10,6 @@ fn simulation_dependencies(me, ctx) {
 }
 
 fn on_start(me, ctx) {
-    if ctx.output_dir == () || ctx.output_dir == "" {
-        throw "a writable recording output_dir is required";
-    }
     this.ticks = 0;
     this.done = false;
     this.saw_pending = false;
@@ -24,7 +21,7 @@ fn on_start(me, ctx) {
     this.recording_id = ();
     this.recording = #{ active: false, frame_index: 0 };
     cmd("SetTimeTransport", #{ playing: true, rate: 64.0 });
-    cmd("StartOfflineRecording", #{ output_dir: ctx.output_dir, fps: 25 });
+    cmd("StartOfflineRecording", #{ output_dir: OUTPUT, fps: 25 });
 }
 
 fn on_tick(me, ctx) {
@@ -36,7 +33,7 @@ fn on_tick(me, ctx) {
     let pending = timing.latest_pending_simulation_secs;
     this.saw_pending = this.saw_pending || pending >= dt();
     this.saw_budget = this.saw_budget || (timing.latest_steps.to_float() > 0.0 && pending >= dt());
-    this.budget_exceeded = this.budget_exceeded || timing.latest_steps.to_float() > 64.0;
+    this.budget_exceeded = this.budget_exceeded || timing.latest_steps.to_float() > 128.0;
     if this.recording_id != () {
         let answer = query_answer(this.recording_id);
         if answer.status != "pending" {

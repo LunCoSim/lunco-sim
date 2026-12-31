@@ -1,4 +1,4 @@
-// Attach through RunScenarioAsset to the settled replacement fixture.
+const TEST_KIND = "render-contract";
 const ROOT = "/World/NativeResetStack";
 const CHILD = "/World/NativeResetStack/Reset";
 fn simulation_dependencies(me, ctx) {

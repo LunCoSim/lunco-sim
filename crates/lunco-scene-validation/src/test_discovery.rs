@@ -222,7 +222,7 @@ fn scene_paths(scenes_dir: &Path) -> Result<Vec<PathBuf>, String> {
             )
         })?
         .into_iter()
-        .filter(|relative| relative.ends_with(".usda"))
+        .filter(|relative| relative.ends_with(".usda") || relative.ends_with(".usdc"))
         .map(|relative| scenes_dir.join(relative))
         .collect())
 }
@@ -685,6 +685,7 @@ def Scope "Program" (prepend apiSchemas = ["LunCoProgramAPI"])
         fs::create_dir_all(&nested).unwrap();
         fs::write(root.path().join("headless.usda"), "").unwrap();
         fs::write(nested.join("preview_domain_isolation.usda"), "").unwrap();
+        fs::write(root.path().join("binary.usdc"), "").unwrap();
         fs::write(nested.join("notes.txt"), "").unwrap();
 
         let mut found = scene_paths(root.path())
@@ -697,6 +698,7 @@ def Scope "Program" (prepend apiSchemas = ["LunCoProgramAPI"])
         assert_eq!(
             found,
             [
+                std::path::PathBuf::from("binary.usdc"),
                 std::path::PathBuf::from(
                     "editor/preview_domain_isolation/preview_domain_isolation.usda"
                 ),

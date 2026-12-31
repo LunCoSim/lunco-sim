@@ -1,4 +1,3 @@
-// Attach to the settled replacement fixture through RunScenarioAsset.
 // Standard defaultPrim is owned by the root layer, regardless of edit scope.
 fn simulation_dependencies(me, ctx) {
     #{modelica_entities: [], entity_reads: [], entity_writes: [],

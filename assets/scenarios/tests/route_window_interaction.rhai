@@ -1,3 +1,4 @@
+const TEST_NOT_RUN = "drives the rover of the Summer Space School Twin, which is not in this repository";
 // Windowed production gate driven with injected typed Bevy window events. It
 // verifies app behavior after event creation, not OS mouse/keyboard delivery.
 //
