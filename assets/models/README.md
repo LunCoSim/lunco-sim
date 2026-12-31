@@ -121,7 +121,8 @@ parameter, not read from the terrain. `Examples/LanderInFlight.mo` shows both to
 for: with flaps in the air, with pulses of cold gas in space, or held by the engines.
 Something else decides which of them is in charge; use a behaviour tree. Wire its jet
 outputs to `components/propulsion/cold_gas_jet.usda`, which shows the gas where the Sun
-lights it (`LunCo.Propulsion.ColdGasJet`). `attitude_pilot.usda` is the gate.
+lights it (`LunCo.Propulsion.ColdGasJet`). `LunCo.GNC.pulseShare` gives the length of a pulse
+from the error, for an autopilot of your own. `attitude_pilot.usda` is the gate.
 
 `LunCo/Acoustics/` has the sound and the shaking of a rocket, from the thrust, engines,
 air and place that the scene's other models give. All of it runs in real time.
@@ -168,6 +169,14 @@ commit.
 The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
+
+### 2.11.0 (2026-12-31)
+
+- `LunCo.Propulsion.ColdGasJet`: the new outputs `age_1` to `age_6`, `jump_1` to `jump_6`,
+  `before`, `clock_s`, `lag_s`, `gas_mps`, `flake_mps`, `grain_veil_m` and `flake_veil_m` say
+  what left the nozzle when; new parameters for the flakes, and a quicker valve.
+- Added the function `LunCo.GNC.pulseShare`. `AttitudePilot` uses it: the jets blow in pulses
+  whose length follows the error (`full_deg`, `period_steps`, `least_pulse`, `most_pulse`).
 
 ### 2.10.0 (2026-12-31)
 
