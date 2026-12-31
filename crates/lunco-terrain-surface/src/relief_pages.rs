@@ -578,6 +578,8 @@ fn update_pages(
                                     finished.resolution,
                                     data,
                                     profile.terrain_derived_texture_anisotropy,
+                                    // Later patches are written into the main-memory copy.
+                                    bevy::asset::RenderAssetUsages::default(),
                                 )),
                                 None,
                             )
