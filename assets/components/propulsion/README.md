@@ -58,7 +58,8 @@ Use windowed views and clean GPU logs to accept appearance.
 Place `cold_gas_jet.usda` at a thruster's nozzle, the jet along its +Y, and connect
 `Gas.inputs:open` to the valve. It has thrust and specific impulse as parameters and no
 force of its own. The gas shows only in sunlight: a jet in a planet's shadow or behind the
-vehicle is dark. How much of the gas freezes, and the size of its grains, are assumed.
+vehicle is dark. Near a planet the bright ground lights it too: set `planet_share` of the Shader,
+about 0.6 low over the Earth. How much of the gas freezes, and the size of its grains, are assumed.
 Gate: `attitude_pilot`.
 
 ## Exhaust and dust without air

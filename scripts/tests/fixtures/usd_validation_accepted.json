@@ -285,6 +285,9 @@
     "assets/components/environment/tank_fog.usda": [
      "/TankFog/Looks/Gas/Shader.info:wesl:sourceAsset"
     ],
+    "assets/components/environment/vent_plume.usda": [
+     "/VentPlume/Looks/Gas/Shader.info:wesl:sourceAsset"
+    ],
     "assets/components/environment/vent_puff.usda": [
      "/VentPuff/Looks/Gas/Shader.info:wesl:sourceAsset"
     ],
@@ -296,6 +299,9 @@
     ],
     "assets/components/mobility/tires/regolith.usda": [
      "/Tire/TireLook/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/components/propulsion/cold_gas_jet.usda": [
+     "/ColdGasJet/Looks/Gas/Shader.info:wesl:sourceAsset"
     ],
     "assets/components/propulsion/rocket_engine_visual.usda": [
      "/Engine/Exhaust/Looks/Flame_Mat/Surface.info:wesl:sourceAsset",
