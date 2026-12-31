@@ -20,7 +20,7 @@ workspace-hack = { version = "0.1", path = "../workspace-hack" }
 # `no_thp`: the allocator does not ask Linux for 2 MB pages. The kernel clears and
 # finds such pages at a cost that this many-thread program does not get back, and
 # a page stays in memory whole when only a part of it is in use.
-mimalloc = { version = "0.1", features = ["no_thp"] }
+mimalloc = { version = "3.7.3", features = ["no_thp"] }
 
 [features]
 default = ["sysml"]
