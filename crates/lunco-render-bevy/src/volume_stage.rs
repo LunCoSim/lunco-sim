@@ -75,6 +75,8 @@ pub(crate) struct VolumeStages {
     stages: HashMap<AssetId<Shader>, Handle<Shader>>,
     /// Shaders whose stage has no text yet or an old one.
     stale: HashSet<AssetId<Shader>>,
+    /// The functions that every stage calls, kept from the first volume on.
+    functions: Option<Handle<Shader>>,
     /// The shader that each compute shader of a grid was made from.
     grids: HashMap<AssetId<Shader>, AssetId<Shader>>,
 }
@@ -136,6 +138,19 @@ pub(crate) fn write_volume_stages(
     let Some(mut shaders) = shaders else {
         return;
     };
+    let functions = sources
+        .volume_stages
+        .functions
+        .get_or_insert_with(|| asset_server.load(VOLUME_STAGE_SHADER))
+        .clone();
+    // A pipeline of a stage whose functions still load fails, and that failure
+    // would be laid to the shader. A failed load goes on: the pipeline names it.
+    if asset_server
+        .get_recursive_dependency_load_state(&functions)
+        .is_some_and(|state| state.is_loading())
+    {
+        return;
+    }
     for id in std::mem::take(&mut sources.volume_stages.stale) {
         let Some(shader) = shaders.get(id) else {
             // Its load has an event.
@@ -150,9 +165,7 @@ pub(crate) fn write_volume_stages(
         let Some(mut stage) = volume_stage(shader) else {
             continue;
         };
-        stage
-            .file_dependencies
-            .push(asset_server.load(VOLUME_STAGE_SHADER));
+        stage.file_dependencies.push(functions.clone());
         let Some(target) = sources.volume_stages.stages.get(&id).map(Handle::id) else {
             continue;
         };
@@ -165,6 +178,12 @@ pub(crate) fn write_volume_stages(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::asset::io::{
+        AssetReader, AssetReaderError, AssetSourceBuilder, PathStream, Reader,
+        memory::{Dir, MemoryAssetReader},
+    };
+    use std::path::Path;
+    use std::sync::{Arc, Mutex};
 
     const FOG: &str = "//! A test.
 import lunco::shaders::volume::Light;
@@ -221,5 +240,88 @@ fn volume_picture(ray: f32, light: Light) -> vec4<f32> { return vec4<f32>(light.
             error.starts_with("twin://night-landing/fog.wesl: "),
             "{error}"
         );
+    }
+
+    /// Files whose read waits until the test lets go of the gate.
+    struct HeldReader {
+        files: MemoryAssetReader,
+        gate: Arc<Mutex<()>>,
+    }
+
+    impl AssetReader for HeldReader {
+        async fn read<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
+            drop(self.gate.lock().unwrap());
+            self.files.read(path).await
+        }
+
+        async fn read_meta<'a>(
+            &'a self,
+            path: &'a Path,
+        ) -> Result<impl Reader + 'a, AssetReaderError> {
+            self.files.read_meta(path).await
+        }
+
+        async fn read_directory<'a>(
+            &'a self,
+            path: &'a Path,
+        ) -> Result<Box<PathStream>, AssetReaderError> {
+            self.files.read_directory(path).await
+        }
+
+        async fn is_directory<'a>(&'a self, path: &'a Path) -> Result<bool, AssetReaderError> {
+            self.files.is_directory(path).await
+        }
+    }
+
+    #[test]
+    fn a_stage_waits_for_the_functions_it_calls() {
+        let files = Dir::default();
+        let path = Path::new("shaders/volume_stage.wesl");
+        files.insert_asset_text(path, "fn volume_ray() {}");
+        let gate = Arc::new(Mutex::new(()));
+        let held = gate.lock().unwrap();
+        let reader_gate = gate.clone();
+        let mut app = App::new();
+        app.register_asset_source(
+            "lunco",
+            AssetSourceBuilder::new(move || {
+                Box::new(HeldReader {
+                    files: MemoryAssetReader {
+                        root: files.clone(),
+                    },
+                    gate: reader_gate.clone(),
+                })
+            }),
+        )
+        .add_plugins((MinimalPlugins, AssetPlugin::default()))
+        .init_asset::<Shader>()
+        .init_asset_loader::<bevy::shader::ShaderLoader>()
+        .init_resource::<ShaderSourceCache>()
+        .add_systems(Update, write_volume_stages);
+        let shader = app
+            .world_mut()
+            .resource_mut::<Assets<Shader>>()
+            .add(Shader::from_wesl(FOG, "twin://night-landing/fog.wesl"));
+        let stage = app
+            .world_mut()
+            .resource_scope(|world, mut cache: Mut<ShaderSourceCache>| {
+                cache
+                    .volume_stages
+                    .stage(shader.id(), world.resource::<Assets<Shader>>())
+            });
+        let written = |app: &App| app.world().resource::<Assets<Shader>>().contains(&stage);
+        for _ in 0..10 {
+            app.update();
+        }
+        assert!(!written(&app), "the functions still load");
+        drop(held);
+        for _ in 0..500 {
+            app.update();
+            if written(&app) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("the stage was not written after its functions had loaded");
     }
 }

@@ -5,8 +5,7 @@ model RocketNoise "Sound of a cluster of rocket engines, and what of it reaches 
   // pitch by the motion, and loses its high tones to the air.
   //
   // Not modelled: echoes, wind and layers that bend sound, the flame trench and water at the pad, the shape of single
-  // shocks, the sonic boom. Air absorption uses the air
-  // halfway between source and listener for the whole way. Only distance and loudness are looked up in the past; the
+  // shocks; the vehicle's own is in SonicBoom. Air absorption uses the air halfway between source and listener for the whole way. Only distance and loudness are looked up in the past; the
   // peak frequency and the height of the source are those of now.
   parameter Integer bands = 13;
   parameter Real band_hz[bands] = {2, 4, 8, 16, 31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000} "Middles of the octave bands (Hz)";
@@ -69,7 +68,7 @@ algorithm
       kept_pa2[k] := if k == newest then sent_pa2 else pre(kept_pa2[k]);
     end for;
     // The sound heard now left when the source was where it was: two rounds of looking back find that moment. Behind a
-    // supersonic vehicle's own sound the rounds do not close; what arrives there first is the boom, which is not modelled.
+    // supersonic vehicle's own sound the rounds do not close; what arrives there first is the boom: SonicBoom.
     travel := distance_m/sound_mps;
     travel := LunCo.Acoustics.past(kept_m, newest, filled, travel/step_s)/sound_mps;
     travel := LunCo.Acoustics.past(kept_m, newest, filled, travel/step_s)/sound_mps;
