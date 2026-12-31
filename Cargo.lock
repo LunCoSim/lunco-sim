@@ -10198,6 +10198,8 @@ dependencies = [
  "lunco-usd-bevy-scene",
  "lunco-usd-bevy-stage",
  "lunco-workspace",
+ "serde",
+ "serde_json",
  "tempfile",
  "wasm-bindgen-futures",
  "workspace-hack",

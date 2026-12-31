@@ -7,8 +7,9 @@
 //! - **One parser** — the real one. `bool lunco:spawnable` is read as a `bool`,
 //!   and a description containing an `=`, a quote, or a newline parses correctly
 //!   as authored.
-//! - **No generated metadata table.** The catalog always observes the asset
-//!   bytes that it is asked to load.
+//! - **A web bundle carries the answers.** `build_usd_catalog` runs this parser
+//!   over the staged engine library, whose files cannot change after that. A page
+//!   reads the table; reading 19 MB of USD would delay its first scene.
 //!
 //! # The properties are real USD now
 //!
@@ -23,25 +24,33 @@
 
 use lunco_usd_bevy_stage::DefaultPrim;
 
+/// What the engine's `*.usda` files say about themselves, by library-relative path.
+pub type EngineCatalog = std::collections::BTreeMap<String, SpawnMeta>;
+
 /// Spawn metadata authored on a `*.usda`'s default prim.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SpawnMeta {
     /// Asset read failure, if the canonical asset source could not provide text.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub read_error: Option<String>,
     /// USDA parse failure, if the asset text was not valid USDA.
     ///
     /// This is kept beside the metadata read because the catalog already
     /// reads every shipped USD asset through the canonical asset resolver.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub parse_error: Option<String>,
     /// `bool lunco:spawnable` — whether the file is a spawnable part.
     ///
     /// **Opt-in.** Default `false`: a file is offered in the palette only if it
     /// says it is a part.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub spawnable: bool,
     /// The prim's **`doc` metadata** — the blurb shown as a palette/Scenarios
     /// tooltip.
     ///
     /// USD's standard `doc` field, visible to usdview and other USD tools.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 
@@ -90,6 +99,18 @@ def Xform "Rover" (
     uniform bool lunco:spawnable = true
 }
 "#;
+
+    #[test]
+    fn a_table_entry_reads_back_as_written() {
+        for meta in [
+            parse_spawn_meta(SRC),
+            parse_spawn_meta("not usd at all"),
+            SpawnMeta::default(),
+        ] {
+            let json = serde_json::to_string(&meta).unwrap();
+            assert_eq!(serde_json::from_str::<SpawnMeta>(&json).unwrap(), meta);
+        }
+    }
 
     #[test]
     fn reads_typed_metadata_off_the_default_prim() {

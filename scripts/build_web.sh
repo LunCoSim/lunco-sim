@@ -509,7 +509,8 @@ generate_bindings() {
         [ "$binary" = "luncosim" ] && app_name="LunCoSim"
         local build_name
         build_name="$(git -C "$PROJECT_DIR" describe --always --dirty --exclude '*') of $(date -u +%F)"
-        sed -i "s/__LC_BUNDLE__/$binary/g; s|__LC_NAME__|$app_name|g; s|__LC_BUILD__|$build_name|g" "$dist_dir/index.html"
+        sed -i "s/__LC_BUNDLE__/$binary/g; s|__LC_NAME__|$app_name|g; s|__LC_BUILD__|$build_name|g; s|shadersUrl: __LC_SHADERS__|shadersUrl: null|" "$dist_dir/index.html"
+        rm -f "$dist_dir/shaders.json"
         info "Filled template: bundle=$binary, name=$app_name"
         # Inject the actual uncompressed WASM size so the loading UI
         # can show accurate progress even when nginx serves a
@@ -572,6 +573,13 @@ generate_bindings() {
             --binary "${binary}-web" \
             --cache "$web_cache" \
             --destination "$dist_dir/assets"
+
+        # What each USD file offers in the catalogs. The next step packs it.
+        cargo run -q -p lunco-scene-catalog --bin build_usd_catalog -- \
+            "$dist_dir/assets" || {
+            error "failed to write assets/usd_catalog.json — the web build could offer no part or scene"
+            exit 1
+        }
 
         # The browser discovers source assets from the staged bundle manifest.
         # Its generator uses lunco_assets_runtime::discovery::scan_library,
@@ -853,6 +861,20 @@ hash_worker_wasm() {
     info "Worker wasm content-hashed → $hashed"
 }
 
+# Give the page the shaders of its first scene, which it links while it
+# downloads. Without them it draws the same, some seconds later.
+capture_shaders() {
+    local dist_dir="$PROJECT_DIR/dist/$1"
+    [ "$1" = "luncosim" ] && [ "$BUILD_PROFILE" = "web-release" ] || return 0
+    if ! command -v google-chrome >/dev/null && ! command -v chromium >/dev/null; then
+        warn "No Chrome or Chromium here: this page links its shaders while it opens the scene, which takes longer"
+        return 0
+    fi
+    info "Recording the shaders of the first scene"
+    python3 "$PROJECT_DIR/scripts/capture_page_shaders.py" "$dist_dir"
+    sed -i "s|shadersUrl: null|shadersUrl: './shaders.json'|" "$dist_dir/index.html"
+}
+
 # Regenerate `library_index.json` (the palette's component metadata: icons,
 # ports, params) for the explicitly selected source set. The indexer writes
 # the index next to the source tree, where the packer then includes it.
@@ -1131,6 +1153,7 @@ main() {
             build_wasm "$binary" "$crate"
             generate_bindings "$binary" "$crate"
             build_source_library_bundle "$binary"
+            capture_shaders "$binary"
             success "Build complete! Run '$0 serve $binary' to start the server"
             ;;
         serve)
@@ -1162,6 +1185,7 @@ main() {
             build_wasm "$binary" "$crate"
             generate_bindings "$binary" "$crate"
             build_source_library_bundle "$binary"
+            capture_shaders "$binary"
             serve_web "$binary" "$crate" "${port:-$default_port}"
             ;;
         clean)
