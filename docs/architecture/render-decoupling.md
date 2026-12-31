@@ -487,8 +487,8 @@ The owner holds weak native handles and weak reader interests. Cancelling one
 prim does not cancel another reader; reader/asset retirement prunes abandoned
 entries through removal events. Missing native assets reject consumption.
 Quality edits resolve one replacement asset per content key at the existing
-quality-edit boundary, leaving previous keyed geometry immutable. Authored
-meshes, NURBS, transient curves and physics retain their distinct owners.
+quality-edit boundary, leaving previous keyed geometry immutable. Transient
+curves and physics retain their distinct owners.
 The terrain/globe caches have different content/lifetime contracts, and the
 renderer material cache owns backend material assets; none owns analytic
 primitive preparation or weak mesh lifetime.
