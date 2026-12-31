@@ -1,0 +1,65 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World" (
+    doc = "A battery whose detailed and simple models change places while it discharges."
+)
+{
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 1.0
+    }
+    def Scope "Battery" (
+        prepend apiSchemas = ["LunCoProgramAPI", "LunCoProgramModelsAPI"]
+        doc = "Its own model is the detailed one."
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Electrical/BatteryUnit.mo@
+        uniform bool lunco:program:realtimeSafe = true
+        uniform token lunco:programModels:ownName = "Detailed"
+        uniform token[] lunco:programModels:sharedState = ["soc", "temperature_k"]
+        uniform double lunco:programModels:minimumTime = 1.0
+        custom double inputs:load_current_a = 0.0
+        custom double inputs:capacity = 50.0
+        custom double inputs:R_transient = 0.02
+        custom double inputs:transient_time = 4.0
+        custom double outputs:soc = 0.0
+        custom double outputs:temperature_k = 0.0
+        custom double outputs:terminal_voltage_v = 0.0
+        custom double outputs:heat_w = 0.0
+        def Scope "Simple" (
+            prepend apiSchemas = ["LunCoProgramModelAPI"]
+            doc = "Takes no part of `R_transient`: it has no such parameter."
+        )
+        {
+            uniform asset lunco:programModel:sourceAsset = @lunco://models/LunCo/Electrical/BatteryUnitCharge.mo@
+        }
+        def Scope "WithoutCharge" (
+            prepend apiSchemas = ["LunCoProgramModelAPI"]
+            doc = "Computes its charge, so it cannot take one over."
+        )
+        {
+            uniform asset lunco:programModel:sourceAsset = @lunco://models/tests/BatteryUnitWithoutState.mo@
+        }
+        def Scope "WithoutLoad" (
+            prepend apiSchemas = ["LunCoProgramModelAPI"]
+            doc = "Has no load input, so it does not fit."
+        )
+        {
+            uniform asset lunco:programModel:sourceAsset = @lunco://models/tests/BatteryUnitWithoutLoad.mo@
+        }
+    }
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/program_models.rhai@
+        uniform bool lunco:program:realtimeSafe = false
+    }
+}

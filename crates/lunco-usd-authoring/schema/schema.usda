@@ -566,6 +566,41 @@ class "LunCoProgramAPI" (
     )
 }
 
+class "LunCoProgramModelsAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "Several models of one Modelica program, for example a detailed and a simple\n    battery, that can change places while the scene runs. Apply it with\n    `LunCoProgramAPI`. The program's own source is the model that starts; each other\n    model is a child prim with `LunCoProgramModelAPI`.\n\n    All of them have the same inputs, every output the scene declares and every\n    variable in `lunco:programModels:sharedState`. A change passes that state on\n    unchanged; other internal state of a model is dropped. The command\n    `SelectProgramModel` changes the model."
+)
+{
+    uniform token[] lunco:programModels:sharedState = [] (
+        doc = "Names of the continuous state variables that pass from one model to the\n        next, such as `[\"soc\", \"temperature_k\"]`. Every model declares them as states."
+    )
+    uniform token lunco:programModels:ownName = "default" (
+        doc = "Name of the model in the program's own source, used to select it again."
+    )
+    uniform double lunco:programModels:minimumTime = 1.0 (
+        doc = "Simulation seconds a model runs before a policy may change it again, so\n        that the choice does not flicker. A pinned selection does not wait."
+    )
+}
+
+class "LunCoProgramModelAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "One more model of the parent program. The prim's name is the model's name.\n    See `LunCoProgramModelsAPI`."
+)
+{
+    uniform asset lunco:programModel:sourceAsset = @@ (
+        doc = "The model's Modelica file."
+    )
+    uniform token lunco:programModel:subIdentifier = "" (
+        doc = "Which class of the file, when it holds more than one, as in\n        `info:sourceAsset:subIdentifier`."
+    )
+}
+
 class "LunCoModelicaTopologyAPI" (
     inherits = </APISchemaBase>
     customData = {

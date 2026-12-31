@@ -16,6 +16,7 @@
 pub mod bake;
 pub mod dem;
 pub mod regional;
+pub mod regolith_textures;
 pub mod stamp;
 
 #[cfg(target_arch = "wasm32")]

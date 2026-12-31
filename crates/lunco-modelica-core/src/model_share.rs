@@ -42,7 +42,7 @@ pub fn encode(source: &str) -> String {
 /// the token isn't valid base64url or the bytes aren't valid UTF-8.
 pub fn decode(token: &str) -> Option<String> {
     let bytes = URL_SAFE_NO_PAD.decode(token.as_bytes()).ok()?;
-    String::from_utf8(bytes).ok()
+    lunco_storage::decode_text(bytes).ok()
 }
 
 /// Build the full shareable URL for a model's `source`.

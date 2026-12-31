@@ -9,6 +9,9 @@ async function request(command, params = {}) {
     return value?.data ?? {};
 }
 
+// The clock of the simulation waits for the first scene of the page.
+const runWithoutStartScene = () => request('RunWithoutStartScene');
+
 /** Wait until the user presses one of the buttons, and return its text. */
 function ask(screen, title, reason, choices) {
     return new Promise((resolve) => {
@@ -72,6 +75,7 @@ async function connected(join) {
 
 async function followServer(screen, join) {
     screen.step('connect', 'Connecting');
+    await runWithoutStartScene();                         // the server brings the scene
     while (!await connected(join)) {
         const choice = await ask(screen, 'The server does not answer',
             'It may be restarting, or the network blocks the connection.',
@@ -94,7 +98,7 @@ export function startPicture(picture) {
  * `scenes.json` is a plain file next to the wasm, written by
  * scripts/build_web.sh and editable after a deploy. A page with `connect` gets
  * its scene and files from that server; `default` is for one without. A deploy
- * without the file (e.g. lunica) opens nothing. `"interface": "simple"` offers
+ * without the file opens nothing. `"interface": "simple"` offers
  * a new user only the scene, until they ask for all tools. Shape:
  *   { "connect": ":5888",
  *     "interface": "simple",
@@ -103,7 +107,15 @@ export function startPicture(picture) {
  *                   "path": "lunco://twins/moonbase/moonbase_scene.usda" } ] }
  */
 export async function openStart(screen) {
-    if (typeof window.lunco_api !== 'function') return;   // app w/o API bridge
+    try {
+        await openFirstScene(screen);
+    } finally {
+        // Without a scene, also after a failure, the empty world runs.
+        await runWithoutStartScene();
+    }
+}
+
+async function openFirstScene(screen) {
     // What the link asks for wins over the deploy's start, so shared links keep
     // pointing where they aim. The app itself joins ?connect=.
     const query = new URL(location.href).searchParams;

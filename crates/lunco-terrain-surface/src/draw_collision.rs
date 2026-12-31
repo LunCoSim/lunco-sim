@@ -11,16 +11,9 @@ use avian3d::parry::{
     query::{ShapeCastOptions, cast_shapes, contact},
     shape::{Ball, ConvexPolyhedron},
 };
-use bevy::{
-    ecs::system::SystemParam,
-    math::DVec3,
-    mesh::{Indices, VertexAttributeValues},
-    prelude::*,
-};
+use bevy::{ecs::system::SystemParam, math::DVec3, prelude::*};
 use big_space::prelude::Grid;
-use lunco_materials::{
-    ATTRIBUTE_MORPH_EDGE, ATTRIBUTE_MORPH_TARGET, ParamValue, ShaderLook, ShaderLookReady,
-};
+use lunco_materials::{ParamValue, ShaderLook, ShaderLookReady};
 use lunco_spatial::{
     ActivePhysicsFrame,
     coords::{
@@ -33,6 +26,7 @@ use crate::{
     oracle::DemHeightField,
     stream_viz::{LodTiles, TerrainDetailDemands, TerrainDrawBounds, TerrainTileGeometry},
     surface_query::{TerrainPoseInPhysicsFrame, terrain_up_translation},
+    tile_surface::TileSurface,
 };
 
 /// Result of testing a camera sphere against every consumed output of its source.
@@ -236,7 +230,7 @@ fn hull_separates_sphere(
 /// Restrict regular cells to the swept tube using the source sweep's conservative
 /// time slabs. Boundary-remeshed tiles retain their explicit edge/corner indices.
 fn candidate_triangles(
-    mesh: &Mesh,
+    indices: &[u32],
     coord: lunco_terrain_core::QuadCoord,
     resolution: usize,
     half: f64,
@@ -245,9 +239,6 @@ fn candidate_triangles(
     radius: f64,
     remaining: &mut usize,
 ) -> Result<Vec<[usize; 3]>, String> {
-    let indices = mesh
-        .indices()
-        .ok_or("presented terrain mesh indices are unavailable")?;
     if indices.len() % 3 != 0 || resolution < 3 {
         return Err("presented terrain mesh topology is invalid".into());
     }
@@ -263,12 +254,7 @@ fn candidate_triangles(
     let (x0, x1, z0, z1) = (cell(lo.x), cell(hi.x), cell(lo.z), cell(hi.z));
     let touches_boundary =
         !(x0 >= left && x1 < resolution - 1 - right && z0 >= top && z1 < resolution - 1 - bottom);
-    let at = |index: usize| -> Option<usize> {
-        match indices {
-            Indices::U16(values) => values.get(index).map(|value| usize::from(*value)),
-            Indices::U32(values) => values.get(index).map(|value| *value as usize),
-        }
-    };
+    let at = |index: usize| -> Option<usize> { indices.get(index).map(|value| *value as usize) };
     let mut result = Vec::new();
     let delta = end - start;
     for z in z0.max(top)..=z1.min(resolution - 2 - bottom) {
@@ -322,12 +308,8 @@ fn candidate_triangles(
         *remaining = remaining
             .checked_sub(tail)
             .ok_or("presented terrain boundary triangle budget exhausted")?;
-        let mut indices = indices.iter().skip(regular_count);
-        while let Some(a) = indices.next() {
-            let (Some(b), Some(c)) = (indices.next(), indices.next()) else {
-                return Err("presented terrain index count is not triangular".into());
-            };
-            result.push([a, b, c]);
+        for triangle in indices[regular_count..].as_chunks::<3>().0 {
+            result.push(triangle.map(|index| index as usize));
         }
     }
     Ok(result)
@@ -483,9 +465,7 @@ struct TriangleVertices {
 }
 
 fn triangle_vertices(
-    positions: &[[f32; 3]],
-    targets: &[[f32; 3]],
-    edges: &[[f32; 4]],
+    surface: &TileSurface,
     stitch: [f32; 4],
     indices: [usize; 3],
 ) -> Result<TriangleVertices, String> {
@@ -497,19 +477,14 @@ fn triangle_vertices(
         high: DVec3::splat(f64::NEG_INFINITY),
     };
     for (slot, index) in indices.into_iter().enumerate() {
-        let (Some(position), Some(target), Some(edge)) =
-            (positions.get(index), targets.get(index), edges.get(index))
+        let (Some([position, target]), Some(edge)) =
+            (surface.point(index), surface.topology.edge_masks.get(index))
         else {
             return Err("presented terrain index exceeds its vertex arrays".into());
         };
-        let fine = Vec3::from_array(*position).as_dvec3();
-        let parent = Vec3::from_array(*target).as_dvec3();
-        if !fine.is_finite()
-            || !parent.is_finite()
-            || edge
-                .iter()
-                .any(|value| !value.is_finite() || !(0.0..=1.0).contains(value))
-        {
+        let fine = Vec3::from_array(position).as_dvec3();
+        let parent = Vec3::from_array(target).as_dvec3();
+        if !fine.is_finite() || !parent.is_finite() {
             return Err("presented terrain contains invalid vertex data".into());
         }
         result.fine[slot] = fine;
@@ -519,7 +494,7 @@ fn triangle_vertices(
         result.edge_weights[slot] = edge
             .iter()
             .zip(stitch.iter())
-            .map(|(a, b)| f64::from(a * b))
+            .map(|(&member, stitch)| f64::from(f32::from(member) / 255.0 * stitch))
             .fold(0.0, f64::max);
     }
     Ok(result)
@@ -722,7 +697,7 @@ impl TriangleMotion {
 /// same shader interval, precision bound and solid-prism CCD as navigation.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn admits_stationary_mesh(
-    mesh: &Mesh,
+    surface: &TileSurface,
     coord: lunco_terrain_core::QuadCoord,
     resolution: usize,
     domain_half: f64,
@@ -799,21 +774,6 @@ pub(crate) fn admits_stationary_mesh(
     // A coarse tile's render error can exceed the skin; its triangles are
     // tested inflated by that error, so a camera clear of the inflated
     // surface is admitted and a coarse cover can publish before its detail.
-    let positions = mesh
-        .try_attribute(Mesh::ATTRIBUTE_POSITION)
-        .ok()
-        .and_then(|attribute| attribute.as_float3())
-        .ok_or("candidate terrain has no position array")?;
-    let targets = mesh
-        .try_attribute(ATTRIBUTE_MORPH_TARGET)
-        .ok()
-        .and_then(|attribute| attribute.as_float3())
-        .ok_or("candidate terrain has no morph position array")?;
-    let Some(VertexAttributeValues::Float32x4(edges)) =
-        mesh.try_attribute(ATTRIBUTE_MORPH_EDGE).ok()
-    else {
-        return Err("candidate terrain has no typed edge masks".into());
-    };
     let candidate_radius = selection_radius
         + bounds
             .parent_displacement
@@ -823,7 +783,7 @@ pub(crate) fn admits_stationary_mesh(
         return Err("candidate terrain parent displacement exceeds finite coordinates".into());
     }
     let candidates = candidate_triangles(
-        mesh,
+        &surface.topology.indices,
         coord,
         resolution,
         half,
@@ -851,7 +811,7 @@ pub(crate) fn admits_stationary_mesh(
         tolerance: envelope.sweep_tolerance_m,
     };
     for indices in candidates {
-        let vertices = triangle_vertices(positions, targets, edges, stitch, indices)?;
+        let vertices = triangle_vertices(surface, stitch, indices)?;
         if !overlaps_bounds(local, local, vertices.low, vertices.high, selection_radius) {
             continue;
         }
@@ -1157,35 +1117,7 @@ impl DrawTerrainQuery<'_, '_> {
                     ) {
                         continue;
                     }
-                    let mesh = geometry.mesh.as_ref();
-                    let Some(positions) = mesh
-                        .try_attribute(Mesh::ATTRIBUTE_POSITION)
-                        .ok()
-                        .and_then(|attribute| attribute.as_float3())
-                    else {
-                        return invalid(
-                            Some(terrain),
-                            "resident presented terrain mesh has no position array",
-                        );
-                    };
-                    let Some(targets) = mesh
-                        .try_attribute(ATTRIBUTE_MORPH_TARGET)
-                        .ok()
-                        .and_then(|attribute| attribute.as_float3())
-                    else {
-                        return invalid(
-                            Some(terrain),
-                            "resident presented terrain mesh has no morph position array",
-                        );
-                    };
-                    let Some(VertexAttributeValues::Float32x4(edges)) =
-                        mesh.try_attribute(ATTRIBUTE_MORPH_EDGE).ok()
-                    else {
-                        return invalid(
-                            Some(terrain),
-                            "resident presented terrain mesh has no typed edge masks",
-                        );
-                    };
+                    let surface = geometry.surface.as_ref();
                     let Some(morph_start) = scalar(look, "morph_start") else {
                         return invalid(
                             Some(terrain),
@@ -1223,7 +1155,7 @@ impl DrawTerrainQuery<'_, '_> {
                         );
                     }
                     let candidates = match candidate_triangles(
-                        mesh,
+                        &surface.topology.indices,
                         coord,
                         resolution,
                         half,
@@ -1236,13 +1168,7 @@ impl DrawTerrainQuery<'_, '_> {
                         Err(error) => return invalid(Some(terrain), error),
                     };
                     for [a, b, c] in candidates {
-                        let vertices = match triangle_vertices(
-                            positions,
-                            targets,
-                            edges,
-                            *stitch,
-                            [a, b, c],
-                        ) {
+                        let vertices = match triangle_vertices(surface, *stitch, [a, b, c]) {
                             Ok(vertices) => vertices,
                             Err(reason) => return invalid(Some(terrain), reason),
                         };
@@ -1399,6 +1325,26 @@ mod tests {
         sweep_prism(vertices, start, end, radius, DVec3::Y, 0.0001)
     }
 
+    fn test_surface(
+        positions: Vec<[f32; 3]>,
+        morph_targets: Vec<[f32; 3]>,
+        resolution: usize,
+        edge_member: u8,
+    ) -> TileSurface {
+        TileSurface::new(&crate::tile_mesh::TileMesh {
+            normals: Vec::new(),
+            morph_normals: Vec::new(),
+            uvs: Vec::new(),
+            topology: std::sync::Arc::new(crate::tile_mesh::TileTopology {
+                edge_masks: vec![[edge_member; 4]; positions.len()],
+                indices: lunco_obstacle_field::field::grid_indices(resolution),
+                is_grid: false,
+            }),
+            positions,
+            morph_targets,
+        })
+    }
+
     #[test]
     fn initial_error_within_existing_tolerance_is_a_blocking_zero_time_contact() {
         let top = [
@@ -1493,10 +1439,6 @@ mod tests {
     #[test]
     fn stationary_publication_rejects_a_new_overlap_and_unproved_budget() {
         let make = |height: f32, parent_offset: Vec3| {
-            let mut mesh = Mesh::new(
-                bevy::mesh::PrimitiveTopology::TriangleList,
-                bevy::asset::RenderAssetUsages::default(),
-            );
             let positions = (0..3)
                 .flat_map(|z| (0..3).map(move |x| [x as f32 - 1.0, height, z as f32 - 1.0]))
                 .collect::<Vec<_>>();
@@ -1511,12 +1453,8 @@ mod tests {
                 min = min.min(p);
                 max = max.max(p);
             }
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-            mesh.insert_attribute(ATTRIBUTE_MORPH_TARGET, targets);
-            mesh.insert_attribute(ATTRIBUTE_MORPH_EDGE, vec![[1.0_f32; 4]; 9]);
-            mesh.insert_indices(Indices::U32(lunco_obstacle_field::field::grid_indices(3)));
             (
-                mesh,
+                test_surface(positions, targets, 3, u8::MAX),
                 TerrainDrawBounds {
                     min,
                     max,
@@ -1684,10 +1622,6 @@ mod tests {
             x: 3,
             z: 3,
         };
-        let mut mesh = Mesh::new(
-            bevy::mesh::PrimitiveTopology::TriangleList,
-            bevy::asset::RenderAssetUsages::default(),
-        );
         let positions = (0..9)
             .flat_map(|z| {
                 (0..9).map(move |x| {
@@ -1697,10 +1631,7 @@ mod tests {
                 })
             })
             .collect::<Vec<_>>();
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions.clone());
-        mesh.insert_attribute(ATTRIBUTE_MORPH_TARGET, positions);
-        mesh.insert_attribute(ATTRIBUTE_MORPH_EDGE, vec![[0.0_f32; 4]; 81]);
-        mesh.insert_indices(Indices::U32(lunco_obstacle_field::field::grid_indices(9)));
+        let surface = test_surface(positions.clone(), positions, 9, 0);
         let bounds = TerrainDrawBounds {
             min: DVec3::new(-1.0, 0.0, -1.0),
             max: DVec3::new(1.0, 0.02, 1.0),
@@ -1718,7 +1649,7 @@ mod tests {
         };
         assert!(
             !admits_stationary_mesh(
-                &mesh,
+                &surface,
                 coord,
                 9,
                 8.0,
@@ -1840,12 +1771,7 @@ mod tests {
     #[test]
     fn diagonal_sweep_checks_tube_cells_within_budget_without_losing_contacts() {
         let resolution = 65;
-        let mut mesh = Mesh::new(
-            bevy::mesh::PrimitiveTopology::TriangleList,
-            bevy::asset::RenderAssetUsages::default(),
-        );
         let indices = lunco_obstacle_field::field::grid_indices(resolution);
-        mesh.insert_indices(Indices::U32(indices.clone()));
         let coord = lunco_terrain_core::QuadCoord {
             depth: 2,
             x: 1,
@@ -1854,20 +1780,24 @@ mod tests {
         let start = DVec3::new(-2.0, 0.02, -2.0);
         let end = DVec3::new(2.0, 0.02, 2.0);
         let radius = 0.025;
-        let candidates =
-            candidate_triangles(&mesh, coord, resolution, 1.0, start, end, radius, &mut 1024)
-                .unwrap();
+        let candidates = candidate_triangles(
+            &indices, coord, resolution, 1.0, start, end, radius, &mut 1024,
+        )
+        .unwrap();
         assert!(candidates.len() < 1024);
         assert!(
-            candidate_triangles(&mesh, coord, resolution, 1.0, start, end, radius, &mut 32)
-                .is_err()
+            candidate_triangles(
+                &indices, coord, resolution, 1.0, start, end, radius, &mut 32
+            )
+            .is_err()
         );
         let selected: std::collections::BTreeSet<_> = candidates.into_iter().collect();
-        let reversed: std::collections::BTreeSet<_> =
-            candidate_triangles(&mesh, coord, resolution, 1.0, end, start, radius, &mut 1024)
-                .unwrap()
-                .into_iter()
-                .collect();
+        let reversed: std::collections::BTreeSet<_> = candidate_triangles(
+            &indices, coord, resolution, 1.0, end, start, radius, &mut 1024,
+        )
+        .unwrap()
+        .into_iter()
+        .collect();
         assert_eq!(selected, reversed);
         let vertex = |index: usize| {
             DVec3::new(
@@ -2055,10 +1985,6 @@ mod tests {
 
     #[test]
     fn remeshed_boundary_preserves_interior_candidate_lookup() {
-        let mut mesh = Mesh::new(
-            bevy::mesh::PrimitiveTopology::TriangleList,
-            bevy::asset::RenderAssetUsages::default(),
-        );
         let mut indices = Vec::new();
         // A northwest domain tile omits its first cell row and column,
         // retaining the regular interior before its perimeter triangles.
@@ -2069,7 +1995,6 @@ mod tests {
             }
         }
         indices.extend_from_slice(&[0, 5, 6]);
-        mesh.insert_indices(Indices::U32(indices));
         let coord = lunco_terrain_core::QuadCoord {
             depth: 1,
             x: 0,
@@ -2077,13 +2002,13 @@ mod tests {
         };
         let point = DVec3::new(0.1, 0.0, 0.1);
         assert_eq!(
-            candidate_triangles(&mesh, coord, 5, 1.0, point, point, 0.01, &mut 3).unwrap(),
+            candidate_triangles(&indices, coord, 5, 1.0, point, point, 0.01, &mut 3).unwrap(),
             vec![[12, 17, 13], [13, 17, 18]]
         );
-        assert!(candidate_triangles(&mesh, coord, 5, 1.0, point, point, 0.01, &mut 2).is_err());
+        assert!(candidate_triangles(&indices, coord, 5, 1.0, point, point, 0.01, &mut 2).is_err());
         let boundary = DVec3::new(-0.9, 0.0, -0.9);
         assert!(
-            candidate_triangles(&mesh, coord, 5, 1.0, boundary, boundary, 0.01, &mut 20)
+            candidate_triangles(&indices, coord, 5, 1.0, boundary, boundary, 0.01, &mut 20)
                 .unwrap()
                 .contains(&[0, 5, 6])
         );

@@ -9,7 +9,7 @@
 //! f64 heights. The worker calls the shared `finish_bake` implementation.
 //!
 //! A message `{ regolith: bincode RegolithDetailSpec, key }` asks for a regolith
-//! detail bake instead. The reply is `{ maps: ArrayBuffer }` or `{ error }`.
+//! textures instead. The reply is `{ textures: ArrayBuffer }` or `{ error }`.
 //!
 //! Mirrors `lunica_worker`: a separate wasm-bindgen bin (own linear memory), no
 //! atomics / SharedArrayBuffer. The native build gets an inert stub `main`.
@@ -23,6 +23,7 @@ fn main() {
 #[cfg(target_arch = "wasm32")]
 mod wasm {
     use js_sys::{Array, Float64Array, Object, Reflect, Uint8Array};
+    use lunco_terrain_bake::regolith_textures::RegolithTextures;
     use lunco_terrain_bake::{
         BakeReplyHeader, BakeStage, BakedGrid, DemBakeJob, decode_raw, finish_bake,
     };
@@ -123,18 +124,20 @@ mod wasm {
                 let namespace = lunco_terrain_bake::REGOLITH_CACHE_NAMESPACE;
                 let stored = lunco_storage::opfs_blob::read(namespace, &key_hex)
                     .await
-                    .filter(|bytes| RegolithDetailMaps::from_bytes(spec.res, bytes).is_some());
-                let bytes = match stored {
-                    Some(bytes) => bytes,
+                    .and_then(|bytes| RegolithDetailMaps::from_bytes(spec.res, &bytes));
+                let maps = match stored {
+                    Some(maps) => maps,
                     None => {
-                        let bytes = bake_regolith_detail(&spec).to_bytes();
-                        lunco_storage::opfs_blob::write(namespace, &key_hex, &bytes).await;
-                        bytes
+                        let maps = bake_regolith_detail(&spec);
+                        lunco_storage::opfs_blob::write(namespace, &key_hex, &maps.to_bytes())
+                            .await;
+                        maps
                     }
                 };
-                let maps = Uint8Array::from(bytes.as_slice()).buffer();
-                transfer.push(&maps);
-                let _ = Reflect::set(&obj, &"maps".into(), &maps);
+                let bytes = RegolithTextures::new(maps).to_bytes();
+                let textures = Uint8Array::from(bytes.as_slice()).buffer();
+                transfer.push(&textures);
+                let _ = Reflect::set(&obj, &"textures".into(), &textures);
             }
             Err(e) => {
                 let error = JsValue::from_str(&format!("regolith spec decode: {e}"));

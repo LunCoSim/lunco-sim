@@ -48,6 +48,7 @@ unattended and acknowledges presentation commands without effect.
 | Render | Bevy `RenderApp` and presentation | Extracted frame |
 | Simulation | Sim `App`, fixed clock, Avian, co-simulation commit, simulation Rhai, editable USD stage, command admission | Next tick deadline or participant receipt |
 | Modelica lanes, FMI worker | Solver sessions | Work lanes |
+| Physics crew (`physics-N`) | Mechanisms that share no body, each solved whole by one thread | Next part of the step; sleeps between steps |
 | Compute pool | Parallel queries, render preparation, Avian parallel phases | — |
 | AsyncCompute and IO pools | Parsing, baking, assets, terrain LOD | — |
 
@@ -57,6 +58,11 @@ Rules:
   `Rc`-backed OpenUSD stage, so the `App` cannot be built elsewhere and moved.
   The Modelica soil contact kernel is per thread: each Compute thread that
   solves wheels prepares its own on first use.
+- The physics crew belongs to the Avian fork. A step hands out work many times, and each
+  part takes less time than waking a thread, so the crew stays awake while a step runs.
+  It has a thread for each independent mechanism, the simulation thread included, and
+  never more than the Compute pool. `--threads 1` in a scene test turns it off. A
+  mechanism moves bit for bit the same alone, beside others and on any number of threads.
 - Bevy's task pools are process-global and the first initializer fixes their
   size. Both Apps share Compute. A thread that waits in a pool scope can receive
   unrelated pool tasks, which can put render work inside a tick. Measure tick p99

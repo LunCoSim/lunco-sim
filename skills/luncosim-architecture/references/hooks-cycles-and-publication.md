@@ -6,8 +6,8 @@ of a hook, use [`author-hook-policy`](../../author-hook-policy/SKILL.md).
 
 ## Scope, cycle and context
 
-`lunco_runtime_context::RuntimeScope` (`Core`, `Application`, `Twin`) says who
-owns the work. `lunco_core::RuntimeCycleSet` (`Lifecycle`, `Simulation`,
+`lunco_runtime_context::RuntimeScope` (`Core`, `Application`, `Twin`, `Scene`)
+says who owns the work; `Scene` is a loaded scene that no open Twin owns. `lunco_core::RuntimeCycleSet` (`Lifecycle`, `Simulation`,
 `Interaction`, `Command`, `Repl`, `Telemetry`, `Ui`, `Presentation`,
 `Visualization`) says its cadence. These are ordering labels and route metadata.
 They create no clock, CPU isolation or event bus; Bevy's owning schedule does the

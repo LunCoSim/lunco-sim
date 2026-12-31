@@ -79,6 +79,8 @@ use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
+use crate::crater_pages::PAGE_BINDING;
+use crate::volume_grid::GRID_BINDING;
 use lunco_materials::dyn_params::{self, ParamSchema, ParamValue, shader_capabilities};
 use lunco_materials::{
     ATTRIBUTE_GLOBE_DIRECTION, ATTRIBUTE_MORPH_EDGE, ATTRIBUTE_MORPH_NORMAL,
@@ -157,6 +159,8 @@ pub struct ShaderMaterial {
     pub regional_albedo_map: Option<Handle<Image>>,
     /// World-aligned local terrain normal page.
     pub terrain_relief_map: Option<Handle<Image>>,
+    /// Small craters around the camera (`crater_pages`).
+    pub crater_page: Option<Handle<Image>>,
     /// Per-instance fragment shader. **Not** a bind-group resource — it drives
     /// pipeline specialization (see [`ShaderMaterial::specialize`]) and is kept
     /// as a strong handle so the asset stays loaded.
@@ -165,6 +169,9 @@ pub struct ShaderMaterial {
     /// shader (`volume_stage`). It drives the pipeline; the schema and the
     /// parameters stay those of `shader`.
     pub volume_stage: Option<Handle<Shader>>,
+    /// The texture that holds the grid of a volume shader that declares one. The
+    /// renderer gives and fills it (`volume_grid`).
+    pub volume_grid: Option<Handle<Image>>,
     /// Optional per-instance **vertex** shader (e.g. the CDLOD geomorph). Like
     /// [`shader`](Self::shader) it drives pipeline specialization, not the bind
     /// group. When `Some`, [`specialize`](Self::specialize) swaps
@@ -198,6 +205,10 @@ pub struct ShaderMaterial {
     /// [`ShaderKey`]. It applies only to authored gprims; procedural camera
     /// backgrounds use the fullscreen pass and have no mesh faces to cull.
     pub double_sided: bool,
+    /// The normals of the mesh are also its globe directions (see
+    /// `ShaderLook::radial_normals`). Not a bind-group resource: it selects the
+    /// vertex layout through [`ShaderKey`].
+    pub radial_normals: bool,
     /// Size of the image a marched volume is drawn into. Not a bind-group
     /// resource: [`ShaderKey`] carries it to the pipeline of a see-through volume
     /// (see `volume_resolution`).
@@ -237,8 +248,10 @@ impl Default for ShaderMaterial {
             displacement_map: None,
             regional_albedo_map: None,
             terrain_relief_map: None,
+            crater_page: None,
             shader: Handle::default(),
             volume_stage: None,
+            volume_grid: None,
             vertex_shader: None,
             vertex_lod_morph: false,
             schema: empty_schema_arc(),
@@ -246,6 +259,7 @@ impl Default for ShaderMaterial {
             alpha_mode: AlphaMode::Opaque,
             double_sided: false,
             volume_resolution: lunco_render::VolumeResolution::Full,
+            radial_normals: false,
         }
     }
 }
@@ -356,6 +370,8 @@ pub struct ShaderKey {
     /// The volume is drawn into a small image, one texel for a block of pixels
     /// with this side.
     volume_block: Option<u32>,
+    /// `true` → the normals are also the globe directions.
+    radial_normals: bool,
 }
 
 impl From<&ShaderMaterial> for ShaderKey {
@@ -374,6 +390,7 @@ impl From<&ShaderMaterial> for ShaderKey {
             double_sided: m.double_sided,
             volume: m.volume_stage.is_some(),
             volume_block: m.volume_resolution.block().filter(|_| reducible),
+            radial_normals: m.radial_normals,
         }
     }
 }
@@ -421,7 +438,7 @@ fn validate_filterable_image(
 /// and `WEBGL2` removes the layers that read them. A shader cannot load the
 /// scene's depth either, so there the near side of a volume draws it and the depth
 /// test decides: a solid part inside does not cut it, and a camera inside sees none.
-const WEBGL: bool = cfg!(target_arch = "wasm32");
+pub(crate) const WEBGL: bool = cfg!(target_arch = "wasm32");
 
 // One table supplies both the layout and the texture resources.
 // Binding, material field, filterable, left out with WebGL.
@@ -525,6 +542,24 @@ impl AsBindGroup for ShaderMaterial {
             };
         }
         material_textures!(bind_textures);
+        if !WEBGL {
+            let grid = image_for_binding(self.volume_grid.as_ref(), images, &fallback.d3)?;
+            output.binding_resources.push((
+                GRID_BINDING,
+                UnpreparedBindingResource::TextureView(
+                    TextureViewDimension::D3,
+                    grid.texture_view.clone(),
+                ),
+            ));
+            let page = image_for_binding(self.crater_page.as_ref(), images, &fallback.d2_array)?;
+            output.binding_resources.push((
+                PAGE_BINDING,
+                UnpreparedBindingResource::TextureView(
+                    TextureViewDimension::D2Array,
+                    page.texture_view.clone(),
+                ),
+            ));
+        }
         let profiles = samplers.entry(quality.0).or_insert_with(|| {
             SAMPLER_PROFILES.map(|(_, repeat_u, repeat_v, anisotropic)| {
                 use bevy::image::{ImageAddressMode, ImageSamplerDescriptor};
@@ -599,6 +634,24 @@ impl AsBindGroup for ShaderMaterial {
             };
         }
         material_textures!(texture_layout);
+        if !WEBGL {
+            entries.extend(
+                [
+                    (GRID_BINDING, TextureViewDimension::D3),
+                    (PAGE_BINDING, TextureViewDimension::D2Array),
+                ]
+                .map(|(binding, view_dimension)| BindGroupLayoutEntry {
+                    binding,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension,
+                        multisampled: false,
+                    },
+                    count: None,
+                }),
+            );
+        }
         entries.extend(
             SAMPLER_PROFILES
                 .iter()
@@ -729,7 +782,14 @@ impl Material for ShaderMaterial {
                     ATTRIBUTE_MORPH_EDGE.at_shader_location(10),
                 ])?;
                 descriptor.vertex.buffers = vec![vertex_layout];
-            } else if layout.0.contains(ATTRIBUTE_GLOBE_DIRECTION) {
+            } else if layout.0.contains(ATTRIBUTE_GLOBE_DIRECTION)
+                || key.bind_group_data.radial_normals
+            {
+                let globe_direction = if layout.0.contains(ATTRIBUTE_GLOBE_DIRECTION) {
+                    ATTRIBUTE_GLOBE_DIRECTION
+                } else {
+                    Mesh::ATTRIBUTE_NORMAL
+                };
                 let mut attributes = vec![
                     Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
                     Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
@@ -741,7 +801,7 @@ impl Material for ShaderMaterial {
                         fragment.shader_defs.push("VERTEX_UVS_A".into());
                     }
                 }
-                attributes.push(ATTRIBUTE_GLOBE_DIRECTION.at_shader_location(11));
+                attributes.push(globe_direction.at_shader_location(11));
                 let vertex_layout = layout.0.get_layout(&attributes)?;
                 descriptor.vertex.buffers = vec![vertex_layout];
 

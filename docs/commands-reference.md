@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §4 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**482 commands** across **65** crates. All documented.
+**485 commands** across **65** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -95,11 +95,11 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-control-core`](#lunco-control-core) (2 commands)
 - [`lunco-core-runtime`](#lunco-core-runtime) (1 command)
 - [`lunco-core-session`](#lunco-core-session) (14 commands)
-- [`lunco-cosim-core`](#lunco-cosim-core) (4 commands)
+- [`lunco-cosim-core`](#lunco-cosim-core) (6 commands)
 - [`lunco-fmi`](#lunco-fmi) (2 commands)
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
 - [`lunco-luncosim-runtime`](#lunco-luncosim-runtime) (3 commands)
-- [`lunco-luncosim-services`](#lunco-luncosim-services) (2 commands)
+- [`lunco-luncosim-services`](#lunco-luncosim-services) (3 commands)
 - [`lunco-luncosim-ui`](#lunco-luncosim-ui) (18 commands)
 - [`lunco-modelica-api`](#lunco-modelica-api) (30 commands)
 - [`lunco-modelica-assets`](#lunco-modelica-assets) (2 commands)
@@ -3607,6 +3607,26 @@ actually call, with the fields the deserializer actually accepts. See the
 | `tick` | `u64` |  Producer simulation tick; zero uses the local committed tick. |
 | `producer_id` | `Option < u64 >` |  Stable producer identity for API, actorless Rhai, and direct typed  releases admitted to the session's next fixed tick. Internal releases  omit this field because their cause is owned by another fixed-step or  lifecycle boundary. |
 
+#### `SelectProgramModel`
+
+ Change a Modelica program to another of its authored models while the scene
+ runs. The models share their ports and the authored shared state, which
+ passes unchanged. The change takes place after the current tick; the scene
+ reports `PROGRAM_MODEL_CHANGED`, or `PROGRAM_MODEL_REFUSED` with the reason.
+
+ An accepted command says that the change was requested; whether the model fits
+ is known when it takes over. Without `pin` the command is refused while
+ another model is pinned, and before the running model has had its minimum
+ time.
+
+- *defined in:* `crates/lunco-cosim-core/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `target` | `Entity` |  The program prim's entity. |
+| `model` | `String` |  Name of the model: that of its child prim, or the program's own. |
+| `pin` | `bool` |  Keep this model until `UnpinProgramModel`. For a person's choice. |
+
 #### `SetPorts`
 
  Write a batch of named input ports on `target`.
@@ -3639,6 +3659,17 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `batches` | `Vec < PortInputBatch >` |  Every endpoint participating in the atomic transaction and local authority checks. |
 | `producer_id` | `Option < u64 >` |  Stable producer identity for external producers admitted to session inputs. |
+
+#### `UnpinProgramModel`
+
+ Let policy select the model of a program again after a pinned
+ `SelectProgramModel`. The running model stays until it does.
+
+- *defined in:* `crates/lunco-cosim-core/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `target` | `Entity` |  The program prim's entity. |
 
 ### `lunco-fmi` <a id="lunco-fmi"></a>
 
@@ -3760,6 +3791,16 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `manifest_asset` | `String` |  Registered asset URI of `twin.toml`; no native root is guessed. |
+
+#### `RunWithoutStartScene`
+
+ Run the simulation although this session loads no first scene itself. A web
+ page sends it when it opens nothing or gets its scene from a server; until
+ then the clock waits for the first scene. It changes nothing once a scene
+ has begun to load.
+
+- *defined in:* `crates/lunco-luncosim-services/src/start_scene.rs`
+- *fields:* none — call with `RunWithoutStartScene` (no params)
 
 ### `lunco-luncosim-ui` <a id="lunco-luncosim-ui"></a>
 
@@ -4855,6 +4896,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `translation` | `[f64 ; 3]` |  Target translation in the active physics frame. |
 | `rotation` | `[f64 ; 4]` |  Target orientation in the active physics frame, `[x, y, z, w]`. |
 | `intent` | `EditIntent` |  Interactive (default) changes only the live pose; Persistent authors the accepted pose. |
+| `cut` | `bool` |  The entity jumps to this pose, as at a camera cut: no movement from the old pose is drawn. |
 
 #### `UpdateBodyDrag`
 

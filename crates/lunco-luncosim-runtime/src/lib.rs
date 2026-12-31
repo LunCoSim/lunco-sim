@@ -592,11 +592,11 @@ fn add_headless_simulation(
     });
 }
 
-/// Build the production headless app with an optional fixed compute-pool size.
-/// The returned app has no schedule runner, allowing deterministic scene tests
-/// to install their own clock and loop.
+/// Build the headless app that the command line asks for, without a schedule runner.
+/// It has Bevy's default compute pool, because independent vehicles are solved on
+/// separate threads. The width of the pool does not change a result.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn build_headless_app_with_threads(compute_threads: Option<usize>) -> std::io::Result<App> {
+fn build_headless_app_from_args() -> std::io::Result<App> {
     let args: Vec<String> = std::env::args().collect();
     let scene_loading_cli = lunco_workspace::scene_settings::parse_scene_loading_cli(&args)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
@@ -605,7 +605,7 @@ pub fn build_headless_app_with_threads(compute_threads: Option<usize>) -> std::i
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
     let startup_scene = startup_scene_arg(&args)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
-    let mut app = build_headless_app_with_scene(compute_threads, startup_scene)?;
+    let mut app = build_headless_app_with_scene(None, startup_scene)?;
     app.insert_resource(scene_loading_cli);
     Ok(app)
 }
@@ -613,7 +613,7 @@ pub fn build_headless_app_with_threads(compute_threads: Option<usize>) -> std::i
 /// Build the normal headless app with the production schedule runner.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn build_headless_app() -> std::io::Result<App> {
-    let mut app = build_headless_app_with_threads(Some(1))?;
+    let mut app = build_headless_app_from_args()?;
     app.add_plugins(lunco_luncosim_simulation::LunCoSimHeadlessPlugin::default());
     Ok(app)
 }
@@ -626,8 +626,8 @@ pub fn build_headless_app() -> std::io::Result<App> {
 pub fn install_dataset_provisioning(app: &mut App) {
     use lunco_scripting_rhai_world::policy::ScriptedPolicyRegistry;
     app.add_plugins(lunco_assets::datasets::DatasetProvisioningPlugin::default());
-    // The application's scripted plan and download-prepare policies decide
-    // what a request fetches; bind them whenever the policy set changes.
+    // The application's scripted policies decide what starts by itself and what a
+    // request fetches; bind them whenever the policy set changes.
     #[cfg(not(target_arch = "wasm32"))]
     app.add_systems(
         Update,
@@ -647,6 +647,7 @@ fn bind_dataset_plan_policy(
     policy.set(
         policies.application_hook_handle(lunco_assets::datasets::DATASET_PLAN_HOOK),
         policies.application_hook_handle(lunco_assets::datasets::ASSET_DOWNLOAD_PREPARE_HOOK),
+        policies.application_hook_handle(lunco_assets::datasets::DATASET_START_HOOK),
     );
 }
 
@@ -700,7 +701,7 @@ pub fn run_headless() -> lunco_luncosim_core::AppExit {
     } else {
         lunco_core_runtime::SimulationExecutionMode::Realtime
     };
-    let mut app = match build_headless_app_with_threads(Some(1)) {
+    let mut app = match build_headless_app_from_args() {
         Ok(app) => app,
         Err(error) => {
             eprintln!("luncosim startup failed: {error}");
@@ -1753,7 +1754,7 @@ mod tests {
     fn twin_globe_mesh_budget_uses_positive_integer_bytes() {
         use lunco_workspace::TwinSettingValue;
 
-        let default = 72 * 1024 * 1024;
+        let default = 44 * 1024 * 1024;
         assert_eq!(parse_twin_globe_lod_mesh_budget(None, default), Ok(default));
         assert_eq!(
             parse_twin_globe_lod_mesh_budget(

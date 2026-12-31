@@ -18,6 +18,9 @@
 //   lens        focal length the shot was laid out for (mm); with `camera_lens`
 //               given to `place`, the camera stands nearer or farther to match
 //   shake       #{ port: "/Prim.port", size }: trembles with the port's value
+//   shaken_by   prim path of a model that says how the camera moves: a camera on
+//               the ground LunCo.Acoustics.TripodShake, one with `on_body`
+//               LunCo.Acoustics.HullVibration. Without its values it stands still
 //
 // CUTS: an array, the first that fits is on.
 //   view        name in VIEWS (required)
@@ -27,7 +30,7 @@
 
 fn known_view_fields() {
     ["camera", "eye_on", "eye", "eye_rate", "orbit", "look_on", "look", "look_rate", "look_to", "look_in",
-     "look_share", "look_add", "on_body", "lens", "shake"]
+     "look_share", "look_add", "on_body", "lens", "shake", "shaken_by"]
 }
 fn known_cut_fields() { ["view", "steps", "from", "to", "when"] }
 
@@ -116,17 +119,44 @@ fn place(view, t, now, origin, camera_lens) {
         look = plus(look, [push * tremble(now, 0.0, 1.3), 0.0, push * tremble(now, 2.1, 4.4)]);
         eye = plus(eye, [0.03 * push * tremble(now, 1.0, 0.2), 0.03 * push * tremble(now, 3.0, 2.0), 0.0]);
     }
+    if view.shaken_by != () { return shaken(eye, look, view.shaken_by, if view.on_body == true { from.turn } else { () }); }
     #{ eye: eye, look: look }
+}
+
+/// Eye and look moved as the model `path` says, in the axes of the body that turns with `turn`, or of a camera on the
+/// ground when `turn` is (): shifts sideways and up, turns to the side and up.
+fn shaken(eye, look, path, turn) {
+    shaken_as(eye, look, port_map(find_path(path), ["shake_x_m", "shake_y_m", "shake_z_m", "turn_x_deg", "turn_y_deg", "turn_z_deg"]), turn)
+}
+/// The same with the model's values `v`.
+fn shaken_as(eye, look, v, turn) {
+    if v.shake_x_m == () || v.turn_x_deg == () { return #{ eye: eye, look: look }; }
+    let part = |x| if x == () { 0.0 } else { x };
+    let to = [look[0] - eye[0], look[1] - eye[1], look[2] - eye[2]];
+    let turn_x = v.turn_x_deg / 57.29577951; let turn_y = part.call(v.turn_y_deg) / 57.29577951; let turn_z = part.call(v.turn_z_deg) / 57.29577951;
+    let shift = [v.shake_x_m, v.shake_y_m, part.call(v.shake_z_m)]; let about = [turn_x, turn_y, turn_z];
+    if turn != () { shift = turned(turn, shift); about = turned(turn, about); } else {
+        // Level, to the camera's right.
+        let flat = sqrt(to[0]*to[0] + to[2]*to[2]); if flat < 1.0e-6 { flat = 1.0e-6; }
+        let right = [-to[2] / flat, 0.0, to[0] / flat];
+        shift = [right[0] * v.shake_x_m, v.shake_y_m, right[2] * v.shake_x_m];
+        about = [right[0] * turn_x, turn_y, right[2] * turn_x];
+    }
+    let swing = [about[1]*to[2] - about[2]*to[1], about[2]*to[0] - about[0]*to[2], about[0]*to[1] - about[1]*to[0]];
+    #{ eye: plus(eye, shift), look: plus(plus(look, shift), swing) }
 }
 /// Three tones that do not repeat together, within -1 to 1: the same on every run.
 fn tremble(now, a, b) { 0.45 * sin(71.0 * now + a) + 0.35 * sin(47.3 * now + b) + 0.3 * sin(29.1 * now + a + b) }
 
 /// Point a camera prim, and keep it `above` metres off the ground. Gives the command's reply.
-fn aim(camera, eye, look, above) {
+/// With `cut` the picture changes to the new place at once; say so on the first picture of a shot,
+/// or the camera is seen flying there.
+fn aim(camera, eye, look, above) { aim(camera, eye, look, above, false) }
+fn aim(camera, eye, look, above, cut) {
     let floor = terrain_height(eye[0], eye[2]);
     if floor != () && eye[1] < floor + above { eye[1] = floor + above; }
     let dx = look[0] - eye[0]; let dy = look[1] - eye[1]; let dz = look[2] - eye[2];
     let yaw = atan(-dx, -dz) / 2.0; let pitch = atan(dy, sqrt(dx*dx + dz*dz)) / 2.0;
     cmd("TransformEntity", #{ entity_id: find_path(camera), translation: eye,
-        rotation: [cos(yaw) * sin(pitch), sin(yaw) * cos(pitch), -sin(yaw) * sin(pitch), cos(yaw) * cos(pitch)] })
+        rotation: [cos(yaw) * sin(pitch), sin(yaw) * cos(pitch), -sin(yaw) * sin(pitch), cos(yaw) * cos(pitch)], cut: cut })
 }

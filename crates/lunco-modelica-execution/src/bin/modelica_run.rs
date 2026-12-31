@@ -229,7 +229,7 @@ mod native {
 
         // Read the source. Cheap; the heavy lifting is the rumoca compile
         // that follows.
-        let source = std::fs::read_to_string(&opts.file)
+        let source = lunco_storage::read_text_file_sync(&opts.file)
             .unwrap_or_else(|e| die(&format!("failed to read {}: {e}", opts.file.display())));
         eprintln!("[modelica_run] read {} bytes", source.len());
 

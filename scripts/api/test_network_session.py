@@ -48,6 +48,9 @@ The gate checks, through each peer's own API:
   client drives, and is shown as paused to a client that joins later;
 - a joint that breaks on the host is broken on a connected client and on one
   that joins later, however it was simulated there;
+- a program that changes to another of its models on the host does so on a
+  connected client and on one that joins later; a client's own choice, its pin
+  and its unpin are decided by the host, which tells it why it refuses one;
 - a client that exits gives its rover back at once;
 - a client that joins while the host is paused shows every rover where the
   host has it;
@@ -86,6 +89,14 @@ uuid = "3b0f6c0e-52f1-4f0c-9d0e-6a1b7f2c9e14"
 
 [usd]
 default_scene = "structural_limits.usda"
+"""
+MODELS_SCENE = ROOT / "assets" / "scenes" / "tests" / "program_models.usda"
+MODELS_TWIN_MANIFEST = """name = "Network session gate: program models"
+version = "0.1.0"
+uuid = "a41e7a52-0f0b-4f0e-8f5c-2f6f0f5d7c31"
+
+[usd]
+default_scene = "program_models.usda"
 """
 HOST_ROVER = "Scout"
 CLIENT_ROVER = "Comet"
@@ -745,6 +756,83 @@ def check_breaking_joint(host_api: int, client_api: int, session_port: int, asse
             check(host, late, "late client")
 
 
+def check_program_models(host_api: int, client_api: int, session_port: int, asset_port: int) -> None:
+    """A battery changes its model on the host, by the host's and a client's choice."""
+    twin = WORK / "models-twin"
+    shutil.rmtree(twin, ignore_errors=True)
+    twin.mkdir(parents=True)
+    shutil.copy(MODELS_SCENE, twin)
+    (twin / "twin.toml").write_text(MODELS_TWIN_MANIFEST, encoding="utf-8")
+    cache = WORK / "models-client-cache"
+    shutil.rmtree(cache, ignore_errors=True)
+    cache.mkdir(parents=True)
+
+    def battery(session: ProductionSession) -> int:
+        entities = session.post({"type": "ListEntities"})["data"]["entities"]
+        return next(e["api_id"] for e in entities if e.get("name") == "Battery")
+
+    def runs(session: ProductionSession, model: str, pinned: bool) -> bool:
+        now = execute(session, "ProgramModels", api_id=battery(session))
+        return now["running"] == model and now["pinned"] == pinned and now["selected"] is None
+
+    def both_run(host: ProductionSession, peer: ProductionSession, model: str, pinned: bool, label: str) -> None:
+        wait_until(f"{model} on the host", lambda: runs(host, model, pinned), 10)
+        wait_until(f"{model} on the {label}", lambda: runs(peer, model, pinned), 10)
+        require_healthy(host, "host")
+        require_healthy(peer, label)
+
+    def client(name: str) -> ProductionSession:
+        return ProductionSession(
+            client_api,
+            extra_args=["--no-load-default-scene", "--connect", f"127.0.0.1:{session_port}"],
+            log_path=WORK / f"{name}.log",
+            env=peer_env("client", LUNCOSIM_CACHE=str(cache)),
+        )
+
+    def keeps_running(peer: ProductionSession, label: str) -> None:
+        def clock() -> float:
+            entities = execute(peer, "CosimStatus")["entities"]
+            return next(e["modelica_current_time"] for e in entities if e["name"] == "/World/Battery")
+        before = clock()
+        wait_until(f"the changed model to run on the {label}", lambda: clock() > before + 0.5, 10)
+
+    with ProductionSession(
+        host_api,
+        extra_args=["--twin", str(twin), "--host", str(session_port)],
+        log_path=WORK / "models-host.log",
+        env=peer_env("host", LUNCO_ASSET_PORT=str(asset_port)),
+    ) as host:
+        with client("models-client") as peer:
+            wait_until("the client to admit the host's scene", lambda: network(peer)["scene_admitted"], 60)
+            wait_for_ready(client_api)
+            # The scene's own scenario has run when its last refusal is over.
+            wait_until("the scenario to end", lambda: get_json(host_api, "/api/ready")["data"]["ready"]
+                       and "PROGRAM MODELS: PASS" in (WORK / "models-host.log").read_text(errors="replace"), 60)
+            both_run(host, peer, "Detailed", False, "client")
+            execute(host, "SelectProgramModel", target=battery(host), model="Simple", pin=False)
+            both_run(host, peer, "Simple", False, "client")
+            keeps_running(peer, "client")
+            print("  a change on the host reaches the client")
+            execute(peer, "SelectProgramModel", target=battery(peer), model="Detailed", pin=True)
+            both_run(host, peer, "Detailed", True, "client")
+            execute(peer, "SelectProgramModel", target=battery(peer), model="Simple", pin=False)
+            wait_until("the refusal to reach the client", lambda: "pinned to `Detailed`" in
+                       (WORK / "models-client.log").read_text(errors="replace"), 10)
+            both_run(host, peer, "Detailed", True, "client")
+            print("  a client's pinned choice holds on both peers, and its later request is refused")
+            execute(peer, "UnpinProgramModel", target=battery(peer))
+            both_run(host, peer, "Detailed", False, "client")
+            execute(peer, "SelectProgramModel", target=battery(peer), model="Simple", pin=True)
+            both_run(host, peer, "Simple", True, "client")
+        wait_until("the client to leave", lambda: network(host)["peers"] == 0, 15)
+        with client("models-late-client") as late:
+            wait_until("the late client to admit the scene", lambda: network(late)["scene_admitted"], 60)
+            wait_for_ready(client_api)
+            both_run(host, late, "Simple", True, "late client")
+            keeps_running(late, "late client")
+            print("  a client that joins later runs the host's model")
+
+
 def check_twin_without_uuid(host_api: int, client_api: int, session_port: int, asset_port: int) -> None:
     """A Twin without a UUID is refused, reported, and hosted once it has one."""
     twin = WORK / "no-uuid-twin"
@@ -1055,6 +1143,8 @@ def main() -> None:
 
     print("breaking joint:")
     check_breaking_joint(host_api, client_api, session_port, asset_port)
+    print("program models:")
+    check_program_models(host_api, client_api, session_port, asset_port)
     print("Twin without a UUID:")
     check_twin_without_uuid(host_api, client_api, session_port, asset_port)
     print("RESULT: PASS")

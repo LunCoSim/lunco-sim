@@ -16,7 +16,10 @@ struct LayerSource {
 }
 
 impl From<Vec<u8>> for StageLayerBytes {
-    fn from(bytes: Vec<u8>) -> Self {
+    fn from(mut bytes: Vec<u8>) -> Self {
+        // An asset reader doubles its buffer as it fills, and a layer stays
+        // for the life of the scene.
+        bytes.shrink_to_fit();
         Self(Arc::new(LayerSource {
             bytes: openusd::ar::SharedBuffer::new(bytes),
             nesting: OnceLock::new(),

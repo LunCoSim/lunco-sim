@@ -10,6 +10,11 @@
 // type are each refused with a message that names the problem. A STAC item
 // declared through `stac::declare_item` becomes a windowed dataset whose
 // listing carries the `imagery` table that `imagery.rhai` selects by.
+//
+// Work that nobody requested: a dataset whose source file is already in the Twin's
+// cache prepares by itself, and again after its recipe changes. A file that the scene
+// needs and that has a checksum starts to download by itself, and its failure is shown
+// and not repeated. The same file without a checksum waits for the user.
 import "lunco://scripting/lib/stac.rhai" as stac;
 
 const TEST_KIND = "editor";
@@ -18,6 +23,8 @@ const STAC_REPLY = `{"type": "FeatureCollection", "features": [{"type": "Feature
   "properties": {"datetime": "2025-05-12T09:40:39Z", "eo:cloud_cover": 8.0},
   "assets": {"red": {"href": "https://fixture.invalid/S2A_34TDR_20250512/B04.tif",
                      "raster:bands": [{"scale": 0.0001, "offset": -0.1}]}}}]}`;
+// The checksum of .cache/fixture/downloaded.png.
+const DOWNLOADED_SHA = "f78324a3d1694c16d07b199eeae7738382a488185cebfd4633a5929aba9da24f";
 const TIMEOUT_TICKS = 7200;
 // Presentation frames this program waits before failing; the download fails
 // only when name resolution gives up, which can take tens of seconds.
@@ -48,6 +55,14 @@ fn declare(key, entry) {
 
 fn tile(name, url) {
     #{ name: name, url: url, dest: "runtime/tile.tif", version: "1" }
+}
+
+// A dataset whose source is already in the cache; `member` names its prepared picture.
+fn unprepared(member) {
+    #{ name: "Runtime dataset downloaded", url: "https://fixture.invalid/downloaded.png",
+       dest: "fixture/downloaded.png", sha256: DOWNLOADED_SHA,
+       process: #{ kind: "pipeline", output: "prepared/picture.v1",
+           pipeline: #{ steps: [], artifacts: [#{ from: "source", path: member, kind: "image", dimensions: [2, 2] }] } } }
 }
 
 fn on_start(me, ctx) {
@@ -132,6 +147,55 @@ fn on_tick(me, ctx) {
             t_true(again == "accepted " + this.id, "declaring the key again keeps its id: " + again),
             t_true(replaced != () && replaced.name == "Runtime dataset tile v2" && replaced.state.kind == "missing",
                 "declaring the key again replaces the dataset: " + replaced),
+        ];
+        // The cache can hold either recipe from an earlier run, never both.
+        this.recipes = ["first.png", "second.png"];
+        let picture = declare("picture", unprepared(this.recipes[0]));
+        this.checks.push(t_true(picture.starts_with("accepted "), "a dataset with a cached source is declared: " + picture));
+        this.phase = "prepare";
+        return;
+    }
+    if this.phase == "prepare" {
+        let entry = dataset("picture");
+        if entry == () { this.finish("the cached dataset disappeared"); return; }
+        if entry.state.kind == "failed" { this.finish("preparation failed: " + entry.state); return; }
+        if entry.state.kind != "installed" { return; }
+        this.recipes.remove(0);
+        if !this.recipes.is_empty() {
+            let again = declare("picture", unprepared(this.recipes[0]));
+            let changed = dataset("picture");
+            this.checks.push(t_true(again.starts_with("accepted ") && changed.state.kind == "missing" && changed.inputs_ready,
+                "another recipe leaves the picture unprepared with its source in the cache: " + changed));
+            return;
+        }
+        this.checks.push(t_true(entry.available, "a downloaded file prepares without a request: " + entry));
+        let pinned = tile("Runtime dataset needed", "https://fixture.invalid/needed.tif");
+        pinned.dest = "runtime/needed.tif";
+        pinned.sha256 = DOWNLOADED_SHA;
+        let loose = tile("Runtime dataset unverified", "https://fixture.invalid/unverified.tif");
+        loose.dest = "runtime/unverified.tif";
+        this.checks.push(t_true(declare("needed", pinned).starts_with("accepted ")
+            && declare("unverified", loose).starts_with("accepted "), "two missing files are declared"));
+        for key in ["needed", "unverified"] {
+            let required = cmd("RequireAsset", #{ uri: dataset(key).artifact_uri });
+            this.checks.push(t_true(required.status != "error", "the scene requires " + key + ": " + required));
+        }
+        this.phase = "start";
+        this.settled = 0;
+        return;
+    }
+    if this.phase == "start" {
+        let needed = dataset("needed");
+        if needed.state.kind != "failed" { return; }
+        // A failed download that repeats would leave this state again.
+        this.settled += 1;
+        if this.settled < 30 { return; }
+        let unverified = dataset("unverified");
+        this.checks += [
+            t_true(needed.required_for_scene && needed.state.error != "",
+                "a needed file downloads without a request and its failure is readable: " + needed.state),
+            t_true(unverified.required_for_scene && unverified.state.kind == "missing",
+                "a needed file without a checksum waits for the user: " + unverified.state),
         ];
         this.finish("");
     }

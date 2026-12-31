@@ -21,6 +21,7 @@ use std::sync::{Arc, OnceLock};
 
 use bevy::prelude::Component;
 use lunco_obstacle_field::field::HeightGrid;
+use lunco_terrain_core::quadtree::Square;
 use lunco_terrain_core::{HeightEnclosure, HeightModifier, HeightPlane, HeightSource};
 
 /// The composed surface oracle retained on a terrain entity.
@@ -232,6 +233,51 @@ impl SurfaceOracle {
                     .ok_or("terrain modifier has no conservative height bounds")?,
             )
         })
+    }
+
+    /// Conservative height enclosure of one square of the domain, at a cost
+    /// independent of raster size. `None` means that no certificate exists
+    /// within that cost; it never means that the square is empty or low.
+    pub(crate) fn square_height_bounds(&self, region: Square) -> Option<[f64; 2]> {
+        const MAX_ENCLOSURE_CELLS: usize = 64;
+        let resolution = self.domain_resolution();
+        if resolution < 2 {
+            return None;
+        }
+        let half = f64::from(self.domain_half_extent());
+        let spacing = self.occlusion_spacing();
+        if !spacing.is_finite() || spacing <= 0.0 {
+            return None;
+        }
+        let rect = [
+            region.center[0] - region.half,
+            region.center[1] - region.half,
+            region.center[0] + region.half,
+            region.center[1] + region.half,
+        ];
+        let index = |value: f64| (((value + half) / spacing).floor() as usize).min(resolution - 2);
+        let [x0, z0, x1, z1] = rect.map(index);
+        if (x1 - x0 + 1).checked_mul(z1 - z0 + 1)? > MAX_ENCLOSURE_CELLS {
+            return None;
+        }
+        let mut bounds = [f64::INFINITY, f64::NEG_INFINITY];
+        let mut remaining = MAX_ENCLOSURE_CELLS;
+        for z in z0..=z1 {
+            for x in x0..=x1 {
+                let cell_rect = [
+                    rect[0].max(-half + x as f64 * spacing),
+                    rect[1].max(-half + z as f64 * spacing),
+                    rect[2].min(-half + (x + 1) as f64 * spacing),
+                    rect[3].min(-half + (z + 1) as f64 * spacing),
+                ];
+                let enclosure = self
+                    .height_bounds_in_cell([x, z], cell_rect, &mut remaining)
+                    .ok()?;
+                bounds[0] = bounds[0].min(enclosure[0]);
+                bounds[1] = bounds[1].max(enclosure[1]);
+            }
+        }
+        Some(bounds)
     }
 
     /// Conservative enclosure of the entire admitted composed surface, including

@@ -22,6 +22,7 @@ lunco-assets-runtime = { path = "../lunco-assets-runtime" }
 lunco-assets-datasets = { path = "../lunco-assets-datasets" }
 lunco-modelica-source-roots = { path = "../lunco-modelica-source-roots" }
 lunco-modelica-library = { path = "../lunco-modelica-library" }
+lunco-storage = { path = "../lunco-storage" }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -50,7 +51,6 @@ ruzstd = "0.8"
 web-time = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-lunco-storage = { path = "../lunco-storage" }
 toml = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

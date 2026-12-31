@@ -250,6 +250,7 @@ fn shader_material(
         // on either material path.
         double_sided: look.double_sided,
         volume_resolution: look.volume_resolution,
+        radial_normals: look.radial_normals,
         ..Default::default()
     };
     for (layer, image) in &look.textures {
@@ -260,6 +261,7 @@ fn shader_material(
             TextureLayer::Surface => &mut m.surface_map,
             TextureLayer::Normal => &mut m.normal_map,
             TextureLayer::TerrainRelief => &mut m.terrain_relief_map,
+            TextureLayer::CraterPage => &mut m.crater_page,
             TextureLayer::ShadowCache => &mut m.shadow_cache,
             TextureLayer::ContinuationAlbedo => &mut m.continuation_albedo_map,
             TextureLayer::RegionalAlbedo => &mut m.regional_albedo_map,
@@ -692,6 +694,7 @@ fn textures_match(
         Surface,
         Normal,
         TerrainRelief,
+        CraterPage,
         ShadowCache,
         ContinuationAlbedo,
         RegionalAlbedo,
@@ -711,6 +714,7 @@ fn textures_match(
             Surface => &m.surface_map,
             Normal => &m.normal_map,
             TerrainRelief => &m.terrain_relief_map,
+            CraterPage => &m.crater_page,
             ShadowCache => &m.shadow_cache,
             ContinuationAlbedo => &m.continuation_albedo_map,
             RegionalAlbedo => &m.regional_albedo_map,
@@ -1001,6 +1005,7 @@ fn rebind_changed_shader_look(
                     || existing.vertex_shader.as_ref().map(Handle::id) != want_vertex_shader_id
                     || existing.volume_stage.is_some() != look.medium
                     || existing.volume_resolution != look.volume_resolution
+                    || existing.radial_normals != look.radial_normals
                     || !textures_match(&existing, look, &rasters, regolith.as_deref());
                 if structural {
                     let handles =
@@ -1726,6 +1731,7 @@ fn material_texture_handles(material: &ShaderMaterial) -> impl Iterator<Item = &
         material.surface_map.as_ref(),
         material.normal_map.as_ref(),
         material.terrain_relief_map.as_ref(),
+        material.crater_page.as_ref(),
         material.shadow_cache.as_ref(),
         material.continuation_albedo_map.as_ref(),
         material.regional_albedo_map.as_ref(),

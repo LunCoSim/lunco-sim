@@ -107,6 +107,7 @@ steering torque and force of fins or flaps: wire its `pressure` to the drag mode
 `dynamic_pressure_along` for grid fins, or `dynamic_pressure_across` for the flaps of a
 stage that falls belly first. Lift of the body, stall, and heating are not modelled.
 `assets/scenes/tests/atmosphere_aero.usda` and `stage_parts.usda` are the gates.
+`Gusts` is wind that changes, the same on every run.
 
 `LunCo.Propulsion.GimballedCluster` is a stage's engines as one force: groups that start
 and stop, throttle floor, gimbal limit, engines that fail, propellant, mass and inertia
@@ -115,6 +116,34 @@ the braking burn through a gate to cutoff on the ground, and asks for a thrust a
 torque in scene axes. Its defaults fit a lander of 500 kg; the landing point's height is a
 parameter, not read from the terrain. `Examples/LanderInFlight.mo` shows both together, and
 `gated_landing.usda` is the gate, with a landing that must fail.
+
+`LunCo.GNC.AttitudePilot` turns a hull that has inertia towards the attitude its path asks
+for: with flaps in the air, with pulses of cold gas in space, or held by the engines.
+Something else decides which of them is in charge; use a behaviour tree. Wire its jet
+outputs to `components/propulsion/cold_gas_jet.usda`, which shows the gas where the Sun
+lights it (`LunCo.Propulsion.ColdGasJet`). `attitude_pilot.usda` is the gate.
+
+`LunCo/Acoustics/` has the sound and the shaking of a rocket, from the thrust, engines,
+air and place that the scene's other models give. All of it runs in real time.
+
+- `RocketNoise`: what one listener hears, with travel time, loss in the air and change of
+  pitch, and nothing where there is no air. NASA SP-8072's method; for Artemis I it gives
+  135 dB at 1.43 km, where 137 +- 2 dB was measured (`Examples/MeasuredLaunch.mo`).
+- `HullVibration`: the shaking of a camera fixed to the hull. `Examples/PublishedLimits.mo`
+  compares it with the user guides of Falcon 9 and Starship. The parameter `forward`, the
+  share of the jet noise that reaches the hull, is set by hand.
+- `SonicBoom`: when the boom of a vehicle that comes in faster than sound reaches a
+  listener on the ground, how strong it is (Carlson's method, NASA TP-1122, with a shape
+  factor from the first catch of Super Heavy) and its pressure over time. The listener must
+  stand still. The shape factor, `stretch`, `middle` and `nearest_m` fit boosters; other
+  vehicles need their own. `sonic_boom.usda` is the gate.
+- `GroundShake` and `TripodShake`: ground that a jet presses on, on the Earth or the Moon,
+  and a camera that stands there.
+
+All but `SonicBoom` give levels, not a waveform. A Modelica `delay()`
+slows a scene down more with every second that it runs, so sound on its way is kept as 40
+values, 0.25 s apart: from more than 3.3 km away it arrives too early.
+`rocket_shaking.usda` is the gate.
 
 `LunCo/Effects/` has pictures of physical effects: entry shock layer, heat shield
 tile, clouds, vent puff, cold-wall fog and dust in vacuum. `LunCo/Mechanisms/` has
@@ -139,6 +168,25 @@ commit.
 The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
+
+### 2.10.0 (2026-12-31)
+
+- Added the function `LunCo.Acoustics.travelTime`. `RocketNoise` uses it and is silent until
+  the boom of a source that comes in faster than sound; `LandingBoom` gained `noise_pa`.
+
+### 2.9.0 (2026-12-31)
+
+- Added `LunCo.Acoustics.SonicBoom`, with the example `LandingBoom`.
+
+### 2.8.0 (2026-12-31)
+
+- Added `LunCo.Effects.VentPlume`: cold gas from a vent, bent and thinned by the passing air.
+
+### 2.7.0 (2026-12-31)
+
+- Added `LunCo.Acoustics` with `RocketNoise`, `HullVibration`, `GroundShake` and
+  `TripodShake`, `LunCo.Aerodynamics.Gusts`, `LunCo.GNC.AttitudePilot` and
+  `LunCo.Propulsion.ColdGasJet`, with examples.
 
 ### 2.6.0 (2026-12-30)
 

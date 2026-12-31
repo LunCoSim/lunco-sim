@@ -93,6 +93,7 @@ impl GlobeLod {
         );
         look.no_shadow_cast = true;
         look.no_shadow_receive = true;
+        look.radial_normals = true;
         look
     }
 }
@@ -610,7 +611,6 @@ pub(crate) struct GlobeHandoff {
     pub collar_m: f64,
     collar_widths: [f64; 4],
     edge_segments: usize,
-    collar_mesh: Arc<Mesh>,
     collar_geometry: Arc<GlobeSurfaceGeometry>,
     terrain_source: Option<Entity>,
     source_key: u64,
@@ -729,7 +729,6 @@ impl GlobeHandoff {
             edge_segments,
             collar_radial_segments(collar_m, posting_m)?,
         )?);
-        let collar_mesh = Arc::new((*collar_geometry).clone().into_render_mesh());
         Ok(Self {
             dir,
             east,
@@ -740,7 +739,6 @@ impl GlobeHandoff {
             collar_m,
             collar_widths,
             edge_segments,
-            collar_mesh,
             collar_geometry,
             terrain_source: None,
             source_key: oracle.surface_key()
@@ -813,7 +811,6 @@ impl GlobeHandoff {
             edge_segments,
             8,
         )?);
-        let collar_mesh = Arc::new((*collar_geometry).clone().into_render_mesh());
         Ok(Self {
             dir,
             east,
@@ -824,7 +821,6 @@ impl GlobeHandoff {
             collar_m,
             collar_widths,
             edge_segments,
-            collar_mesh,
             collar_geometry,
             terrain_source: None,
             source_key: render_radius_m.to_bits() ^ half_extent.to_bits().rotate_left(17),
@@ -845,10 +841,6 @@ impl GlobeHandoff {
 
     pub(crate) fn collar_geometry(&self) -> Arc<GlobeSurfaceGeometry> {
         self.collar_geometry.clone()
-    }
-
-    fn collar_mesh(&self) -> &Mesh {
-        self.collar_mesh.as_ref()
     }
 
     pub(crate) fn set_terrain_source(&mut self, source: Option<Entity>) {
@@ -1156,10 +1148,10 @@ impl Default for GlobeLodBudget {
             spawn_tiles_per_frame: 16,
             mesh_uploads_per_frame: 4,
             despawn_tiles_per_frame: 32,
-            max_resident_mesh_bytes: 72 * 1024 * 1024,
+            max_resident_mesh_bytes: 44 * 1024 * 1024,
             resident_mesh_budget_valid: true,
-            max_cached_mesh_bytes: 16 * 1024 * 1024,
-            max_fresh_mesh_bytes_per_frame: 4 * 1024 * 1024,
+            max_cached_mesh_bytes: 10 * 1024 * 1024,
+            max_fresh_mesh_bytes_per_frame: 2560 * 1024,
         }
     }
 }
@@ -1253,7 +1245,8 @@ fn select_cover(
 }
 
 /// Conservative CPU/GPU accounting for the mesh layout produced by
-/// `create_quadsphere_tile_mesh` (position, normal, globe direction and indices).
+/// `create_quadsphere_tile_mesh`: position, normal and indices of two bytes,
+/// which hold every vertex of the finest tile.
 fn tile_mesh_bytes(res: u32) -> usize {
     let side = res as usize + 1;
     let vertices = side.saturating_mul(side);
@@ -1261,8 +1254,8 @@ fn tile_mesh_bytes(res: u32) -> usize {
         .saturating_mul(res as usize)
         .saturating_mul(6);
     vertices
-        .saturating_mul((3 + 3 + 3) * std::mem::size_of::<f32>())
-        .saturating_add(indices.saturating_mul(std::mem::size_of::<u32>()))
+        .saturating_mul((3 + 3) * std::mem::size_of::<f32>())
+        .saturating_add(indices.saturating_mul(std::mem::size_of::<u16>()))
 }
 
 fn evict_unused_mesh_cache(tiles: &mut GlobeTiles, budget: &GlobeLodBudget) {
@@ -1617,7 +1610,7 @@ pub(crate) fn update_globe_lod(
             if geometry_handoff_changed && let Some(handoff) = handoff {
                 let center = handoff.dir * handoff.radius_m;
                 let (cell, local) = sg_grid.translation_to_grid(center);
-                let mesh = meshes.add(handoff.collar_mesh().clone());
+                let mesh = meshes.add(handoff.collar_geometry.to_render_mesh());
                 let local_to_body = DMat3::from_cols(handoff.east, handoff.dir, -handoff.north);
                 let local_rotation = DQuat::from_mat3(&local_to_body).as_quat();
                 let mut collar = commands.spawn((
@@ -2135,13 +2128,33 @@ mod tests {
     }
 
     #[test]
+    fn tile_accounting_matches_the_mesh() {
+        for res in [8, 128] {
+            let mesh = create_quadsphere_tile_mesh(
+                Entity::PLACEHOLDER,
+                0,
+                3,
+                1,
+                2,
+                1_737_400.0,
+                res,
+                DVec3::ZERO,
+                None,
+            );
+            assert_eq!(
+                tile_mesh_bytes(res),
+                mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().unwrap().len()
+            );
+        }
+    }
+
+    #[test]
     fn a_cover_leaves_room_for_its_replacement() {
         let budget = GlobeLodBudget::default();
         let tile = tile_mesh_bytes(128);
-        assert_eq!(
-            max_cover_tiles(&budget, tile) * 2,
-            budget.max_resident_mesh_bytes / tile
-        );
+        let cover = max_cover_tiles(&budget, tile);
+        assert!(2 * cover * tile <= budget.max_resident_mesh_bytes);
+        assert!(2 * (cover + 1) * tile > budget.max_resident_mesh_bytes);
         let tiny = GlobeLodBudget {
             max_resident_mesh_bytes: 1,
             ..budget

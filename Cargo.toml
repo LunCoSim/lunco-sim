@@ -394,20 +394,20 @@ lunco-web = { path = "crates/lunco-web" }
 libm = "0.2.16"
 
 # The Modelica compiler, editor, and runtime share one revision of upstream Rumoca.
-rumoca-core = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-ir-ast = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-ir-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-eval-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-ir-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-phase-parse = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-compile = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-sim = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
+rumoca-core = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
+rumoca-ir-ast = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
+rumoca-ir-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
+rumoca-eval-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
+rumoca-ir-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
+rumoca-phase-parse = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
+rumoca-compile = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
+rumoca-sim = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
 # Structural diagnostics need rumoca-sim's analysis API but not its native solver backends.
-rumoca-solver = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-tool-build-info = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-tool-fmt = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-tool-lint = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
+rumoca-solver = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
+rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
+rumoca-tool-build-info = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
+rumoca-tool-fmt = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
+rumoca-tool-lint = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
 
 # Centralised here so version drift across crates is visible in one
 # place. Each crate opts in via `dep = { workspace = true }`.
@@ -1136,12 +1136,13 @@ openusd-schemas = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797e
 openusd-build = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797eadfdb5e8759cb060b7733b7fc962747e" }
 # Orders the Flair style recalculation set after Bevy UI propagation; mixed-unit
 # `calc()`, `min()`, `max()` and `clamp()` lengths parse to `Val::Calc`.
-bevy_flair_style = { git = "https://github.com/LunCoSim/bevy_flair", rev = "9e8601ecbbee28b7b965400c2b7067a59aa87f57" }
-bevy_flair_css_parser = { git = "https://github.com/LunCoSim/bevy_flair", rev = "9e8601ecbbee28b7b965400c2b7067a59aa87f57" }
+bevy_flair_style = { git = "https://github.com/LunCoSim/bevy_flair", rev = "747e715770b7addf0b85ada02956e6b9e88855dc" }
+bevy_flair_css_parser = { git = "https://github.com/LunCoSim/bevy_flair", rev = "747e715770b7addf0b85ada02956e6b9e88855dc" }
 # Contacts on jointed mechanisms are solved through their joints and engaged
 # prismatic stops, contact impulses honour a per-point cap, joint velocity solves
 # unroll by mobile rank, and coupled contacts keep exact graph rows. A diverged
 # drive budget reaches body state, where escape containment reports it, instead
 # of panicking. A revolute joint's armature is a rotor on its free-axis row.
-avian3d = { git = "https://github.com/LunCoSim/avian", rev = "2c9271c4b98b63394c00ed25e912e71893e05b79" }
+# Mechanisms that share no body are solved on separate threads.
+avian3d = { git = "https://github.com/LunCoSim/avian", rev = "a7b1baa34f729d86bd3b1782584156213d7f54b5" }
 transform-gizmo-bevy = { git = "https://github.com/LunCoSim/mitchty-transform-gizmo", rev = "6d87d6c28ed1ad3bd134c444e8367ce8cf8d7e41" }

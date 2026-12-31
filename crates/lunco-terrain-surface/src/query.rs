@@ -25,6 +25,7 @@
 //! normal + slope in one call, and is avian-free. The terrain grid is a pure
 //! function of position, so the answer is deterministic across peers.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use bevy::ecs::query::QueryState;
@@ -613,6 +614,53 @@ impl ApiQueryProvider for TerrainRaycastProvider {
 /// selected leaf to be current-generation and drawn. `presented_ready` describes
 /// the retained drawable partition independently of that latest-demand fence.
 ///
+/// The vertex arrays that a geometry query reads.
+struct GeometryArrays<'a> {
+    positions: Option<Cow<'a, [[f32; 3]]>>,
+    morph: Option<Cow<'a, [[f32; 3]]>>,
+    uvs: Option<Cow<'a, [[f32; 2]]>>,
+    indices: Option<Vec<usize>>,
+}
+
+impl<'a> GeometryArrays<'a> {
+    fn of_tile(surface: &crate::tile_surface::TileSurface) -> Self {
+        let points = (0..surface.len()).filter_map(|index| surface.point(index));
+        let (positions, morph): (Vec<_>, Vec<_>) =
+            points.map(|[position, target]| (position, target)).unzip();
+        let uvs = (0..surface.len()).filter_map(|index| surface.uv(index));
+        Self {
+            positions: Some(positions.into()),
+            morph: Some(morph.into()),
+            uvs: Some(uvs.collect()),
+            indices: Some(
+                (surface.topology.indices.iter())
+                    .map(|&index| index as usize)
+                    .collect(),
+            ),
+        }
+    }
+
+    fn of_mesh(mesh: &'a Mesh) -> Self {
+        let vectors = |attribute| {
+            mesh.try_attribute(attribute)
+                .ok()
+                .and_then(|values| values.as_float3())
+                .map(Cow::Borrowed)
+        };
+        Self {
+            positions: vectors(Mesh::ATTRIBUTE_POSITION),
+            morph: vectors(lunco_materials::ATTRIBUTE_MORPH_TARGET),
+            uvs: match mesh.try_attribute(Mesh::ATTRIBUTE_UV_0) {
+                Ok(bevy::mesh::VertexAttributeValues::Float32x2(values)) => {
+                    Some(values.as_slice().into())
+                }
+                _ => None,
+            },
+            indices: mesh.try_indices().ok().map(|i| i.iter().collect()),
+        }
+    }
+}
+
 /// This makes a visual LOD report testable through the same API session that
 /// renders it. In particular, a mounted avatar camera must appear here at its
 /// full grid-absolute pose, never at its rig-local transform offset.
@@ -775,26 +823,20 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
             None
         };
         let boundary_only = params.get("boundary_only").and_then(ApiValue::as_bool) == Some(true);
-        let geometry_page = |mesh: &Mesh, pose: Option<(DVec3, bevy::math::DQuat)>| {
-            let positions = mesh
-                .try_attribute(Mesh::ATTRIBUTE_POSITION)
-                .ok()
-                .and_then(|p| p.as_float3());
-            let indices = mesh.try_indices().ok();
-            let uvs = mesh
-                .try_attribute(Mesh::ATTRIBUTE_UV_0)
-                .ok()
-                .and_then(|p| match p {
-                    bevy::mesh::VertexAttributeValues::Float32x2(values) => Some(values.as_slice()),
-                    _ => None,
-                });
-            let selected = positions.map(|positions| {
+        let geometry_page = |arrays: GeometryArrays, pose: Option<(DVec3, bevy::math::DQuat)>| {
+            let GeometryArrays {
+                positions,
+                morph,
+                uvs,
+                indices,
+            } = arrays;
+            let selected = positions.as_ref().map(|positions| {
                 (0..positions.len())
                     .filter(|&i| {
                         if !boundary_only {
                             return true;
                         }
-                        uvs.and_then(|uvs| uvs.get(i)).is_some_and(|uv| {
+                        uvs.as_ref().and_then(|uvs| uvs.get(i)).is_some_and(|uv| {
                             let on_edge = |v: f32| v.abs() < 1e-6 || (v - 1.0).abs() < 1e-6;
                             (on_edge(uv[0]) && (0.0..=1.0).contains(&uv[1]))
                                 || (on_edge(uv[1]) && (0.0..=1.0).contains(&uv[0]))
@@ -815,20 +857,16 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
                     (position + rotation * DVec3::from_array(p.map(f64::from))).to_array()
                 })
             };
-            let morph = mesh
-                .try_attribute(lunco_materials::ATTRIBUTE_MORPH_TARGET)
-                .ok()
-                .and_then(|p| p.as_float3());
             api_value!({
                 "vertex_count": selected.as_ref().map(|p| p.len()),
                 "vertex_indices": page.clone(),
                 "vertex_offset": vertex_offset,
-                "positions": positions.zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| p[i]).collect::<Vec<_>>()),
-                "physical_positions": positions.zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| physical(p[i])).collect::<Vec<_>>()),
-                "physical_morph_positions": morph.zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| p.get(i).copied().and_then(physical)).collect::<Vec<_>>()),
+                "positions": positions.as_ref().zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| p[i]).collect::<Vec<_>>()),
+                "physical_positions": positions.as_ref().zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| physical(p[i])).collect::<Vec<_>>()),
+                "physical_morph_positions": morph.as_ref().zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| p.get(i).copied().and_then(physical)).collect::<Vec<_>>()),
                 "index_offset": index_offset,
-                "index_count": indices.map(|i| i.len()),
-                "indices": indices.map(|i| i.iter().skip(index_offset).take(index_limit).collect::<Vec<_>>()),
+                "index_count": indices.as_ref().map(|i| i.len()),
+                "indices": indices.map(|i| i.into_iter().skip(index_offset).take(index_limit).collect::<Vec<_>>()),
             })
         };
         let mesh_entity = if params.get("mesh_entity").is_some() {
@@ -847,14 +885,12 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
                     mesh_entity.is_none_or(|wanted| wanted == entity.to_bits())
                     && !visibility.is_some_and(|v| *v == Visibility::Hidden))
                     .map(|(entity, owner, geometry, _)| {
-                        let mesh = geometry.mesh.as_ref();
+                        let surface = geometry.surface.as_ref();
                         let pose = poses.pose(entity).map(|(p,r)| (p.0,r.0));
-                        let vertex_count = mesh.try_attribute(Mesh::ATTRIBUTE_POSITION).ok()
-                            .and_then(|p| p.as_float3()).map(|p| p.len());
                         api_value!({"entity": entity.to_bits(), "source": owner.0.to_bits(),
                             "camera": world.get::<lunco_render::camera::SceneViewGeometry>(entity).map(|view| view.camera.to_bits()),
-                            "vertex_count": vertex_count, "boundary_inspectable": vertex_count.is_some(),
-                            "geometry": mesh_entity.map(|_| geometry_page(mesh, pose))})
+                            "vertex_count": surface.len(), "boundary_inspectable": true,
+                            "geometry": mesh_entity.map(|_| geometry_page(GeometryArrays::of_tile(surface), pose))})
                     }).collect::<Vec<_>>()
             })
         } else {
@@ -967,7 +1003,7 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
                 }).collect::<Vec<_>>());
             let geometry = if include_geometry {
                 mesh.and_then(|mesh| world.get_resource::<Assets<Mesh>>()?.get(&mesh.0))
-                    .map(|mesh| geometry_page(mesh, pose.map(|(p,r)| (p.0,r.0))))
+                    .map(|mesh| geometry_page(GeometryArrays::of_mesh(mesh), pose.map(|(p,r)| (p.0,r.0))))
             } else { None };
             let corner_spokes = mesh.and_then(|mesh| world.get_resource::<Assets<Mesh>>()?.get(&mesh.0))
                 .and_then(|mesh| mesh.try_attribute(Mesh::ATTRIBUTE_POSITION).ok())

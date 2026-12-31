@@ -11,14 +11,15 @@ use lunco_terrain_core::{
 };
 
 /// Canonical f64 surface geometry shared by physical collision and rendering.
-/// Only `into_render_mesh` narrows positions and normals for Bevy's GPU ABI.
+/// Only `to_render_mesh` narrows positions and normals for Bevy's GPU ABI.
 #[derive(Clone, Debug, Default)]
 pub struct GlobeSurfaceGeometry {
     /// Surface vertices relative to the tile or collar's native frame, metres.
     pub positions: Vec<DVec3>,
     /// Unit surface normals in the same native frame.
     pub normals: Vec<DVec3>,
-    /// Unit body-fixed radial directions used by globe imagery.
+    /// Unit body-fixed radial directions used by globe imagery. Empty when the
+    /// normals are these directions, as on a plain sphere.
     pub directions: Vec<DVec3>,
     /// Outward-wound triangle indices into the vertex arrays.
     pub indices: Vec<u32>,
@@ -27,8 +28,9 @@ pub struct GlobeSurfaceGeometry {
 }
 
 impl GlobeSurfaceGeometry {
-    /// Convert native geometry at the explicit Bevy/GPU f32 boundary.
-    pub fn into_render_mesh(self) -> Mesh {
+    /// Convert native geometry at the explicit Bevy/GPU f32 boundary. The
+    /// indices take two bytes each when all of them fit.
+    pub fn to_render_mesh(&self) -> Mesh {
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             bevy::asset::RenderAssetUsages::default(),
@@ -36,28 +38,32 @@ impl GlobeSurfaceGeometry {
         mesh.insert_attribute(
             Mesh::ATTRIBUTE_POSITION,
             self.positions
-                .into_iter()
+                .iter()
                 .map(|v| v.as_vec3().to_array())
                 .collect::<Vec<_>>(),
         );
         mesh.insert_attribute(
             Mesh::ATTRIBUTE_NORMAL,
             self.normals
-                .into_iter()
+                .iter()
                 .map(|v| v.as_vec3().to_array())
                 .collect::<Vec<_>>(),
         );
-        mesh.insert_attribute(
-            ATTRIBUTE_GLOBE_DIRECTION,
-            self.directions
-                .into_iter()
-                .map(|v| v.as_vec3().to_array())
-                .collect::<Vec<_>>(),
-        );
-        if !self.render_uvs.is_empty() {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.render_uvs);
+        if !self.directions.is_empty() {
+            mesh.insert_attribute(
+                ATTRIBUTE_GLOBE_DIRECTION,
+                self.directions
+                    .iter()
+                    .map(|v| v.as_vec3().to_array())
+                    .collect::<Vec<_>>(),
+            );
         }
-        mesh.insert_indices(Indices::U32(self.indices));
+        if !self.render_uvs.is_empty() {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.render_uvs.clone());
+        }
+        let mut indices = Indices::U16(Vec::with_capacity(self.indices.len()));
+        indices.extend(self.indices.iter().copied());
+        mesh.insert_indices(indices);
         mesh
     }
 }
@@ -462,7 +468,7 @@ pub fn create_quadsphere_tile_mesh(
         tile_center,
         cutout,
     )
-    .into_render_mesh()
+    .to_render_mesh()
 }
 
 /// Generate canonical sphere/cutout triangles before the GPU precision boundary.
@@ -477,10 +483,10 @@ pub fn create_quadsphere_tile_geometry(
     tile_center: DVec3,
     cutout: Option<GlobeCutout>,
 ) -> GlobeSurfaceGeometry {
-    let mut positions = Vec::new();
-    let mut normals = Vec::new();
-    let mut indices = Vec::new();
-    let mut directions = Vec::new();
+    let side = res as usize + 1;
+    let mut positions = Vec::with_capacity(side * side);
+    let mut normals = Vec::with_capacity(side * side);
+    let mut indices = Vec::with_capacity(res as usize * res as usize * 6);
     let cutout_samples = cutout.map(|cutout| {
         (
             boundary_sample_coordinates(cutout.bounds[0], cutout.bounds[1], cutout.edge_segments),
@@ -500,7 +506,6 @@ pub fn create_quadsphere_tile_geometry(
             let (position, normal) = radial_sphere_vertex(pos_sphere, radius, tile_center);
             positions.push(position);
             normals.push(normal);
-            directions.push(pos_sphere);
         }
     }
 
@@ -530,12 +535,11 @@ pub fn create_quadsphere_tile_geometry(
         }
     }
 
-    if let Some(cutout) = cutout.filter(|cutout| cutout_intersects_tile(*cutout, &directions)) {
+    if let Some(cutout) = cutout.filter(|cutout| cutout_intersects_tile(*cutout, &normals)) {
         let original_indices = std::mem::take(&mut indices);
-        let original_directions = std::mem::take(&mut directions);
+        let original_directions = std::mem::take(&mut normals);
         let mut clipped_positions = Vec::new();
         let mut clipped_normals = Vec::new();
-        let mut clipped_directions = Vec::new();
         let mut clipped_indices = Vec::new();
         for tri in original_indices.chunks_exact(3) {
             let dirs = [
@@ -570,7 +574,6 @@ pub fn create_quadsphere_tile_geometry(
                         let (position, normal) = radial_sphere_vertex(dir, radius, tile_center);
                         clipped_positions.push(position);
                         clipped_normals.push(normal);
-                        clipped_directions.push(dir);
                     }
                     clipped_indices.extend_from_slice(&[first, first + 1, first + 2]);
                 }
@@ -578,14 +581,13 @@ pub fn create_quadsphere_tile_geometry(
         }
         positions = clipped_positions;
         normals = clipped_normals;
-        directions = clipped_directions;
         indices = clipped_indices;
     }
 
     GlobeSurfaceGeometry {
         positions,
         normals,
-        directions,
+        directions: Vec::new(),
         indices,
         render_uvs: Vec::new(),
     }
@@ -597,6 +599,9 @@ struct ClipVertex {
     chart: Option<[f64; 2]>,
 }
 
+// TODO(backlog): bodies are spheres. A geoid or lunoid needs normals that differ
+// from the radial directions: fill `GlobeSurfaceGeometry::directions` and do not
+// set `ShaderLook::radial_normals`.
 fn radial_sphere_vertex(direction: DVec3, radius: f64, tile_center: DVec3) -> (DVec3, DVec3) {
     (direction * radius - tile_center, direction)
 }
@@ -1037,7 +1042,7 @@ mod tests {
             assert!((b - a).cross(c - a).dot(center + a) > 0.0);
         }
         let native = geometry.positions.clone();
-        let mesh = geometry.into_render_mesh();
+        let mesh = geometry.to_render_mesh();
         let Some(VertexAttributeValues::Float32x3(rendered)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -1142,7 +1147,7 @@ mod tests {
             radial_segments,
         )
         .expect("valid finite crop collar")
-        .into_render_mesh();
+        .to_render_mesh();
         let VertexAttributeValues::Float32x3(positions) = mesh
             .attribute(Mesh::ATTRIBUTE_POSITION)
             .expect("collar positions")
@@ -1228,16 +1233,10 @@ mod tests {
         assert_eq!(uvs[0], [0.0, 0.0]);
         assert!(uvs[outer_start][0] < 0.0 && uvs[outer_start][1] < 0.0);
 
-        let indices = mesh.indices().expect("collar indices");
-        let Indices::U32(indices) = indices else {
-            panic!("collar mesh must use 32-bit indices");
-        };
+        let indices: Vec<usize> = mesh.indices().expect("collar indices").iter().collect();
         for triangle in indices.chunks_exact(3) {
-            let point = |index: u32| {
-                body_position(
-                    handoff,
-                    DVec3::from_array(positions[index as usize].map(f64::from)),
-                )
+            let point = |index: usize| {
+                body_position(handoff, DVec3::from_array(positions[index].map(f64::from)))
             };
             let a = point(triangle[0]);
             let b = point(triangle[1]);
@@ -1258,7 +1257,7 @@ mod tests {
             4,
         )
         .expect("valid finite crop collar")
-        .into_render_mesh();
+        .to_render_mesh();
         let VertexAttributeValues::Float32x3(normals) = mesh
             .attribute(Mesh::ATTRIBUTE_NORMAL)
             .expect("collar normals")
@@ -1435,17 +1434,12 @@ mod tests {
         else {
             panic!("tile normals have an unexpected format");
         };
-        let Indices::U32(indices) = mesh.indices().expect("tile indices") else {
-            panic!("tile mesh must use 32-bit indices");
-        };
+        let indices: Vec<usize> = mesh.indices().expect("tile indices").iter().collect();
         assert!(!indices.is_empty());
         for triangle in indices.chunks_exact(3) {
-            let a =
-                DVec3::from_array(positions[triangle[0] as usize].map(f64::from)) + center * RADIUS;
-            let b =
-                DVec3::from_array(positions[triangle[1] as usize].map(f64::from)) + center * RADIUS;
-            let c =
-                DVec3::from_array(positions[triangle[2] as usize].map(f64::from)) + center * RADIUS;
+            let a = DVec3::from_array(positions[triangle[0]].map(f64::from)) + center * RADIUS;
+            let b = DVec3::from_array(positions[triangle[1]].map(f64::from)) + center * RADIUS;
+            let c = DVec3::from_array(positions[triangle[2]].map(f64::from)) + center * RADIUS;
             let geometric = (b - a).cross(c - a);
             if geometric.length_squared() < 1.0e-8 {
                 continue;
@@ -1502,10 +1496,10 @@ mod tests {
             tile_center,
             None,
         );
+        assert!(!mesh.contains_attribute(ATTRIBUTE_GLOBE_DIRECTION));
         let directions = mesh
-            .attribute(ATTRIBUTE_GLOBE_DIRECTION)
-            .expect("body-fixed globe direction attribute");
-        assert!(matches!(directions, VertexAttributeValues::Float32x3(_)));
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .expect("body-fixed radial normals");
         let VertexAttributeValues::Float32x3(positions) = mesh
             .attribute(Mesh::ATTRIBUTE_POSITION)
             .expect("globe positions")
@@ -1513,7 +1507,7 @@ mod tests {
             panic!("globe positions have an unexpected format");
         };
         let VertexAttributeValues::Float32x3(directions) = directions else {
-            unreachable!();
+            panic!("globe normals have an unexpected format");
         };
         for (position, direction) in positions.iter().zip(directions) {
             let position = DVec3::from_array(position.map(f64::from)) + tile_center;
@@ -1557,7 +1551,7 @@ mod tests {
             16,
         )
         .unwrap()
-        .into_render_mesh();
+        .to_render_mesh();
         let VertexAttributeValues::Float32x3(positions) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
         else {

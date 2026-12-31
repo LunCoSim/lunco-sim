@@ -40,11 +40,12 @@ pub(crate) fn process(
         .filter(|s| *s > 0)
         .ok_or_else(|| invalid("modelica step requires a positive timeout_s"))?
         as u64;
-    let source = std::fs::read_to_string(input)?;
+    let source = lunco_storage::read_text_file_sync(input).map_err(std::io::Error::other)?;
     let mut extras = Vec::new();
     for (id, path) in values {
         if path != input && path.extension().and_then(|s| s.to_str()) == Some("mo") {
-            extras.push((format!("{id}.mo"), std::fs::read_to_string(path)?));
+            let text = lunco_storage::read_text_file_sync(path).map_err(std::io::Error::other)?;
+            extras.push((format!("{id}.mo"), text));
         }
     }
     control.check()?;

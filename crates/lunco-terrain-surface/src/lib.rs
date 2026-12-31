@@ -43,6 +43,7 @@ pub mod annotations;
 pub mod band;
 pub mod collider_ring;
 mod collision;
+mod crater_pages;
 pub mod derived_layers;
 mod draw_collision;
 pub mod far_horizon;
@@ -66,6 +67,7 @@ pub mod terrain;
 pub mod terrain_layers;
 pub mod tile_cache;
 pub mod tile_mesh;
+mod tile_surface;
 
 /// The shared Nyquist filter policy for independent visual and physics surface
 /// products. The products share the analytic oracle, but neither product's

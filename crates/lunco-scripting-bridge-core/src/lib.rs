@@ -1587,14 +1587,12 @@ fn validate_simulation_scene_query_access(world: &World, operation: &str) -> Res
     let context = execution_context();
     let Some(route) = context.route else {
         return Err(format!(
-            "{operation} denied: Simulation query requires a committed Twin scene generation"
+            "{operation} denied: Simulation query requires a loaded scene"
         ));
     };
-    if route.scope != lunco_core::RuntimeScope::Twin
-        || route.cycle != lunco_core::RuntimeCycle::Simulation
-    {
+    if !route.scope.owns_scene() || route.cycle != lunco_core::RuntimeCycle::Simulation {
         return Err(format!(
-            "{operation} denied: Simulation query requires a Twin Simulation route"
+            "{operation} denied: Simulation query requires the simulation cycle of a scene script"
         ));
     }
     let coordinator = world

@@ -1,0 +1,20 @@
+#usda 1.0
+(
+    defaultPrim = "ColliderRingOutOfReach"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Collider-ring reach regression: a body lifted far above the flat DEM needs no collision tiles, and the tiles are live again before it falls onto the ground."
+)
+
+def Xform "ColliderRingOutOfReach" (
+    prepend references = @lunco://scenes/tests/camera_flat_terrain.usda@</CameraFlatTerrain>
+)
+{
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/collider_ring_out_of_reach.rhai@
+    }
+}

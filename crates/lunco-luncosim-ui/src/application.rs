@@ -1344,6 +1344,7 @@ fn build_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> Result
                     target: applied.target,
                     position: applied.position,
                     rotation: applied.rotation,
+                    cut: applied.cut,
                 }
             },
         );

@@ -284,6 +284,7 @@ mod tests {
             expected_library_revision: None,
             initial_inputs: Vec::new(),
             initial_state_values: None,
+            take_over_at: None,
         }
     }
 

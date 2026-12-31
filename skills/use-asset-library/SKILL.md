@@ -56,7 +56,7 @@ says what to set and what to connect.
 |---|---|
 | Hoist on a gantry, sliding door, telescopic mast, folding ramp | [`mechanisms/`](../../assets/components/mechanisms/README.md) `cargo_hoist`, `sliding_door`, `telescopic_mast`, `folding_ramp` |
 | Engine with valves and chamber; bell and exhaust; exhaust without air | [`propulsion/`](../../assets/components/propulsion/README.md) `pressure_fed_engine`, `rocket_engine_visual`, `vacuum_exhaust` |
-| Dust without air; dust and steam under a jet; entry glow; tank fog; vent puff | `environment/` `vacuum_dust`, `ground_cloud`, `entry_glow`, `tank_fog`, `vent_puff` |
+| Dust without air; dust and steam under a jet; entry glow; tank fog; vent puff; vent on a flying hull | `environment/` `vacuum_dust`, `ground_cloud`, `entry_glow`, `tank_fog`, `vent_puff`, `vent_plume` |
 | Sky; local gravity and Sun or target direction | `environment/` `starfield_sky`, `catalogue_sky`; `probe` |
 | Convex hull of an ellipsoid; lunar soil values | `collision/ellipsoid_hull`; `terrain/soils/lunar_regolith` |
 | Battery, solar panel, radio, dish, camera, headlight | `power/`, `comms/`, `cameras/`, `payload/`, `lights/` |

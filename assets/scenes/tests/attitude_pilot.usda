@@ -1,0 +1,89 @@
+#usda 1.0
+(
+    defaultPrim = "AttitudePilot"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "AttitudePilot" (
+    doc = "A ship that its autopilot turns with flaps in air and with cold gas in space, and the gas of one open and one shut jet."
+    kind = "assembly"
+)
+{
+    def Scope "Example" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/GNC/Examples/TurnedByFlapsAndJets.mo@
+        custom double outputs:held_deg = 0.0
+        custom double outputs:lost_deg = 0.0
+        custom double outputs:space_held_deg = 0.0
+        custom double outputs:adrift_deg = 0.0
+    }
+    def Scope "Pilot" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/GNC/AttitudePilot.mo@
+        custom double inputs:jets_on = 1.0
+        custom double inputs:back_x = 0.0
+        custom double inputs:back_z = 1.0
+        custom double outputs:roll_deg = 0.0
+        custom double outputs:gas_used_kg = 0.0
+        custom double outputs:jet_roll_right = 0.0
+    }
+    def Xform "Ship"
+    {
+        def Cylinder "Hull"
+        {
+            uniform token axis = "Y"
+            double radius = 4.5
+            double height = 50.0
+            color3f[] primvars:displayColor = [(0.699999988079071, 0.699999988079071, 0.7200000286102295)]
+        }
+        def Xform "Jet" (
+            references = @lunco://components/propulsion/cold_gas_jet.usda@
+        )
+        {
+            custom double3 xformOp:translate = (4.6, 0.0, 1.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+            custom double3 xformOp:rotateXYZ = (90.0, 0.0, 0.0)
+            over "Gas"
+            {
+                custom double inputs:open
+                double inputs:open.connect = </AttitudePilot/Pilot.outputs:jet_roll_right>
+            }
+        }
+        def Xform "ShutJet" (
+            references = @lunco://components/propulsion/cold_gas_jet.usda@
+        )
+        {
+            custom double3 xformOp:translate = (-4.6, 0.0, 1.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+            custom double3 xformOp:rotateXYZ = (90.0, 0.0, 0.0)
+        }
+    }
+    def DistantLight "Sun" (
+        references = @lunco://lighting/sun.usda@
+    )
+    {
+    }
+    def Camera "Side" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        float focalLength = 24.0
+        custom double3 xformOp:translate = (60.0, 10.0, 40.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        custom double3 xformOp:rotateXYZ = (-6.0, 56.0, 0.0)
+    }
+    def Scope "Verification" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/attitude_pilot.rhai@
+    }
+}

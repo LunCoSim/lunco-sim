@@ -1157,7 +1157,8 @@ fn scenario_execution_context(
                 lunco_core::RuntimeRoute::twin_owned(cycle, generation, twin.raw())
             }
             (Some(twin), None) => lunco_core::RuntimeRoute::twin_owned(cycle, 0, twin.raw()),
-            (None, _) => lunco_core::RuntimeRoute::application(cycle),
+            (None, Some(generation)) => lunco_core::RuntimeRoute::scene(cycle, generation),
+            (None, None) => lunco_core::RuntimeRoute::application(cycle),
         }),
         phase: lunco_core::RuntimePhase::Unclassified,
         clock,
@@ -5877,7 +5878,15 @@ mod lifecycle_readiness_tests {
                 scene: Some(6)
             }
         );
-        assert_eq!(ScenarioLease::capture(&world, scene_script).scene, Some(6));
+        let scene_lease = ScenarioLease::capture(&world, scene_script);
+        assert_eq!(scene_lease.scene, Some(6));
+        assert_eq!(
+            scenario_execution_context(&world, scene_lease, false).route,
+            Some(lunco_core::RuntimeRoute::scene(
+                lunco_core::RuntimeCycle::Lifecycle,
+                6
+            ))
+        );
 
         let app_route = scenario_execution_context(&world, application_lease, false)
             .route

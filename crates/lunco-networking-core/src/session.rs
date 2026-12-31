@@ -136,6 +136,26 @@ pub fn vessel_inputs(vessels: &CommandedVessels) -> Vec<VesselInputs> {
     entries
 }
 
+/// The programs of this world that have several models, and the one that runs.
+pub type ProgramsWithModels<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static lunco_core::GlobalEntityId,
+        &'static lunco_cosim_core::RunningProgramModel,
+    ),
+>;
+
+/// The running model of each of `programs`, by stable identity.
+pub fn running_program_models(
+    programs: &ProgramsWithModels,
+) -> std::collections::BTreeMap<u64, lunco_cosim_core::RunningProgramModel> {
+    programs
+        .iter()
+        .map(|(gid, running)| (gid.get(), running.clone()))
+        .collect()
+}
+
 /// Client-only: the command inputs of the host's vessels by stable identity, as
 /// it last reported them.
 #[derive(Resource, Default, Debug)]

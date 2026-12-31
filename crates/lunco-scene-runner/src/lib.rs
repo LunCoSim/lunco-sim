@@ -18,7 +18,7 @@
 //! because there was no way to headlessly run a REAL authored scene.
 //!
 //! `luncosim test` composes the **same app the server composes**
-//! (`lunco-luncosim-runtime::build_headless_app_with_threads` plus
+//! (`lunco-luncosim-runtime::build_headless_app_with_scene` plus
 //! `LunCoSimHeadlessPlugin`), steps it by hand as fast as the CPU allows,
 //! watches the scenario's telemetry verdict, and exits with a status code.
 //!
@@ -151,6 +151,7 @@
 
 mod overlaps;
 mod signals;
+mod state_trace;
 mod twin_suite;
 
 use std::path::Path;
@@ -163,7 +164,7 @@ use lunco_api::{ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQueryResul
 use lunco_api_core::{ApiErrorCode, ApiValue};
 use lunco_assets_datasets::{
     DatasetEntry, DatasetProvisioningActive, DatasetRegistry, DatasetScope, DatasetState,
-    RequestDataset, SceneDatasetRequirements, pipeline::SettingChange,
+    SceneDatasetRequirements, pipeline::SettingChange,
 };
 use lunco_cosim_core::UsdSourcedCosim;
 use lunco_luncosim_simulation::LunCoSimHeadlessPlugin;
@@ -173,7 +174,7 @@ use lunco_telemetry_core::TelemetryValue;
 use lunco_usd_document::document::UsdDocument;
 use lunco_usd_sim_cosim::PendingModelicaSource;
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Safety bound on the manual step loop. 20 000 ticks ≈ 333 s of simulated time
 /// at 60 Hz — an order of magnitude more than any current parity scenario needs
@@ -293,6 +294,10 @@ struct Cli {
     signals: Option<signals::SignalRequest>,
     /// Look for drawn parts that pass through each other.
     overlaps: Option<overlaps::OverlapRequest>,
+    /// File for a hash of every moving body at each fixed step.
+    state_trace: Option<std::path::PathBuf>,
+    /// Number the scene's entities in a random order drawn from this seed.
+    entity_seed: Option<u64>,
     /// Optional prim path to select and measure selection AABB bounds for.
     #[cfg(feature = "ui")]
     select_prim: Option<String>,
@@ -844,6 +849,8 @@ fn parse_args() -> Result<Cli, String> {
     let mut record_signals: Option<String> = None;
     let mut signals_out: Option<String> = None;
     let mut signals_window: Option<String> = None;
+    let mut state_trace = None;
+    let mut entity_seed = None;
     let mut overlap_options = overlaps::OverlapOptions::default();
     #[cfg(feature = "ui")]
     let mut select_prim: Option<String> = None;
@@ -939,6 +946,17 @@ fn parse_args() -> Result<Cli, String> {
             }
             "--signals-window" => {
                 signals_window = Some(need(i, "--signals-window")?);
+                i += 2;
+            }
+            "--state-trace" => {
+                state_trace = Some(need(i, "--state-trace")?.into());
+                i += 2;
+            }
+            "--entity-seed" => {
+                let v = need(i, "--entity-seed")?;
+                entity_seed = Some(v.parse().map_err(|_| {
+                    format!("--entity-seed expects an unsigned integer, got {v:?}")
+                })?);
                 i += 2;
             }
             "--check-overlaps" => {
@@ -1042,6 +1060,8 @@ fn parse_args() -> Result<Cli, String> {
         datasets,
         signals: signals::SignalRequest::from_options(record_signals, signals_out, signals_window)?,
         overlaps: overlaps::OverlapRequest::from_options(overlap_options)?,
+        state_trace,
+        entity_seed,
         #[cfg(feature = "ui")]
         select_prim,
     })
@@ -1165,6 +1185,11 @@ DIAGNOSTIC AXES (default settings match the gate profile):
     --signals-out FILE       CSV file for --record-signals. It is written when the
                              run ends, also after a failure.
     --signals-window FROM,TO Keep only the steps between these simulated seconds.
+    --state-trace FILE       Write a hash of every moving body at each fixed step.
+                             `diff` of two traces starts at the first step and
+                             body that differ.
+    --entity-seed U64        Give the scene's entities numbers in a random order.
+                             The state trace must not change.
     --check-overlaps         Look for drawn parts of different bodies that pass
                              through each other while the scene runs. The run
                              fails when it finds one that is not allowed.
@@ -1608,7 +1633,7 @@ fn finish_scene_test(
     mut process_status: SceneTestProcessStatus,
     mut runner_diagnostic: Option<String>,
 ) -> u8 {
-    if let Err(error) = signals::write(app.world()) {
+    if let Err(error) = signals::write(app.world()).and_then(|()| state_trace::write(app.world())) {
         eprintln!("luncosim test: {error}");
         process_exit_code = 2;
         process_status = SceneTestProcessStatus::RunnerError;
@@ -1997,26 +2022,21 @@ fn log_participant_readiness_blockers(world: &mut World) {
 enum SceneDatasetAdmission {
     /// Every required dataset is installed, on its way, or still being discovered.
     Wait,
-    /// Pinned datasets this run may download, by id.
-    Request(Vec<String>),
     /// No wait can deliver the data; the reason names each dataset.
     Unavailable(String),
 }
 
 /// Decide from the scene's settled requirements. A test run has nobody to
-/// answer a download prompt, so data it cannot get ends the run at once.
-/// `requested` holds the ids this run already asked for: one that needs a
-/// request again was cancelled, failed, or refused.
+/// answer a download prompt, so data it cannot get ends the run at once. A run that
+/// may download gets pinned data as the application does: by itself.
 fn scene_dataset_admission(
     requirements: &SceneDatasetRequirements,
     registry: &DatasetRegistry,
     may_download: bool,
-    requested: &BTreeSet<String>,
 ) -> SceneDatasetAdmission {
     if requirements.scene.is_none() || !requirements.pending_scopes.is_empty() {
         return SceneDatasetAdmission::Wait;
     }
-    let mut request = Vec::new();
     let mut unavailable = Vec::new();
     let mut outdated = Vec::new();
     for entry in requirements
@@ -2040,14 +2060,10 @@ fn scene_dataset_admission(
                  run `luncosim datasets fetch --twin DIR` first, or add --datasets \
                  to allow that"
             }
-            _ if !entry.spec.is_pinned() => {
+            _ if !entry.may_start_unasked() => {
                 "its download has no checksum, so it must be started by hand"
             }
-            _ if requested.contains(&entry.id) => "its download request was refused",
-            _ => {
-                request.push(entry.id.clone());
-                continue;
-            }
+            _ => continue,
         };
         unavailable.push(format!("'{}' ({}): {reason}", entry.name, entry.id));
     }
@@ -2064,12 +2080,10 @@ fn scene_dataset_admission(
             outdated.join("; ")
         ));
     }
-    if !errors.is_empty() {
-        SceneDatasetAdmission::Unavailable(errors.join("; "))
-    } else if request.is_empty() {
+    if errors.is_empty() {
         SceneDatasetAdmission::Wait
     } else {
-        SceneDatasetAdmission::Request(request)
+        SceneDatasetAdmission::Unavailable(errors.join("; "))
     }
 }
 
@@ -2112,9 +2126,9 @@ fn outdated_dataset(entry: &DatasetEntry, changes: &[SettingChange]) -> String {
     )
 }
 
-/// Request the scene's missing data, or fail when this run cannot get it.
-fn admit_scene_datasets(app: &mut App, requested: &mut BTreeSet<String>) -> Result<(), String> {
-    let world = app.world_mut();
+/// Fail when the scene needs data that this run cannot get.
+fn admit_scene_datasets(app: &App) -> Result<(), String> {
+    let world = app.world();
     let (Some(requirements), Some(registry)) = (
         world.get_resource::<SceneDatasetRequirements>(),
         world.get_resource::<DatasetRegistry>(),
@@ -2122,17 +2136,9 @@ fn admit_scene_datasets(app: &mut App, requested: &mut BTreeSet<String>) -> Resu
         return Ok(());
     };
     let may_download = world.contains_resource::<DatasetProvisioningActive>();
-    match scene_dataset_admission(requirements, registry, may_download, requested) {
+    match scene_dataset_admission(requirements, registry, may_download) {
         SceneDatasetAdmission::Wait => Ok(()),
         SceneDatasetAdmission::Unavailable(error) => Err(error),
-        SceneDatasetAdmission::Request(ids) => {
-            for id in ids {
-                info!("[test] the scene needs dataset '{id}'; downloading it");
-                requested.insert(id.clone());
-                world.trigger(RequestDataset { id });
-            }
-            Ok(())
-        }
     }
 }
 
@@ -2304,7 +2310,7 @@ pub fn run() -> u8 {
     let dt = Duration::from_secs_f64(1.0 / cli.tick_hz);
 
     // The app the GUI and the headless server run, assembled exactly as
-    // `lunco_luncosim_runtime::build_headless_app_with_threads` does it — asset sources first
+    // `lunco_luncosim_runtime::build_headless_app_with_scene` does it — asset sources first
     // (they MUST precede `AssetPlugin`, which snapshots the source registry), then
     // the engine plugin group, then `LunCoSimHeadlessPlugin` from the
     // simulation composition package.
@@ -2365,6 +2371,9 @@ pub fn run() -> u8 {
     if let Some(request) = cli.overlaps.clone() {
         overlaps::install(&mut app, request);
     }
+    if let Some(output) = cli.state_trace.clone() {
+        state_trace::install(&mut app, output);
+    }
     app.add_observer(catch_verdict);
     app.add_observer(capture_scene_test_evidence);
     app.init_resource::<ExpectedFaults>();
@@ -2380,6 +2389,9 @@ pub fn run() -> u8 {
 
     app.finish();
     app.cleanup();
+    if let Some(seed) = cli.entity_seed {
+        state_trace::shuffle_entity_numbers(app.world_mut(), seed);
+    }
 
     // The presentation World runs on its own thread at the manual update
     // cadence in wall-clock time, fed by the simulation through the
@@ -2434,7 +2446,6 @@ pub fn run() -> u8 {
     let readiness_started = Instant::now();
     let load_waits = {
         let mut waits = 0u32;
-        let mut requested_datasets = BTreeSet::new();
         let mut signals_checked = cli.signals.is_none();
         while readiness_started.elapsed() < cli.readiness_timeout {
             if let Err(error) = hold_scenarios_closed(&mut app) {
@@ -2453,7 +2464,7 @@ pub fn run() -> u8 {
             {
                 return result;
             }
-            if let Err(error) = admit_scene_datasets(&mut app, &mut requested_datasets) {
+            if let Err(error) = admit_scene_datasets(&app) {
                 println!("luncosim test NO-VERDICT  scene={}  — {error}", cli.scene);
                 return finish_scene_test(
                     &app,
@@ -3401,10 +3412,10 @@ mod tests {
         AssetCatalog, DatasetRegistry, DatasetScope, DatasetState, SceneDatasetRequirements,
     };
     use lunco_telemetry_core::TelemetryValue;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
 
     #[test]
-    fn missing_scene_data_is_requested_or_named_but_never_waited_for() {
+    fn missing_scene_data_is_named_unless_the_run_can_get_it() {
         let catalog: AssetCatalog = serde_json::from_value(serde_json::json!({
             "sky": {
                 "name": "Star map",
@@ -3432,18 +3443,12 @@ mod tests {
             requirements
         };
         let (sky, loose) = ("engine/test/sky", "engine/test/loose");
-        let none = BTreeSet::new();
         let unavailable = |admission| match admission {
             SceneDatasetAdmission::Unavailable(error) => error,
             other => panic!("expected an unavailable dataset, got {other:?}"),
         };
 
-        let error = unavailable(scene_dataset_admission(
-            &needs(sky),
-            &registry,
-            false,
-            &none,
-        ));
+        let error = unavailable(scene_dataset_admission(&needs(sky), &registry, false));
         assert!(
             error.contains("Star map")
                 && error.contains("it is not on this computer")
@@ -3453,15 +3458,10 @@ mod tests {
             "{error}"
         );
         assert_eq!(
-            scene_dataset_admission(&needs(sky), &registry, true, &none),
-            SceneDatasetAdmission::Request(vec![sky.to_owned()])
+            scene_dataset_admission(&needs(sky), &registry, true),
+            SceneDatasetAdmission::Wait
         );
-        let error = unavailable(scene_dataset_admission(
-            &needs(loose),
-            &registry,
-            true,
-            &none,
-        ));
+        let error = unavailable(scene_dataset_admission(&needs(loose), &registry, true));
         assert!(error.contains("no checksum"), "{error}");
 
         let mut optional = needs(sky);
@@ -3470,24 +3470,18 @@ mod tests {
         undiscovered.pending_scopes.insert("engine".to_owned());
         for requirements in [&optional, &undiscovered] {
             assert_eq!(
-                scene_dataset_admission(requirements, &registry, false, &none),
+                scene_dataset_admission(requirements, &registry, false),
                 SceneDatasetAdmission::Wait
             );
         }
 
-        let asked = BTreeSet::from([sky.to_owned()]);
         assert!(registry.request(sky));
         assert_eq!(
-            scene_dataset_admission(&needs(sky), &registry, true, &asked),
+            scene_dataset_admission(&needs(sky), &registry, true),
             SceneDatasetAdmission::Wait
         );
         registry.set_state(sky, DatasetState::Failed("host unreachable".into()));
-        let error = unavailable(scene_dataset_admission(
-            &needs(sky),
-            &registry,
-            true,
-            &asked,
-        ));
+        let error = unavailable(scene_dataset_admission(&needs(sky), &registry, true));
         assert!(error.contains("host unreachable"), "{error}");
     }
 
@@ -3558,7 +3552,7 @@ sha256 = "{0}"
                 ..Default::default()
             };
             requirements.artifacts.insert(id, Default::default());
-            scene_dataset_admission(&requirements, &registry, may_download, &BTreeSet::new())
+            scene_dataset_admission(&requirements, &registry, may_download)
         };
         let outdated = |admission| match admission {
             SceneDatasetAdmission::Unavailable(error) => {
@@ -3581,10 +3575,10 @@ sha256 = "{0}"
         let error = outdated(admission(true, None));
         assert!(error.contains("nothing has to be downloaded"), "{error}");
         // A pinned dataset is prepared again by the run itself.
-        assert!(matches!(
+        assert_eq!(
             admission(true, Some("0".repeat(64))),
-            SceneDatasetAdmission::Request(_)
-        ));
+            SceneDatasetAdmission::Wait
+        );
     }
 
     #[test]

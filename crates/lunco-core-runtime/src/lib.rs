@@ -263,6 +263,7 @@ fn acquire_scene_progress_hold(
     };
     // A load that builds its scene again starts twice and keeps its hold.
     progress.acquire(SimulationProgressKey::scene_transition(event.id), reason);
+    progress.release(SimulationProgressKey::start_scene());
 }
 
 fn release_completed_scene_progress_hold(
@@ -377,6 +378,26 @@ mod tests {
             error: "asset failed".to_owned(),
         });
         assert!(!app.world().resource::<SimulationProgress>().is_held());
+    }
+
+    #[test]
+    fn the_first_transition_takes_over_the_hold_of_the_start_scene() {
+        use lunco_core::{SceneTransition, SceneTransitionCoordinator, SceneTransitionStarted};
+
+        let mut app = App::new();
+        app.add_plugins(LunCoCoreRuntimePlugin);
+        app.world_mut()
+            .resource_mut::<SimulationProgress>()
+            .acquire(SimulationProgressKey::start_scene(), "Finding the scene");
+
+        let transition = SceneTransition::load("start.usda", "/World");
+        let id = SceneTransitionCoordinator::default().start(transition.clone());
+        app.world_mut()
+            .trigger(SceneTransitionStarted { id, transition });
+
+        let progress = app.world().resource::<SimulationProgress>();
+        assert!(!progress.contains(SimulationProgressKey::start_scene()));
+        assert!(progress.contains(SimulationProgressKey::scene_transition(id)));
     }
 
     #[test]

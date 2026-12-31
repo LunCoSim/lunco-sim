@@ -19,13 +19,13 @@ use crossbeam_channel::{Receiver, Sender};
 use lunco_experiments::solver;
 use lunco_modelica_compiler::{ModelicaCompiler, PreparedSourceRoot};
 use lunco_modelica_runtime::{
-    CompileRequested, InFlightModelicaStep, LIVE_INTERNAL_STEP_SECS, LIVE_TOLERANCE,
-    LoadSourceRootPayload, MAX_MACRO_STEP_DT, ModelResultAdmission, ModelicaCacheLimits,
-    ModelicaChannels, ModelicaCommand, ModelicaInitializationOutcome, ModelicaInterfaceOutcome,
-    ModelicaLiveSolverRequest, ModelicaLiveSolverSnapshot, ModelicaModel, ModelicaNotice,
-    ModelicaPreparationOutcome, ModelicaPreparationResult, ModelicaResult, ModelicaRuntimeProfile,
-    ModelicaSessionStarted, ModelicaSolverCapabilities, ModelicaSolverParameters,
-    ModelicaVariables, ModelicaWorkerResponse, NoticeLevel,
+    CompileRequested, InFlightModelicaStep, LIVE_CONDITION_SCAN_SPAN_SECS, LIVE_INTERNAL_STEP_SECS,
+    LIVE_TOLERANCE, LoadSourceRootPayload, MAX_MACRO_STEP_DT, ModelResultAdmission,
+    ModelicaCacheLimits, ModelicaChannels, ModelicaCommand, ModelicaInitializationOutcome,
+    ModelicaInterfaceOutcome, ModelicaLiveSolverRequest, ModelicaLiveSolverSnapshot, ModelicaModel,
+    ModelicaNotice, ModelicaPreparationOutcome, ModelicaPreparationResult, ModelicaResult,
+    ModelicaRuntimeProfile, ModelicaSessionStarted, ModelicaSolverCapabilities,
+    ModelicaSolverParameters, ModelicaVariables, ModelicaWorkerResponse, NoticeLevel,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lunco_modelica_runtime::{ModelicaPreparationId, ModelicaResponseSender};
@@ -126,10 +126,9 @@ fn live_stepper_options(
         // Fixed prediction owns this internal lattice. Adaptive sessions
         // consume the same numerical setting through Rumoca's options adapter.
         h0: Some(LIVE_INTERNAL_STEP_SECS),
-        // Live sessions are open. This span sets the initial root-scan scale;
-        // it is not a stop time.
+        // Live sessions are open: this span is not a stop time.
         t_start: 0.0,
-        t_end: LIVE_INTERNAL_STEP_SECS,
+        t_end: LIVE_CONDITION_SCAN_SPAN_SECS,
     };
     let options = lunco_modelica_solver::solver_backends::rumoca_options(&spec, &parameters)?;
     Ok((spec, parameters, options))
@@ -201,6 +200,28 @@ impl LiveBuildPlan {
             &self.spec,
             self.options.clone(),
         )
+    }
+
+    /// Start the session at this reading of the participant's clock.
+    fn starting_at(mut self, time: f64) -> Self {
+        self.options.t_start = time;
+        self.options.t_end = time + LIVE_CONDITION_SCAN_SPAN_SECS;
+        let parameters = &mut Arc::make_mut(&mut self.snapshot).parameters;
+        parameters.t_start = self.options.t_start;
+        parameters.t_end = self.options.t_end;
+        self
+    }
+
+    /// The plan of the same model from its own beginning, without the state
+    /// and clock of the instance it took over from. A reset uses it.
+    fn from_the_beginning(self) -> Self {
+        let mut plan = self.starting_at(0.0);
+        plan.initial_state_values = None;
+        plan.options.start_overrides.clear();
+        Arc::make_mut(&mut plan.snapshot)
+            .initial_state_overrides
+            .clear();
+        plan
     }
 
     fn with_initial_state_values(
@@ -328,6 +349,7 @@ fn build_stepper(
     parameter_overrides: &[(String, f64)],
     initial_inputs: &[(String, f64)],
     initial_state_values: Option<&[(String, f64)]>,
+    take_over_at: Option<f64>,
     source_key: u64,
     library_revision: Option<u64>,
 ) -> Result<BuiltStepper<LiveStepper>, rumoca_sim::SimulationDiagnosticError> {
@@ -342,6 +364,10 @@ fn build_stepper(
             library_revision,
         )?
         .with_initial_state_values(comp_res, initial_state_values)?
+    };
+    let plan = match take_over_at {
+        Some(time) => plan.starting_at(time),
+        None => plan,
     };
     build_live_stepper(&comp_res.compiled.dae, plan)
 }
@@ -408,7 +434,7 @@ fn build_live_stepper(
                 + plan.snapshot.parameters.rtol * expected.abs().max(actual.abs());
             if !actual.is_finite() || (actual - expected).abs() > tolerance {
                 return Err(rumoca_sim::SimulationDiagnosticError::Solver(format!(
-                    "initialized state `{name}` is {actual}, coupled admission requires {expected}"
+                    "initialized state `{name}` is {actual}, coupled admission requires {expected}; the model must not fix its start (`fixed = true`) or solve it from initial equations"
                 )));
             }
         }
@@ -770,6 +796,10 @@ struct PendingCompile {
 #[derive(Clone)]
 enum CompileIntent {
     Compile,
+    /// Take over from the running instance at this reading of its clock.
+    TakeOver {
+        start_time: f64,
+    },
     Reset,
     UpdateParameters,
     StepInit(StepRequest),
@@ -864,7 +894,9 @@ fn send_compile_stepper_error(
 ) {
     let mut result = result_for_compile_intent(entity, session_id, intent);
     result.error = Some(match intent {
-        CompileIntent::Compile => format!("Stepper Error: {error}"),
+        CompileIntent::Compile | CompileIntent::TakeOver { .. } => {
+            format!("Stepper Error: {error}")
+        }
         CompileIntent::Reset => format!("Reset stepper error: {error}"),
         CompileIntent::UpdateParameters => format!("Parameter update stepper error: {error}"),
         CompileIntent::StepInit(_) => format!("Initialization Failed: stepper init: {error}"),
@@ -880,7 +912,7 @@ fn result_for_compile_intent(
     intent: &CompileIntent,
 ) -> ModelicaResult {
     match intent {
-        CompileIntent::Compile => {
+        CompileIntent::Compile | CompileIntent::TakeOver { .. } => {
             let mut result = result_ok(entity, session_id);
             result.is_new_model = true;
             result
@@ -908,7 +940,9 @@ fn send_compile_artifact_error(
 ) {
     let mut result = result_for_compile_intent(pending.entity, pending.session_id, &pending.intent);
     result.error = Some(match &pending.intent {
-        CompileIntent::Compile => format!("Compiler Error: {message}"),
+        CompileIntent::Compile | CompileIntent::TakeOver { .. } => {
+            format!("Compiler Error: {message}")
+        }
         CompileIntent::Reset => format!("Reset compile error: {message}"),
         CompileIntent::UpdateParameters => format!("Re-compile Error: {message}"),
         CompileIntent::StepInit(_) => {
@@ -983,7 +1017,14 @@ fn dispatch_live_construction(
         PreparationWork::Initialization(work) => &work.doc_uri,
         PreparationWork::Participant(work) => &work.doc_uri,
     };
-    plan.component_cache = pool.component_cache.request(work.compiled(), doc_uri);
+    // A take-over starts from a state that occurs once, so its prepared
+    // component is never worth keeping on disk.
+    let starts_once = work
+        .participant()
+        .is_some_and(|work| matches!(work.intent, CompileIntent::TakeOver { .. }));
+    if !starts_once {
+        plan.component_cache = pool.component_cache.request(work.compiled(), doc_uri);
+    }
     let (lane, entity) = match (&work, lane) {
         (
             PreparationWork::Initialization(initialization),
@@ -1093,7 +1134,12 @@ fn install_compile_work(
                 } else {
                     (Some(variable_metadata), None)
                 };
+            let (initial_state_values, retained) = match &intent {
+                CompileIntent::TakeOver { .. } => (None, retained.from_the_beginning()),
+                _ => (initial_state_values, retained),
+            };
             let input_names = stepper.input_names().to_vec();
+            let start_time = stepper.time();
             let unit_hash = compile_unit_hash(&model_name, &doc_uri, &unit);
             cached_models.insert(
                 entity,
@@ -1116,12 +1162,12 @@ fn install_compile_work(
             );
             steppers.insert(entity, (session_id, model_name.clone(), stepper));
             match intent {
-                CompileIntent::Compile => {
+                CompileIntent::Compile | CompileIntent::TakeOver { .. } => {
                     let _ = tx.send(add_experiment_defaults(
                         ModelicaResult {
                             entity,
                             session_id,
-                            new_time: 0.0,
+                            new_time: start_time,
                             outputs: Vec::new(),
                             detected_symbols: symbols,
                             error: None,
@@ -1629,6 +1675,10 @@ fn commit_ready_compiler_completions(
                         &comp_res,
                         pending.initial_state_values.as_deref(),
                     )
+                })
+                .map(|plan| match &pending.intent {
+                    CompileIntent::TakeOver { start_time } => plan.starting_at(*start_time),
+                    _ => plan,
                 }) {
                     Ok(plan) => plan,
                     Err(error) => {
@@ -2554,6 +2604,25 @@ fn communication_times_close(a: f64, b: f64) -> bool {
     a.is_finite()
         && b.is_finite()
         && (a - b).abs() <= COMMUNICATION_TIME_ROUNDOFF * a.abs().max(b.abs()).max(1.0)
+}
+
+/// Let the running instance of a participant answer for the session of the one
+/// that is about to take over from it, so it goes on when that one is refused.
+/// The successor starts where the running one stands.
+fn keep_running_instance(
+    running: Option<(&mut u64, f64)>,
+    session_id: u64,
+    start_time: f64,
+) -> Result<(), String> {
+    let (session, time) = running.ok_or("no running model instance to take over from")?;
+    *session = session_id;
+    if communication_times_close(time, start_time) {
+        Ok(())
+    } else {
+        Err(format!(
+            "the running model instance stands at {time:.12}, not at the requested take-over time {start_time:.12}"
+        ))
+    }
 }
 
 /// Validate the worker-side FMI-CS transaction envelope before mutating solver
@@ -3618,9 +3687,29 @@ pub fn modelica_worker(
                         expected_library_revision,
                         initial_inputs,
                         initial_state_values,
+                        take_over_at,
                         live_solver,
                     } => {
                         current_sessions.insert(entity, session_id);
+                        let intent = match take_over_at {
+                            Some(start_time) => {
+                                if let Err(error) = keep_running_instance(
+                                    steppers
+                                        .get_mut(&entity)
+                                        .map(|(session, _, stepper)| (session, stepper.time())),
+                                    session_id,
+                                    start_time,
+                                ) {
+                                    let mut result = result_ok(entity, session_id);
+                                    result.error = Some(error);
+                                    result.is_new_model = true;
+                                    let _ = tx_inner.send(result);
+                                    return;
+                                }
+                                CompileIntent::TakeOver { start_time }
+                            }
+                            None => CompileIntent::Compile,
+                        };
                         // Record the request of THIS model, so every later rebuild
                         // (Reset, parameter update, Step auto-init) builds the
                         // same solver the first compile did.
@@ -3649,7 +3738,7 @@ pub fn modelica_worker(
                             initial_inputs,
                             initial_state_values,
                             library_gen,
-                            intent: CompileIntent::Compile,
+                            intent,
                         };
                         match compiler.submit_compile(
                             model_name.clone(),
@@ -4341,6 +4430,7 @@ pub fn process_worker_command<F: FnMut(ModelicaWorkerResponse)>(
                             &rb.parameter_overrides,
                             &rb.initial_inputs,
                             rb.initial_state_values.as_deref(),
+                            None,
                             comp_res.prepared_source_key,
                             rb.library_revision,
                         ) {
@@ -4469,10 +4559,26 @@ pub fn process_worker_command<F: FnMut(ModelicaWorkerResponse)>(
             expected_library_revision,
             initial_inputs,
             initial_state_values,
+            take_over_at,
             live_solver,
         } => {
             w.live_solvers.insert(entity, live_solver);
             w.current_sessions.insert(entity, session_id);
+            if let Some(start_time) = take_over_at
+                && let Err(error) = keep_running_instance(
+                    w.steppers
+                        .get_mut(&entity)
+                        .map(|(session, _, stepper)| (session, stepper.time())),
+                    session_id,
+                    start_time,
+                )
+            {
+                let mut result = result_ok(entity, session_id);
+                result.error = Some(error);
+                result.is_new_model = true;
+                send(result);
+                return;
+            }
             // Raw sibling docs for the cache — see the native Compile arm.
             let raw_extras = extra_sources.clone();
             let mut unit = assemble_compile_unit(&source, extra_sources);
@@ -4506,6 +4612,7 @@ pub fn process_worker_command<F: FnMut(ModelicaWorkerResponse)>(
                         &parameter_overrides,
                         &initial_inputs,
                         initial_state_values.as_deref(),
+                        take_over_at,
                         comp_res.prepared_source_key,
                         Some(compiler.library_revision()),
                     );
@@ -4518,6 +4625,12 @@ pub fn process_worker_command<F: FnMut(ModelicaWorkerResponse)>(
                             construction_profile,
                             retained,
                         )) => {
+                            let (initial_state_values, retained) = if take_over_at.is_some() {
+                                (None, retained.from_the_beginning())
+                            } else {
+                                (initial_state_values, retained)
+                            };
+                            let start_time = stepper.time();
                             send(ModelicaResult { entity, session_id,
                                 preparation_phase: Some(lunco_modelica_runtime::ModelicaPreparationPhase::LiveSolverConstructed(construction_profile)),
                                 ..Default::default() });
@@ -4548,7 +4661,7 @@ pub fn process_worker_command<F: FnMut(ModelicaWorkerResponse)>(
                                 ModelicaResult {
                                     entity,
                                     session_id,
-                                    new_time: 0.0,
+                                    new_time: start_time,
                                     outputs: Vec::new(),
                                     detected_symbols: symbols,
                                     error: None,
@@ -4759,6 +4872,7 @@ pub fn process_worker_command<F: FnMut(ModelicaWorkerResponse)>(
                         &parameter_overrides,
                         &initial_inputs,
                         initial_state_values.as_deref(),
+                        None,
                         comp_res.prepared_source_key,
                         Some(compiler.library_revision()),
                     ) {
@@ -5047,7 +5161,7 @@ mod worker_budget_tests {
             extra_sources: vec![("ParameterHelper.mo".into(), "model ParameterHelper output Real value; equation value=2; end ParameterHelper;".into())],
             expected_library_revision: None,
             parameter_overrides: vec![("keep".into(), 5.0)],
-            authored_bindings: Default::default(), initial_inputs: Vec::new(), initial_state_values: None,
+            authored_bindings: Default::default(), initial_inputs: Vec::new(), initial_state_values: None, take_over_at: None,
         }).unwrap();
         let initial = terminal();
         assert!(initial.error.is_none(), "{:?}", initial.error);
@@ -5365,6 +5479,7 @@ mod macro_step_tests {
                 expected_library_revision: None,
                 initial_inputs: Vec::new(),
                 initial_state_values: None,
+                take_over_at: None,
             },
             "panic",
         );
@@ -6168,7 +6283,10 @@ mod live_solver_snapshot_tests {
         assert_eq!(plan.snapshot.parameters.rtol, LIVE_TOLERANCE);
         assert_eq!(plan.snapshot.parameters.h0, Some(LIVE_INTERNAL_STEP_SECS));
         assert_eq!(plan.snapshot.parameters.t_start, 0.0);
-        assert_eq!(plan.snapshot.parameters.t_end, LIVE_INTERNAL_STEP_SECS);
+        assert_eq!(
+            plan.snapshot.parameters.t_end,
+            LIVE_CONDITION_SCAN_SPAN_SECS
+        );
         assert_eq!(
             plan.snapshot.parameter_overrides,
             vec![("alpha".to_owned(), 1.0), ("zeta".to_owned(), 2.0)]
@@ -6228,6 +6346,36 @@ mod checked_step_tests {
                     < 1e-12
             );
         }
+    }
+
+    #[test]
+    fn a_condition_that_changes_and_returns_within_one_tick_is_found_and_located() {
+        // The step size of the solver does not see `z`: `x` is a straight line.
+        let source = "model Dip Real x(start=0, fixed=true); Real z; discrete Real count(start=0, fixed=true); discrete Real seen(start=0, fixed=true); equation der(x)=1; z=(x-0.0050)*(x-0.0065); when z<0 then count=pre(count)+1; seen=time; end when; end Dip;";
+        let compiled = ModelicaCompiler::new()
+            .compile_str("Dip", source, "Dip.mo")
+            .unwrap();
+        let plan = live_build_plan(
+            ModelicaLiveSolverRequest::default(),
+            &[],
+            &[],
+            0,
+            &[],
+            Some(0),
+        )
+        .unwrap();
+        let mut stepper =
+            lunco_modelica_solver::simulation_session::live(&compiled.dae, plan.options).unwrap();
+        let values = advance_checked_step(&mut stepper, &[], 1.0 / 60.0).unwrap();
+        let value = |wanted: &str| {
+            values
+                .iter()
+                .find(|(name, _)| name.as_str() == wanted)
+                .unwrap()
+                .1
+        };
+        assert_eq!(value("count"), 1.0);
+        assert!((value("seen") - 0.005).abs() < 1e-9, "{}", value("seen"));
     }
 
     #[test]

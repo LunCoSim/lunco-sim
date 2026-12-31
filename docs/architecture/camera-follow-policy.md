@@ -52,7 +52,9 @@ diagnostic until the next valid answer. Read it with `RuntimeDiagnostics`.
   rises, or drops under a roof, to the first free elevation (`lunco-avatar-camera/src/arm.rs`).
 - The camera's own movement stops at every obstacle, so it never enters one.
 - A camera whose sphere already overlaps an obstacle, such as one placed beside a wall with a 1 m near
-  plane, moves along it or away from it, never deeper.
+  plane, moves along it or away from it, never deeper. However small the part of a step that leads into
+  the obstacle, only that part is lost (`slide_along` in `locomotion.rs`), so the arm grows back to its
+  full length beside a wall.
 - The drawn terrain is checked too. Terrain that is still coarse holds the pose and asks for detail; it
   never pushes the camera up. A policy cannot switch this off.
 - Too much requested terrain is refused and reported.

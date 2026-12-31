@@ -54,24 +54,30 @@ fn left(r: f32, tail: f32) -> f32 { if tail < 0.5 { return 1.0; } let x = min(1.
 fn ring_at(d: vec2<f32>, m: Material, t: f32) -> f32 { return max(m.ring_m, 0.0)*(0.80 + 0.28*vnoise(vec3<f32>(d*3.1, t*0.9)) + 0.14*vnoise(vec3<f32>(d*11.0, 4.0 + t*1.7))); }
 /// Mean height of the sheet's dust (m).
 fn sheet_height(r: f32, m: Material) -> f32 { let s = max(m.scale, 0.01); return 0.28*s + 2.3e-4*r*r/s; }
-/// Extinction (1/m) of the sheet, `p` counted from the ground under the ship.
-fn sheet(p: vec3<f32>, m: Material, t: f32) -> f32 {
+/// Extinction (1/m) of the sheet, `p` counted from the ground under the ship. Where it stays under `least` it is zero: most
+/// points of a ray are above the sheet or between its rays, and the noise there would cost as much as the dust itself.
+fn sheet(p: vec3<f32>, m: Material, t: f32, least: f32) -> f32 {
     let r = length(p.xz); if r < 0.5 || r > m.bound_m || p.y < 0.0 { return 0.0; }
-    // Seen from above, per kg/s: nothing at the ring, 5e-4 from 15 m outside it on (grains of half the mean size), thinner as 1/r beyond 60 m.
-    let d = p.xz/r; let from_ring = max(r - 0.8*ring_at(d, m, t), 0.0); if from_ring <= 0.0 { return 0.0; }
-    // As much dust in a smaller sheet, or in a slower one, is thicker.
-    let size = max(m.scale, 0.01); let strength = m.sheet_kg_s/size*200.0/max(m.grain_mps, 20.0);
-    let broad = vnoise(vec3<f32>(d*4.5, 7.0 + t*0.5));
-    let high = sheet_height(r, m)*(0.65 + 0.7*broad); let up = p.y/high; if up > 5.0 { return 0.0; }
-    let column = 5.0e-4*strength*(1.0 - exp(-from_ring*from_ring/(60.0*size*size)))/(1.0 + pow(r/(95.0*size), 2.2));
-    // The ground's bumps part the gas, so the dust leaves in rays; gusts run out with the grains.
-    let fine = vnoise(vec3<f32>(d*21.0, t*0.6)); let few = vnoise(vec3<f32>(d*7.5, 31.0 + t*0.3)); let hair = vnoise(vec3<f32>(d*52.0, r*0.02 - t*3.0)); let clump = vnoise(vec3<f32>(d*9.0, r*0.05 - t*7.0));
-    let rays = 0.05 + 22.0*pow(few, 8.0)*(0.5 + hair) + 5.0*pow(fine, 6.0);
-    let streaks = 0.16 + 3.0*pow(fine, 4.0)*(0.5 + hair) + 1.8*pow(broad, 4.0);
-    let ray = mix(rays, streaks, smoothstep(150.0, 800.0, strength));
+    let mean = sheet_height(r, m); if p.y > 6.75*mean { return 0.0; }
     let there = (1.0 - smoothstep(0.35*m.front_m, m.front_m + 1.0, r))*left(max(r - m.ring_m, 0.0), m.tail_m);
     let edge = 1.0 - smoothstep(0.3*m.bound_m, m.bound_m, r);
-    return column/high*exp(-up)*ray*(0.8 + 0.4*clump)*there*edge;
+    // As much dust in a smaller sheet, or in a slower one, is thicker.
+    let size = max(m.scale, 0.01); let strength = m.sheet_kg_s/size*200.0/max(m.grain_mps, 20.0);
+    let far = 5.0e-4*strength*there*edge/(1.0 + pow(r/(95.0*size), 2.2));
+    // The most there can be here: clumps, heights and rays at their thickest.
+    let most = far*1.2/(0.65*mean)*exp(-p.y/(1.35*mean)); if most*39.0 < least { return 0.0; }
+    let d = p.xz/r;
+    // The ground's bumps part the gas, so the dust leaves in rays; gusts run out with the grains.
+    let fine = vnoise(vec3<f32>(d*21.0, t*0.6)); let few = vnoise(vec3<f32>(d*7.5, 31.0 + t*0.3)); let broad = vnoise(vec3<f32>(d*4.5, 7.0 + t*0.5));
+    let many = smoothstep(150.0, 800.0, strength); let fine2 = fine*fine; let few2 = few*few; let broad2 = broad*broad;
+    let plain = mix(0.05 + 5.0*fine2*fine2*fine2, 0.16 + 1.8*broad2*broad2, many); let split = mix(22.0*few2*few2*few2*few2, 3.0*fine2*fine2, many);
+    if most*(plain + 1.5*split) < least { return 0.0; }
+    let high = mean*(0.65 + 0.7*broad); let up = p.y/high; if up > 5.0 { return 0.0; }
+    // Seen from above, per kg/s: nothing at the ring, 5e-4 from 15 m outside it on (grains of half the mean size), thinner as 1/r beyond 60 m.
+    let from_ring = max(r - 0.8*ring_at(d, m, t), 0.0); if from_ring <= 0.0 { return 0.0; }
+    let column = far*(1.0 - exp(-from_ring*from_ring/(60.0*size*size)));
+    let hair = vnoise(vec3<f32>(d*52.0, r*0.02 - t*3.0)); let clump = vnoise(vec3<f32>(d*9.0, r*0.05 - t*7.0));
+    return column/high*exp(-up)*(plain + split*(0.5 + hair))*(0.8 + 0.4*clump);
 }
 /// Billows that run in along the ground and up under the ship, 0 to 1. Two copies of the noise move and take turns, so that it never stretches.
 fn billows(p: vec3<f32>, d: vec2<f32>, t: f32, seed: f32) -> f32 {
@@ -86,7 +92,10 @@ fn billows(p: vec3<f32>, d: vec2<f32>, t: f32, seed: f32) -> f32 {
 /// Extinction (1/m) of the cloud under the ship.
 fn cloud(p: vec3<f32>, m: Material, t: f32) -> f32 {
     if m.cloud_kg_s < 0.05 || p.y < 0.0 { return 0.0; }
-    let r = length(p.xz); let d = p.xz/max(r, 0.3); let out = ring_at(d, m, t); if r > out { return 0.0; }
+    let r = length(p.xz);
+    // Outside the widest ring, or above the highest roof, there is none.
+    let inside = 1.0 - clamp((r - 3.0)/max(1.22*m.ring_m - 3.0, 1.0), 0.0, 1.0); if r > 1.22*m.ring_m || p.y > 1.45*(m.base_m*pow(inside, 1.7) + 0.5) { return 0.0; }
+    let d = p.xz/max(r, 0.3); let out = ring_at(d, m, t); if r > out { return 0.0; }
     let puff = billows(p, d, t, 0.0);
     // Under the hull it reaches the base; outside, the falling gas holds it down in a cone that ends at the ring.
     let away = clamp((r - 3.0)/max(out - 3.0, 1.0), 0.0, 1.0); let roof = (m.base_m*pow(1.0 - away, 1.7) + 0.5)*(0.55 + 0.9*puff);
@@ -95,7 +104,7 @@ fn cloud(p: vec3<f32>, m: Material, t: f32) -> f32 {
     let low = 0.8 + 0.15*m.base_m; let edge = (1.0 - up)*(1.0 - up)*2.0;
     return column*(0.7*exp(-p.y/low)/low + 0.3/max(roof, 1.0))*edge*(0.04 + 3.4*smoothstep(0.36, 0.72, puff));
 }
-fn all_dust(p: vec3<f32>, m: Material, t: f32) -> f32 { return sheet(p, m, t) + cloud(p, m, t); }
+fn all_dust(p: vec3<f32>, m: Material, t: f32) -> f32 { return sheet(p, m, t, 0.0) + cloud(p, m, t); }
 
 fn medium_at(position: vec3<f32>, m: Material) -> MediumSample {
     return MediumSample(all_dust(position + vec3<f32>(0.0, 0.5*m.top_m, 0.0), m, 0.0), 0.55, vec3<f32>(0.62, 0.6, 0.57), vec3<f32>(0.0));
@@ -109,8 +118,8 @@ fn march(ray: VolumeRay, eye: vec3<f32>, from_m: f32, to_m: f32, n: f32, near_en
     let sun = scene_sun(); let long = to_m - from_m; let t = globals.time;
     for (var i = 0.0; i < n; i += 1.0) {
         let s = 1.0 - (i + start)/n; let at = select(from_m + long*(1.0 - s), to_m - long*s*s, near_end); let d = select(long/n, 2.0*s*long/n, near_end);
-        let p = eye + ray.direction*at; let c = select(0.0, cloud(p, mat, t), with_cloud); let e = sheet(p, mat, t) + c;
-        if e > 1.0e-5 {
+        let least = 1.5e-4/d; let p = eye + ray.direction*at; let c = select(0.0, cloud(p, mat, t), with_cloud); let e = sheet(p, mat, t, least) + c;
+        if e > least {
             let part = 1.0 - exp(-e*d);
             // Dust between here and the Sun, from the thickness at this place; the hull's and the ground's shadow come from the scene.
             let deep = mix(2.0*sheet_height(length(p.xz), mat), 5.0, c/e);

@@ -204,15 +204,16 @@ impl Plugin for TerrainSurfacePlugin {
         );
         // One host update can run many fixed ticks; at a high transport rate a
         // rover crosses several ring tiles between two `Update`s. Re-derive the
-        // support footprint from the stepped bodies and re-evaluate residency
-        // after every physics step, so the next tick is admitted only while the
-        // tiles under and around every dynamic assembly are live. A hold raised
-        // here ends the current fixed service; `Update` streams the new tiles
-        // and releases it.
+        // support footprint from the stepped bodies, place the baked tiles it
+        // asks for and re-evaluate residency after every physics step, so the next
+        // tick is admitted only while the tiles under and around every dynamic
+        // assembly are live. A hold raised here ends the current fixed service;
+        // `Update` places the tiles whose bakes were missing and releases it.
         app.add_systems(
             FixedPostUpdate,
             (
                 crate::collider_ring::update_physics_support_cache,
+                crate::collider_ring::update_collider_ring,
                 crate::collider_ring::hold_physics_until_dem_ready,
             )
                 .chain()
@@ -362,6 +363,7 @@ impl Plugin for TerrainSurfaceVisualizationPlugin {
         crate::overlay::register(app);
         crate::derived_layers::register(app);
         crate::relief_pages::register(app);
+        crate::crater_pages::register(app);
         crate::regolith_detail::register(app);
 
         app.configure_sets(

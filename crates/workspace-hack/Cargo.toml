@@ -133,7 +133,7 @@ raw-window-handle = { version = "0.6", default-features = false, features = ["st
 regex-automata = { version = "0.4" }
 regex-syntax = { version = "0.8" }
 rhai = { version = "1", features = ["internals", "metadata", "sync"] }
-rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0", features = ["wire-replay"] }
+rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8", features = ["wire-replay"] }
 rustc-hash = { version = "1" }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["alloc", "derive", "rc"] }
@@ -280,7 +280,7 @@ raw-window-handle = { version = "0.6", default-features = false, features = ["st
 regex-automata = { version = "0.4" }
 regex-syntax = { version = "0.8" }
 rhai = { version = "1", features = ["internals", "metadata", "sync"] }
-rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0", features = ["wire-replay"] }
+rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8", features = ["wire-replay"] }
 rustc-hash = { version = "1" }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["alloc", "derive", "rc"] }
@@ -323,7 +323,6 @@ zerotrie = { version = "0.2", default-features = false, features = ["alloc", "yo
 zerovec = { version = "0.11", default-features = false, features = ["alloc", "derive", "yoke"] }
 
 [target."cfg(all(target_arch = \"x86_64\", target_os = \"linux\", target_env = \"gnu\", not(lunco_shipping)))".dependencies]
-anyhow = { version = "1" }
 arboard = { version = "3" }
 axum = { version = "0.8", features = ["ws"] }
 axum-core = { version = "0.5", default-features = false, features = ["tracing"] }
@@ -368,7 +367,6 @@ zstd-safe = { version = "8", default-features = false, features = ["arrays", "le
 zstd-sys = { version = "2", default-features = false, features = ["legacy", "std", "zdict_builder"] }
 
 [target."cfg(all(target_arch = \"x86_64\", target_os = \"linux\", target_env = \"gnu\", not(lunco_shipping)))".build-dependencies]
-anyhow = { version = "1" }
 arboard = { version = "3" }
 axum = { version = "0.8", features = ["ws"] }
 axum-core = { version = "0.5", default-features = false, features = ["tracing"] }
@@ -395,6 +393,7 @@ rand = { version = "0.10" }
 regex = { version = "1" }
 rustix = { version = "1", features = ["event", "net", "pipe", "process", "shm", "system", "termios", "time"] }
 scopeguard = { version = "1" }
+syn-dff4ba8e3ae991db = { package = "syn", version = "1", features = ["extra-traits", "visit"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tower = { version = "0.5", default-features = false, features = ["log", "make", "util"] }
 tracing = { version = "0.1", default-features = false, features = ["log"] }

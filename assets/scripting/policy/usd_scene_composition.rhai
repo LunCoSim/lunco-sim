@@ -4,7 +4,8 @@ fn valid_scene_composition_context(context) {
         && context.delta_seconds == ()
         && context.sequence == ()
         && context.producer == ();
-    let lifecycle = (context.scope == "application" || context.scope == "twin")
+    let lifecycle = (context.scope == "application" || context.scope == "twin"
+            || context.scope == "scene")
         && context.cycle == "lifecycle"
         && context.phase == "preparation"
         && no_elapsed_clock;

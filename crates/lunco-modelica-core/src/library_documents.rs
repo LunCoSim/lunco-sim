@@ -37,7 +37,7 @@ pub async fn load_library_class(
                 path: path.to_path_buf(),
                 runtime: lunco_workspace::DocumentRuntimeOwner::Application,
             },
-            String::from_utf8(bytes).map_err(|e| format!("non-UTF-8 source: {e}"))?,
+            lunco_storage::decode_text(bytes).map_err(|e| format!("non-UTF-8 source: {e}"))?,
         )
     } else {
         lunco_modelica_runtime::source_asset::read_admitted_file(path, admission).await?

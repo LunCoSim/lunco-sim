@@ -16,6 +16,23 @@ pub const UNIFORM_MEDIUM_CAPABILITY: &str = "lunco.medium.uniform.v1";
 /// which the path tracer calls with the shader's own parameters.
 pub const FIELD_MEDIUM_CAPABILITY: &str = "lunco.medium.v1";
 
+/// Largest side of a volume shader's grid.
+const MAX_GRID_SIDE: u32 = 256;
+
+/// The texels of the grid that a volume shader declares with a line such as
+/// `//!@grid 160 48 160`, or none. The renderer stores `grid_point` in it.
+pub fn volume_grid_size(source: &str) -> Option<[u32; 3]> {
+    let sides = source
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("//!@grid"))?;
+    let mut sides = sides.split_whitespace().map(|side| {
+        side.parse()
+            .ok()
+            .filter(|side| (1..=MAX_GRID_SIDE).contains(side))
+    });
+    Some([sides.next()??, sides.next()??, sides.next()??])
+}
+
 /// Engine input: which shape the bound is.
 pub const BOUND_SHAPE_PARAM: &str = "bound_shape";
 /// Engine input: half of the bound's size along its local axes, metres.

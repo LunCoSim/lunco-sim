@@ -1,4 +1,3 @@
-const TEST_NOT_RUN = "known defect: a batch run keeps the output grid only, without the values at events";
 // Checked batch trajectories retain event samples independently of output spacing.
 import "lunco://scripting/tools/modelica_editor" as editor;
 

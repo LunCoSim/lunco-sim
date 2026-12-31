@@ -935,7 +935,7 @@ impl SessionInputProducer {
                 let route = context.route.ok_or_else(|| {
                     format!("{verb} from Rhai requires a classified runtime route")
                 })?;
-                if route.scope == lunco_core::RuntimeScope::Twin && actor.is_none() {
+                if route.scope.owns_scene() && actor.is_none() {
                     return Err(format!(
                         "{verb} from a Twin script requires a stable actor identity"
                     ));
@@ -1423,7 +1423,7 @@ fn validate_session_input(
             route: Some(route),
             actor: None,
             ..
-        } if route.scope == lunco_core::RuntimeScope::Twin => {
+        } if route.scope.owns_scene() => {
             return Err("Twin Rhai session input requires a stable actor identity".to_owned());
         }
         SessionInputProducer::Rhai {

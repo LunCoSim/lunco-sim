@@ -221,7 +221,7 @@ byte admission independently accounts transition and cache residency. Cover prep
 bakes share bounded asynchronous admission, upload budgets and cache byte limits.
 The graphics byte ceiling retains its GPU upload meaning. Accounting counts
 unique uploaded geometry across views and sources, including live old generations
-and retiring tiles; retained CPU vertex/index payload is reported separately. Uploads wait
+and retiring tiles; the CPU payload that each tile retains is reported separately. Uploads wait
 before allocation if residents consume the configured limit. Lowering the limit
 does not discard visible coverage; pressure remains explicit in streaming status.
 A required tile larger than the entire byte ceiling is a terminal preparation
@@ -768,10 +768,19 @@ teardown cancel queued work.
   density group in a query and stores no random state between queries.
 - **Shadows.** Streamed tiles stay native directional-shadow casters and receivers; see
   [shadow ownership](terrain-layered-rendering.md#shadow-ownership).
-- **The collider ring.** 3×3 physics tiles around each focus, with authored `colliderDepth` and
+- **The collider ring.** Physics tiles under and around each assembly, with authored `colliderDepth` and
   `colliderResolution` and `FIX_INTERNAL_EDGES`. A stale collider lives until its replacement lands on
   the same entity. Residency is checked after every physics step, so a burst of fixed steps cannot
-  carry a body past its live tiles.
+  carry a body past its live tiles. A body needs tiles only while the surface is within its reach:
+  50 m, plus one second of travel at its speed, plus the longest ray sensor mounted on it, measured
+  from its lowest point to the proven top of the surface under its tiles. Flight above that neither
+  bakes nor waits for tiles, and a script ray cast from there finds no terrain collider; use
+  `TerrainHeight` or `TerrainRaycast` for ground far below. A surface without a height certificate
+  keeps its tiles at any altitude. Tiles are ready before that: one tile further out, and 5 m plus
+  0.2 to 1.2 s of travel higher, they are placed in the physics world. Each tile has its own moment
+  in that second, because many colliders that enter together stop the simulation. It is always the
+  same tick: placing is part of the step, and a missing bake holds the simulation there. Two tiles
+  further out, and 10 m plus 4 s higher, their bakes start in the background. So a descent or a drive seldom waits. Gate: `collider_ring_out_of_reach`.
 - **Rocks.** Rock colliders are spheres at 0.6 times the visual radius of their size bucket.
 - **Placement and maps.** Tiles are anchored per `big_space` cell. `TerrainLayerStack` comes from the
   `lunco:layer` child prims and `TerrainGeoref` from `lunco:anchor:*`. Surface and normal maps are

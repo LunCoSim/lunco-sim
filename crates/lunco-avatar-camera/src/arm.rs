@@ -287,6 +287,7 @@ impl ArmProbe<'_, '_, '_, '_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::locomotion::{add_contact_plane, slide_along};
     use avian3d::collider_tree::{
         ColliderTreeProxy, ColliderTreeProxyFlags, ColliderTreeType, ColliderTrees,
     };
@@ -484,6 +485,7 @@ mod tests {
                             }
                             state.passed = arm.passed;
                             let mut rest = arm.focus + arm.boom - eye;
+                            let mut planes = Vec::new();
                             for _ in 0..probe.settings.max_slides {
                                 let moved = cast_camera_source_step(
                                     eye,
@@ -500,7 +502,11 @@ mod tests {
                                 let Some(normal) = moved.contact_normal else {
                                     break;
                                 };
-                                rest -= normal * rest.dot(normal).min(0.0);
+                                add_contact_plane(
+                                    &mut planes,
+                                    Dir3::new(normal.as_vec3()).unwrap(),
+                                );
+                                rest = slide_along(rest, &planes);
                             }
                             eye = eye.as_vec3().as_dvec3();
                             Ok::<_, CameraMotionError>(())
@@ -545,6 +551,48 @@ mod tests {
             let deeper = step(DVec3::NEG_X + DVec3::Z);
             assert!(deeper.position.length() < 1.0e-9);
             assert!(deeper.contact_normal.unwrap().distance(DVec3::X) < 1.0e-3);
+
+            // However little of a step leads into the wall, the rest of it slides.
+            for along in [1.0, 0.1, 0.01, 0.001] {
+                for inward in [0.5, 0.1, 0.004, 1.0e-4, 1.0e-6, 1.0e-8] {
+                    let asked = DVec3::new(-inward, 0.0, 1.0) * along;
+                    let blocked = step(asked);
+                    assert!(blocked.position.length() < 1.0e-9);
+                    let mut planes = Vec::new();
+                    add_contact_plane(
+                        &mut planes,
+                        Dir3::new(blocked.contact_normal.unwrap().as_vec3()).unwrap(),
+                    );
+                    let slid = step(slide_along(asked, &planes));
+                    assert!(
+                        slid.contact_normal.is_none()
+                            && slid.position.x >= 0.0
+                            && slid.position.distance(DVec3::Z * along) < 1.0e-3 * along,
+                        "{along} m along, {inward} of it inward: {}",
+                        slid.position
+                    );
+                }
+            }
         });
+    }
+
+    /// Contacts with one surface at slightly different normals are one plane, and
+    /// two surfaces that meet still hold the camera in their corner.
+    #[test]
+    fn a_slide_follows_one_surface_and_stops_in_a_corner() {
+        let mut planes = Vec::new();
+        add_contact_plane(&mut planes, Dir3::X);
+        add_contact_plane(
+            &mut planes,
+            Dir3::new(Vec3::new(1.0, 0.0, -1.0e-3)).unwrap(),
+        );
+        assert_eq!(planes.len(), 1);
+        let slid = slide_along(DVec3::new(-0.01, 0.0, 0.1), &planes);
+        assert!(slid.z > 0.099, "{slid}");
+
+        add_contact_plane(&mut planes, Dir3::NEG_Z);
+        assert_eq!(planes.len(), 2);
+        let held = slide_along(DVec3::new(-0.01, 0.0, 0.1), &planes);
+        assert!(held.length() < 1.0e-5, "{held}");
     }
 }

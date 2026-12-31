@@ -32,6 +32,7 @@
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::math::{DMat4, DQuat, DVec3};
+use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 #[cfg(target_arch = "wasm32")]
 use bevy::tasks::{AsyncComputeTaskPool, Task};
@@ -61,6 +62,7 @@ use crate::derived_layers::{TerrainAuthoredMaps, TerrainDerivedMaps};
 use crate::oracle::{DemHeightField, SurfaceOracle};
 use crate::surface_change::TerrainSurfaceChange;
 use crate::terrain::DemTerrainSurface;
+use crate::tile_surface::TileSurface;
 use bevy::platform::hash::FixedHasher;
 use lunco_terrain_core::quadtree::{QuadCoord, Quadtree, Selected, Square};
 use lunco_terrain_core::selection::{
@@ -700,6 +702,17 @@ impl TerrainDetailDemands {
             .get(&terrain)
             .copied()
     }
+    /// Perspective cameras that look at some terrain.
+    pub(crate) fn perspective_views(&self) -> usize {
+        self.visual
+            .iter()
+            .filter(|demand| {
+                matches!(demand.projection, TerrainProjection::Perspective { .. })
+                    && !demand.terrain_poses.is_empty()
+            })
+            .count()
+    }
+
     /// Relief windows use the same consumed camera lease and local precision frame
     /// as geometry. Ground windows ignore heading; elevated windows use the
     /// projected ground focus.
@@ -2586,12 +2599,11 @@ struct MeshCacheEntry {
     bytes: usize,
 }
 
-/// The arrays of a drawn tile that the application reads: camera collision,
-/// publication admission and queries. The renderer owns the drawn mesh itself,
-/// which leaves the main World when it is uploaded.
+/// The surface of a drawn tile. The renderer owns the drawn mesh itself, which
+/// leaves the main World when it is uploaded.
 #[derive(Component, Clone, Debug)]
 pub(crate) struct TerrainTileGeometry {
-    pub(crate) mesh: Arc<Mesh>,
+    pub(crate) surface: Arc<TileSurface>,
     retained_bytes: usize,
     upload_bytes: usize,
 }
@@ -2944,14 +2956,20 @@ fn required_transition_floor(
 
 /// Byte estimate of one cached tile mesh as uploaded: per `res²` vertex, four
 /// 12-B vec3 attributes (position, normal, morph target, morph normal), an
-/// 8-B uv and a 16-B edge mask, plus `(res−1)²·6` u32 indices. A 49² tile
-/// uses about 223 KiB per copy; a 2049² cinematic tile uses about 384 MiB.
+/// 8-B uv and a 4-B edge mask, plus `(res−1)²·6` indices of two bytes, or of
+/// four when the tile has more than 65535 vertices. A 49² tile uses about
+/// 168 KiB; a 2049² cinematic tile uses about 336 MiB.
 /// Admission preserves the graphics setting's GPU upload semantics. The retained
 /// CPU geometry is reported separately. Backend-derived resources, such as
 /// path-tracing geometry, have their own owner.
 #[cfg(test)]
 fn tile_mesh_bytes(res: usize) -> usize {
-    res * res * (4 * 12 + 8 + 16) + (res - 1) * (res - 1) * 6 * 4
+    let index = if res * res <= usize::from(u16::MAX) {
+        2
+    } else {
+        4
+    };
+    res * res * (4 * 12 + 8 + 4) + (res - 1) * (res - 1) * 6 * index
 }
 
 /// Cache-entry cap derived from what streaming terrains can actually keep
@@ -3037,31 +3055,26 @@ fn assemble_baked_tile(
     resolution: usize,
 ) -> BakedTile {
     let draw_bounds = terrain_draw_bounds(&tile_mesh.positions, &tile_mesh.morph_targets);
-    let mut geometry = Mesh::new(
-        bevy::mesh::PrimitiveTopology::TriangleList,
-        bevy::asset::RenderAssetUsages::MAIN_WORLD,
-    );
-    geometry.insert_attribute(Mesh::ATTRIBUTE_POSITION, tile_mesh.positions.clone());
-    geometry.insert_attribute(Mesh::ATTRIBUTE_UV_0, tile_mesh.uvs.clone());
-    geometry.insert_attribute(ATTRIBUTE_MORPH_TARGET, tile_mesh.morph_targets.clone());
-    geometry.insert_attribute(ATTRIBUTE_MORPH_EDGE, tile_mesh.edge_masks.clone());
-    geometry.insert_indices(bevy::mesh::Indices::U32(tile_mesh.indices.clone()));
+    let surface = TileSurface::new(&tile_mesh);
     let mut mesh = grid_mesh(
         tile_mesh.positions,
         tile_mesh.normals,
         tile_mesh.uvs,
-        tile_mesh.indices,
+        &surface.topology.indices,
         bevy::asset::RenderAssetUsages::RENDER_WORLD,
     );
     mesh.insert_attribute(ATTRIBUTE_MORPH_TARGET, tile_mesh.morph_targets);
     mesh.insert_attribute(ATTRIBUTE_MORPH_NORMAL, tile_mesh.morph_normals);
-    mesh.insert_attribute(ATTRIBUTE_MORPH_EDGE, tile_mesh.edge_masks);
+    mesh.insert_attribute(
+        ATTRIBUTE_MORPH_EDGE,
+        VertexAttributeValues::Unorm8x4(surface.topology.edge_masks.clone()),
+    );
     let upload_bytes = measured_mesh_bytes(&mesh);
     BakedTile {
         mesh,
         geometry: TerrainTileGeometry {
-            retained_bytes: measured_mesh_bytes(&geometry),
-            mesh: Arc::new(geometry),
+            retained_bytes: surface.retained_bytes(),
+            surface: Arc::new(surface),
             upload_bytes,
         },
         center,
@@ -4919,7 +4932,7 @@ impl TerrainStreamEnvironment<'_, '_> {
                 )?;
                 let (start, end, _) = snap_band(entry.morph_end, ratio);
                 if !crate::draw_collision::admits_stationary_mesh(
-                    &geometry.mesh,
+                    &geometry.surface,
                     entry.coord,
                     entry.resolution,
                     entry.half_extent,
@@ -5276,50 +5289,6 @@ fn swept_nodes(
     Ok(nodes)
 }
 
-/// Bound clipping work independently of raster size. Missing certification keeps
-/// the node eligible; it can never discard geometry from an uncertain envelope.
-fn projected_node_height_bounds(oracle: &SurfaceOracle, region: Square) -> Option<[f64; 2]> {
-    const MAX_NODE_ENCLOSURE_CELLS: usize = 64;
-    let resolution = oracle.domain_resolution();
-    if resolution < 2 {
-        return None;
-    }
-    let half = f64::from(oracle.domain_half_extent());
-    let spacing = oracle.occlusion_spacing();
-    if !spacing.is_finite() || spacing <= 0.0 {
-        return None;
-    }
-    let rect = [
-        region.center[0] - region.half,
-        region.center[1] - region.half,
-        region.center[0] + region.half,
-        region.center[1] + region.half,
-    ];
-    let index = |value: f64| (((value + half) / spacing).floor() as usize).min(resolution - 2);
-    let [x0, z0, x1, z1] = rect.map(index);
-    if (x1 - x0 + 1).checked_mul(z1 - z0 + 1)? > MAX_NODE_ENCLOSURE_CELLS {
-        return None;
-    }
-    let mut bounds = [f64::INFINITY, f64::NEG_INFINITY];
-    let mut remaining = MAX_NODE_ENCLOSURE_CELLS;
-    for z in z0..=z1 {
-        for x in x0..=x1 {
-            let cell_rect = [
-                rect[0].max(-half + x as f64 * spacing),
-                rect[1].max(-half + z as f64 * spacing),
-                rect[2].min(-half + (x + 1) as f64 * spacing),
-                rect[3].min(-half + (z + 1) as f64 * spacing),
-            ];
-            let enclosure = oracle
-                .height_bounds_in_cell([x, z], cell_rect, &mut remaining)
-                .ok()?;
-            bounds[0] = bounds[0].min(enclosure[0]);
-            bounds[1] = bounds[1].max(enclosure[1]);
-        }
-    }
-    Some(bounds)
-}
-
 fn prepare_terrain_cover(request: TerrainCoverRequest) -> PreparedTerrainCover {
     let TerrainCoverRequest {
         quadtree,
@@ -5503,10 +5472,7 @@ fn prepare_terrain_cover(request: TerrainCoverRequest) -> PreparedTerrainCover {
                 return 0.0;
             }
             let bounds = *clip_bounds.borrow_mut().entry(coord).or_insert_with(|| {
-                match (
-                    projected_node_height_bounds(&oracle, region),
-                    global_height_bounds,
-                ) {
+                match (oracle.square_height_bounds(region), global_height_bounds) {
                     (Some(local), Some(global)) => {
                         let bounds = [local[0].max(global[0]), local[1].min(global[1])];
                         (bounds[0] <= bounds[1]).then_some(bounds)
@@ -9512,26 +9478,21 @@ mod draw_partition_tests {
         let oracle = SurfaceOracle::bare(Arc::new(
             lunco_obstacle_field::field::HeightGrid::new_flat(3, 20.0),
         ));
-        let bounds = projected_node_height_bounds(
-            &oracle,
-            Square {
+        let bounds = oracle
+            .square_height_bounds(Square {
                 center: [0.0, 0.0],
                 half: 20.0,
-            },
-        )
-        .expect("flat enclosure");
+            })
+            .expect("flat enclosure");
         assert!(bounds[0] <= 0.0 && bounds[1] >= 0.0 && bounds[1] - bounds[0] < 1e-12);
         let large = SurfaceOracle::bare(Arc::new(
             lunco_obstacle_field::field::HeightGrid::new_flat(33, 20.0),
         ));
         assert_eq!(
-            projected_node_height_bounds(
-                &large,
-                Square {
-                    center: [0.0, 0.0],
-                    half: 20.0
-                }
-            ),
+            large.square_height_bounds(Square {
+                center: [0.0, 0.0],
+                half: 20.0
+            }),
             None,
             "bounded enclosure work cannot silently certify exclusion of a large node"
         );
@@ -9879,10 +9840,14 @@ mod draw_partition_tests {
 
     fn test_geometry(upload_bytes: usize) -> TerrainTileGeometry {
         TerrainTileGeometry {
-            mesh: Arc::new(Mesh::new(
-                bevy::mesh::PrimitiveTopology::TriangleList,
-                bevy::asset::RenderAssetUsages::MAIN_WORLD,
-            )),
+            surface: Arc::new(TileSurface::new(&crate::tile_mesh::TileMesh {
+                positions: Vec::new(),
+                morph_targets: Vec::new(),
+                morph_normals: Vec::new(),
+                normals: Vec::new(),
+                uvs: Vec::new(),
+                topology: crate::tile_mesh::TileTopology::grid(2),
+            })),
             retained_bytes: 0,
             upload_bytes,
         }
@@ -12021,12 +11986,15 @@ mod draw_partition_tests {
             vec![[0.0; 3]; vertices],
             vec![[0.0, 1.0, 0.0]; vertices],
             vec![[0.0; 2]; vertices],
-            vec![0; (res - 1) * (res - 1) * 6],
+            &vec![0; (res - 1) * (res - 1) * 6],
             bevy::asset::RenderAssetUsages::default(),
         );
         mesh.insert_attribute(ATTRIBUTE_MORPH_TARGET, vec![[0.0; 3]; vertices]);
         mesh.insert_attribute(ATTRIBUTE_MORPH_NORMAL, vec![[0.0, 1.0, 0.0]; vertices]);
-        mesh.insert_attribute(ATTRIBUTE_MORPH_EDGE, vec![[0.0; 4]; vertices]);
+        mesh.insert_attribute(
+            ATTRIBUTE_MORPH_EDGE,
+            VertexAttributeValues::Unorm8x4(vec![[0; 4]; vertices]),
+        );
         assert_eq!(
             tile_mesh_bytes(res),
             mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().unwrap().len()
@@ -12037,10 +12005,13 @@ mod draw_partition_tests {
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0; 2]; vertices + 1]);
         mesh.insert_attribute(ATTRIBUTE_MORPH_TARGET, vec![[0.0; 3]; vertices + 1]);
         mesh.insert_attribute(ATTRIBUTE_MORPH_NORMAL, vec![[0.0, 1.0, 0.0]; vertices + 1]);
-        mesh.insert_attribute(ATTRIBUTE_MORPH_EDGE, vec![[0.0; 4]; vertices + 1]);
+        mesh.insert_attribute(
+            ATTRIBUTE_MORPH_EDGE,
+            VertexAttributeValues::Unorm8x4(vec![[0; 4]; vertices + 1]),
+        );
         assert_eq!(
             measured_mesh_bytes(&mesh),
-            tile_mesh_bytes(res) + 72,
+            tile_mesh_bytes(res) + 60,
             "boundary remesh vertices participate in admission even beyond the regular lattice"
         );
     }

@@ -81,6 +81,10 @@ determinism for a model.
   their last value between points.
 - A failed step is a terminal participant fault that holds the simulation. Values
   that other models consume never degrade silently.
+- A model with conditions that make events (`soc <= 0.0` without `noEvent`) pays for
+  looking for their changes. A live solver looks at least every
+  `LIVE_CONDITION_SCAN_SECS`, 1 ms, and then locates a change to roundoff. A change
+  that comes and goes in less time can stay unseen.
 
 A realtime-safe program cannot use a slower exchange to hide its cost.
 
@@ -133,6 +137,9 @@ must still be fixed-step and deterministic, whatever carries it.
   equations ([29](29-rumoca-runtime-contracts.md#parameter-authoring-and-session-replacement)).
 - **Structure.** Edit the source and compile; the new session replaces the old one
   at admission.
+- **Another model.** `SelectProgramModel` changes a program to one of its authored
+  models and passes their shared state on
+  ([14](14-simulation-layers.md#several-clocks-and-fidelities)).
 
 On a predicted body, a change must reach every peer at the same tick through the
 ordered command channel. A local edit makes the peers diverge.
