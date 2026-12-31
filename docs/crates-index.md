@@ -69,7 +69,7 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-twin`** | A Twin on disk: `twin.toml`, `[settings]` keys (`declare_twin_setting!`), `[requires]`, `[documents]` roles, the `[[dependencies]]` graph, `twin.lock`, downloaded-Twin cache layout, native hook providers, and component-to-verification selection. |
 | **`lunco-workspace`** | The editor session: open Twins and documents, perspective, recents, project and Twin settings with their precedence, `CreateTwin` and starters, `ExportTwin`, and the `luncosim twin` command (dependency add, update, pin, download). No UI. |
 | **`lunco-workspace-api`** | Workspace queries (`ListOpenDocuments`, `ListTwin`, `ReadActiveTwinContract`, `ReadTwinDependencies`, `Get…Settings`). |
-| **`lunco-storage`** | The `Storage` trait and its native, memory, browser and OPFS backends; bounded reads, `FilePathIdentity`, file-URI conversion, and `cache_dir`. |
+| **`lunco-storage`** | The `Storage` trait and its native, memory, browser and OPFS backends; bounded reads, `FilePathIdentity`, file-URI conversion, `cache_dir`, and the native `DocumentStore` (SQLite). |
 | **`lunco-settings`** | One namespaced `settings.json` per user, explicit-path settings documents, Twin → project → system resolution (`scoped::resolve`), `DownloadSettings`, `CacheSettings`. |
 | **`lunco-theme`** | Design tokens read from CSS theme stylesheets, and egui typography roles. Which theme is active is the `ui.theme.select` policy. |
 | **`lunco-assets-path`** | URI and relative-path algebra: schemes, canonical spelling, traversal checks, portable file names. No filesystem. |

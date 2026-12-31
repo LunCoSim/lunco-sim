@@ -643,6 +643,11 @@ The target design, in which a Twin also owns named scenarios and archived runs, 
   `.lunco/settings.json` holds project settings and overrides. Neither is Twin content.
 - Session state is loaded only after a Twin becomes active. A corrupt file is kept as
   `workspace.json.bad` and defaults are used. Isolated test runs read and write none.
+- `.lunco/data.sqlite` holds what a Twin's programs save with `SaveTwinData`: named
+  documents, each written whole or not at all. When the file is first made it takes
+  over the `.lunco/data/<name>.json` files of earlier versions and leaves them. A file
+  of a newer LunCoSim is refused, not changed. A browser keeps the documents in its
+  local storage.
 - The edit journal is in memory. `[journal] persist = true` keeps it in
   `history/journal.json`, for loading and saving. See
   [history](18-unified-journal-and-history.md).

@@ -20,6 +20,10 @@ for native callers that are already off the UI thread.
 | `FileStorage` | native files |
 | `OpfsStorage` | browser origin-private file system; inherent async methods, because its futures are not `Send` |
 
+`DocumentStore` (native) keeps named texts in one SQLite file. SQLite is compiled in;
+a write is complete or absent after a crash. It is opened for each call, so several
+processes can share the file.
+
 `StorageHandle::File` and `::Memory` work. `Fsa`, `Idb`, `Opfs` and `Http` are
 declared handle variants without a `Storage` backend. File dialogs are not here:
 they are in `lunco-workbench-file-dialog`, so that this crate does not pull in
