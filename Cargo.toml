@@ -584,8 +584,15 @@ opt-level = 1
 debug = "line-tables-only"
 split-debuginfo = "unpacked"
 
+# The libraries check themselves in their own test suites. In the application these
+# checks run on every component access and every draw call, which takes a tenth of
+# each picture, and Rumoca's compare every compiled Jacobian, torn sweep and grouped
+# residual with a reference path, which doubles the live solver work. No computed
+# value depends on them. Workspace crates keep theirs, and so do the libraries named
+# below.
 [profile.dev.package."*"]
 opt-level = 3
+debug-assertions = false
 
 # Named, so that Cargo does not lower it for build scripts and macros in some
 # commands and not in others, which compiles them and all that uses them again.
@@ -632,6 +639,28 @@ opt-level = 3
 [profile.dev.package.lunco-usd-bevy-light]
 opt-level = 3
 
+# The workspace crates that do the most work in every picture of the window.
+[profile.dev.package.lunco-render-bevy]
+opt-level = 3
+
+[profile.dev.package.lunco-ui]
+opt-level = 3
+
+[profile.dev.package.lunco-workbench]
+opt-level = 3
+
+[profile.dev.package.lunco-luncosim-ui]
+opt-level = 3
+
+[profile.dev.package.lunco-luncosim-runtime]
+opt-level = 3
+
+[profile.dev.package.lunco-avatar-camera]
+opt-level = 3
+
+[profile.dev.package.lunco-usd-bevy-camera]
+opt-level = 3
+
 # Fixed-cycle scheduling and its workspace-owned numerical/input consumers.
 # The dependency wildcard excludes these callers and their monomorphizations.
 [profile.dev.package.lunco-time]
@@ -649,25 +678,13 @@ opt-level = 3
 [profile.dev.package.lunco-usd-sim-cosim]
 opt-level = 3
 
-# Rumoca's runtime crates use `debug_assertions` to re-evaluate every compiled
-# Jacobian, torn sweep and grouped residual through a reference path and
-# compare the results bit for bit. That doubles live solver work in development
-# builds without changing a computed value; Rumoca's own test suite owns those
-# equivalence checks.
-[profile.dev.package.rumoca-solver]
-debug-assertions = false
+# Its development plugin checks the hierarchy of grids; LunCoSim decides when it runs.
+[profile.dev.package.big_space]
+debug-assertions = true
 
-[profile.dev.package.rumoca-sim]
-debug-assertions = false
-
-[profile.dev.package.rumoca-eval-solve]
-debug-assertions = false
-
-[profile.dev.package.rumoca-exec-cranelift]
-debug-assertions = false
-
-[profile.dev.package.rumoca-ir-solve]
-debug-assertions = false
+# Its style has the options of the layout debugger only with them.
+[profile.dev.package.egui]
+debug-assertions = true
 
 # Keep Avian's overflow checks enabled in development. Physics teardown is
 # explicitly retired through Avian's graph-removal components above, so the
@@ -675,6 +692,7 @@ debug-assertions = false
 # check rather than suppressing a crash.
 [profile.dev.package.avian3d]
 opt-level = 3
+debug-assertions = true
 overflow-checks = true
 
 # ── Release profile (native, speed-first) ────────────────────────────

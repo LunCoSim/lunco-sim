@@ -47,7 +47,7 @@ Clock rules: [unified time](../../../docs/architecture/19-unified-time-and-clock
 Check in this order:
 
 1. **Build profile.** `debug_assertions` make Rumoca's runtime evaluate kernels a second
-   time through reference paths. The root manifest turns them off for those crates. Compare
+   time through reference paths. The root manifest turns them off for the libraries. Compare
    a debug number only with a binary that has the same setting.
 2. **Event indicators.** A relation in a stateless algebraic model (`if x > 0.0` as a
    division guard) becomes an event indicator, and every input change pays an event
