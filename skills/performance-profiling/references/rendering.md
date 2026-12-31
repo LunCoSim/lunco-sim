@@ -59,7 +59,7 @@ Gates: `shared_shadow_allocation`, `vertex_shadow_alignment`, `shadow_map_retent
   not add up. Such a picture is a diagnostic, never a product optimisation.
 - Image filtering runs on the compute pool. Keep complete mip chains, colour space, sampler
   quality and normal identities.
-- Equal analytic primitives share one mesh. Compare `Mesh3d` identities before you claim
+- Equal analytic primitives and equal authored meshes share one mesh. Compare `Mesh3d` identities before you claim
   duplicate work. Gate: `primitive_mesh_sharing`.
 - Path tracing builds nothing in raster mode; check late admission and switching back.
 

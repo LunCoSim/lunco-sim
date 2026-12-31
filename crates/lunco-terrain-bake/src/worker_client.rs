@@ -17,9 +17,10 @@ use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
+use crate::regolith_textures::RegolithTextures;
 use js_sys::{Array, Float64Array, Object, Promise, Reflect, Uint8Array};
 use lunco_obstacle_field::field::HeightGrid;
-use lunco_terrain_core::{RegolithDetailMaps, RegolithDetailSpec};
+use lunco_terrain_core::RegolithDetailSpec;
 use lunco_worker_transport::{Callbacks, WorkerPool};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -276,16 +277,16 @@ pub fn dispatch(id: u32, job: &DemBakeJob, site_id: &str, tif: &[u8]) -> Result<
     Ok(())
 }
 
-/// Bake regolith detail in a worker of its own, or take it from the browser's
-/// storage, where the worker keeps it under `key_hex`.
+/// The regolith textures, baked in a worker of its own or taken from the
+/// browser's storage, where the worker keeps the bake under `key_hex`.
 ///
 /// Its own worker, because the bake takes many seconds and a terrain that
 /// loads meanwhile needs the DEM worker. The worker ends with the returned
 /// future, also when that is dropped, and its memory goes with it.
-pub async fn bake_regolith_detail(
+pub async fn regolith_textures(
     spec: &RegolithDetailSpec,
     key_hex: &str,
-) -> Result<RegolithDetailMaps, String> {
+) -> Result<RegolithTextures, String> {
     let describe = |error: JsValue| {
         error
             .as_string()
@@ -327,12 +328,12 @@ pub async fn bake_regolith_detail(
         .map_err(describe)?;
 
     let reply = JsFuture::from(reply).await.map_err(describe)?;
-    let maps = Reflect::get(&reply, &"maps".into()).map_err(describe)?;
-    if maps.is_undefined() {
+    let textures = Reflect::get(&reply, &"textures".into()).map_err(describe)?;
+    if textures.is_undefined() {
         let error = Reflect::get(&reply, &"error".into()).map_err(describe)?;
         return Err(describe(error));
     }
-    RegolithDetailMaps::from_bytes(spec.res, &Uint8Array::new(&maps).to_vec())
+    RegolithTextures::from_bytes(spec.res, Uint8Array::new(&textures).to_vec())
         .ok_or_else(|| "the regolith worker sent an incomplete bake".to_owned())
 }
 

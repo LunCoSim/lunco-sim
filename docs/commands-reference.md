@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §4 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**482 commands** across **65** crates. All documented.
+**483 commands** across **65** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -99,7 +99,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-fmi`](#lunco-fmi) (2 commands)
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
 - [`lunco-luncosim-runtime`](#lunco-luncosim-runtime) (3 commands)
-- [`lunco-luncosim-services`](#lunco-luncosim-services) (2 commands)
+- [`lunco-luncosim-services`](#lunco-luncosim-services) (3 commands)
 - [`lunco-luncosim-ui`](#lunco-luncosim-ui) (18 commands)
 - [`lunco-modelica-api`](#lunco-modelica-api) (30 commands)
 - [`lunco-modelica-assets`](#lunco-modelica-assets) (2 commands)
@@ -3760,6 +3760,16 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `manifest_asset` | `String` |  Registered asset URI of `twin.toml`; no native root is guessed. |
+
+#### `RunWithoutStartScene`
+
+ Run the simulation although this session loads no first scene itself. A web
+ page sends it when it opens nothing or gets its scene from a server; until
+ then the clock waits for the first scene. It changes nothing once a scene
+ has begun to load.
+
+- *defined in:* `crates/lunco-luncosim-services/src/start_scene.rs`
+- *fields:* none — call with `RunWithoutStartScene` (no params)
 
 ### `lunco-luncosim-ui` <a id="lunco-luncosim-ui"></a>
 

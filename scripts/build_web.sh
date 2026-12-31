@@ -583,7 +583,9 @@ generate_bindings() {
     if [ "$binary" = "luncosim" ]; then
         stage_twins "$dist_dir"
     else
-        sed -i "s|picture: startPicture(__LC_PICTURE__)|picture: startPicture(null)|" "$dist_dir/index.html"
+        # An application without scenes has nothing to open.
+        sed -i -e "s|picture: startPicture(__LC_PICTURE__)|picture: startPicture(null)|" \
+            -e "/start: openStart,/d" "$dist_dir/index.html"
     fi
 
     # Show output size

@@ -323,7 +323,6 @@ zerotrie = { version = "0.2", default-features = false, features = ["alloc", "yo
 zerovec = { version = "0.11", default-features = false, features = ["alloc", "derive", "yoke"] }
 
 [target."cfg(all(target_arch = \"x86_64\", target_os = \"linux\", target_env = \"gnu\", not(lunco_shipping)))".dependencies]
-anyhow = { version = "1" }
 arboard = { version = "3" }
 axum = { version = "0.8", features = ["ws"] }
 axum-core = { version = "0.5", default-features = false, features = ["tracing"] }
@@ -368,7 +367,6 @@ zstd-safe = { version = "8", default-features = false, features = ["arrays", "le
 zstd-sys = { version = "2", default-features = false, features = ["legacy", "std", "zdict_builder"] }
 
 [target."cfg(all(target_arch = \"x86_64\", target_os = \"linux\", target_env = \"gnu\", not(lunco_shipping)))".build-dependencies]
-anyhow = { version = "1" }
 arboard = { version = "3" }
 axum = { version = "0.8", features = ["ws"] }
 axum-core = { version = "0.5", default-features = false, features = ["tracing"] }

@@ -11012,6 +11012,7 @@ dependencies = [
  "lunco-precompute",
  "lunco-storage",
  "lunco-terrain-core",
+ "lunco-texture",
  "lunco-worker-transport",
  "serde",
  "tiff",
@@ -19492,7 +19493,6 @@ version = "0.1.0"
 dependencies = [
  "ahash",
  "aho-corasick",
- "anyhow",
  "approx 0.5.1",
  "arboard",
  "arrayvec",

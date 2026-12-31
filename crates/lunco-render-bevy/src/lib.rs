@@ -234,10 +234,13 @@ impl Plugin for LuncoRenderPlugin {
                     .before(RenderSystems::Specialize)
                     .before(RenderSystems::Queue),
             );
-            app.add_plugins(bevy::pbr::wireframe::WireframePlugin::default())
-                // Run after scene projection, animation, and authored visibility
-                // updates have settled for the frame.
-                .add_systems(PostUpdate, apply_usd_prim_display_modes);
+            // WebGL cannot draw lines from triangles, so there the pass would
+            // only check every mesh in every frame.
+            #[cfg(not(target_arch = "wasm32"))]
+            app.add_plugins(bevy::pbr::wireframe::WireframePlugin::default());
+            // Run after scene projection, animation, and authored visibility
+            // updates have settled for the frame.
+            app.add_systems(PostUpdate, apply_usd_prim_display_modes);
         }
         scene_camera::build(app);
         scene_view_shadows::build(app);

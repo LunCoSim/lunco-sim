@@ -469,12 +469,16 @@ runtime also receives a terminal `RuntimeFaults` record and a
 `render-light-transform-safety` diagnostic. This keeps malformed simulation
 state visible while preventing a renderer system from panicking on it.
 
-### Immutable primitive mesh assets
+### Immutable mesh assets
 
-`lunco-usd-bevy-mesh::PrimitiveMeshAssets` owns content-keyed CPU preparation
+`lunco-usd-bevy-mesh::UsdMeshAssets` owns content-keyed CPU preparation
 and native mesh identity for analytic USD primitives. Its key retains canonical
 f64 dimension bits, shape/axis and the five primitive tessellation counts.
-Equal requests share one worker task. `lunco-usd-bevy` retains each prim's
+Equal requests share one worker task. Authored `Mesh` and untrimmed `NurbsPatch`
+geometry is built per prim, then shared by its content, so copies of a part have
+one asset and one draw call; an entity that edits its geometry takes a private
+copy first (`SharedMeshAsset`). Curves stay private, because their views write
+them in place. `lunco-usd-bevy` retains each prim's
 stage, path, canonical generation and full-profile admission fences before
 polling or attaching a result. Worker completion does not choose authoritative
 simulation order, physics geometry or scene readiness.
@@ -483,8 +487,8 @@ The owner holds weak native handles and weak reader interests. Cancelling one
 prim does not cancel another reader; reader/asset retirement prunes abandoned
 entries through removal events. Missing native assets reject consumption.
 Quality edits resolve one replacement asset per content key at the existing
-quality-edit boundary, leaving previous keyed geometry immutable. Authored
-meshes, NURBS, transient curves and physics retain their distinct owners.
+quality-edit boundary, leaving previous keyed geometry immutable. Transient
+curves and physics retain their distinct owners.
 The terrain/globe caches have different content/lifetime contracts, and the
 renderer material cache owns backend material assets; none owns analytic
 primitive preparation or weak mesh lifetime.

@@ -214,6 +214,7 @@ stale completion cannot release a newer hold.
 
 | Hold | From | Until |
 |---|---|---|
+| `StartScene` | program start with a chosen scene; every web page | the first transition starts, or the page sends `RunWithoutStartScene` |
 | Scene lifecycle | transition start, by `SceneTransitionId` | authoritative assets and structural projection settle |
 | `UsdDocumentProjection` | a persistent edit to the mounted primary document, or a reference batch | the ECS projection reaches that document generation |
 | `UsdSimulationTopology` | mounting a root | its first topology index commits; later generations keep the last index |

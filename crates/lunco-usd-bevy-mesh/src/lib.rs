@@ -11,11 +11,11 @@ use openusd::sdf::Path as SdfPath;
 use openusd_schemas::geom::tokens as gtok;
 
 mod empty_mesh;
-mod primitive_assets;
+mod mesh_assets;
 pub use empty_mesh::{
     EmptyMeshes, authors_mesh_topology, report_empty_meshes, withhold_empty_meshes,
 };
-pub use primitive_assets::{PrimitiveMeshAssets, PrimitiveMeshRequest, PrimitiveMeshResult};
+pub use mesh_assets::{PrimitiveMeshRequest, PrimitiveMeshResult, UsdMeshAssets};
 
 use lunco_usd_bevy_lathe as lathe;
 use lunco_usd_bevy_scene::{
@@ -253,7 +253,7 @@ pub fn build_plane_mesh(width: f64, length: f64, axis: lunco_usd_bevy_scene::Usd
 /// draws from the child its [`UsdVisualMeshTarget`] names.
 pub fn retessellate_primitive_meshes_on_quality_change(
     mut meshes: ResMut<Assets<Mesh>>,
-    mut primitives: ResMut<PrimitiveMeshAssets>,
+    mut primitives: ResMut<UsdMeshAssets>,
     q: Query<(
         Entity,
         &UsdPrimitiveMesh,
