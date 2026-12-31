@@ -2150,10 +2150,12 @@ fn runtime_policy_layer(world: &World, id: &str) -> Result<RuntimePolicyLayer, S
         ));
     }
     match route.scope {
-        lunco_core::RuntimeScope::Application if !registry.twin_scope_ids.contains(id) => {
+        lunco_core::RuntimeScope::Application | lunco_core::RuntimeScope::Scene
+            if !registry.twin_scope_ids.contains(id) =>
+        {
             Ok(RuntimePolicyLayer::Application)
         }
-        lunco_core::RuntimeScope::Application => Err(format!(
+        lunco_core::RuntimeScope::Application | lunco_core::RuntimeScope::Scene => Err(format!(
             "hook '{id}' belongs to the active Twin policy layer"
         )),
         lunco_core::RuntimeScope::Twin => {

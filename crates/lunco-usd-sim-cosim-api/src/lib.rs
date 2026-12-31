@@ -111,6 +111,7 @@ fn causal_origin_value(
                             RuntimeScope::Core => "core",
                             RuntimeScope::Application => "application",
                             RuntimeScope::Twin => "twin",
+                            RuntimeScope::Scene => "scene",
                         }
                         .to_owned(),
                     ),

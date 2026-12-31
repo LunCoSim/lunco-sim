@@ -1354,7 +1354,7 @@ fn on_set_ports(
     let tick = cmd.tick;
     let command_id = active_id.get();
     let origin = active_id.origin();
-    let program_setpoint = authored_twin_program_setpoint(origin);
+    let program_setpoint = authored_scene_program_setpoint(origin);
     let correlation_id = pending_request
         .map(|request| request.correlation_id)
         .filter(|id| *id != 0);
@@ -1467,7 +1467,7 @@ fn on_set_ports_batch(
     let registry = registry.clone();
     let command_id = active_id.get();
     let origin = active_id.origin();
-    let program_setpoint = authored_twin_program_setpoint(origin);
+    let program_setpoint = authored_scene_program_setpoint(origin);
     let correlation_id = pending_request
         .map(|request| request.correlation_id)
         .filter(|id| *id != 0);
@@ -1539,11 +1539,11 @@ fn on_set_ports_batch(
     });
 }
 
-fn authored_twin_program_setpoint(origin: Option<CommandOrigin>) -> bool {
+fn authored_scene_program_setpoint(origin: Option<CommandOrigin>) -> bool {
     matches!(
         origin,
         Some(CommandOrigin::Rhai { context, .. })
-            if context.route.is_some_and(authored_twin_program_route)
+            if context.route.is_some_and(authored_scene_program_route)
                 && matches!(
                     (context.route.map(|route| route.cycle), context.clock),
                     (Some(lunco_core::RuntimeCycle::Lifecycle), RuntimeClock::None)
@@ -1552,19 +1552,19 @@ fn authored_twin_program_setpoint(origin: Option<CommandOrigin>) -> bool {
     )
 }
 
-fn authored_twin_program_route(route: lunco_core::RuntimeRoute) -> bool {
-    route.scope == lunco_core::RuntimeScope::Twin
+fn authored_scene_program_route(route: lunco_core::RuntimeRoute) -> bool {
+    route.scope.owns_scene()
         && matches!(
             route.cycle,
             lunco_core::RuntimeCycle::Lifecycle | lunco_core::RuntimeCycle::Simulation
         )
 }
 
-fn authored_twin_program_producer(producer: lunco_core_session::SessionInputProducer) -> bool {
+fn authored_scene_program_producer(producer: lunco_core_session::SessionInputProducer) -> bool {
     matches!(
         producer,
         lunco_core_session::SessionInputProducer::Rhai { route, .. }
-            if route.is_some_and(authored_twin_program_route)
+            if route.is_some_and(authored_scene_program_route)
     )
 }
 
@@ -1583,9 +1583,7 @@ fn should_admit_port_input(
         Some(CommandOrigin::LocalUser { .. }) => world.get::<GlobalEntityId>(target).is_some(),
         Some(CommandOrigin::Rhai { context, .. }) => {
             context.clock != RuntimeClock::Simulation
-                && (context
-                    .route
-                    .is_some_and(|route| route.scope == lunco_core::RuntimeScope::Twin)
+                && (context.route.is_some_and(|route| route.scope.owns_scene())
                     || world.get::<GlobalEntityId>(target).is_some())
         }
         None => producer_id.is_some(),
@@ -1706,7 +1704,7 @@ fn admit_port_inputs(
     // program of the scene writes its own setpoints on every peer.
     if world.get_resource::<lunco_core_session::NetworkRole>()
         == Some(&lunco_core_session::NetworkRole::Client)
-        && !authored_twin_program_producer(producer)
+        && !authored_scene_program_producer(producer)
     {
         for (target, target_gid) in targets.iter().zip(&target_gids) {
             if !local_embodiment_port_input(world, *target) {
@@ -1977,7 +1975,7 @@ fn write_layered_inputs(
         world,
         &registry,
         prepared,
-        authored_twin_program_setpoint(origin),
+        authored_scene_program_setpoint(origin),
     )
     .map_err(|(message, _)| message)
 }
@@ -2255,7 +2253,7 @@ fn on_commit_session_input_ports(
     let commit = trigger.event();
     let payload = commit.record().payload.clone();
     let targets = commit.targets().to_vec();
-    let program_setpoint = authored_twin_program_producer(commit.record().producer);
+    let program_setpoint = authored_scene_program_producer(commit.record().producer);
     let target_gid = commit.record().target;
     let registry = registry.clone();
     commands.queue(move |world: &mut World| {
@@ -2654,23 +2652,23 @@ mod authority_input_release_tests {
                 client_local: false,
             })
         };
-        assert!(authored_twin_program_setpoint(origin(
+        assert!(authored_scene_program_setpoint(origin(
             lunco_core::RuntimeCycle::Lifecycle,
             RuntimeClock::None,
         )));
-        assert!(authored_twin_program_setpoint(origin(
+        assert!(authored_scene_program_setpoint(origin(
             lunco_core::RuntimeCycle::Simulation,
             RuntimeClock::Simulation,
         )));
-        assert!(!authored_twin_program_setpoint(origin(
+        assert!(!authored_scene_program_setpoint(origin(
             lunco_core::RuntimeCycle::Lifecycle,
             RuntimeClock::Simulation,
         )));
-        assert!(!authored_twin_program_setpoint(origin(
+        assert!(!authored_scene_program_setpoint(origin(
             lunco_core::RuntimeCycle::Visualization,
             RuntimeClock::Presentation,
         )));
-        assert!(authored_twin_program_producer(
+        assert!(authored_scene_program_producer(
             lunco_core_session::SessionInputProducer::Rhai {
                 route: Some(lunco_core::RuntimeRoute::twin(
                     lunco_core::RuntimeCycle::Simulation,
@@ -2680,7 +2678,7 @@ mod authority_input_release_tests {
                 producer_id: None,
             }
         ));
-        assert!(authored_twin_program_producer(
+        assert!(authored_scene_program_producer(
             lunco_core_session::SessionInputProducer::Rhai {
                 route: Some(lunco_core::RuntimeRoute::twin(
                     lunco_core::RuntimeCycle::Lifecycle,
@@ -2690,7 +2688,7 @@ mod authority_input_release_tests {
                 producer_id: None,
             }
         ));
-        assert!(!authored_twin_program_producer(
+        assert!(!authored_scene_program_producer(
             lunco_core_session::SessionInputProducer::Rhai {
                 route: Some(lunco_core::RuntimeRoute::twin(
                     lunco_core::RuntimeCycle::Command,
@@ -2700,7 +2698,7 @@ mod authority_input_release_tests {
                 producer_id: None,
             }
         ));
-        assert!(!authored_twin_program_producer(
+        assert!(!authored_scene_program_producer(
             lunco_core_session::SessionInputProducer::ApiTransport { producer_id: 9 }
         ));
     }
