@@ -1753,7 +1753,7 @@ mod tests {
     fn twin_globe_mesh_budget_uses_positive_integer_bytes() {
         use lunco_workspace::TwinSettingValue;
 
-        let default = 72 * 1024 * 1024;
+        let default = 44 * 1024 * 1024;
         assert_eq!(parse_twin_globe_lod_mesh_budget(None, default), Ok(default));
         assert_eq!(
             parse_twin_globe_lod_mesh_budget(

@@ -55,6 +55,10 @@ pub const ATTRIBUTE_MORPH_EDGE: MeshVertexAttribute =
 /// The globe vertex stage carries this direction to the fragment stage, which
 /// normalises the interpolant and evaluates longitude/latitude per fragment.
 /// Shader side: `@location(11)`.
+///
+/// A plain sphere has the same vectors as its normals. Its mesh omits this
+/// attribute and its look sets [`ShaderLook::radial_normals`](crate::ShaderLook::radial_normals),
+/// which feeds the normals to that location.
 pub const ATTRIBUTE_GLOBE_DIRECTION: MeshVertexAttribute = MeshVertexAttribute::new(
     "Lunco_GlobeDirection",
     0x47_4c_4f_42,

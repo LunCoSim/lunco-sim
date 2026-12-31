@@ -110,7 +110,7 @@ impl Plugin for ObstacleFieldPlugin {
 ///   `Assets<Mesh>` after GPU upload was pure waste — ~164 MB, doubled against
 ///   VRAM, on a wasm heap with a 2–4 GB ceiling.
 ///
-/// The indices take two bytes each when the vertices allow it.
+/// The indices take two bytes each when all of them fit.
 pub fn grid_mesh(
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
@@ -118,16 +118,13 @@ pub fn grid_mesh(
     indices: &[u32],
     usages: RenderAssetUsages,
 ) -> Mesh {
-    let indices = if positions.len() <= usize::from(u16::MAX) {
-        Indices::U16(indices.iter().map(|&index| index as u16).collect())
-    } else {
-        Indices::U32(indices.to_vec())
-    };
+    let mut compact = Indices::U16(Vec::with_capacity(indices.len()));
+    compact.extend(indices.iter().copied());
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, usages);
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-    mesh.insert_indices(indices);
+    mesh.insert_indices(compact);
     mesh
 }
 
