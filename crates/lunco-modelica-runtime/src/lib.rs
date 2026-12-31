@@ -66,6 +66,17 @@ pub struct ModelicaScalarMetadata {
 /// simulation tick, independent of the live simulation rate.
 pub const LIVE_INTERNAL_STEP_SECS: f64 = (1.0 / lunco_core_runtime::DEFAULT_SIMULATION_HZ) / 3.0;
 
+/// Longest time between two looks of a live solver for a condition that changed
+/// (`soc <= 0.0`), beside those at the end of each internal step. A change that
+/// lasts longer than this is always found, and then located to roundoff. Each
+/// look evaluates the conditions of the whole model.
+pub const LIVE_CONDITION_SCAN_SECS: f64 = 1.0e-3;
+
+/// The time span a live session names to Rumoca, which looks for changed
+/// conditions 64 times in it (`RootLocationPlan::STANDARD`). Live sessions have
+/// no end; the span means nothing else.
+pub const LIVE_CONDITION_SCAN_SPAN_SECS: f64 = LIVE_CONDITION_SCAN_SECS * 64.0;
+
 /// Maximum interval one live worker transaction may integrate: 32 internal steps.
 pub const MAX_MACRO_STEP_DT: f64 = LIVE_INTERNAL_STEP_SECS * 32.0;
 

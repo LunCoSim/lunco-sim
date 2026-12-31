@@ -2728,7 +2728,7 @@ mod compile_fault_tests {
                 rtol: 1.0e-8,
                 h0: Some(1.0 / 60.0),
                 t_start: 0.0,
-                t_end: lunco_modelica_runtime::LIVE_INTERNAL_STEP_SECS,
+                t_end: lunco_modelica_runtime::LIVE_CONDITION_SCAN_SPAN_SECS,
             },
             parameter_overrides: vec![("mass".to_owned(), 2.0)],
             initial_inputs: Vec::new(),
