@@ -23,6 +23,16 @@ pub enum RuntimeScope {
     Application,
     /// One mounted Twin and its generation-owned runtime state.
     Twin,
+    /// One loaded scene that no open Twin owns: a library scene in a web page,
+    /// or the scene that a client mounts from its server.
+    Scene,
+}
+
+impl RuntimeScope {
+    /// Whether work of this scope lives and ends with a loaded scene.
+    pub const fn owns_scene(self) -> bool {
+        matches!(self, Self::Twin | Self::Scene)
+    }
 }
 
 /// Cadence/lane to which a runtime operation belongs.
@@ -128,6 +138,35 @@ impl RuntimeRoute {
             cycle,
             generation,
             owner_id: Some(twin_id),
+        }
+    }
+
+    /// Construct the route of a loaded scene that no open Twin owns.
+    pub const fn scene(cycle: RuntimeCycle, generation: u64) -> Self {
+        Self {
+            scope: RuntimeScope::Scene,
+            cycle,
+            generation,
+            owner_id: None,
+        }
+    }
+
+    /// The loaded scene this route belongs to, if it belongs to one.
+    pub const fn scene_generation(self) -> Option<u64> {
+        if self.scope.owns_scene() && self.generation != 0 {
+            Some(self.generation)
+        } else {
+            None
+        }
+    }
+
+    /// Only a scene has a generation, and a scene without a Twin has nothing
+    /// else to be known by.
+    const fn generation_is_valid(self) -> bool {
+        match self.scope {
+            RuntimeScope::Core | RuntimeScope::Application => self.generation == 0,
+            RuntimeScope::Twin => true,
+            RuntimeScope::Scene => self.generation != 0,
         }
     }
 }
@@ -237,7 +276,7 @@ pub enum RuntimeExecutionContextError {
     DiscreteContextContainsClockSample,
     /// The selected clock does not belong to the invocation cycle.
     ClockDoesNotMatchCycle,
-    /// A Core or Application route carries a non-zero owner generation.
+    /// A Core or Application route carries a generation, or a Scene route none.
     InvalidRouteGeneration,
     /// The supplied time sample is negative or not finite.
     InvalidTimeSample,
@@ -259,7 +298,9 @@ impl std::fmt::Display for RuntimeExecutionContextError {
                 "a discrete context cannot carry a time or delta sample"
             }
             Self::ClockDoesNotMatchCycle => "the selected clock does not match the runtime cycle",
-            Self::InvalidRouteGeneration => "Core and Application routes must use generation zero",
+            Self::InvalidRouteGeneration => {
+                "Core and Application routes must use generation zero, Scene routes their scene"
+            }
             Self::InvalidTimeSample => "the time sample must be finite and non-negative",
             Self::InvalidDeltaSample => "the delta sample must be finite and non-negative",
         };
@@ -354,7 +395,7 @@ impl RuntimeExecutionContext {
         let Some(route) = self.route else {
             return Err(RuntimeExecutionContextError::UnclassifiedContainsOwnerFacts);
         };
-        if route.scope != RuntimeScope::Twin && route.generation != 0 {
+        if !route.generation_is_valid() {
             return Err(RuntimeExecutionContextError::InvalidRouteGeneration);
         }
         match self.clock {
@@ -375,7 +416,7 @@ impl RuntimeExecutionContext {
         }
 
         if let Some(producer) = self.producer {
-            if producer.route.scope != RuntimeScope::Twin && producer.route.generation != 0 {
+            if !producer.route.generation_is_valid() {
                 return Err(RuntimeExecutionContextError::InvalidRouteGeneration);
             }
         }
@@ -411,6 +452,26 @@ mod tests {
         assert_ne!(
             RuntimeRoute::twin(RuntimeCycle::Visualization, 1),
             RuntimeRoute::twin(RuntimeCycle::Visualization, 2)
+        );
+    }
+
+    #[test]
+    fn a_scene_route_names_its_scene_and_no_twin() {
+        let context = |route| RuntimeExecutionContext {
+            route: Some(route),
+            ..RuntimeExecutionContext::unclassified()
+        };
+        let route = RuntimeRoute::scene(RuntimeCycle::Lifecycle, 3);
+        assert_eq!(route.scene_generation(), Some(3));
+        assert_eq!(context(route).target_twin(), Ok(None));
+        assert!(context(route).validate().is_ok());
+        assert_eq!(
+            context(RuntimeRoute::scene(RuntimeCycle::Lifecycle, 0)).validate(),
+            Err(RuntimeExecutionContextError::InvalidRouteGeneration)
+        );
+        assert_eq!(
+            RuntimeRoute::application(RuntimeCycle::Ui).scene_generation(),
+            None
         );
     }
 

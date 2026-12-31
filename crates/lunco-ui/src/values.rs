@@ -19,7 +19,7 @@
 
 use super::*;
 use chrono::{DateTime, SecondsFormat, Utc};
-use lunco_core::{ActiveCommandId, CommandOrigin, RuntimeScope, SceneTransitionCoordinator};
+use lunco_core::{ActiveCommandId, CommandOrigin, SceneTransitionCoordinator};
 use lunco_exposure_core::{HeldProperties, HeldValues};
 
 const MAX_VALUES_PER_NAMESPACE: usize = 64;
@@ -152,12 +152,10 @@ impl Writer {
         let Some(CommandOrigin::Rhai { context, .. }) = origin else {
             return Self::Visitor;
         };
-        match context.route {
-            Some(route) if route.scope == RuntimeScope::Twin && route.generation != 0 => {
-                Self::Scene(route.generation)
-            }
-            _ => Self::Twin,
-        }
+        context
+            .route
+            .and_then(|route| route.scene_generation())
+            .map_or(Self::Twin, Self::Scene)
     }
 
     /// The scene a namespace is shown in after this write; `held` is the one

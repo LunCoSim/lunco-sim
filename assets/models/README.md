@@ -132,10 +132,15 @@ air and place that the scene's other models give. All of it runs in real time.
 - `HullVibration`: the shaking of a camera fixed to the hull. `Examples/PublishedLimits.mo`
   compares it with the user guides of Falcon 9 and Starship. The parameter `forward`, the
   share of the jet noise that reaches the hull, is set by hand.
+- `SonicBoom`: when the boom of a vehicle that comes in faster than sound reaches a
+  listener on the ground, how strong it is (Carlson's method, NASA TP-1122, with a shape
+  factor from the first catch of Super Heavy) and its pressure over time. The listener must
+  stand still. The shape factor, `stretch`, `middle` and `nearest_m` fit boosters; other
+  vehicles need their own. `sonic_boom.usda` is the gate.
 - `GroundShake` and `TripodShake`: ground that a jet presses on, on the Earth or the Moon,
   and a camera that stands there.
 
-They give levels, not a waveform, and the sonic boom is not modelled. A Modelica `delay()`
+All but `SonicBoom` give levels, not a waveform. A Modelica `delay()`
 slows a scene down more with every second that it runs, so sound on its way is kept as 40
 values, 0.25 s apart: from more than 3.3 km away it arrives too early.
 `rocket_shaking.usda` is the gate.
@@ -163,6 +168,15 @@ commit.
 The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
+
+### 2.10.0 (2026-12-31)
+
+- Added the function `LunCo.Acoustics.travelTime`. `RocketNoise` uses it and is silent until
+  the boom of a source that comes in faster than sound; `LandingBoom` gained `noise_pa`.
+
+### 2.9.0 (2026-12-31)
+
+- Added `LunCo.Acoustics.SonicBoom`, with the example `LandingBoom`.
 
 ### 2.8.0 (2026-12-31)
 

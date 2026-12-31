@@ -1010,10 +1010,7 @@ pub fn on_run_lint(
                 {
                     return Err("Scene revision changed before Twin lint admission".to_owned());
                 }
-                if let Some(route) = context
-                    .route
-                    .filter(|route| route.scope == lunco_core::RuntimeScope::Twin)
-                {
+                if let Some(route) = context.route.filter(|route| route.scope.owns_scene()) {
                     let generation = world
                         .get_resource::<lunco_core::SceneTransitionCoordinator>()
                         .and_then(|owner| owner.completed_generation());

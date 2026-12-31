@@ -5986,7 +5986,7 @@ impl WorldScriptExecution {
     fn scene_route(self) -> Option<lunco_core::RuntimeRoute> {
         self.context.and_then(|context| {
             context.route.filter(|route| {
-                route.scope == lunco_core::RuntimeScope::Twin
+                route.scope.owns_scene()
                     && (route.generation != 0
                         || route.cycle == lunco_core::RuntimeCycle::Simulation
                         || context.clock == lunco_core::RuntimeClock::Simulation)

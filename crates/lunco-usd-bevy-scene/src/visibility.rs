@@ -19,20 +19,17 @@ pub fn presentation_actor(
     world: &World,
     origin: Option<lunco_core::CommandOrigin>,
 ) -> Result<Option<lunco_core::GlobalEntityId>, String> {
-    use lunco_core::{CommandOrigin, RuntimeScope, SceneTransitionCoordinator};
+    use lunco_core::{CommandOrigin, SceneTransitionCoordinator};
     match origin {
         Some(CommandOrigin::Network { .. }) => {
             Err("presentation controls change only the local scene view".into())
         }
         Some(CommandOrigin::Rhai { context, actor, .. }) => {
-            if let Some(route) = context
-                .route
-                .filter(|route| route.scope == RuntimeScope::Twin)
-                && route.generation != 0
+            if let Some(generation) = context.route.and_then(|route| route.scene_generation())
                 && world
                     .get_resource::<SceneTransitionCoordinator>()
                     .and_then(SceneTransitionCoordinator::completed_generation)
-                    != Some(route.generation)
+                    != Some(generation)
             {
                 return Err("presentation source belongs to a retired scene generation".into());
             }

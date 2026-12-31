@@ -105,8 +105,9 @@ tests use an unpaced driver that advances the same ticks on demand.
 Each Rust cycle boundary supplies an immutable `RuntimeExecutionContext`
 (`lunco-runtime-context`) to its systems, hooks and scripts:
 
-- owner scope (`Core`, `Application`, `Twin`) and generation, plus an exact
-  `target_twin_id` when it acts on a mounted Twin;
+- owner scope (`Core`, `Application`, `Twin`, or `Scene` for a loaded scene that no
+  open Twin owns) and generation, plus an exact `target_twin_id` when it acts on a
+  mounted Twin;
 - cycle and phase;
 - the clock identity and its `{ time, delta }` sample;
 - a logical sequence: `SimTick` for simulation, an owner sequence for application
@@ -121,6 +122,8 @@ Rules:
 - The hook registry rejects a clock that does not match the cycle, a clocked
   context without a finite sample, a discrete context with elapsed time, and a
   Core/Application route with a generation other than zero.
+- A script of a scene reads and drives that scene in the same way with and without an
+  owning Twin. A library scene in a web page and the scene of a joined client have none.
 - An owner with no classified cycle uses `invoke_unclassified`. Its `scope`, `cycle`
   and `generation` are Rhai unit; no route is invented.
 - `sim_tick()`, `dt()` and `elapsed_seconds()` are Rhai errors outside simulation
