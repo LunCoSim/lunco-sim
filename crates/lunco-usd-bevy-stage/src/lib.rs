@@ -7,6 +7,7 @@
 //! depends on this package.
 
 mod material_binding;
+mod named;
 mod purpose;
 mod transform;
 mod visibility;

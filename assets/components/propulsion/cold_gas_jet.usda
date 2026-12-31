@@ -20,6 +20,25 @@ def Xform "ColdGasJet" (
         custom double outputs:flow_kgs = 0.0
         custom double outputs:veil_m = 0.0
         custom double outputs:spread = 0.0
+        custom double outputs:flake_veil_m = 0.0
+        custom double outputs:gas_mps = 0.0
+        custom double outputs:flake_mps = 0.0
+        custom double outputs:lag_s = 0.0
+        custom double outputs:clock_s = 0.0
+        custom double outputs:before = 0.0
+        custom double outputs:age_1 = 0.0
+        custom double outputs:age_2 = 0.0
+        custom double outputs:age_3 = 0.0
+        custom double outputs:age_4 = 0.0
+        custom double outputs:age_5 = 0.0
+        custom double outputs:age_6 = 0.0
+        custom double outputs:jump_1 = 0.0
+        custom double outputs:jump_2 = 0.0
+        custom double outputs:jump_3 = 0.0
+        custom double outputs:jump_4 = 0.0
+        custom double outputs:jump_5 = 0.0
+        custom double outputs:jump_6 = 0.0
+        custom double outputs:grain_veil_m = 0.0
     }
     def Scope "Looks"
     {
@@ -40,6 +59,26 @@ def Xform "ColdGasJet" (
                 custom float inputs:steps = 48.0
                 custom token outputs:volume = ""
                 custom float inputs:planet_share = 0.0
+                custom float inputs:flake_veil_m = 0.0
+                custom float inputs:gas_mps = 880.0
+                custom float inputs:flake_mps = 176.0
+                custom float inputs:lag_s = 0.029999999329447746
+                custom float inputs:clock_s = 0.0
+                custom float inputs:before = 0.0
+                custom float inputs:age_1 = 1000.0
+                custom float inputs:age_2 = 1000.0
+                custom float inputs:age_3 = 1000.0
+                custom float inputs:age_4 = 1000.0
+                custom float inputs:age_5 = 1000.0
+                custom float inputs:age_6 = 1000.0
+                custom float inputs:jump_1 = 0.0
+                custom float inputs:jump_2 = 0.0
+                custom float inputs:jump_3 = 0.0
+                custom float inputs:jump_4 = 0.0
+                custom float inputs:jump_5 = 0.0
+                custom float inputs:jump_6 = 0.0
+                custom float inputs:lumps = 0.800000011920929
+                custom float inputs:blur = 0.11999999731779099
             }
         }
     }
@@ -57,9 +96,45 @@ def Xform "ColdGasJet" (
         custom bool primvars:doNotCastShadows = true
         custom rel material:binding = </ColdGasJet/Looks/Gas>
         custom double inputs:veil_m
-        double inputs:veil_m.connect = </ColdGasJet/Gas.outputs:veil_m>
+        double inputs:veil_m.connect = </ColdGasJet/Gas.outputs:grain_veil_m>
         custom double inputs:spread
         double inputs:spread.connect = </ColdGasJet/Gas.outputs:spread>
         uniform bool doubleSided = true
+        custom double inputs:flake_veil_m
+        double inputs:flake_veil_m.connect = </ColdGasJet/Gas.outputs:flake_veil_m>
+        custom double inputs:gas_mps
+        double inputs:gas_mps.connect = </ColdGasJet/Gas.outputs:gas_mps>
+        custom double inputs:flake_mps
+        double inputs:flake_mps.connect = </ColdGasJet/Gas.outputs:flake_mps>
+        custom double inputs:lag_s
+        double inputs:lag_s.connect = </ColdGasJet/Gas.outputs:lag_s>
+        custom double inputs:clock_s
+        double inputs:clock_s.connect = </ColdGasJet/Gas.outputs:clock_s>
+        custom double inputs:before
+        double inputs:before.connect = </ColdGasJet/Gas.outputs:before>
+        custom double inputs:age_1
+        double inputs:age_1.connect = </ColdGasJet/Gas.outputs:age_1>
+        custom double inputs:age_2
+        double inputs:age_2.connect = </ColdGasJet/Gas.outputs:age_2>
+        custom double inputs:age_3
+        double inputs:age_3.connect = </ColdGasJet/Gas.outputs:age_3>
+        custom double inputs:age_4
+        double inputs:age_4.connect = </ColdGasJet/Gas.outputs:age_4>
+        custom double inputs:age_5
+        double inputs:age_5.connect = </ColdGasJet/Gas.outputs:age_5>
+        custom double inputs:age_6
+        double inputs:age_6.connect = </ColdGasJet/Gas.outputs:age_6>
+        custom double inputs:jump_1
+        double inputs:jump_1.connect = </ColdGasJet/Gas.outputs:jump_1>
+        custom double inputs:jump_2
+        double inputs:jump_2.connect = </ColdGasJet/Gas.outputs:jump_2>
+        custom double inputs:jump_3
+        double inputs:jump_3.connect = </ColdGasJet/Gas.outputs:jump_3>
+        custom double inputs:jump_4
+        double inputs:jump_4.connect = </ColdGasJet/Gas.outputs:jump_4>
+        custom double inputs:jump_5
+        double inputs:jump_5.connect = </ColdGasJet/Gas.outputs:jump_5>
+        custom double inputs:jump_6
+        double inputs:jump_6.connect = </ColdGasJet/Gas.outputs:jump_6>
     }
 }
