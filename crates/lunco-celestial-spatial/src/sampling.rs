@@ -293,6 +293,13 @@ pub(crate) fn publish_endpoint(mut sampling: CelestialSampling) {
     let _span = bevy::log::info_span!("celestial_physical_endpoint").entered();
     let endpoint = *sampling.tick;
     sampling.publish(Ok(endpoint));
+    // The next interval ends one tick later, unless time is set or its rate changes.
+    if let Some(ephemeris) = sampling.ephemeris.as_deref()
+        && !sampling.bodies.is_empty()
+        && let Ok(epoch) = sampling.clock.epoch_at_tick(SimTick(endpoint.0 + 1))
+    {
+        ephemeris.provider.anticipate(epoch);
+    }
 }
 
 #[cfg(test)]
