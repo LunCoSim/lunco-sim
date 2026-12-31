@@ -1,13 +1,13 @@
 #usda 1.0
 (
-    defaultPrim = "SonicBoomTest"
+    defaultPrim = "RocketWavesTest"
     upAxis = "Y"
     metersPerUnit = 1.0
 )
 
-def Xform "SonicBoomTest" (
+def Xform "RocketWavesTest" (
     prepend apiSchemas = ["LunCoEpochAPI"]
-    doc = "The boom of a stage that comes in faster than sound, at a camera beside the landing site, and two stages that bring none: one slower than sound, one that climbs away."
+    doc = "Bang and boom of a stage that comes in faster than sound and lights its engines, at a camera beside the landing site, and stages without one or the other: one slower than sound, one that climbs away, and one whose engines never light."
     kind = "assembly"
 )
 {
@@ -19,12 +19,21 @@ def Xform "SonicBoomTest" (
         uniform token info:implementationSource = "sourceAsset"
         uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/LandingBoom.mo@
         custom double outputs:noise_pa = 0.0
-        custom double outputs:heard = 0.0
-        custom double outputs:since_s = 0.0
-        custom double outputs:peak_pa = 0.0
-        custom double outputs:duration_s = 0.0
-        custom double outputs:pressure_pa = 0.0
-        custom double outputs:closing_mach = 0.0
+        custom double outputs:wave_pa = 0.0
+        custom double outputs:pitch = 0.0
+        custom double outputs:thrust_share = 0.0
+    }
+    def Scope "Silent" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/LandingBoom.mo@
+        custom double parameters:light_s = 1000.0
+        custom double outputs:noise_pa = 0.0
+        custom double outputs:wave_pa = 0.0
+        custom double outputs:pitch = 0.0
+        custom double outputs:thrust_share = 0.0
     }
     def Scope "Slow" (
         prepend apiSchemas = ["LunCoProgramAPI"]
@@ -34,12 +43,9 @@ def Xform "SonicBoomTest" (
         uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/LandingBoom.mo@
         custom double parameters:fall_mps = 250.0
         custom double outputs:noise_pa = 0.0
-        custom double outputs:heard = 0.0
-        custom double outputs:since_s = 0.0
-        custom double outputs:peak_pa = 0.0
-        custom double outputs:duration_s = 0.0
-        custom double outputs:pressure_pa = 0.0
-        custom double outputs:closing_mach = 0.0
+        custom double outputs:wave_pa = 0.0
+        custom double outputs:pitch = 0.0
+        custom double outputs:thrust_share = 0.0
     }
     def Scope "Climbing" (
         prepend apiSchemas = ["LunCoProgramAPI"]
@@ -51,12 +57,9 @@ def Xform "SonicBoomTest" (
         custom double parameters:brake_mps2 = 0.0
         custom double parameters:height_m = 500.0
         custom double outputs:noise_pa = 0.0
-        custom double outputs:heard = 0.0
-        custom double outputs:since_s = 0.0
-        custom double outputs:peak_pa = 0.0
-        custom double outputs:duration_s = 0.0
-        custom double outputs:pressure_pa = 0.0
-        custom double outputs:closing_mach = 0.0
+        custom double outputs:wave_pa = 0.0
+        custom double outputs:pitch = 0.0
+        custom double outputs:thrust_share = 0.0
     }
     def DistantLight "Sun" (
         references = @lunco://lighting/sun.usda@
@@ -69,6 +72,6 @@ def Xform "SonicBoomTest" (
     )
     {
         uniform token info:implementationSource = "sourceAsset"
-        uniform asset info:sourceAsset = @lunco://scenarios/tests/sonic_boom.rhai@
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/rocket_waves.rhai@
     }
 }

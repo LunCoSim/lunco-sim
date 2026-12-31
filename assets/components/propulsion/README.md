@@ -59,9 +59,18 @@ Place `cold_gas_jet.usda` at a thruster's nozzle, the jet along its +Y, and conn
 `Gas.inputs:open` to the valve. It has thrust and specific impulse as parameters and no
 force of its own. The gas shows only in sunlight: a jet in a planet's shadow or behind the
 vehicle is dark. Near a planet the bright ground lights it too: set `planet_share` of the Shader,
-about 0.6 low over the Earth. `rays` sets the fine streaks along the jet, and `fine` how small
-and so how blue the grains are. Give the cylinder `Bounds`, `bound_m` and `length_m` the size of
-the picture: the gas fades out towards them. How much of the gas freezes, and the size of its grains, are assumed.
+about 0.6 low over the Earth.
+
+The gas moves: `ColdGasJet` remembers the last six moves of the valve, and the shader draws at
+each distance what left the nozzle when the gas there set out. A pulse flies off as a puff and
+leaves a gap; a valve that stays open gives a steady fan, so drive it in pulses
+(`LunCo.GNC.pulseShare`). Fine grains fly with the gas at some 900 m/s. Larger flakes at a
+fifth of that are the puffs that the eye can follow; their share, size and speed are assumed.
+`lumps` sets how unevenly the gas comes out, `blur` how soft a puff's ends get, `rays` the
+streaks along the jet, and `fine` how small and so how blue the grains are.
+
+Give the cylinder `Bounds`, `bound_m` and `length_m` the size of the picture: the gas fades out
+towards them. How much of the gas freezes, and the size of its grains, are assumed.
 Gate: `attitude_pilot`.
 
 ## Exhaust and dust without air

@@ -1,12 +1,18 @@
 within LunCo.Acoustics;
-model RocketNoise "Sound of a cluster of rocket engines, and what of it reaches a listener"
+model RocketNoise "Sound of a rocket's engines and body, and what of it reaches a listener"
   // The jet turns a small share of its power into sound (method of NASA SP-8072, Eldred 1971; efficiency, directivity
   // and spectrum from launches measured since). On its way the sound spreads, arrives late, is raised or lowered in
   // pitch by the motion, and loses its high tones to the air.
   //
-  // Not modelled: echoes, wind and layers that bend sound, the flame trench and water at the pad, the shape of single
-  // shocks; the vehicle's own is in SonicBoom. Air absorption uses the air halfway between source and listener for the whole way. Only distance and loudness are looked up in the past; the
-  // peak frequency and the height of the source are those of now.
+  // Two more things push the air: the hot gas that the engines add to it, and the body that drives it aside. Such a push
+  // is heard as it changes, `wave_pa`: density of air taken out, the pressure of a simple source is the change of its
+  // flow over 4 pi times the distance (Lighthill 1952). Nothing in it knows of a bang or a boom. Engines that light
+  // change the flow of gas at once: that is the ignition bang. A stage that slows down through the speed of sound on its
+  // way to the listener has the push of a long time arrive in one moment: that is the sonic boom.
+  //
+  // Not modelled: echoes, wind and layers that bend sound, the flame trench and water at the pad, a front that gets
+  // steeper on its way. Air absorption uses the air halfway between source and listener for the whole way. The peak
+  // frequency and the height of the source are those of now.
   parameter Integer bands = 13;
   parameter Real band_hz[bands] = {2, 4, 8, 16, 31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000} "Middles of the octave bands (Hz)";
   parameter Real efficiency = 0.0033 "Share of the jet's power that becomes sound: 0.29 to 0.37 % measured at Artemis I (Gee et al. 2023)";
@@ -17,8 +23,13 @@ model RocketNoise "Sound of a cluster of rocket engines, and what of it reaches 
   parameter Real quietest_db = -15 "Least level against the lobe's top, ahead of and behind the jet; assumed (dB)";
   parameter Real ground_db = 3 "Added by the ground at the listener: two paths of equal strength (dB)";
   parameter Real humidity = 60 "Relative humidity; assumed (%)";
-  parameter Integer places = 40 "Steps of the past that are kept";
-  parameter Real step_s(unit = "s") = 0.25 "Time between them; with `places` it gives the longest travel time that is followed, 10 s: 3.3 km. From further away the sound comes too early";
+  parameter Real gas_push = 7 "Air that a kilogram of exhaust drives aside at the air's pressure (kg): 370 J/(kg.K) and 1570 K after expansion to sea level, against 287 J/(kg.K) and 288 K";
+  parameter Real length_m(unit = "m") = 0 "Vehicle, along its nose; 0: only its engines are heard";
+  parameter Real drag_m2(unit = "m2") = 64 "Drag coefficient times cross-section; Super Heavy: 64 m2 across, coefficient 1 assumed";
+  parameter Real body_push = 3.2 "Push of the body against drag over speed, which is what its wake carries; set so that a stage that falls as Super Heavy does gives the 340 Pa measured 9.7 km from its first catch (Gee et al. 2024)";
+  parameter Real ground_gain = 2 "Pressure of `wave_pa` at hard ground against that in free air";
+  parameter Integer places = 40 "Moments to come in each of the five parts of the ring that keeps them";
+  parameter Real step_s(unit = "s") = 0.05 "Length of a moment; with five times `places` it gives the longest travel time that is followed, 10 s: 3.3 km. Sound from further away is not heard";
   input Real engines = 0 "Engines that burn";
   input Real thrust_n = 0 "Their thrust together (N)";
   input Real exhaust_mps = 3236 "Speed of the exhaust: specific impulse times 9.80665 (m/s)";
@@ -41,6 +52,8 @@ model RocketNoise "Sound of a cluster of rocket engines, and what of it reaches 
   output Real level_dba "The same as the ear weighs it (dB(A))";
   output Real pressure_pa "The same as a root mean square (Pa)";
   output Real low_pressure_pa "Of the bands up to 16 Hz, which shake rather than sound (Pa)";
+  output Real wave_pa "Slow pressure waves at the listener now: engines that start, stop or burn unevenly, and the body, with its boom (Pa)";
+  output Real shaking_pa "What shakes things at the listener: low tones and slow waves together (Pa)";
   output Real band_db[bands] "Sound pressure at the listener in each band (dB re 20 uPa)";
 protected
   constant Real pi = 3.141592653589793;
@@ -51,47 +64,67 @@ protected
   Real sound_there, sound_here, sound_mps;
   Real power_w, dx, dy, dz, angle, turned;
   Real sent_pa2 "Mean square of pressure at 1 m, sent towards the listener now (Pa2)";
-  discrete Real kept_m[places](each start = 1, each fixed = true) "Distances of the past";
-  discrete Real kept_pa2[places](each start = 0, each fixed = true) "Sound sent in the past";
-  discrete Integer newest(start = 0, fixed = true);
-  discrete Integer filled(start = 0, fixed = true);
-  discrete Real travel(start = 0, fixed = true), sent_then(start = 0, fixed = true), distance_then(start = 1, fixed = true);
+  Real flow_kgs "Air that the engines' gas drives aside (kg/s)";
+  discrete Real wake_kgs(start = 0, fixed = true) "Air that the body drives aside (kg/s)";
+  Real along, carried;
+  SoundOnItsWay part_1(places = places, before = 0, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = flow_kgs/distance_m, body = wake_kgs/distance_m, noise = sent_pa2/distance_m^2, distance_m = distance_m);
+  SoundOnItsWay part_2(places = places, before = 1*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = flow_kgs/distance_m, body = wake_kgs/distance_m, noise = sent_pa2/distance_m^2, distance_m = distance_m);
+  SoundOnItsWay part_3(places = places, before = 2*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = flow_kgs/distance_m, body = wake_kgs/distance_m, noise = sent_pa2/distance_m^2, distance_m = distance_m);
+  SoundOnItsWay part_4(places = places, before = 3*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = flow_kgs/distance_m, body = wake_kgs/distance_m, noise = sent_pa2/distance_m^2, distance_m = distance_m);
+  SoundOnItsWay part_5(places = places, before = 4*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = flow_kgs/distance_m, body = wake_kgs/distance_m, noise = sent_pa2/distance_m^2, distance_m = distance_m);
+  discrete Real now_at(start = 0, fixed = true) "Place in the ring of the moment that is heard now";
+  discrete Real filled(start = 0, fixed = true);
+  discrete Real travel(start = 0, fixed = true) "In steps";
+  discrete Real from(start = 0, fixed = true) "First arrival of what was sent since the last step, in steps from now";
+  discrete Real to(start = 1, fixed = true) "Last arrival";
+  discrete Real sum_push(start = 0, fixed = true), sum_noise(start = 0, fixed = true), sum_time(start = 0, fixed = true), sum_way(start = 0, fixed = true);
+  discrete Real was_x(start = 0, fixed = true), was_y(start = 0, fixed = true), was_z(start = 0, fixed = true);
+  discrete Real vx(start = 0, fixed = true), vy(start = 0, fixed = true), vz(start = 0, fixed = true);
+  discrete Real wave(start = 0, fixed = true);
+  discrete Real distance_then(start = 1, fixed = true);
   discrete Real shift(start = 1, fixed = true), heard_hz(start = 1, fixed = true), bands_sum(start = 1, fixed = true), all_pa2(start = 0, fixed = true), ear_pa2(start = 0, fixed = true), low_pa2(start = 0, fixed = true);
   discrete Real band_share[bands](each start = 0, each fixed = true), band_pa2[bands](each start = 0, each fixed = true), air_half[3](each start = 1, each fixed = true);
   Real smooth_pa(start = 0, fixed = true), smooth_low_pa(start = 0, fixed = true), smooth_ear_pa(start = 0, fixed = true);
-algorithm
-  when sample(0, step_s) then
-    newest := if pre(newest) >= places then 1 else pre(newest) + 1;
-    filled := min(places, pre(filled) + 1);
-    for k in 1:places loop
-      kept_m[k] := if k == newest then distance_m else pre(kept_m[k]);
-      kept_pa2[k] := if k == newest then sent_pa2 else pre(kept_pa2[k]);
-    end for;
-    travel := LunCo.Acoustics.travelTime(kept_m, newest, filled, step_s, sound_mps);
-    // Before the start there is nothing to hear. Sound that travels longer than is kept is the oldest that is.
-    sent_then := if filled < places and travel > (filled - 1)*step_s then 0 else LunCo.Acoustics.past(kept_pa2, newest, filled, travel/step_s);
-    distance_then := max(1, LunCo.Acoustics.past(kept_m, newest, filled, travel/step_s));
-    // The step before that moment gives the speed at which the source closed in.
-    shift := 1/max(0.3, 1 - (if filled < 5 or travel < step_s then 0 else (distance_then - LunCo.Acoustics.past(kept_m, newest, filled, travel/step_s - 1))/step_s/sound_mps));
-    heard_hz := max(0.1, peak_hz)*shift;
-    air_half := LunCo.Atmosphere.standardAtmosphere1976(min(119000, max(0, origin_height_m + 0.5*(place_y_m + listener_y_m))));
-    bands_sum := 0;
-    for k in 1:bands loop
-      band_share[k] := LunCo.Acoustics.octaveShare(band_hz[k]/heard_hz);
-      bands_sum := bands_sum + band_share[k];
-    end for;
-    all_pa2 := 0;
-    ear_pa2 := 0;
-    for k in 1:bands loop
-      // Below 1 Pa the path between molecules is longer than most waves here: no sound passes.
-      band_pa2[k] := min(1, max(0, air_half[2] - 1)/100)*sent_then/distance_then^2*band_share[k]/bands_sum
-        *10^((ground_db - distance_then*LunCo.Acoustics.airAbsorption(band_hz[k], air_half[1], air_half[2], humidity))/10);
-      all_pa2 := all_pa2 + band_pa2[k];
-      ear_pa2 := ear_pa2 + band_pa2[k]*10^(ear_db[k]/10);
-    end for;
-    low_pa2 := band_pa2[1] + band_pa2[2] + band_pa2[3] + band_pa2[4];
-  end when;
 equation
+  when sample(0, step_s) then
+    now_at = if pre(now_at) > 5*places - 0.5 then 1 else pre(now_at) + 1;
+    filled = min(9, pre(filled) + 1);
+    vx = if pre(filled) < 1 then 0 else (place_x_m - pre(was_x))/step_s;
+    vy = if pre(filled) < 1 then 0 else (place_y_m - pre(was_y))/step_s;
+    vz = if pre(filled) < 1 then 0 else (place_z_m - pre(was_z))/step_s;
+    wake_kgs = if length_m > 0 then body_push*0.5*air_there[3]*sqrt(vx^2 + vy^2 + vz^2)*drag_m2 else 0;
+    was_x = place_x_m;
+    was_y = place_y_m;
+    was_z = place_z_m;
+    // What was sent since the last step arrives between the arrivals of its two ends, whichever comes first.
+    travel = distance_m/sound_mps/step_s;
+    from = max(0, min(travel, pre(travel) - 1));
+    // The first step has no start: what it sent is spread so thin that nothing of it is heard.
+    to = if filled < 1.5 then 1e6 else max(max(travel, pre(travel) - 1), from + 1e-3);
+    sum_push = part_1.push_now + part_2.push_now + part_3.push_now + part_4.push_now + part_5.push_now;
+    sum_noise = part_1.noise_now + part_2.noise_now + part_3.noise_now + part_4.noise_now + part_5.noise_now;
+    sum_time = part_1.sent_now + part_2.sent_now + part_3.sent_now + part_4.sent_now + part_5.sent_now;
+    sum_way = part_1.way_now + part_2.way_now + part_3.way_now + part_4.way_now + part_5.way_now;
+    wave = if pre(filled) < 3 then 0 else ground_gain*carried*(sum_push - pre(sum_push))/(4*pi*step_s);
+  end when;
+  // Loudness and tones, from what the block above has added up.
+  when sample(0, step_s) then
+    // Seconds sent for each second heard is how much higher the sound is.
+    shift = if sum_time > 0.01 then max(0.3, min(3.3, sum_time)) else 1;
+    distance_then = if sum_time > 0.01 then max(1, sum_way/sum_time) else max(1, distance_m);
+    heard_hz = max(0.1, peak_hz)*shift;
+    air_half = LunCo.Atmosphere.standardAtmosphere1976(min(119000, max(0, origin_height_m + 0.5*(place_y_m + listener_y_m))));
+    for k in 1:bands loop
+      band_share[k] = LunCo.Acoustics.octaveShare(band_hz[k]/heard_hz);
+      // Below 1 Pa the path between molecules is longer than most waves here: no sound passes.
+      band_pa2[k] = min(1, max(0, air_half[2] - 1)/100)*sum_noise*band_share[k]/bands_sum
+        *10^((ground_db - distance_then*LunCo.Acoustics.airAbsorption(band_hz[k], air_half[1], air_half[2], humidity))/10);
+    end for;
+    bands_sum = sum(band_share[k] for k in 1:bands);
+    all_pa2 = sum(band_pa2[k] for k in 1:bands);
+    ear_pa2 = sum(band_pa2[k]*10^(ear_db[k]/10) for k in 1:bands);
+    low_pa2 = band_pa2[1] + band_pa2[2] + band_pa2[3] + band_pa2[4];
+  end when;
   air_there = LunCo.Atmosphere.standardAtmosphere1976(min(119000, max(0, origin_height_m + place_y_m)));
   air_here = LunCo.Atmosphere.standardAtmosphere1976(min(119000, max(0, origin_height_m + listener_y_m)));
   sound_there = sqrt(1.4*air_there[2]/air_there[3]);
@@ -112,8 +145,15 @@ equation
   turned = max(quietest_db, -3*((angle - loudest_deg)/(0.5*lobe_deg))^2);
   // Intensity times density and speed of sound at the listener: no air there, no pressure.
   sent_pa2 = power_w/(4*pi)*10^(turned/10)/mean_share*air_here[3]*sound_here;
-  travel_s = travel;
+  travel_s = distance_then/sound_mps;
   pitch = shift;
+  // As with the noise, thin air takes up less of the push. On the way down into denser air the pressure of a wave grows
+  // with the root of density times speed of sound.
+  flow_kgs = gas_push*max(0, thrust_n)/exhaust_mps*air_there[3]/1.225;
+  along = length_m*abs(dx*nose_x + dy*nose_y + dz*nose_z)/(distance_m*max(1e-9, sqrt(nose_x^2 + nose_y^2 + nose_z^2)))/sound_mps;
+  carried = min(1, max(0, air_here[2] - 1)/100)*sqrt(air_here[3]*sound_here/max(1e-9, air_there[3]*sound_there));
+  wave_pa = wave;
+  shaking_pa = sqrt(smooth_low_pa^2 + wave^2);
   // Between two steps the levels glide.
   der(smooth_pa) = (sqrt(all_pa2) - smooth_pa)/(0.5*step_s);
   der(smooth_low_pa) = (sqrt(low_pa2) - smooth_low_pa)/(0.5*step_s);
