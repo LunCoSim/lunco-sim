@@ -108,6 +108,8 @@ impl AssetLoader for RhaiSourceLoader {
     ) -> Result<Self::Asset, Self::Error> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
+        // The reader doubles its buffer as it fills, and the asset keeps the text.
+        bytes.shrink_to_fit();
         let text = String::from_utf8(bytes)?;
         let importer = canonical_asset_id(load_context.path());
         let dependencies = load_import_dependencies(&text, load_context).await?;

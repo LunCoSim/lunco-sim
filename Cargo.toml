@@ -394,20 +394,20 @@ lunco-web = { path = "crates/lunco-web" }
 libm = "0.2.16"
 
 # The Modelica compiler, editor, and runtime share one revision of upstream Rumoca.
-rumoca-core = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-ir-ast = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-ir-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-eval-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-ir-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-phase-parse = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-compile = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-sim = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
+rumoca-core = { git = "https://github.com/CogniPilot/rumoca", rev = "00091814889593effd0e65834a902b13b9bbd3be" }
+rumoca-ir-ast = { git = "https://github.com/CogniPilot/rumoca", rev = "00091814889593effd0e65834a902b13b9bbd3be" }
+rumoca-ir-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "00091814889593effd0e65834a902b13b9bbd3be" }
+rumoca-eval-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "00091814889593effd0e65834a902b13b9bbd3be" }
+rumoca-ir-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "00091814889593effd0e65834a902b13b9bbd3be" }
+rumoca-phase-parse = { git = "https://github.com/CogniPilot/rumoca", rev = "00091814889593effd0e65834a902b13b9bbd3be" }
+rumoca-compile = { git = "https://github.com/CogniPilot/rumoca", rev = "00091814889593effd0e65834a902b13b9bbd3be" }
+rumoca-sim = { git = "https://github.com/CogniPilot/rumoca", rev = "00091814889593effd0e65834a902b13b9bbd3be" }
 # Structural diagnostics need rumoca-sim's analysis API but not its native solver backends.
-rumoca-solver = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-tool-build-info = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-tool-fmt = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
-rumoca-tool-lint = { git = "https://github.com/CogniPilot/rumoca", rev = "19543773b2ea8dab6fc63d4404c8e2d2868037e0" }
+rumoca-solver = { git = "https://github.com/CogniPilot/rumoca", rev = "00091814889593effd0e65834a902b13b9bbd3be" }
+rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "00091814889593effd0e65834a902b13b9bbd3be" }
+rumoca-tool-build-info = { git = "https://github.com/CogniPilot/rumoca", rev = "00091814889593effd0e65834a902b13b9bbd3be" }
+rumoca-tool-fmt = { git = "https://github.com/CogniPilot/rumoca", rev = "00091814889593effd0e65834a902b13b9bbd3be" }
+rumoca-tool-lint = { git = "https://github.com/CogniPilot/rumoca", rev = "00091814889593effd0e65834a902b13b9bbd3be" }
 
 # Centralised here so version drift across crates is visible in one
 # place. Each crate opts in via `dep = { workspace = true }`.

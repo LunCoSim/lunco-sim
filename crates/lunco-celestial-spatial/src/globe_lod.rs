@@ -611,7 +611,6 @@ pub(crate) struct GlobeHandoff {
     pub collar_m: f64,
     collar_widths: [f64; 4],
     edge_segments: usize,
-    collar_mesh: Arc<Mesh>,
     collar_geometry: Arc<GlobeSurfaceGeometry>,
     terrain_source: Option<Entity>,
     source_key: u64,
@@ -730,7 +729,6 @@ impl GlobeHandoff {
             edge_segments,
             collar_radial_segments(collar_m, posting_m)?,
         )?);
-        let collar_mesh = Arc::new((*collar_geometry).clone().into_render_mesh());
         Ok(Self {
             dir,
             east,
@@ -741,7 +739,6 @@ impl GlobeHandoff {
             collar_m,
             collar_widths,
             edge_segments,
-            collar_mesh,
             collar_geometry,
             terrain_source: None,
             source_key: oracle.surface_key()
@@ -814,7 +811,6 @@ impl GlobeHandoff {
             edge_segments,
             8,
         )?);
-        let collar_mesh = Arc::new((*collar_geometry).clone().into_render_mesh());
         Ok(Self {
             dir,
             east,
@@ -825,7 +821,6 @@ impl GlobeHandoff {
             collar_m,
             collar_widths,
             edge_segments,
-            collar_mesh,
             collar_geometry,
             terrain_source: None,
             source_key: render_radius_m.to_bits() ^ half_extent.to_bits().rotate_left(17),
@@ -846,10 +841,6 @@ impl GlobeHandoff {
 
     pub(crate) fn collar_geometry(&self) -> Arc<GlobeSurfaceGeometry> {
         self.collar_geometry.clone()
-    }
-
-    fn collar_mesh(&self) -> &Mesh {
-        self.collar_mesh.as_ref()
     }
 
     pub(crate) fn set_terrain_source(&mut self, source: Option<Entity>) {
@@ -1619,7 +1610,7 @@ pub(crate) fn update_globe_lod(
             if geometry_handoff_changed && let Some(handoff) = handoff {
                 let center = handoff.dir * handoff.radius_m;
                 let (cell, local) = sg_grid.translation_to_grid(center);
-                let mesh = meshes.add(handoff.collar_mesh().clone());
+                let mesh = meshes.add(handoff.collar_geometry.to_render_mesh());
                 let local_to_body = DMat3::from_cols(handoff.east, handoff.dir, -handoff.north);
                 let local_rotation = DQuat::from_mat3(&local_to_body).as_quat();
                 let mut collar = commands.spawn((
