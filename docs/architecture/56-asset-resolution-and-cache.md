@@ -478,11 +478,14 @@ finishes. Open Twin manifests use the same worker boundary. Independent scans
 can overlap; their typed registry results commit in discovery order, and
 `TwinClosed` discards any pending result owned by that root.
 
-**The app requests declared network assets only after an explicit user action,
-except entries with `auto = true`, an `https` address and a pinned `sha256`.**
-Those download when the Twin opens. Any other missing Twin
-dataset is presented at Twin open in a consent window with an explicit
-selection; the same request remains available in Settings ▸ Data & libraries,
+**A download starts without a user action only if its bytes can be verified: every
+missing file has an `https` address and a pinned `sha256`.** The files that the open
+scene needs then download by themselves, and so do entries with `auto = true`. Files that
+are already on this computer and not prepared are prepared, also at the next start.
+The application policy `assets.provision.start` makes this selection; see
+[what starts by itself](asset-processing.md#what-starts-by-itself). The provisioning window
+shows the progress. Required data without a checksum waits there for a request, like
+failed and cancelled work. Any other dataset stays optional; its request remains available in Settings ▸ Data & libraries,
 the Twin inspector, and the Files section's Twin assets rows. Those rows are a
 read-only projection of the registry: Download, Retry, and Cancel emit the
 typed dataset commands, while progress, processing, integrity failure, and
@@ -516,6 +519,7 @@ network behavior.
 | bounded HTTP requests and representation-safe streaming | `lunco-assets-transport` |
 | one-source integrity, extraction and atomic installation | `lunco-assets-download` |
 | acquisition/preparation selection and priority | application `assets.provision.plan` Rhai policy |
+| what starts without a request | application `assets.provision.start` Rhai policy |
 | per-transaction network/cache/replacement/backup decision | captured application `assets.download.prepare` Rhai policy |
 | decode, raster math, external glTF processing, and baked sidecars | `lunco-assets-processing` |
 | Bevy worker lifecycle and CLI composition | `lunco-assets` |

@@ -122,7 +122,6 @@ fn required_missing(
         &entry.scope == scope
             && requirements.is_some_and(|requirements| requirements.requires(&entry.id))
             && !entry.available()
-            && entry.state.needs_request()
     })
 }
 

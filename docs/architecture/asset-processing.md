@@ -83,8 +83,8 @@ the Twin carries it as authored content. The runtime follows that same route
 for the artifact's `twin://` address and does not inspect other copies.
 
 An entry with `auto = true`, an HTTPS `url` and a 64-character `sha256` is
-downloaded as soon as its manifest's scope is ready, so fonts and similar assets
-arrive without a request. A shared artifact is then loadable at its `lunco://`
+downloaded as soon as its manifest's scope is ready, also if no scene needs it, so fonts and
+similar assets arrive without a request. A shared artifact is then loadable at its `lunco://`
 address and is reloaded there when it arrives.
 
 `source` is the entry's primary download. `pipeline.sources.<id>` declares
@@ -652,8 +652,23 @@ Recommendations do not define scene requirements. The prompt shows
 required data. Settings includes required, built-in, recommended and optional
 rows. Closing the prompt keeps a missing scene paused, and the loading notice
 then names the missing data under **Scene data** instead of the scene load. Required consent has
-no persistent suppression setting. Scene requirements wait for an explicit
-request or an existing operation for the same dataset.
+no persistent suppression setting.
+
+### What starts by itself
+
+`lunco-assets` asks the application policy `assets.provision.start` which idle datasets
+start without a request, each time the registry or the scene's requirements change. A row
+gives `id`, `scope`, `group`, `auto`, `required_for_scene`, `downloaded` (all sources are on
+this computer and only the preparation is left) and `verifiable` (each missing source has an
+HTTPS address and a checksum). The policy returns dataset IDs. `dataset_start.rhai` selects
+what is downloaded, and what is verifiable and either required or `auto`.
+
+Only a dataset in state `missing` is offered. Failed and cancelled work waits for the user, so a
+download that cannot succeed does not repeat. The host refuses a selected download that is
+not verifiable. Each selected ID becomes a `RequestDataset`, with the usual plan, limits and
+progress. A scene test run with `--datasets` uses the same path; without it the run ends and
+names the missing data. Tests: `test_download_policies.rhai`, the scene
+`runtime_dataset/runner.usda`.
 
 Runtime dependencies use this same scene lease and registry. Actual Rhai
 scenario and tool-library consumers traverse their loaded source/import graph
