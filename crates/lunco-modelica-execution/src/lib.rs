@@ -182,6 +182,8 @@ impl Plugin for ModelicaExecutionPlugin {
 
         app.init_resource::<lunco_modelica_runtime::ModelicaWorkerFailure>();
         app.add_message::<ModelicaSessionStarted>();
+        app.add_message::<lunco_modelica_runtime::ModelicaTakeOverFinished>()
+            .init_scene_resource::<Messages<lunco_modelica_runtime::ModelicaTakeOverFinished>>();
         app.init_resource::<lunco_modelica_runtime::ModelicaStepDiagnostics>();
         app.init_scene_resource::<health::ModelicaHealthWindow>()
             .init_scene_resource::<lunco_core_runtime::ModelicaHealthSnapshot>()

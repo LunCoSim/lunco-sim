@@ -59,6 +59,7 @@ mod datasets;
 mod initialization;
 mod interfaces;
 mod preparations;
+pub mod program_models;
 mod raster_asset;
 pub use initialization::{
     CoupledInitialization, CoupledInitializationPhase, CoupledInitializationReceipt,
@@ -794,6 +795,7 @@ fn reset_standalone_modelica_projection(
                 SimComponent,
                 UsdInputDefaults,
                 UsdProgramParameters,
+                program_models::ProgramModels,
                 DeclaredOutputPorts,
                 UsdModelicaSchedule,
                 ModelicaSignalLayout,
@@ -2064,12 +2066,47 @@ fn process_usd_cosim_prim_read(
         commands
             .entity(entity)
             .try_insert(UsdProgramParameters(program_parameters));
+        let handle: Handle<ModelicaSource> = asset_server.load(source_load_path.clone());
+        let asset_path = lunco_assets_core::asset_path::anchor_of(&source_load_path);
+        let class = lunco_usd_bevy_core::program::modelica_source_ref(reader, sdf_path)
+            .map(|reference| reference.sub_identifier)
+            .map_err(|issue| format!("{}: {}", issue.property, issue.message));
+        let models = program_models::read(
+            reader,
+            sdf_path,
+            (
+                handle.clone(),
+                asset_path.clone(),
+                class.clone().ok().flatten(),
+            ),
+            |source| {
+                let path = lunco_usd_bevy_stage::asset::resolve_stage_asset_path(
+                    asset_server,
+                    prim_path.stage_handle.id(),
+                    source,
+                    roots,
+                    prepared,
+                )
+                .map_err(|error| format!("invalid model source: {error}"))?;
+                Ok((
+                    asset_server.load(path.clone()),
+                    lunco_assets_core::asset_path::anchor_of(&path),
+                ))
+            },
+        );
+        let class = match models {
+            Ok(models) => {
+                if let Some(models) = models {
+                    commands.entity(entity).try_insert(models);
+                }
+                class
+            }
+            Err(error) => class.and(Err(error)),
+        };
         commands.entity(entity).try_insert(PendingModelicaSource {
-            handle: asset_server.load(source_load_path.clone()),
-            asset_path: lunco_assets_core::asset_path::anchor_of(&source_load_path),
-            class: lunco_usd_bevy_core::program::modelica_source_ref(reader, sdf_path)
-                .map(|reference| reference.sub_identifier)
-                .map_err(|issue| format!("{}: {}", issue.property, issue.message)),
+            handle,
+            asset_path,
+            class,
             session_id: 0,
             resume_after_compile: true,
         });
@@ -2188,7 +2225,8 @@ fn validate_usd_modelica_port_contracts(
     mut notices: MessageWriter<lunco_modelica_runtime::ModelicaNotice>,
 ) {
     for (entity, contract, mut model, variables, validated, resolved) in &mut q {
-        if model.is_compiling || !model.is_compiled {
+        // `program_models` checks a model before it takes over.
+        if model.is_compiling || !model.is_compiled || model.take_over.is_some() {
             continue;
         }
         if validated.is_some_and(|state| state.session_id == model.session_id) {
@@ -2458,6 +2496,7 @@ fn dispatch_admitted_modelica_sources(
                         authored_bindings,
                         initial_inputs,
                         initial_state_values,
+                        take_over_at: None,
                         live_solver,
                     })
                     .err()
@@ -2841,6 +2880,7 @@ pub(crate) fn request_modelica_parameter_recompile(
             &mut ModelicaModel,
             &mut ModelicaVariables,
             &mut SimComponent,
+            Option<&mut program_models::ProgramModels>,
         ),
         (
             Changed<lunco_core::ModelStateRevision>,
@@ -2850,7 +2890,9 @@ pub(crate) fn request_modelica_parameter_recompile(
         ),
     >,
 ) {
-    for (entity, defaults, program_parameters, mut model, mut variables, mut component) in &mut q {
+    for (entity, defaults, program_parameters, mut model, mut variables, mut component, models) in
+        &mut q
+    {
         let parameter_changed = defaults
             .into_iter()
             .flat_map(|d| &d.0)
@@ -2868,7 +2910,14 @@ pub(crate) fn request_modelica_parameter_recompile(
 
         let session_id = model.session_id.checked_add(1).unwrap_or(1);
         let resume_after_compile = !model.paused;
-        let asset_path = model.source_uri.clone();
+        // A rebuild starts the program from its beginning, on its own model.
+        let (asset_path, class) = match models {
+            Some(mut models) => {
+                model.take_over = None;
+                models.restart()
+            }
+            None => (model.source_uri.clone(), Some(model.model_name.clone())),
+        };
         let load_path =
             match lunco_assets_core::asset_path::load_asset_path(&asset_path, None, None, None) {
                 Ok(path) => path,
@@ -2909,7 +2958,7 @@ pub(crate) fn request_modelica_parameter_recompile(
         commands.entity(entity).try_insert(PendingModelicaSource {
             handle: asset_server.load(load_path),
             asset_path,
-            class: Ok(Some(model.model_name.clone())),
+            class: Ok(class),
             session_id,
             resume_after_compile,
         });
@@ -3136,6 +3185,7 @@ impl Plugin for UsdSimCosimPlugin {
         app.init_scene_resource::<preparations::ModelicaPreparations>();
         #[cfg(not(target_arch = "wasm32"))]
         app.init_scene_resource::<SceneModelicaSourceLoads>();
+        program_models::register(app);
         app.add_observer(interfaces::cancel_removed_interface);
         app.add_observer(interfaces::cancel_removed_source::<PendingModelicaSource>);
         app.add_observer(interfaces::cancel_removed_source::<GeneratedModelicaSource>);
@@ -3468,6 +3518,7 @@ impl Plugin for UsdSimCosimPlugin {
                 lunco_core_runtime::SimulationCompletions,
                 (
                     preparations::pump.run_if(preparations::pump_needed),
+                    program_models::exchange.run_if(program_models::exchange_needed),
                     validate_usd_modelica_port_contracts,
                     sync::sync_modelica_outputs,
                     interfaces::receive_interfaces
@@ -3521,6 +3572,7 @@ impl Plugin for UsdSimCosimPlugin {
                 interfaces::invalidate_changed_source_assets
                     .run_if(bevy::ecs::schedule::common_conditions::on_message::<AssetEvent<ModelicaSource>>),
                 interfaces::submit_interfaces.run_if(interfaces::interface_submission_needed),
+                program_models::prepare.run_if(program_models::preparation_needed),
                 initialization::dispatch
                     .run_if(initialization::dispatch_needed)
                     .run_if(not(resource_exists::<SceneLoadInFlight>)),

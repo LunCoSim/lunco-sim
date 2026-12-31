@@ -713,6 +713,19 @@ pub fn spawn_modelica_requests(
             continue;
         }
 
+        if model.take_over.is_some() {
+            coupling_held |= shared_clock_participant;
+        }
+        // The running model finishes the tick of its selection; a tick that
+        // waits for no model may also pass while its successor starts.
+        if matches!(
+            model.take_over,
+            Some(lunco_modelica_runtime::ModelicaTakeOver::Started { .. })
+        ) {
+            live_models += 1;
+            continue;
+        }
+
         if model.is_stepping
             && (model.in_flight_step.is_some() || (!model.paused && model.is_compiled))
         {
@@ -1007,6 +1020,7 @@ pub fn handle_modelica_responses(
     // installation; retained state stays owned by shared telemetry.
     mut session_starts: MessageWriter<ModelicaSessionStarted>,
     source_context: (
+        MessageWriter<lunco_modelica_runtime::ModelicaTakeOverFinished>,
         ResMut<ModelicaResponseBacklog>,
         Option<ResMut<lunco_core_runtime::AsyncWorkAdmission>>,
         Option<ResMut<lunco_modelica_source_roots::SourceRootRegistry>>,
@@ -1017,7 +1031,8 @@ pub fn handle_modelica_responses(
     coupling: Option<ResMut<lunco_core_runtime::SimulationBarrier>>,
     faults: Option<ResMut<lunco_core::RuntimeFaults>>,
 ) {
-    let (mut response_backlog, mut admission, source_roots, authoring) = source_context;
+    let (mut take_overs, mut response_backlog, mut admission, source_roots, authoring) =
+        source_context;
     let replication =
         lunco_core_session::current_replication_owner(connection.as_deref(), replica.as_deref());
     let mut compile_states = compile_states;
@@ -1749,6 +1764,32 @@ pub fn handle_modelica_responses(
             // Compile results also pass the source-generation check above;
             // step-transaction failures below clear the snapshot before this
             // system returns. Failures cannot leave facts for a dead stepper.
+            let take_over = if lifecycle_result {
+                model.take_over.take()
+            } else {
+                None
+            };
+            if take_over.is_some()
+                && let Some(error) = result.error.take()
+            {
+                // The worker still runs the previous model, under this session.
+                take_overs.write(lunco_modelica_runtime::ModelicaTakeOverFinished {
+                    entity: result.entity,
+                    result: Err(error),
+                });
+                continue;
+            }
+            let taken_over = take_over.is_some();
+            if let Some(lunco_modelica_runtime::ModelicaTakeOver::Started {
+                model_name,
+                source_uri,
+            }) = take_over
+            {
+                model.model_name = model_name;
+                model.source_uri = source_uri;
+                model.resume_after_compile = !model.paused;
+            }
+
             if result.error.is_some() {
                 model.live_solver_snapshot = None;
                 model.checked_interface = None;
@@ -1855,7 +1896,11 @@ pub fn handle_modelica_responses(
                     diagnostics.begin_session(result.entity, result.session_id);
                 }
                 model.in_flight_step = None;
-                model.pending_step_inputs = None;
+                // A take-over happens at a communication point: the input
+                // sample latched there belongs to the interval that follows.
+                if !taken_over {
+                    model.pending_step_inputs = None;
+                }
                 model.last_accepted_step = None;
                 model.next_step_id = 1;
                 None
@@ -2136,7 +2181,9 @@ pub fn handle_modelica_responses(
                     model.inputs.entry(name).or_insert(val);
                 }
 
-                model.clear_clock();
+                if !taken_over {
+                    model.clear_clock();
+                }
 
                 info!(
                     "[Modelica] lifecycle state for `{}`: compiled={} compiling={} stepping={} paused={}",
@@ -2283,10 +2330,17 @@ pub fn handle_modelica_responses(
                 && result.error.is_none()
                 && model.is_compiled
             {
-                session_starts.write(ModelicaSessionStarted {
-                    entity: result.entity,
-                    session_id: model.session_id,
-                });
+                if taken_over {
+                    take_overs.write(lunco_modelica_runtime::ModelicaTakeOverFinished {
+                        entity: result.entity,
+                        result: Ok(()),
+                    });
+                } else {
+                    session_starts.write(ModelicaSessionStarted {
+                        entity: result.entity,
+                        session_id: model.session_id,
+                    });
+                }
             }
         } else if lifecycle_result {
             warn!(
@@ -2368,6 +2422,7 @@ pub fn handle_modelica_responses(
             *result_admission == ModelResultAdmission::BeforeNextStep
                 && shared_clock_participant
                 && (model.in_flight_step.is_some()
+                    || model.take_over.is_some()
                     || (!model.paused && model.is_compiled && model.is_stepping))
         });
         if faults
@@ -2389,6 +2444,7 @@ mod compile_fault_tests {
         let mut app = App::new();
         app.add_message::<ModelicaNotice>()
             .add_message::<ModelicaSessionStarted>()
+            .add_message::<lunco_modelica_runtime::ModelicaTakeOverFinished>()
             .init_resource::<SimulationBarrier>()
             .init_resource::<SimTick>()
             .init_resource::<CosimLag>()
@@ -2491,6 +2547,7 @@ mod compile_fault_tests {
         let mut app = App::new();
         app.add_message::<ModelicaNotice>()
             .add_message::<ModelicaSessionStarted>()
+            .add_message::<lunco_modelica_runtime::ModelicaTakeOverFinished>()
             .init_resource::<lunco_core_runtime::SimulationBarrier>()
             .init_resource::<ModelicaResponseBacklog>()
             .init_resource::<lunco_core_runtime::SimulationTimeline>()
@@ -2693,6 +2750,7 @@ mod compile_fault_tests {
             app.add_message::<ModelicaNotice>()
                 .add_message::<CompileRequested>()
                 .add_message::<ModelicaSessionStarted>()
+                .add_message::<lunco_modelica_runtime::ModelicaTakeOverFinished>()
                 .init_resource::<lunco_modelica_runtime::ModelicaWorkerFailure>()
                 .init_resource::<lunco_core::RuntimeFaults>()
                 .init_resource::<lunco_doc_bevy::DocumentDiagnostics>()
@@ -2820,6 +2878,7 @@ mod compile_fault_tests {
         let mut app = App::new();
         app.add_message::<ModelicaNotice>()
             .add_message::<ModelicaSessionStarted>()
+            .add_message::<lunco_modelica_runtime::ModelicaTakeOverFinished>()
             .init_resource::<lunco_core::RuntimeFaults>()
             .init_resource::<ModelicaResponseBacklog>()
             .init_resource::<ModelResultAdmission>()
@@ -2912,6 +2971,7 @@ mod compile_fault_tests {
         let mut app = App::new();
         app.add_message::<ModelicaNotice>()
             .add_message::<ModelicaSessionStarted>()
+            .add_message::<lunco_modelica_runtime::ModelicaTakeOverFinished>()
             .init_resource::<lunco_doc_bevy::DocumentDiagnostics>()
             .init_resource::<ModelicaResponseBacklog>()
             .init_resource::<lunco_core_runtime::SimulationTimeline>()
@@ -3148,6 +3208,7 @@ mod compile_fault_tests {
         let mut app = App::new();
         app.add_message::<ModelicaNotice>()
             .add_message::<ModelicaSessionStarted>()
+            .add_message::<lunco_modelica_runtime::ModelicaTakeOverFinished>()
             .init_resource::<ModelicaResponseBacklog>()
             .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .init_resource::<ModelResultAdmission>()
@@ -3248,6 +3309,7 @@ mod compile_fault_tests {
         let mut app = App::new();
         app.add_message::<ModelicaNotice>()
             .add_message::<ModelicaSessionStarted>()
+            .add_message::<lunco_modelica_runtime::ModelicaTakeOverFinished>()
             .init_resource::<ModelicaResponseBacklog>()
             .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .init_resource::<ModelResultAdmission>()
@@ -3373,6 +3435,7 @@ mod compile_fault_tests {
         let mut app = App::new();
         app.add_message::<ModelicaNotice>()
             .add_message::<ModelicaSessionStarted>()
+            .add_message::<lunco_modelica_runtime::ModelicaTakeOverFinished>()
             .init_resource::<lunco_core_runtime::SimulationBarrierParticipants>()
             .init_resource::<lunco_core_runtime::SimulationBarrier>()
             .init_resource::<lunco_core::RuntimeFaults>()
@@ -3462,6 +3525,7 @@ mod compile_fault_tests {
             .add_message::<CompileRequested>()
             .add_message::<ModelicaNotice>()
             .add_message::<ModelicaSessionStarted>()
+            .add_message::<lunco_modelica_runtime::ModelicaTakeOverFinished>()
             .init_resource::<lunco_doc_bevy::DocumentDiagnostics>()
             .init_resource::<lunco_core_runtime::SimulationBarrierParticipants>()
             .init_resource::<lunco_core_runtime::SimulationBarrier>()
@@ -3632,6 +3696,7 @@ mod document_runtime_owner_tests {
         let mut app = App::new();
         app.add_message::<ModelicaNotice>()
             .add_message::<ModelicaSessionStarted>()
+            .add_message::<lunco_modelica_runtime::ModelicaTakeOverFinished>()
             .add_observer(on_remove_modelica)
             .add_observer(retire_closed_twin_models)
             .init_resource::<ModelicaResponseBacklog>()

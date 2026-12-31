@@ -1254,6 +1254,12 @@ fn post_command_or_queue(cmd: ModelicaCommand) {
 /// was.
 fn route_command(cmd: &ModelicaCommand) -> usize {
     let (entity, source_bytes) = match cmd {
+        // The model it takes over from runs there.
+        ModelicaCommand::Compile {
+            entity,
+            take_over_at: Some(_),
+            ..
+        } => return pool().lock_or_recover().models.of(*entity),
         ModelicaCommand::PrepareInterface {
             entity,
             source,
@@ -1841,6 +1847,7 @@ pub fn __lc_test_dispatch_compile(model_name: &str, source: &str) {
         expected_library_revision: None,
         initial_inputs: Vec::new(),
         initial_state_values: None,
+        take_over_at: None,
         // A transport smoke-test compile drives no predicted body.
         live_solver: Default::default(),
     };

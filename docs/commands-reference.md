@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §4 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**483 commands** across **65** crates. All documented.
+**485 commands** across **66** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -122,6 +122,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-usd-bevy-camera`](#lunco-usd-bevy-camera) (6 commands)
 - [`lunco-usd-bevy-runtime-core`](#lunco-usd-bevy-runtime-core) (6 commands)
 - [`lunco-usd-core`](#lunco-usd-core) (13 commands)
+- [`lunco-usd-sim-cosim`](#lunco-usd-sim-cosim) (2 commands)
 - [`lunco-usd-viewport-core`](#lunco-usd-viewport-core) (18 commands)
 - [`lunco-viz`](#lunco-viz) (9 commands)
 - [`lunco-workbench-browser`](#lunco-workbench-browser) (2 commands)
@@ -4865,6 +4866,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `translation` | `[f64 ; 3]` |  Target translation in the active physics frame. |
 | `rotation` | `[f64 ; 4]` |  Target orientation in the active physics frame, `[x, y, z, w]`. |
 | `intent` | `EditIntent` |  Interactive (default) changes only the live pose; Persistent authors the accepted pose. |
+| `cut` | `bool` |  The entity jumps to this pose, as at a camera cut: no movement from the old pose is drawn. |
 
 #### `UpdateBodyDrag`
 
@@ -5639,6 +5641,39 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `path` | `String` |  Absolute file path, `file://` URI, or registered asset address such as  `twin://…`, ending in `.usda` or `.usd`. A `lunco://` address must name  a file that exists. |
 | `text` | `String` |  The whole layer as USDA text. |
+
+### `lunco-usd-sim-cosim` <a id="lunco-usd-sim-cosim"></a>
+
+#### `SelectProgramModel`
+
+ Change a Modelica program to another of its authored models while the scene
+ runs. The models share their ports and the authored shared state, which
+ passes unchanged. The change takes place after the current tick; the scene
+ reports `PROGRAM_MODEL_CHANGED`, or `PROGRAM_MODEL_REFUSED` with the reason.
+
+ An accepted command says that the change was requested; whether the model fits
+ is known when it takes over. Without `pin` the command is refused while
+ another model is pinned, and before the running model has had its minimum
+ time.
+
+- *defined in:* `crates/lunco-usd-sim-cosim/src/program_models.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `target` | `Entity` |  The program prim's entity. |
+| `model` | `String` |  Name of the model: that of its child prim, or the program's own. |
+| `pin` | `bool` |  Keep this model until `UnpinProgramModel`. For a person's choice. |
+
+#### `UnpinProgramModel`
+
+ Let policy select the model of a program again after a pinned
+ `SelectProgramModel`. The running model stays until it does.
+
+- *defined in:* `crates/lunco-usd-sim-cosim/src/program_models.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `target` | `Entity` |  The program prim's entity. |
 
 ### `lunco-usd-viewport-core` <a id="lunco-usd-viewport-core"></a>
 

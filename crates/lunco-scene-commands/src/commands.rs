@@ -857,6 +857,7 @@ pub(crate) fn on_move_entity_command(
             target,
             translation: Some(cmd.translation),
             rotation: None,
+            cut: false,
         },
         cmd.intent,
         "Move entity",
@@ -930,6 +931,7 @@ pub(crate) fn on_rotate_entity_command(
             target,
             translation: None,
             rotation: Some(cmd.rotation),
+            cut: false,
         },
         cmd.intent,
         "Rotate entity",
@@ -992,6 +994,7 @@ pub(crate) fn on_rotate_entity_local_command(
                 target,
                 position: None,
                 rotation: Some(rotation),
+                cut: false,
             });
         }
         Ok(Ack::default())
@@ -1131,6 +1134,8 @@ struct RuntimePoseInput {
     target: Entity,
     translation: Option<[f64; 3]>,
     rotation: Option<[f64; 4]>,
+    /// No movement from the old pose is drawn.
+    cut: bool,
 }
 
 /// A validated live pose in native storage coordinates, shared by single and
@@ -1152,6 +1157,8 @@ pub(crate) struct PreparedRuntimePose {
     linear_velocity: Option<Vec3>,
     angular_velocity: Option<Vec3>,
     kinematic: Option<JustMovedKinematic>,
+    /// No movement from the old pose is drawn.
+    cut: bool,
 }
 
 #[derive(SystemParam)]
@@ -1296,6 +1303,7 @@ impl RuntimePosePreparation<'_, '_> {
             linear_velocity,
             angular_velocity,
             kinematic,
+            cut: input.cut,
         })
     }
 }
@@ -1388,6 +1396,7 @@ impl PreparedRuntimePose {
                 target: self.target,
                 position: self.translation.map(|translation| (translation, cell)),
                 rotation: self.rotation,
+                cut: self.cut,
             });
         }
     }
@@ -1403,6 +1412,8 @@ pub struct RuntimePoseApplied {
     /// The new translation with the grid cell it is in.
     pub position: Option<(Vec3, Option<CellCoord>)>,
     pub rotation: Option<Quat>,
+    /// No movement from the old pose is drawn.
+    pub cut: bool,
 }
 
 /// Validate and apply a complete live pose, optionally journaling the same pose.
@@ -1424,6 +1435,7 @@ pub(crate) fn on_transform_entity_command(
             target,
             translation: Some(cmd.translation),
             rotation: Some(cmd.rotation),
+            cut: cmd.cut,
         },
         cmd.intent,
         "Transform entity",
@@ -1488,6 +1500,7 @@ pub(crate) fn prepare_runtime_poses(
                     target: pose.target,
                     translation: Some(pose.translation),
                     rotation: Some(pose.rotation),
+                    cut: false,
                 })
                 .map_err(|error| format!("{:?}: {error}", pose.target))
         })
@@ -1906,6 +1919,7 @@ mod tests {
             linear_velocity: None,
             angular_velocity: None,
             kinematic: None,
+            cut: false,
         };
         let written = |world: &World| {
             let entity = world.entity(target);
