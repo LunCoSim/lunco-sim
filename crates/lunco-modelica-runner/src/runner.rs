@@ -787,9 +787,8 @@ fn series_metadata(
     )
 }
 
-/// Drive a [`Dae`] through Rumoca's public incremental session and emit the
-/// admitted LunCo output grid. The session retains its selected solver state
-/// between requested observation times.
+/// Run a [`Dae`] to its stop time and emit its trajectory: the admitted output
+/// grid, and a row before and after each event wherever the event falls.
 fn run_batch_sim(
     dae: &Dae,
     opts: &rumoca_sim::SimOptions,
@@ -797,153 +796,49 @@ fn run_batch_sim(
     started: web_time::Instant,
     sink: &mut impl RunSink,
 ) {
+    use lunco_modelica_solver::batch_run::{BatchRunFailure, run_batch};
+
     if sink.is_cancelled() {
         sink.emit(RunUpdate::Cancelled);
         return;
     }
-
-    let output_dt = match lunco_modelica_core::sim_target::resolve_step_dt(
-        opts.t_start,
-        opts.t_end,
-        opts.dt,
-        None,
-    ) {
-        Ok(dt) => dt,
-        Err(error) => {
-            sink.emit(RunUpdate::Failed {
-                error: error.to_string(),
-            });
-            return;
-        }
-    };
-    let times =
-        match lunco_modelica_core::sim_target::output_times(opts.t_start, opts.t_end, output_dt) {
-            Ok(times) => times,
-            Err(error) => {
-                sink.emit(RunUpdate::Failed {
-                    error: error.to_string(),
-                });
-                return;
-            }
-        };
-    let mut session = match rumoca_sim::SimulationSession::new_with_diagnostics(dae, opts.clone()) {
-        Ok(session) => session,
-        Err(error) => {
-            sink.emit(RunUpdate::Failed {
-                error: format!("solve session construction failed: {error}"),
-            });
-            return;
-        }
-    };
-    if sink.is_cancelled() {
-        sink.emit(RunUpdate::Cancelled);
-        return;
-    }
-    let names = session
-        .variable_names()
-        .iter()
-        .filter(|name| name.as_str() != "time")
-        .cloned()
-        .collect::<Vec<_>>();
-    if let Err(error) = limits.validate_dimensions(names.len(), times.len()) {
-        sink.emit(RunUpdate::Failed {
-            error: error.to_string(),
-        });
-        return;
-    }
-    let metadata = match rumoca_sim::build_variable_meta(dae, &names) {
-        Ok(metadata) => metadata,
-        Err(error) => {
-            sink.emit(RunUpdate::Failed {
-                error: format!("output metadata admission failed: {error}"),
-            });
-            return;
-        }
-    };
-    let variable_metadata = series_metadata(metadata);
-    if names
-        .iter()
-        .any(|name| !variable_metadata.contains_key(name))
-    {
-        sink.emit(RunUpdate::Failed {
-            error: "solver output has a variable without checked metadata".into(),
-        });
-        return;
-    }
-    let mut output_times = Vec::with_capacity(times.len());
-    let mut series = names
-        .iter()
-        .map(|name| (name.clone(), Vec::with_capacity(times.len())))
-        .collect::<BTreeMap<_, _>>();
-    for (index, target_time) in times.iter().copied().enumerate() {
-        if sink.is_cancelled() {
+    let result = batch_output_times(opts)
+        .map_err(BatchRunFailure::Failed)
+        .and_then(|times| {
+            run_batch(
+                dae,
+                opts,
+                &times,
+                |variables| {
+                    limits
+                        .validate_dimensions(variables, times.len())
+                        .map_err(|error| error.to_string())
+                },
+                |time| {
+                    let proceed = !sink.is_cancelled();
+                    if proceed {
+                        sink.emit(RunUpdate::Progress { t_current: time });
+                    }
+                    proceed
+                },
+            )
+        })
+        .and_then(|trace| admitted_trajectory(trace, limits).map_err(BatchRunFailure::Failed));
+    let (times, series, variable_metadata) = match result {
+        Ok(trajectory) => trajectory,
+        Err(BatchRunFailure::Cancelled) => {
             sink.emit(RunUpdate::Cancelled);
             return;
         }
-        if index > 0 {
-            if let Err(error) = session.advance_to(target_time) {
-                if sink.is_cancelled() {
-                    sink.emit(RunUpdate::Cancelled);
-                    return;
-                }
-                sink.emit(RunUpdate::Failed {
-                    error: format!("simulation failed at t={target_time}: {error}"),
-                });
-                return;
-            }
-        }
-        if sink.is_cancelled() {
-            sink.emit(RunUpdate::Cancelled);
-            return;
-        }
-        let actual_time = session.time();
-        if !actual_time.is_finite() || actual_time != target_time {
+        Err(BatchRunFailure::Failed(error)) => {
             sink.emit(RunUpdate::Failed {
-                error: format!(
-                    "solver stopped at t={actual_time} while the admitted output grid requires t={target_time}"
-                ),
+                error: format!("simulation failed: {error}"),
             });
             return;
         }
-        let values = match session.selected_values(&names) {
-            Ok(values) if values.len() == names.len() => values,
-            Ok(_) => {
-                sink.emit(RunUpdate::Failed {
-                    error: "solver output values do not match the admitted names".into(),
-                });
-                return;
-            }
-            Err(error) => {
-                sink.emit(RunUpdate::Failed {
-                    error: format!("solver output observation failed: {error}"),
-                });
-                return;
-            }
-        };
-        for (name, value) in names.iter().zip(values) {
-            let Some(value) = value.filter(|value| value.is_finite()) else {
-                sink.emit(RunUpdate::Failed {
-                    error: format!(
-                        "solver output `{name}` is missing or nonfinite at t={actual_time}"
-                    ),
-                });
-                return;
-            };
-            series
-                .get_mut(name)
-                .expect("admitted series name")
-                .push(value);
-        }
-        output_times.push(actual_time);
-        let progress_stride = (times.len() / 100).max(1);
-        if index % progress_stride == 0 || index + 1 == times.len() {
-            sink.emit(RunUpdate::Progress {
-                t_current: actual_time,
-            });
-        }
-    }
+    };
 
-    let n_samples = output_times.len();
+    let n_samples = times.len();
     bevy::log::info!(
         "[sim] simulate ok (batch): {} samples, {} vars, {:.2}s wall",
         n_samples,
@@ -951,7 +846,7 @@ fn run_batch_sim(
         started.elapsed().as_secs_f64(),
     );
     sink.emit(RunUpdate::Completed(RunResult {
-        times: output_times,
+        times,
         series,
         meta: RunMeta {
             variable_metadata,
@@ -961,6 +856,50 @@ fn run_batch_sim(
             ..Default::default()
         },
     }));
+}
+
+fn batch_output_times(opts: &rumoca_sim::SimOptions) -> Result<Vec<f64>, String> {
+    use lunco_modelica_core::sim_target::{output_times, resolve_step_dt};
+    resolve_step_dt(opts.t_start, opts.t_end, opts.dt, None)
+        .and_then(|dt| output_times(opts.t_start, opts.t_end, dt))
+        .map_err(|error| error.to_string())
+}
+
+type Trajectory = (
+    Vec<f64>,
+    BTreeMap<String, Vec<f64>>,
+    std::sync::Arc<BTreeMap<String, lunco_experiments::SeriesMetadata>>,
+);
+
+/// The solver's trace as series by name. Events add rows to the admitted grid,
+/// so the finished trajectory meets the limits again.
+fn admitted_trajectory(
+    trace: rumoca_solver::SimResult,
+    limits: lunco_experiments::RunResultLimits,
+) -> Result<Trajectory, String> {
+    let metadata = series_metadata(trace.variable_meta);
+    let mut series = BTreeMap::new();
+    if trace.names.len() != trace.data.len() {
+        return Err("solver output columns do not match their names".into());
+    }
+    for (name, values) in trace.names.into_iter().zip(trace.data) {
+        if name == "time" {
+            continue;
+        }
+        if values.len() != trace.times.len() || values.iter().any(|value| !value.is_finite()) {
+            return Err(format!(
+                "solver output `{name}` has a missing or nonfinite value"
+            ));
+        }
+        if !metadata.contains_key(&name) {
+            return Err(format!("solver output `{name}` has no checked metadata"));
+        }
+        series.insert(name, values);
+    }
+    limits
+        .validate_dimensions(series.len(), trace.times.len())
+        .map_err(|error| error.to_string())?;
+    Ok((trace.times, series, metadata))
 }
 
 /// Native and browser adapters for cancellation and typed experiment updates.

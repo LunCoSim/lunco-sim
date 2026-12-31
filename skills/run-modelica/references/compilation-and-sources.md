@@ -43,6 +43,9 @@ the user's shared source and caches.
   `resolve_class_in_scope`. An exact top-level class owns its name; any other
   unqualified name must be unique. Never split a name on dots: quoted identifiers
   can contain them.
+- **A class name with a dot inside its quotes does not compile** (`'a.b'`). The failure
+  says so; rename the class. This is a limit of the compiler
+  ([rumoca#1186](https://github.com/CogniPilot/rumoca/issues/1186)).
 - `DescribeModel.class_name` is canonical. Duplicate qualified declarations reject
   and name both documents.
 - Extract source with `ClassDef.location` against the same parsed bytes. Keep the

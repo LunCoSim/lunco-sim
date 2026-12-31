@@ -81,7 +81,7 @@ impl ClassSourcePlan {
                 .ok_or_else(|| {
                     format!("selected library source is unavailable: {}", path.display())
                 })?;
-            let source = String::from_utf8(bytes).map_err(|error| {
+            let source = lunco_storage::decode_text(bytes).map_err(|error| {
                 format!(
                     "selected library source {} is not UTF-8: {error}",
                     path.display()

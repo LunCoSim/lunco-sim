@@ -9727,7 +9727,9 @@ dependencies = [
  "rumoca-core",
  "rumoca-eval-dae",
  "rumoca-ir-dae",
+ "rumoca-ir-solve",
  "rumoca-sim",
+ "rumoca-solver",
  "workspace-hack",
 ]
 
@@ -10388,6 +10390,7 @@ dependencies = [
  "lunco-cosim-core",
  "lunco-doc",
  "lunco-doc-bevy",
+ "lunco-hash",
  "lunco-hooks",
  "lunco-luncosim-core",
  "lunco-luncosim-edit-ui",

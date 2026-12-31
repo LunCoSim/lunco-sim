@@ -367,7 +367,7 @@ pub(crate) fn validate_prepared_bytes(
             String::new(),
         );
     }
-    let text = match String::from_utf8(bytes) {
+    let text = match lunco_storage::decode_text(bytes) {
         Ok(text) => text,
         Err(error) => {
             return (

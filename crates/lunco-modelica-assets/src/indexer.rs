@@ -301,7 +301,7 @@ impl SourceLibraryIndexer {
                     };
                     self.scan_dir(&path, &new_prefix);
                 } else if path.extension().is_some_and(|ext| ext == "mo") {
-                    if let Ok(source) = fs::read_to_string(&path) {
+                    if let Ok(source) = lunco_storage::read_text_file_sync(&path) {
                         self.files_scanned += 1;
                         self.bytes_scanned += source.len();
                         // Verbose: one line per file as it's parsed.
@@ -771,7 +771,7 @@ pub(crate) fn prepare_sources(
     }
     for file in &companion_files {
         check_cancelled(cancel)?;
-        if let Ok(source) = fs::read_to_string(file) {
+        if let Ok(source) = lunco_storage::read_text_file_sync(file) {
             indexer.files_scanned += 1;
             indexer.bytes_scanned += source.len();
             indexer.ingest_root_file(file, &source);
@@ -1098,7 +1098,7 @@ fn warm_compile_pass(opts: &Options) {
 /// `qualified` follows MLS scoping: a top-level `model Foo` produces
 /// `Foo`; a `package Foo { model Bar }` produces `Foo.Bar`.
 fn push_file_units(path: &std::path::Path, units: &mut Vec<(String, WarmKind)>) {
-    let Ok(source) = std::fs::read_to_string(path) else {
+    let Ok(source) = lunco_storage::read_text_file_sync(path) else {
         eprintln!("[warm] read failed: {}", path.display());
         return;
     };

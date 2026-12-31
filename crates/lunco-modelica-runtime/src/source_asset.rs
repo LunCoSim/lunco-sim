@@ -43,7 +43,7 @@ impl AssetLoader for ModelicaSourceLoader {
     ) -> Result<Self::Asset, Self::Error> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
-        let text = String::from_utf8(bytes)?;
+        let text = lunco_storage::decode_text(bytes)?;
         // Asset loaders run on Bevy's I/O pool. Native builds move CPU-heavy
         // parsing to the existing async-compute pool so a large Modelica file
         // cannot stall other asset I/O or the app schedule.
@@ -68,8 +68,8 @@ impl AssetLoader for ModelicaSourceLoader {
 pub fn read_text_sync(path: &std::path::Path) -> Result<String, String> {
     let bytes = lunco_storage::read_file_sync(path)
         .map_err(|e| format!("read failed `{}`: {e}", path.display()))?;
-    let text =
-        String::from_utf8(bytes).map_err(|e| format!("non-utf8 text `{}`: {e}", path.display()))?;
+    let text = lunco_storage::decode_text(bytes)
+        .map_err(|e| format!("non-utf8 text `{}`: {e}", path.display()))?;
     Ok(text)
 }
 
@@ -81,7 +81,8 @@ pub async fn read_admitted_file(
     admission: lunco_workspace::FileDocumentAdmission,
 ) -> Result<(lunco_workspace::ResolvedFileDocument, String), String> {
     let (resolved, bytes) = admission.read(path).await?;
-    let text = String::from_utf8(bytes).map_err(|error| format!("non-UTF-8 source: {error}"))?;
+    let text =
+        lunco_storage::decode_text(bytes).map_err(|error| format!("non-UTF-8 source: {error}"))?;
     Ok((resolved, text))
 }
 
