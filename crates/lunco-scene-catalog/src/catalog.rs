@@ -995,8 +995,41 @@ pub fn take_program_listing(
     Some(result.map(|assets| (manifest_ready, assets)))
 }
 
+/// What the bundle's table says about one engine file.
+#[cfg(target_arch = "wasm32")]
+fn engine_meta(rel: &str) -> SpawnMeta {
+    static TABLE: std::sync::OnceLock<Result<crate::spawn_meta::EngineCatalog, String>> =
+        std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let path = std::path::Path::new(lunco_assets_core::ASSETS_DIR_NAME)
+            .join(lunco_assets_core::ENGINE_CATALOG_FILE_NAME);
+        let table = lunco_storage::read_shipped_file(&path)
+            .ok_or_else(|| format!("{} is not in this bundle", path.display()))
+            .and_then(|bytes| {
+                serde_json::from_slice(bytes)
+                    .map_err(|error| format!("{}: {error}", path.display()))
+            });
+        if let Err(error) = &table {
+            error!("CATALOG: no engine part can be offered: {error}");
+        }
+        table
+    });
+    let missing = |error: String| SpawnMeta {
+        read_error: Some(error),
+        ..Default::default()
+    };
+    match table {
+        Ok(table) => table
+            .get(rel)
+            .cloned()
+            .unwrap_or_else(|| missing(format!("{rel} is not in the bundle's scene catalog"))),
+        Err(error) => missing(error.clone()),
+    }
+}
+
 /// Read one discovered asset's metadata. The single read path, both platforms:
 /// bytes via [`lunco_assets_runtime::asset_read`], meaning via openusd.
+/// A page takes an engine file's metadata from its bundle's table.
 ///
 /// An unreadable asset yields [`SpawnMeta::default`] — *not spawnable*. A file we
 /// cannot read has not told us it is a part, and guessing "yes" is how a broken
@@ -1007,7 +1040,12 @@ pub async fn read_asset_meta(
     roots: &lunco_assets_core::TwinRoots,
 ) -> SpawnMeta {
     #[cfg(target_arch = "wasm32")]
-    let _ = roots;
+    {
+        let _ = roots;
+        if asset.twin_authority.is_none() {
+            return engine_meta(&asset.rel);
+        }
+    }
     match lunco_assets_runtime::asset_read::read_asset_text(asset, settings).await {
         Ok(src) => {
             let mut meta = parse_spawn_meta(&src);

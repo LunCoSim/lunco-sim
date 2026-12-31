@@ -72,8 +72,8 @@ workbench as an application of its own.
 | `build_modelica_library_assets` | `lunco-modelica-assets` | `cargo run -p lunco-modelica-assets --bin build_modelica_library_assets` | Bundles Modelica-library artifacts into shippable assets. |
 | `net_smoke` | `lunco-luncosim` | `scripts/net_smoke.sh` | Networking transport smoke test. |
 
-The build scripts run a few more binaries themselves: `build_asset_manifest`,
-`dem_worker` and `page_thread_waits` for the web bundle.
+The build scripts run a few more binaries themselves: `build_usd_catalog`,
+`build_asset_manifest`, `dem_worker` and `page_thread_waits` for the web bundle.
 
 ## Web (wasm) builds
 
@@ -82,6 +82,11 @@ The build scripts run a few more binaries themselves: `build_asset_manifest`,
 ```bash
 scripts/build_web.sh build luncosim   # or: lunica
 ```
+
+With `--release`, the script also opens the finished `luncosim` page in Chrome or
+Chromium (`scripts/capture_page_shaders.py`) and stores the shaders of its first scene
+in `shaders.json`. The page links them while it downloads, so the scene appears sooner.
+Without a browser on the build machine the script says so and skips the step.
 
 ## Common CLI flags
 

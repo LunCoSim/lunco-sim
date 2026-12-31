@@ -292,6 +292,43 @@ const formatTime = (seconds) => {
 };
 
 /**
+ * Link the programs that the scene will draw with, while the application
+ * downloads. The browser keeps them, and its graphics process works beside the
+ * page; the application would wait for one after the other. A program that this
+ * graphics card refuses, or that is not in the list, is linked when it is drawn.
+ */
+async function linkShaders(url) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const { shaders, programs } = await response.json();
+    // The options of the application's own context, so that both use one graphics card.
+    const graphics = document.createElement('canvas').getContext('webgl2', { antialias: false });
+    const parallel = graphics.getExtension('KHR_parallel_shader_compile');
+    // Without it, the page itself would wait for each program.
+    if (!parallel) return;
+    const compiled = shaders.map(([kind, text]) => {
+        const shader = graphics.createShader(kind);
+        graphics.shaderSource(shader, text);
+        graphics.compileShader(shader);
+        return shader;
+    });
+    let open = programs.map((parts) => {
+        const program = graphics.createProgram();
+        parts.forEach((part) => graphics.attachShader(program, compiled[part]));
+        graphics.linkProgram(program);
+        return program;
+    });
+    // The browser keeps a program after someone asked for its result, and
+    // asking for one that is not finished would wait for it.
+    while (open.length > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        open = open.filter((program) => !graphics.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)
+            || (graphics.getProgramParameter(program, graphics.LINK_STATUS), false));
+    }
+    graphics.getExtension('WEBGL_lose_context')?.loseContext();
+}
+
+/**
  * Fetch the wasm and show its progress. The browser compiles the chunks as
  * they arrive.
  */
@@ -309,16 +346,20 @@ async function streamWasm(url, unpackedSize, screen) {
     const packing = !packed ? 1 : (total > 0 ? download / total : 0);
     const start = performance.now();
     let received = 0;
+    let shown = 0;
     const counter = new TransformStream({
         transform(chunk, controller) {
             received += chunk.byteLength;
-            const elapsed = (performance.now() - start) / 1000;
+            controller.enqueue(chunk);
+            const now = performance.now();
+            if (now - shown < 100) return;
+            shown = now;
+            const elapsed = (now - start) / 1000;
             const done = packing > 0 ? formatBytes(received * packing) : '';
             screen.step('download', 'Downloading',
                 done && total > 0 ? `${done} of ${formatBytes(total * packing)}` : done,
                 total > 0 ? received / total : 0);
             if (elapsed > 1 && total > 0) screen.showTime((total - received) * elapsed / received);
-            controller.enqueue(chunk);
         },
         flush() {
             screen.downloaded();
@@ -343,6 +384,7 @@ async function streamWasm(url, unpackedSize, screen) {
  * @param {number} [cfg.wasmSize]  unpacked wasm bytes, for the progress of a packed download
  * @param {string[]} [cfg.early] files the application asks for when it starts;
  *     the browser's cache gets them during the download of the wasm
+ * @param {string} [cfg.shadersUrl] texts of the programs that the scene draws with
  * @param {string} [cfg.workerWasmUrl] wasm that the application's workers load
  *     later; the browser's cache gets it when the scene is on the screen
  * @param {string} [cfg.picture]   picture of the scene, shown while it loads
@@ -352,7 +394,7 @@ async function streamWasm(url, unpackedSize, screen) {
  * @param {(screen:LoadingScreen)=>Promise<void>} [cfg.start]  opens the first
  *     scene once the application answers; the screen stays until it returns
  */
-export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, early = [], workerWasmUrl, picture, title = 'LunCoSim', build = 'unknown', accent, start } = {}) {
+export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, early = [], shadersUrl, workerWasmUrl, picture, title = 'LunCoSim', build = 'unknown', accent, start } = {}) {
     if (accent) document.documentElement.style.setProperty('--lc-accent', accent);
     const journal = new Journal(build);
     // `lunco-wasm-thread` hands this mark to the threads of the page.
@@ -406,6 +448,10 @@ export async function boot({ init, bundleUrl, wasmUrl, wasmSize = 0, early = [],
     const keepInCache = (url) => fetch(url)
         .then((response) => response.arrayBuffer())
         .catch((error) => console.warn(`[boot] ${url} is not cached`, error));
+
+    if (shadersUrl) linkShaders(shadersUrl).catch((error) => {
+        console.warn('[boot] the shaders are not linked ahead', error);
+    });
 
     // Called by WebReadyPlugin (Rust) when the application answers.
     window.__lc_app_ready = async () => {

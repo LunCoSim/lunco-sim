@@ -900,6 +900,33 @@ fn capture(world: &mut World) -> Result<Option<Plan>, String> {
     }))
 }
 
+/// Whether this World follows a host. Its bodies then move on with the host
+/// while its models are prepared, so an initial solve takes the samples of one
+/// moment and is not compared with later ones: the host owns the state.
+fn follows_host(world: &World) -> bool {
+    world.get_resource::<lunco_modelica_runtime::ModelResultAdmission>()
+        == Some(&lunco_modelica_runtime::ModelResultAdmission::WhenArrived)
+}
+
+impl Plan {
+    /// The same participants, sources and wires, whatever their input samples.
+    fn has_participants_of(&self, other: &Self) -> bool {
+        let without_samples = |member: &Member| Member {
+            bindings: Vec::new(),
+            ..member.clone()
+        };
+        self.generation == other.generation
+            && self.consumers == other.consumers
+            && self.wires == other.wires
+            && self.members.len() == other.members.len()
+            && self
+                .members
+                .iter()
+                .zip(&other.members)
+                .all(|(a, b)| without_samples(a) == without_samples(b))
+    }
+}
+
 fn certify(world: &mut World, certificate: &Certificate) -> Result<bool, String> {
     if !world.contains_resource::<ModelicaChannels>() {
         return Err("Modelica construction channels retired during certification".into());
@@ -1011,6 +1038,7 @@ fn certify(world: &mut World, certificate: &Certificate) -> Result<bool, String>
     if waiting {
         return Ok(false);
     }
+    let follows_host = follows_host(world);
     let mut query = world.query::<&SimConnection>();
     let mut wires: Vec<_> = query.iter(world).cloned().collect();
     wires.sort_by(|a, b| a.compare_authoritative(b, world));
@@ -1070,6 +1098,9 @@ fn certify(world: &mut World, certificate: &Certificate) -> Result<bool, String>
                     member.path, name
                 ));
             }
+        }
+        if follows_host {
+            continue;
         }
         for (name, expected) in certificate.values.get(&member.entity).into_iter().flatten() {
             // Resolve the actual wired sources through the same initial-equation
@@ -1193,7 +1224,10 @@ pub(super) fn complete(world: &mut World) {
         // Source identity, parameters, current physical samples and every wire
         // are compared before accepting a worker result, including its order.
         match capture(world) {
-            Ok(Some(current)) if current == job.plan => {
+            Ok(Some(current))
+                if current == job.plan
+                    || follows_host(world) && current.has_participants_of(&job.plan) =>
+            {
                 let outcome = outcome.and_then(|result| {
                     let expected_revision = job
                         .plan

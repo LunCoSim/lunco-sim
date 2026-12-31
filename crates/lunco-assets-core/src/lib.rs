@@ -114,6 +114,10 @@ pub const ASSET_MANIFEST_FILE_NAME: &str = "manifest.json";
 /// library-relative path to text, which a page fetches before it starts.
 pub const ENGINE_SOURCES_FILE_NAME: &str = "sources.json";
 
+/// Filename of the scene catalog in a web bundle: what every engine `*.usda` says
+/// about itself, by library-relative path. A page reads it instead of the files.
+pub const ENGINE_CATALOG_FILE_NAME: &str = "usd_catalog.json";
+
 /// Kinds of engine files a page brings along in [`ENGINE_SOURCES_FILE_NAME`]:
 /// what the program reads synchronously while it starts (scripts, their
 /// manifests and the Modelica library), and the many small texts of the

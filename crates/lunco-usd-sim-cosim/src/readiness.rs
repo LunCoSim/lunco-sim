@@ -171,6 +171,7 @@ pub(crate) struct OptionalRuntimeUnavailable;
 pub const PROGRAM_FAILED_EVENT: &str = "PROGRAM_FAILED";
 
 fn track_program_readiness(
+    result_admission: Option<Res<lunco_modelica_runtime::ModelResultAdmission>>,
     initializing: Query<(), With<lunco_cosim_core::initialization::CoupledInitializationPending>>,
     programs: Query<
         (
@@ -192,6 +193,9 @@ fn track_program_readiness(
     mut registry: ResMut<ReadinessRegistry>,
     mut commands: Commands,
 ) {
+    let follows_host = result_admission.is_some_and(|admission| {
+        *admission == lunco_modelica_runtime::ModelResultAdmission::WhenArrived
+    });
     for (entity, model, variables, component, runtime_unavailable, prim) in &programs {
         let (label, kind) = match (model, component) {
             (None, Some(component)) if runtime_unavailable => (component.model_name.as_str(), None),
@@ -222,6 +226,9 @@ fn track_program_readiness(
             }
             (None, None) => continue,
         };
+        // The host already runs what this page follows, so an object here waits
+        // for no program: its state comes from the host.
+        let kind = kind.filter(|kind| *kind == kinds::PROGRAM_FAILED || !follows_host);
         // A failed program names its failure, so the hold it causes says why.
         let failure = (kind == Some(kinds::PROGRAM_FAILED))
             .then(|| {
@@ -687,6 +694,27 @@ mod tests {
             .expect("a compiling model must be tracked");
         assert_eq!(item.subject, Subject::Entity(entity));
         assert_eq!(item.kind, kinds::PROGRAM_COMPILE);
+    }
+
+    #[test]
+    fn a_page_that_follows_a_host_waits_for_no_compile() {
+        let mut app = App::new();
+        app.init_resource::<ReadinessRegistry>()
+            .insert_resource(lunco_modelica_runtime::ModelResultAdmission::WhenArrived)
+            .add_systems(Update, track_program_readiness);
+        app.world_mut()
+            .spawn((UsdSourcedCosim, ModelicaModel::default()));
+        let failed = ModelicaModel {
+            last_error: Some("no such class".into()),
+            ..default()
+        };
+        app.world_mut().spawn((UsdSourcedCosim, failed));
+
+        app.update();
+
+        let registry = app.world().resource::<ReadinessRegistry>();
+        let kinds: Vec<_> = registry.pending().map(|item| item.kind).collect();
+        assert_eq!(kinds, [kinds::PROGRAM_FAILED], "only a failure is reported");
     }
 
     #[test]

@@ -27,15 +27,22 @@ lunco-workspace = { path = "../lunco-workspace" }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
 crossbeam-channel = { workspace = true }
 futures-lite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 # A browser fetch is !Send and must stay on the JS event loop.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+lunco-storage = { path = "../lunco-storage" }
 wasm-bindgen-futures = { workspace = true }
 
 [dev-dependencies]
 lunco-storage = { path = "../lunco-storage" }
 tempfile = { workspace = true }
+
+[[bin]]
+name = "build_usd_catalog"
+path = "src/bin/build_usd_catalog.rs"
 
 [lints]
 workspace = true

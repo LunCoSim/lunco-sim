@@ -106,6 +106,8 @@ fn rgba_mip_chain<const BYTES: usize>(
             .collect()
     });
 
+    let encoder = Srgb8Encoder::shared();
+
     let mut previous_offset = 0usize;
     for (&(previous_width, previous_height), &(next_width, next_height)) in
         dimensions.iter().zip(dimensions.iter().skip(1))
@@ -146,7 +148,15 @@ fn rgba_mip_chain<const BYTES: usize>(
                                 })
                                 .sum::<f32>()
                                 / 4.0;
-                            rgb[channel] = linear_to_srgb(rgb[channel]);
+                            if BYTES == 1 {
+                                write_channel::<BYTES>(
+                                    &mut all,
+                                    output + channel,
+                                    encoder.encode(rgb[channel]),
+                                );
+                            } else {
+                                rgb[channel] = linear_to_srgb(rgb[channel]);
+                            }
                         }
                     }
                     Rgba8MipMode::Linear => {
@@ -182,12 +192,14 @@ fn rgba_mip_chain<const BYTES: usize>(
                         }
                     }
                 }
-                for channel in 0..3 {
-                    write_channel::<BYTES>(
-                        &mut all,
-                        output + channel * BYTES,
-                        (rgb[channel].clamp(0.0, 1.0) * maximum as f32).round() as u32,
-                    );
+                if BYTES != 1 || mode != Rgba8MipMode::SrgbColor {
+                    for channel in 0..3 {
+                        write_channel::<BYTES>(
+                            &mut all,
+                            output + channel * BYTES,
+                            (rgb[channel].clamp(0.0, 1.0) * maximum as f32).round() as u32,
+                        );
+                    }
                 }
 
                 let alpha = samples
@@ -202,6 +214,52 @@ fn rgba_mip_chain<const BYTES: usize>(
     }
 
     Some((all, dimensions.len() as u32))
+}
+
+/// [`linear_to_srgb`] rounded to a byte, by table: a color image encodes three
+/// values for every texel of its chain, and a power function costs far more.
+struct Srgb8Encoder {
+    /// The least linear value of each byte.
+    least: [f32; 256],
+    /// The byte of the lower end of each of equal steps from 0 to 1.
+    start: [u8; Self::STEPS + 1],
+}
+
+impl Srgb8Encoder {
+    /// Enough steps that one holds at most two bytes.
+    const STEPS: usize = 4096;
+
+    fn shared() -> &'static Self {
+        static ENCODER: std::sync::OnceLock<Srgb8Encoder> = std::sync::OnceLock::new();
+        ENCODER.get_or_init(|| {
+            let byte = |linear: f32| (linear_to_srgb(linear) * 255.0).round() as u32;
+            let mut least = [0.0; 256];
+            for (value, least) in least.iter_mut().enumerate().skip(1) {
+                // Positive floats have the order of their bits.
+                let (mut below, mut reached) = (0u32, 1.0f32.to_bits());
+                while reached - below > 1 {
+                    let middle = below + (reached - below) / 2;
+                    if byte(f32::from_bits(middle)) >= value as u32 {
+                        reached = middle;
+                    } else {
+                        below = middle;
+                    }
+                }
+                *least = f32::from_bits(reached);
+            }
+            let start = std::array::from_fn(|step| byte(step as f32 / Self::STEPS as f32) as u8);
+            Self { least, start }
+        })
+    }
+
+    fn encode(&self, linear: f32) -> u32 {
+        let linear = linear.clamp(0.0, 1.0);
+        let mut byte = usize::from(self.start[(linear * Self::STEPS as f32) as usize]);
+        while byte < 255 && linear >= self.least[byte + 1] {
+            byte += 1;
+        }
+        byte as u32
+    }
 }
 
 fn srgb_to_linear(value: f32) -> f32 {
@@ -288,6 +346,16 @@ mod tests {
             &chain[base_len..base_len + expected.len()],
             expected.as_slice()
         );
+    }
+
+    #[test]
+    fn the_byte_table_encodes_like_the_transfer_function() {
+        let encoder = Srgb8Encoder::shared();
+        for step in 0..=1_000_000u32 {
+            let linear = step as f32 / 1_000_000.0;
+            let expected = (linear_to_srgb(linear) * 255.0).round() as u32;
+            assert_eq!(encoder.encode(linear), expected, "{linear}");
+        }
     }
 
     #[test]
