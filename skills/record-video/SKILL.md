@@ -26,11 +26,14 @@ simulation Twin and not in this repository. A take that only checks a change, a 
 2. **Ask the person** in one message what you do not know: what the film shows and for whom, a new film or one of `tools/film.py list`, and
    **where to render: on this computer or on a rented Vast.ai machine.** `tools/film.py plan FILM` gives time and cost for both; add your
    advice. Rented suits 4K, long films and a busy computer. This computer suits drafts and trials, and is the only place for a private Twin.
-3. **Agree on a spending limit** before you rent. Then `tools/film.py rent FILM --max-usd LIMIT`; here it is `tools/film.py make FILM`.
+3. **Follow its `GUIDE.md`:** a person approves the words, then the key frames (`tools/film.py sheet FILM`), then the small draft
+   (`make FILM --draft`). `film.py approve` writes that down; a full render and a rental need it. Several computers work on one film with
+   `make FILM --shared` or `rent FILM --machines N`; `film.py get FILM` continues a film that was started on another computer.
+4. **Agree on a spending limit** before you rent. Then `tools/film.py rent FILM --max-usd LIMIT`; here it is `tools/film.py make FILM`.
    Hyperdrive tracks each rental in *Cloud renders* and stops a machine that makes no progress for 5 minutes. After a failure read its logs
    first, agree on a new limit, then use `--resume`: stored takes are not recorded again.
-4. `tools/film.py setup FILM` uses the Twins that are already on this computer and downloads the others from GitHub.
-5. Results go to Hyperdrive's storage (`tools/film.py store`), never into a Twin or a repository. Twins hold no films, takes or sound.
+5. `tools/film.py setup FILM` uses the Twins that are already on this computer and downloads the others from GitHub.
+6. An approved film goes to Hyperdrive's storage (`tools/film.py keep FILM`), never into a Twin or a repository. Twins hold no films, takes or sound.
 
 ## 2. One command
 
