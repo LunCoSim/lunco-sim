@@ -1,13 +1,14 @@
-// Production gate attached to an independent scene observer. Exercises the
-// default live waypoint actions through the same tool and sensor owners used by
+// Exercises the default live waypoint actions through the same tool and sensor owners used by
 // an interactive route, while preserving the authored document generation.
 const TEST_KIND = "editor";
+const ROOT = "/RouteInteraction";
+const ROUTE = ROOT + "/Route";
 import "lunco://scripting/tools/waypoint_editor" as waypoint_editor;
 
 fn simulation_dependencies(me,ctx) {
     #{modelica_entities:[],entity_reads:[],entity_writes:[],required_inputs:[],
         query_reads:["QueryUsdPrim","QueryUsdPrims","ResolveUsdTarget",
-            "QueryRuntimeMarkers","InspectUsdCurveView","SensorOccupants","InspectSelection","QueryPhysicsState"]}
+            "QueryRuntimeMarkers","InspectSceneViewObject", "InspectUsdCurveView","SensorOccupants","InspectSelection","QueryPhysicsState","ReadExposures"]}
 }
 
 fn finish(state) {
@@ -24,10 +25,11 @@ fn on_start(me,ctx) {
     this.done=false;
     this.checks=[];
     this.phase=0;
-    this.ticks=0;
-    this.doc=ctx.doc_id;
-    this.route=ctx.route_path;
-    this.root=ctx.scene_root_path;
+    this.color_revision=();
+    this.rest_beat=0;
+    this.doc=query("QueryUsdPrim",#{path:ROOT}).doc_id;
+    this.route=ROUTE;
+    this.root=ROOT;
     this.source=waypoint_editor::route_positions(this.doc,this.route);
     if this.source.ok!=true || this.source.paths.len()<2 {this=check(this,false,"authored route fixture unavailable");return;}
     this.generation=usd_document_generation(this.doc);
@@ -49,10 +51,10 @@ fn query_markers(state) {
     track_entity_read(state.owner);
     query("QueryRuntimeMarkers",#{owner:state.owner}).markers
 }
-fn view(state) {
-    let id=waypoint_editor::ribbon_entity(state.doc,state.route);
+fn view() {
+    let id=waypoint_editor::ribbon_entity(this.doc,this.route);
     if id<0 {return ();}
-    query("InspectUsdCurveView",#{doc_id:state.doc,entity_id:id})
+    this.window_query("curve","InspectUsdCurveView",#{doc_id:this.doc,entity_id:id})
 }
 fn matches(p,q) {p!=() && q!=() && vlen(vsub(p,q))<0.05}
 fn move_point(state,key,position) {
@@ -65,13 +67,12 @@ fn delete_point(state,key) {
 }
 fn on_tick(me,ctx) {
     if this.done {return;}
-    this.ticks+=1;
-    if this.ticks>1800 {this=check(this,false,"live route plan timed out in phase "+this.phase.to_string());return;}
+    if this.window_overdue(1800) {this=check(this,false,"live route plan timed out in phase "+this.phase.to_string());return;}
     let plan=waypoint_editor::live_route_snapshot(this.doc,this.route);
     if plan.ok!=true {return;}
     let writer=waypoint_editor::live_route_state(this.doc,this.route);
     if writer==() || writer.live_route_pending!=() {return;}
-    let curve=view(this);
+    let curve=this.view();
     if curve==() || curve.state!="ready" {return;}
     if this.phase==0 {
         this.curve_id=waypoint_editor::ribbon_entity(this.doc,this.route);
@@ -121,8 +122,13 @@ fn on_tick(me,ctx) {
     }
     if this.phase==3 {
         if !matches(world_pos(this.first_id),this.source_move) {return;}
+        // The ribbon follows the move a little later; wait until it rests.
+        if curve.requested_revision!=this.color_revision {
+            this.color_revision=curve.requested_revision;
+            this.rest_beat=this.window_beats;
+        }
+        if this.window_beats-this.rest_beat<30 {return;}
         this=check(this,source_unchanged(this),"existing waypoint movement does not author its pose");
-        this.color_revision=curve.requested_revision;
         let color=waypoint_editor::on_set_color(#{doc_id:this.doc,route_path:this.route,color_path:this.key,color:[0.6,0.1,0.2]});
         this=check(this,color.ok==true,"point color is live by default");
         this.phase=4;return;

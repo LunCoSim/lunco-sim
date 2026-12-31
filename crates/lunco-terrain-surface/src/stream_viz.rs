@@ -1324,6 +1324,28 @@ fn wanted_parent_fallbacks(
     }
 }
 
+/// Add the tiles whose bakes `view` can still take: its selected tiles, and the
+/// ancestors of those it does not draw yet. A finished bake outside this set has
+/// no taker and would count as pending work for ever.
+fn add_bake_takers(
+    view: &LodView,
+    parents: &mut HashSet<QuadCoord>,
+    takers: &mut HashSet<QuadCoord>,
+) {
+    let selected = || view.cover_selected.iter().map(|selected| selected.coord);
+    takers.extend(selected());
+    wanted_parent_fallbacks(
+        selected().filter(|coord| {
+            !view
+                .tiles
+                .get(coord)
+                .is_some_and(|slot| slot.ready && slot.drawn)
+        }),
+        parents,
+    );
+    takers.extend(parents.iter().copied());
+}
+
 /// Prepare one level beyond the ready frontier (or alongside the opening root).
 /// A queued parent alone cannot support an arbitrarily deep chain.
 fn can_prefetch_tile(
@@ -6041,6 +6063,8 @@ pub struct StreamScratch {
     /// Results returned by bounded background cover preparation.
     cover_completions: HashMap<(Entity, Entity), Vec<TerrainCoverCompletion>>,
     cover_union: HashSet<QuadCoord>,
+    /// Tiles whose bakes some view can still take.
+    bake_takers: HashSet<QuadCoord>,
     live_mesh_ids: HashSet<AssetId<Mesh>>,
     #[cfg(not(target_arch = "wasm32"))]
     /// Results returned by shared-priority streamed tile bakes.
@@ -6138,6 +6162,7 @@ pub fn update_lod_tiles(
         sel,
         cover_completions,
         cover_union,
+        bake_takers,
         #[cfg(not(target_arch = "wasm32"))]
         tile_completions,
         ..
@@ -7730,25 +7755,15 @@ pub fn update_lod_tiles(
                 );
                 add_focus_readiness(&mut stream_status, visual_foci, &tiles);
             }
-            // Only pending work or a pressured memo needs the cross-view union.
-            // Settled views do not allocate or revisit the entire ancestor tree.
-            if !pending.is_empty()
-                || !pending.failed.is_empty()
-                || !pending.oversize.is_empty()
-                || errs.map.len() > NODE_GEOMETRY_CACHE_CAP
-            {
-                cover_union.clear();
+            // Only pending work needs the cross-view union. Settled views do not
+            // allocate or revisit their tiles.
+            if !pending.is_empty() || !pending.failed.is_empty() || !pending.oversize.is_empty() {
+                bake_takers.clear();
                 for view in terrain_tiles.views.values() {
-                    for selected in &view.cover_selected {
-                        let mut node = selected.coord;
-                        while cover_union.insert(node) {
-                            let Some(parent) = node.parent() else { break };
-                            node = parent;
-                        }
-                    }
+                    add_bake_takers(view, parent_fallbacks, bake_takers);
                 }
                 let keep =
-                    |coord: &QuadCoord| cover_union.contains(coord) || *coord == QuadCoord::ROOT;
+                    |coord: &QuadCoord| bake_takers.contains(coord) || *coord == QuadCoord::ROOT;
                 let before = pending.len();
                 #[cfg(not(target_arch = "wasm32"))]
                 pending.jobs.retain(|coord, job| {
@@ -7772,9 +7787,20 @@ pub fn update_lod_tiles(
                     .oversize
                     .retain(|(coord, r#gen), _| *r#gen == generation && keep(coord));
                 stream_status.stale_cancelled += before.saturating_sub(pending.len());
-                if errs.map.len() > NODE_GEOMETRY_CACHE_CAP {
-                    errs.map.retain(|coord, _| keep(coord));
+            }
+            if errs.map.len() > NODE_GEOMETRY_CACHE_CAP {
+                cover_union.clear();
+                for view in terrain_tiles.views.values() {
+                    for selected in &view.cover_selected {
+                        let mut node = selected.coord;
+                        while cover_union.insert(node) {
+                            let Some(parent) = node.parent() else { break };
+                            node = parent;
+                        }
+                    }
                 }
+                errs.map
+                    .retain(|coord, _| cover_union.contains(coord) || *coord == QuadCoord::ROOT);
             }
         }
     }
@@ -10865,6 +10891,48 @@ mod draw_partition_tests {
         assert_eq!(render_pending_count(&wanted, &tiles), 1);
         tiles.tiles.get_mut(&unready).unwrap().ready = true;
         assert_eq!(render_pending_count(&wanted, &tiles), 0);
+    }
+
+    /// The bake of a parent tile is of use only until the tile below it is drawn.
+    #[test]
+    fn a_drawn_tile_has_no_use_for_the_bakes_of_its_parents() {
+        let leaf = c(2, 1, 2);
+        let parent = leaf.parent().unwrap();
+        let mut view = LodView::default();
+        view.cover_selected.push(Selected {
+            coord: leaf,
+            region: Square {
+                center: [0.0, 0.0],
+                half: 1.0,
+            },
+            morph_start: f64::INFINITY,
+            morph_end: f64::INFINITY,
+        });
+        let takers = |view: &LodView| {
+            let mut takers = HashSet::default();
+            add_bake_takers(view, &mut HashSet::default(), &mut takers);
+            takers
+        };
+        assert_eq!(
+            takers(&view),
+            HashSet::from_iter([leaf, parent, QuadCoord::ROOT])
+        );
+
+        view.tiles.insert(
+            leaf,
+            TileSlot {
+                resolution: 3,
+                half_extent: 1.0,
+                entity: Entity::PLACEHOLDER,
+                r#gen: 0,
+                morph_end: 0.0,
+                drawn: true,
+                ready: true,
+                morph_step: 0,
+                stitch_edges: [0.0; 4],
+            },
+        );
+        assert_eq!(takers(&view), HashSet::from_iter([leaf]));
     }
 
     #[test]

@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    defaultPrim = "LunarDemContinuation"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+def Xform "LunarDemContinuation" (
+    prepend references = @lunco://scenes/tests/lunar_dem_continuation.usda@</LunarDemContinuation>
+)
+{
+    over "Scenario"
+    {
+        over "Test"
+        {
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/shader_source_lifecycle.rhai@
+        }
+    }
+}

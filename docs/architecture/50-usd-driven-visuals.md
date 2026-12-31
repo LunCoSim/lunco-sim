@@ -435,9 +435,7 @@ and terminal errors. `displayed_surface_binding_count` and `surface_texture`
 identify the displayed snapshot even while the requested revision is pending;
 `surface_binding_count` counts bindings for the current requested revision only.
 Surface readiness includes publication of the current stroke image.
-The `route_surface_annotation.rhai` production GUI gate accepts
-an existing DEM route through `RunScenarioAsset` with an addressable scene
-`target` and explicit `doc_id`/`route_path`/`view_owner` parameters. The gate
+The editor scene `route_surface_annotation` has a route over a DEM. Its test
 pauses that scenario writer and restores its prior pause state on completion
 or teardown, so its disposable negative fixture has one writer. It verifies sparse
 publication and unchanged waypoints, checks missing-coverage rejection, and

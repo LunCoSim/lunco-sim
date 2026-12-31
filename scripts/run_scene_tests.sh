@@ -60,6 +60,12 @@
 
 set -uo pipefail
 
+# The name of a scene is its file name without `.usda` or `.usdc`.
+scene_name() {
+    local name="${1##*/}"
+    printf '%s' "${name%.usd[ac]}"
+}
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT" || exit 1
 # shellcheck source=python_interpreter.sh
@@ -254,7 +260,7 @@ while IFS=$'\t' read -r kind scene missing; do
     [[ -n "${scene:-}" ]] || continue
     # The program lacks an optional runtime this test declares.
     if [[ -n "$missing" ]]; then
-        [[ "$scene" == *"$FILTER"* ]] && SKIPPED_SCENES+=("$(basename "$scene" .usda) — needs $missing")
+        [[ "$scene" == *"$FILTER"* ]] && SKIPPED_SCENES+=("$(scene_name "$scene") — needs $missing")
         continue
     fi
     case "$kind" in
@@ -266,19 +272,34 @@ while IFS=$'\t' read -r kind scene missing; do
     esac
 done <<< "$LIST_OUTPUT"
 
-# A scene without a test program is a part that some test names. One that nothing
-# names is a test that never runs.
+# A scene without a test program, or a scenario that no scene binds, is a part
+# that some test names. One that nothing names is a test that never runs.
+is_named() {
+    local file="$1" name
+    name="$(basename "$file")"
+    grep -rqwF --include='*.rhai' --include='*.usda' --include='*.py' --include='*.sh' \
+        --include='*.rs' --include='*.toml' --exclude="$name" \
+        -e "${name%.*}" assets/scenarios assets/scenes scripts crates
+}
 if [[ -z "$FILTER" ]]; then
     unrun=()
     while IFS= read -r scene; do
-        listed="scenes/${scene#assets/scenes/}"
-        grep -Fq $'\t'"$listed" <<< "$LIST_OUTPUT" && continue
-        grep -rqwF --include='*.rhai' --include='*.usda' --include='*.py' --include='*.sh' \
-            --include='*.rs' --include='*.toml' --exclude="$(basename "$scene")" \
-            -e "$(basename "$scene" .usda)" assets/scenarios assets/scenes/tests scripts crates || unrun+=("$scene")
-    done < <(find assets/scenes/tests -name .lunco -prune -o -name '*.usda' -print | sort)
+        grep -Fq $'\t'"${scene#assets/}" <<< "$LIST_OUTPUT" || is_named "$scene" || unrun+=("$scene")
+    done < <(find assets/scenes/tests -name .lunco -prune -o -name '*.usd[ac]' -print | sort)
+    # A binary scene has no text to search; it binds the scenario of its own name.
+    # `TEST_SCENE` names the scene that the editor gate attaches the scenario to.
+    # `TEST_NOT_RUN` says why no gate can run the scenario.
+    while IFS= read -r script; do
+        reason="$(sed -nE 's/^const TEST_NOT_RUN = "(.+)";$/\1/p' "$script")"
+        if [[ -n "$reason" ]]; then
+            echo "==> NOT RUN $(basename "$script" .rhai) — $reason"
+            continue
+        fi
+        grep -Eq "/$(basename "$script" .rhai)\.usdc$" <<< "$LIST_OUTPUT" && continue
+        grep -qE '^const TEST_SCENE = "' "$script" || is_named "$script" || unrun+=("$script")
+    done < <(find assets/scenarios/tests -name '*.rhai' | sort)
     if ((${#unrun[@]})); then
-        echo "no test runs or names these scenes; add a test program or remove them:" >&2
+        echo "no test runs or names these files; give each a test scene or remove it:" >&2
         printf '  %s\n' "${unrun[@]}" >&2
         exit 2
     fi
@@ -288,7 +309,7 @@ if [[ -n "$FILTER" ]]; then
     filtered=()
     for s in "${SCENES[@]}"; do
         if ((EXACT)); then
-            [[ "$(basename "$s" .usda)" == "$FILTER" || "$s" == "$FILTER" ]] && filtered+=("$s")
+            [[ "$(scene_name "$s")" == "$FILTER" || "$s" == "$FILTER" ]] && filtered+=("$s")
         else
             [[ "$s" == *"$FILTER"* ]] && filtered+=("$s")
         fi
@@ -298,7 +319,7 @@ if [[ -n "$FILTER" ]]; then
     filtered=()
     for s in "${GRAPHICS_SCENES[@]}"; do
         if ((EXACT)); then
-            [[ "$(basename "$s" .usda)" == "$FILTER" || "$s" == "$FILTER" ]] && filtered+=("$s")
+            [[ "$(scene_name "$s")" == "$FILTER" || "$s" == "$FILTER" ]] && filtered+=("$s")
         else
             [[ "$s" == *"$FILTER"* ]] && filtered+=("$s")
         fi
@@ -308,7 +329,7 @@ if [[ -n "$FILTER" ]]; then
     filtered=()
     for s in "${RENDER_CONTRACT_SCENES[@]}"; do
         if ((EXACT)); then
-            [[ "$(basename "$s" .usda)" == "$FILTER" || "$s" == "$FILTER" ]] && filtered+=("$s")
+            [[ "$(scene_name "$s")" == "$FILTER" || "$s" == "$FILTER" ]] && filtered+=("$s")
         else
             [[ "$s" == *"$FILTER"* ]] && filtered+=("$s")
         fi
@@ -318,7 +339,7 @@ if [[ -n "$FILTER" ]]; then
     filtered=()
     for s in "${EDITOR_SCENES[@]}"; do
         if ((EXACT)); then
-            [[ "$(basename "$s" .usda)" == "$FILTER" || "$s" == "$FILTER" ]] && filtered+=("$s")
+            [[ "$(scene_name "$s")" == "$FILTER" || "$s" == "$FILTER" ]] && filtered+=("$s")
         else
             [[ "$s" == *"$FILTER"* ]] && filtered+=("$s")
         fi
@@ -345,13 +366,13 @@ if [[ ${#SCENES[@]} -eq 0 && ${#GRAPHICS_SCENES[@]} -eq 0 && ${#RENDER_CONTRACT_
     exit 2
 fi
 for s in "${GRAPHICS_SCENES[@]}"; do
-    echo "==> QUEUE $(basename "$s" .usda) — graphics assertion"
+    echo "==> QUEUE $(scene_name "$s") — graphics assertion"
 done
 for s in "${RENDER_CONTRACT_SCENES[@]}"; do
-    echo "==> QUEUE $(basename "$s" .usda) — render-contract assertion"
+    echo "==> QUEUE $(scene_name "$s") — render-contract assertion"
 done
 for s in "${EDITOR_SCENES[@]}"; do
-    echo "==> QUEUE $(basename "$s" .usda) — editor assertion"
+    echo "==> QUEUE $(scene_name "$s") — editor assertion"
 done
 
 # ── Run each scene ──────────────────────────────────────────────────────────
@@ -372,7 +393,7 @@ run_one_scene() {
     local scene="$2"
     local suffix="$3"
     shift 3
-    local name="$(basename "$scene" .usda)"
+    local name="$(scene_name "$scene")"
     local log="$LOG_DIR/$name${suffix}.log"
     local result="$SCENE_RESULTS_DIR/$index"
     local result_tmp="$result.tmp"
@@ -438,7 +459,7 @@ run_scene_batch() {
 
     while ((next < count || running > 0)); do
         while ((next < count && running < limit)); do
-            echo "==> START $(basename "${SCENES[$next]}" .usda) ($phase)"
+            echo "==> START $(scene_name "${SCENES[$next]}") ($phase)"
             run_one_scene "$next" "${SCENES[$next]}" "$suffix" "${test_args[@]}" &
             active[$next]="$!"
             ((next++))
@@ -481,7 +502,7 @@ run_scene_batch() {
     # Preserve discovery order in the report even though execution completes
     # out of order.
     for ((index = 0; index < count; index++)); do
-        name="$(basename "${SCENES[$index]}" .usda)"
+        name="$(scene_name "${SCENES[$index]}")"
         if [[ -f "$result_dir/$index" ]]; then
             IFS= read -r status < "$result_dir/$index" || status="ERROR(launcher)"
             summary="$(sed -n '2p' "$result_dir/$index")"
@@ -613,7 +634,7 @@ fi
 # ordinary scene suite deliberately runs with runtime-overlay I/O disabled.
 runtime_persistence_selected=0
 for scene in "${SCENES[@]}"; do
-    if [[ "$(basename "$scene" .usda)" == "route_runtime_persistence" ]]; then
+    if [[ "$(scene_name "$scene")" == "route_runtime_persistence" ]]; then
         runtime_persistence_selected=1
         break
     fi
@@ -628,7 +649,7 @@ fi
 
 startup_fault_selected=0
 for scene in "${SCENES[@]}"; do
-    if [[ "$(basename "$scene" .usda)" == "modelica_initialization_failure" ]]; then
+    if [[ "$(scene_name "$scene")" == "modelica_initialization_failure" ]]; then
         startup_fault_selected=1
         break
     fi

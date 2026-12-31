@@ -1,0 +1,106 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+def Xform "World"
+{
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 1
+    }
+    def Scope "WheelOutside" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Mobility/RoverAutopilotGuidance.mo@
+        custom double inputs:enabled = 1
+        custom double inputs:speed = 0.2
+        custom double inputs:radius = 1.2
+        custom double inputs:target_z = -1.43
+        custom double inputs:velocity_z = 0
+        custom double inputs:turn_in_place = 0
+        custom double outputs:throttle_cmd
+    }
+    def Scope "WheelInside" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Mobility/RoverAutopilotGuidance.mo@
+        custom double inputs:enabled = 1
+        custom double inputs:speed = 0.2
+        custom double inputs:radius = 1.2
+        custom double inputs:target_z = -1.0
+        custom double inputs:velocity_z = 0
+        custom double inputs:turn_in_place = 0
+        custom double outputs:throttle_cmd
+    }
+    def Scope "WheelFast" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Mobility/RoverAutopilotGuidance.mo@
+        custom double inputs:enabled = 1
+        custom double inputs:speed = 0.2
+        custom double inputs:radius = 1.2
+        custom double inputs:target_z = -1.43
+        custom double inputs:velocity_z = -2
+        custom double inputs:turn_in_place = 0
+        custom double outputs:throttle_cmd
+    }
+    def Scope "SkidOutside" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Mobility/RoverAutopilotGuidance.mo@
+        custom double inputs:enabled = 1
+        custom double inputs:speed = 0.2
+        custom double inputs:radius = 1.2
+        custom double inputs:target_z = -1.43
+        custom double inputs:velocity_z = 0
+        custom double inputs:turn_in_place = 1
+        custom double outputs:throttle_cmd
+    }
+    def Scope "SkidInside" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Mobility/RoverAutopilotGuidance.mo@
+        custom double inputs:enabled = 1
+        custom double inputs:speed = 0.2
+        custom double inputs:radius = 1.2
+        custom double inputs:target_z = -1.0
+        custom double inputs:velocity_z = 0
+        custom double inputs:turn_in_place = 1
+        custom double outputs:throttle_cmd
+    }
+    def Scope "SkidFast" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Mobility/RoverAutopilotGuidance.mo@
+        custom double inputs:enabled = 1
+        custom double inputs:speed = 0.2
+        custom double inputs:radius = 1.2
+        custom double inputs:target_z = -1.43
+        custom double inputs:velocity_z = -2
+        custom double inputs:turn_in_place = 1
+        custom double outputs:throttle_cmd
+    }
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/rover_guidance_approach.rhai@
+        uniform bool lunco:program:realtimeSafe = false
+    }
+}

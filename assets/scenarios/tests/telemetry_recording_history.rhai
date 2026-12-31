@@ -1,5 +1,9 @@
-// Test-only observation of the production physics and Modelica recorders.
-// The caller supplies steady channel names, physics unit and configured rate.
+// What the recorders keep of a body at rest and of a constant model output.
+// The rate is `TelemetrySettings::default_rate_hz`.
+const RATE_HZ = 5.0;
+const PHYSICS_NAME = "position.y";
+const PHYSICS_UNIT = "m";
+const MODELICA_NAME = "sample";
 
 fn simulation_dependencies(me, ctx) {
     #{modelica_entities: [], entity_reads: [], entity_writes: [],
@@ -31,14 +35,6 @@ fn verify_recorded_history(channel, history, label, rate) {
 }
 
 fn on_start(me, ctx) {
-    if ctx.rate_hz == () || ctx.rate_hz <= 0.0 { throw "the configured recording rate is required"; }
-    if ctx.physics_name == () || ctx.physics_unit == () || ctx.modelica_name == () {
-        throw "steady physics/modelica channel names and physics unit are required";
-    }
-    this.rate = ctx.rate_hz;
-    this.physics_name = ctx.physics_name;
-    this.physics_unit = ctx.physics_unit;
-    this.modelica_name = ctx.modelica_name;
     this.done = false;
     this.attempts = 0;
 }
@@ -48,13 +44,13 @@ fn on_tick(me, ctx) {
     this.attempts += 1;
     if this.attempts % 20 != 0 { return; }
     // Exact channel discovery keeps the observer's input bounded.
-    let channels = query("ListTelemetryChannels", #{name: this.physics_name}).channels;
-    channels.append(query("ListTelemetryChannels", #{name: this.modelica_name}).channels);
+    let channels = query("ListTelemetryChannels", #{name: PHYSICS_NAME}).channels;
+    channels.append(query("ListTelemetryChannels", #{name: MODELICA_NAME}).channels);
     let selected = #{};
     for channel in channels {
         let label = "";
-        if channel.name == this.physics_name && channel.provenance == "avian" { label = "physics"; }
-        if channel.name == this.modelica_name && channel.model_class != () && channel.model_class != "" { label = "Modelica"; }
+        if channel.name == PHYSICS_NAME && channel.provenance == "avian" { label = "physics"; }
+        if channel.name == MODELICA_NAME && channel.model_class != () && channel.model_class != "" { label = "Modelica"; }
         // A native physics channel is recorded from its first read on.
         if label != "" && !selected.contains(label) {
             let history = query("QueryTelemetryHistory", #{key: channel.key, limit: 10});
@@ -69,9 +65,9 @@ fn on_tick(me, ctx) {
     for label in ["physics", "Modelica"] {
         if selected.contains(label) {
             let item = selected[label];
-            checks.append(verify_recorded_history(item.channel, item.history, label, this.rate));
+            checks.append(verify_recorded_history(item.channel, item.history, label, RATE_HZ));
             if label == "physics" {
-                checks.push(t_true(item.channel.unit == this.physics_unit && item.channel.provenance == "avian",
+                checks.push(t_true(item.channel.unit == PHYSICS_UNIT && item.channel.provenance == "avian",
                     "physics channel keeps its owner metadata"));
                 checks.push(t_true(item.channel.group_path != () && item.channel.group_path != "" &&
                                    item.channel.description != () && item.channel.description != "",

@@ -1,4 +1,3 @@
-// Attach to the settled replacement fixture through RunScenarioAsset.
 const ROOT = "/World/NativeLightSchemaDefaults";
 fn simulation_dependencies(me, ctx) {
     #{modelica_entities: [], entity_reads: [], entity_writes: [],

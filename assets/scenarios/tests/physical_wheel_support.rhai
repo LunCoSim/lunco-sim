@@ -1,13 +1,25 @@
 // Production contact-publication regression on the existing physical controls fixture.
 fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [], entity_reads: vessel_descendants(find_path("/PhysicalRoverControls")),
-       entity_writes: [], query_reads: ["QueryPhysicsState", "ReadPorts"], required_inputs: [] }
+    let entities = [find_path("/PhysicalRoverControls/Ground")];
+    for path in ["/PhysicalRoverControls/SkidPhysical", "/PhysicalRoverControls/AckermannPhysical"] {
+        entities.push(find_path(path));
+        entities += vessel_descendants(find_path(path));
+    }
+    #{ modelica_entities: [], entity_reads: entities, entity_writes: [],
+       query_reads: ["QueryPhysicsState", "ReadPorts"], required_inputs: [] }
+}
+fn settled(path) {
+    let state = query("QueryPhysicsState", #{ id: find_path(path) });
+    state != () && state.support_contact_count == 4
 }
 fn on_start(me, ctx) { this.elapsed = 0.0; this.done = false; }
 fn on_tick(me, ctx) {
     if this.done { return; }
     this.elapsed += dt();
     if this.elapsed < 3.0 { return; }
+    // Physics admits the two rovers some time after the scene starts.
+    if this.elapsed < 20.0 && !(settled("/PhysicalRoverControls/SkidPhysical")
+        && settled("/PhysicalRoverControls/AckermannPhysical")) { return; }
     this.done = true;
     let failures = [];
     let now = sim_tick().to_float();

@@ -3,7 +3,7 @@ const ROOT = "/RockerBogie";
 const OWNER = "/RockerBogie{generation=solar}";
 fn simulation_dependencies(me, ctx) {
     #{modelica_entities: [], entity_reads: [], entity_writes: [],
-      query_reads: ["ListOpenDocuments", "QueryUsdPrim", "InspectUsdViewport", "InspectUsdDocument"], required_inputs: []}
+      query_reads: ["ListOpenDocuments", "QueryUsdPrim", "InspectUsdDocument"], required_inputs: []}
 }
 fn ack(value) {
     if value != () && value.status == "pending" && value.id != () { return command_result(value.id); }
@@ -36,7 +36,7 @@ fn on_tick(me, ctx) {
         for document in query("ListOpenDocuments", #{}).open_documents {
             if document.kind == "usd" && !this.initial.contains(document.doc_id) {
                 this.source = document.doc_id;
-                this.request = assembly_edit::variant(this.source, "@view@", ROOT, "generation", "solar", ());
+                this.request = assembly_edit::variant(this.source, "@root@", ROOT, "generation", "solar", ());
                 this.phase = "select"; return;
             }
         }
@@ -56,18 +56,11 @@ fn on_tick(me, ctx) {
         this.phase = "observe"; return;
     }
     if this.phase == "observe" {
-        let viewport = query("InspectUsdViewport", #{});
-        if viewport.ok == false { this = finish(this, ["viewport inspection failed: " + viewport.to_string()]); return; }
-        let settled = false;
-        for preview in viewport.previews {
-            if preview.doc_id == this.source && preview.projection_ready
-                && preview.projected_generation == this.admitted_generation { settled = true; }
-        }
-        if !settled { return; }
         let prim = query("QueryUsdPrim", #{doc_id: this.source, path: ROOT, attrs: ["outputs:batch_probe"]});
+        if prim == () || prim.ok == false || prim.document_generation != this.admitted_generation { return; }
         this.checks.push(t_true(prim.ok != false && prim.attrs["outputs:batch_probe"] == 1.0,
             "selected variant plan publishes its composed source"));
-        this.request = assembly_edit::variant(this.source, "@view@", ROOT, "generation", "none", ());
+        this.request = assembly_edit::variant(this.source, "@root@", ROOT, "generation", "none", ());
         this.phase = "deselect"; return;
     }
     if this.phase == "deselect" {

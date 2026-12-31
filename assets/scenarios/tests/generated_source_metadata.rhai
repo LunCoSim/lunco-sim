@@ -1,6 +1,6 @@
-// Generic generated-network API contract. Supply the composed network_root.
+// What GeneratedModelicaSource says about a generated network, without its text.
 // @timing presentation
-const TEST_KIND = "editor";
+const NETWORK_ROOT = "/World/Network";
 fn simulation_dependencies(me, ctx) {
     #{modelica_entities: [], entity_reads: [], entity_writes: [],
       query_reads: ["GeneratedModelicaSource", "CompileStatus"], required_inputs: []}
@@ -9,7 +9,7 @@ fn on_start(me, ctx) { this.elapsed=0.0; this.done=false; }
 fn on_tick(me, ctx) {
     if this.done { return; }
     this.elapsed += execution_context().delta_seconds;
-    let data=query("GeneratedModelicaSource", #{network_root:ctx.network_root, include_source:false});
+    let data=query("GeneratedModelicaSource", #{network_root:NETWORK_ROOT, include_source:false});
     if data.networks==() || data.networks.len()!=1 || data.networks[0].document_source_matches!=true {
         if this.elapsed>20.0 { throw("current generated document was not admitted"); }
         return;
@@ -20,8 +20,8 @@ fn on_tick(me, ctx) {
         if this.elapsed>20.0 { throw("generated document did not parse"); }
         return;
     }
-    let missing=query("GeneratedModelicaSource", #{network_root:ctx.network_root+"/Missing", include_source:false});
-    let bad_flag=query("GeneratedModelicaSource", #{network_root:ctx.network_root, include_source:"false"});
+    let missing=query("GeneratedModelicaSource", #{network_root:NETWORK_ROOT+"/Missing", include_source:false});
+    let bad_flag=query("GeneratedModelicaSource", #{network_root:NETWORK_ROOT, include_source:"false"});
     let bad_root=query("GeneratedModelicaSource", #{network_root:12, include_source:false});
     report_verdict([
         t_true(!("source" in network), "metadata read omits the program text"),

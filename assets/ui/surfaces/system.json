@@ -44,6 +44,7 @@
       "owner": "application",
       "overlay": true,
       "user_dismissible": false,
+      "essential": true,
       "namespace": "notifications",
       "template": "ui/notifications.html",
       "stylesheet": "ui/notifications.css",

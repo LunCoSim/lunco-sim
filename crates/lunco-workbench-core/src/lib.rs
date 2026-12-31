@@ -27,7 +27,7 @@ pub mod commands;
 pub mod presentation;
 
 pub use authored_panel::{AuthoredPanel, AuthoredPanelBody, AuthoredPanels, DockBodyFill};
-pub use default_interface::DefaultInterface;
+pub use default_interface::{DefaultInterface, TwinInterface};
 pub use menu::{
     CustomMenu, DeferredWorldTriggers, HudMenuGroup, HudVisibility, MenuContribution, MenuCtx,
     MenuIntents, ScriptedMenu, SetAllHudVisibility, UndoProbe, UndoProbeCtx, WorkbenchMenuRegistry,

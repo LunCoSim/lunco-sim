@@ -1067,16 +1067,28 @@ pub(crate) fn apply_transform_edits_live(
                 let time = world
                     .get::<lunco_usd_bevy_scene::UsdAnimated>(entity)
                     .map_or(0.0, |animation| animation.pose_time_code);
+                let resets = match UsdRead::resets_xform_stack(&view, &sp) {
+                    Ok(resets) => resets,
+                    Err(error) => {
+                        failures.push((path.clone(), error.to_string()));
+                        continue;
+                    }
+                };
                 match (
                     lunco_usd_bevy_stage::local_transform_at(&view, &sp, time),
                     lunco_usd_bevy_stage::local_transform_matrix_d_at(&view, &sp, time),
                 ) {
-                    (Ok(Some(transform)), Ok(Some(matrix))) => {
-                        transforms.push((entity, *channels, transform, matrix.w_axis.truncate()))
-                    }
+                    (Ok(Some(transform)), Ok(Some(matrix))) => transforms.push((
+                        entity,
+                        *channels,
+                        resets,
+                        transform,
+                        matrix.w_axis.truncate(),
+                    )),
                     (Ok(None), Ok(None)) => transforms.push((
                         entity,
                         *channels,
+                        resets,
                         Transform::IDENTITY,
                         bevy::math::DVec3::ZERO,
                     )),
@@ -1108,20 +1120,30 @@ pub(crate) fn apply_transform_edits_live(
             });
         }
     }
-    for (entity, mut channels, transform, translation) in transforms {
+    for (entity, mut channels, resets, transform, translation) in transforms {
         // Whoever spawned an instance owns the place of its root.
         if world.get::<UsdInstanceRoot>(entity).is_some() {
             channels.translate = false;
             channels.rotate = false;
+        }
+        let geometry_basis = world
+            .get::<lunco_usd_bevy_scene::UsdPoseGeometryBasis>(entity)
+            .map_or(Quat::IDENTITY, |basis| basis.0);
+        if update_reset_xform_stack(world, entity, resets) {
+            world.entity_mut(entity).insert((
+                Transform {
+                    rotation: transform.rotation * geometry_basis,
+                    ..transform
+                },
+                lunco_spatial::ExactTranslation(translation),
+            ));
+            continue;
         }
         if channels.translate {
             seat_authored_translate(world, entity, translation);
         }
         let preview_only =
             channels.scale && lunco_usd_bevy_scene::is_preview_only_entity(world, entity);
-        let geometry_basis = world
-            .get::<lunco_usd_bevy_scene::UsdPoseGeometryBasis>(entity)
-            .map_or(Quat::IDENTITY, |basis| basis.0);
         if let Some(mut tf) = world.entity_mut(entity).get_mut::<Transform>() {
             if channels.rotate {
                 tf.rotation = transform.rotation * geometry_basis;
@@ -1133,6 +1155,44 @@ pub(crate) fn apply_transform_edits_live(
             }
         }
     }
+}
+
+/// Make a live prim follow the composed `!resetXformStack!` state of its stage,
+/// before its edited local transform is written.
+///
+/// A prim that no longer resets returns to its authored parent at once, so the
+/// write lands in the right frame. For a prim that resets this answers `true`: the
+/// caller then writes the complete authored local transform, and the visual
+/// projection expresses it in the world frame of the stage.
+fn update_reset_xform_stack(world: &mut World, entity: Entity, resets: bool) -> bool {
+    use lunco_usd_bevy_scene::{UsdResetXformStack, UsdResetXformStackApplied};
+    if resets {
+        world.entity_mut(entity).insert(UsdResetXformStack);
+        return true;
+    }
+    if world
+        .entity_mut(entity)
+        .take::<UsdResetXformStack>()
+        .is_none()
+    {
+        return false;
+    }
+    let Some(parent) = world
+        .get::<UsdResetXformStackApplied>(entity)
+        .map(|applied| applied.authored_parent)
+        .filter(|parent| world.get_entity(*parent).is_ok())
+    else {
+        // The visual projection reports a parent that is gone.
+        return false;
+    };
+    let in_grid = world.get::<big_space::prelude::Grid>(parent).is_some();
+    let mut prim = world.entity_mut(entity);
+    prim.insert(ChildOf(parent))
+        .remove::<UsdResetXformStackApplied>();
+    if !in_grid {
+        prim.remove::<big_space::prelude::CellCoord>();
+    }
+    false
 }
 
 /// Seat one authored `xformOp:translate` onto a live entity.

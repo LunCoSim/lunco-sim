@@ -1,13 +1,16 @@
-// TEST-ONLY. Native mesh identity is reflected by the production visual owner.
+// Native mesh identity is reflected by the production visual owner.
 // Equal authored headlight parts must share geometry; unlike dimensions must
 // remain distinct even when the parts use the same primitive type.
+const TEST_KIND = "render-contract";
 const WAIT_S = 30.0;
-const ROVERS = ["Ackermann_Physical_1", "Ackermann_Raycast_1", "Skid_Physical_1",
-    "Skid_Raycast_1", "Skid_Raycast_2", "Skid_Battery_Thermal_1"];
+fn rovers() {
+    ["Ackermann_Physical_1", "Ackermann_Raycast_1", "Skid_Physical_1",
+    "Skid_Raycast_1", "Skid_Raycast_2", "Skid_Battery_Thermal_1"]
+}
 
 fn simulation_dependencies(me, ctx) {
     let reads = [];
-    for rover in ROVERS {
+    for rover in rovers() {
         for side in ["L", "R"] {
             for part in ["Lens", "Casing"] {
                 reads.push(find_path("/SandboxScene/" + rover + "/Headlight_" + side + "/" + part));
@@ -27,7 +30,7 @@ fn on_tick(me, ctx) {
     if this.done { return; }
     this.elapsed += dt();
     let rows = [];
-    for rover in ROVERS {
+    for rover in rovers() {
         let base = "/SandboxScene/" + rover + "/Headlight_";
         let row = [];
         for path in [base + "L/Lens", base + "R/Lens", base + "L/Casing", base + "R/Casing"] {

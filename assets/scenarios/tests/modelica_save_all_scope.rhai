@@ -1,3 +1,4 @@
+const TEST_NOT_RUN = "needs two Twin folders it may write to, and a start without a Twin";
 // Production Save All scope regression. Start without an active Workspace
 // Twin in a UI-capable Modelica/FileOps host. Attach with Application scope
 // and retain reload policy. Supply distinct root_a/root_b directories and

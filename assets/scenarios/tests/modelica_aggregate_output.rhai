@@ -1,5 +1,4 @@
-// Production regression for source-defined aggregate and qualified outputs.
-// Attach to an owned Modelica-capable production host with RunScenarioAsset.
+// A model with array and qualified outputs shows each of them.
 import "lunco://scripting/tools/modelica_editor" as editor;
 
 fn simulation_dependencies(me, params) {

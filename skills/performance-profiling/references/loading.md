@@ -94,6 +94,6 @@ readiness held until the last batch commits. Gates: `usd_collection_lint`,
 - JSON scope: only documents declared in `assets/documents.toml` or the Twin's `[documents]`
   are read. Count those first.
 - `publish_dataset_provisioning_surface` must run for real registry changes only. Gate:
-  `dataset_provisioning_surface` (window).
+  `presentation_readiness` (window).
 - `drive_engine_sync` outliers: compare `modelica_engine_completion_snapshot` with
   `modelica_engine_completion_install`; one large index can exceed the budget.

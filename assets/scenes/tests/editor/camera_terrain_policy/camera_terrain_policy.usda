@@ -1,0 +1,12 @@
+#usda 1.0
+(
+    defaultPrim = "CameraFlatTerrain"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+def Xform "CameraFlatTerrain" (
+    prepend references = @lunco://scenes/tests/camera_flat_terrain.usda@</CameraFlatTerrain>
+)
+{
+}

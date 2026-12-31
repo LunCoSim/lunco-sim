@@ -1,3 +1,4 @@
+const TEST_NOT_RUN = "needs a client that is connected to a server";
 // Run on an owned client with its remote scene already admitted. Attach in
 // Application scope with retain reload policy. Supply remote_path (a cached
 // remote .mo), application_path (a loose .mo), their distinct class names, and

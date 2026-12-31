@@ -149,12 +149,10 @@ pub(super) fn render_layout(
     );
 
     // The title bar, `ui/menu_bar.html`, stands above the dock. The simple
-    // interface leaves the whole window to the scene.
-    let simple = world
-        .resource::<crate::simple_interface::SimpleInterface>()
-        .shown();
+    // interface and a Twin's own leave the whole window to the scene.
+    let scene_only = crate::simple_interface::scene_has_window(world);
     let mut body = ctx.viewport_rect();
-    if !simple {
+    if !scene_only {
         body.min.y += theme.spacing.titlebar_height;
     }
     let mut viewport_ui = egui::Ui::new(
@@ -188,9 +186,9 @@ pub(super) fn render_layout(
                     .and_then(|workspace| workspace.active_twin)
                     .map(|twin| twin.raw()),
             );
-    // The simple interface has the strip only while it says that the session
-    // is broken.
-    let show_status_bar = show_status_bar && (!simple || session_failed(world));
+    // Without the other tools the strip shows only while it says that the
+    // session is broken.
+    let show_status_bar = show_status_bar && (!scene_only || session_failed(world));
     if show_status_bar {
         egui::Panel::bottom("lunco_workbench_status_bar")
             .frame(egui::Frame::NONE.fill(status_surface_fill))
@@ -385,8 +383,8 @@ pub(super) fn render_layout(
         }
     }
 
-    // The simple interface has no panels over the scene.
-    if !simple {
+    // No panels over a scene that has the whole window.
+    if !scene_only {
         render_floating_panels(ctx, layout, world, theme, presentation_bounds);
     }
 

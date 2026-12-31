@@ -86,13 +86,12 @@ def main():
 
         def settled(status):
             views = status['camera_cover']
-            return (views and status['contacts'] and all(row['ready'] for row in status['contacts'])
+            tiles = execute('TerrainContacts')['tiles']
+            return (views and tiles and all(row['ready'] for row in tiles)
                     and all(row['ready'] and row['wanted'] > 0 and row['resident'] == row['wanted']
                             and row['drawn'] > 0 for row in views) and status['stream']['pending'] == 0)
 
         baseline = await_value(lambda: execute('TerrainLodStatus'), settled, 'main terrain cover')
-        run_authored_scenario(session, 'lunco://scenarios/tests/camera_terrain_quality_rejection.rhai',
-            title='CAMERA TERRAIN QUALITY REJECTION', check_count=6, timeout_s=30)
         main_before = next(row for row in baseline['camera_cover'] if row['camera'] == main_raw)
         source = main_before['source']
         if not 0 < main_before['clearance_m'] <= args.maximum_main_clearance_m:
@@ -181,7 +180,7 @@ def main():
     if port_is_open(args.port):
         raise RuntimeError('owned API port was not released')
     save_evidence()
-    print('PASS 14 authored view/physics checks, 6 quality rejection checks, native-contact drive and feed retirement; images require visual review')
+    print('PASS 14 authored view/physics checks, native-contact drive and feed retirement; images require visual review')
 
 
 if __name__ == '__main__':

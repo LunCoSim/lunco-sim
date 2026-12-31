@@ -152,10 +152,10 @@ with `waypoint_editor::ribbon_entity(doc, route)`.
 | `route_authoring_history` | undo and redo of move and delete |
 | `route_runtime_persistence`, `scripts/api/test_route_runtime_persistence.py` | sidecar write and restore in a second session |
 | `route_interaction` (window) | menu, selection, ghost and placement with injected input |
-| `live_route_plan.rhai` | live edits with an unchanged USD generation |
-| `route_surface_annotation.rhai` | ribbon on terrain, long routes, missing coverage |
+| `live_route_plan` (window) | live edits with an unchanged USD generation |
+| `route_surface_annotation` (window) | ribbon on terrain, long routes, missing coverage |
 | `waypoint_visual` | marker look |
 
-`route_surface_annotation.rhai` is attached to an existing route. Its terrain must cover
+The terrain of `route_surface_annotation` must cover
 40 m around the first point and a connector 300 m away along +X and +Z. Injected input
 does not prove delivery by the operating system or compositor.

@@ -1,4 +1,5 @@
 // @timing presentation
+const TEST_KIND = "editor";
 fn probe() {
     import "lunco://scenarios/tests/modelica_initialization_network.rhai" as network;
     network::row(query("CosimStatus").entities, "ClockProbe")

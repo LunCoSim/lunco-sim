@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    defaultPrim = "RouteInteraction"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+def Xform "RouteInteraction" (
+    prepend references = @lunco://scenes/tests/editor/route_interaction/route_interaction.usda@</RouteInteraction>
+)
+{
+    over "Scenario"
+    {
+        over "Test"
+        {
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/live_route_plan.rhai@
+        }
+    }
+}

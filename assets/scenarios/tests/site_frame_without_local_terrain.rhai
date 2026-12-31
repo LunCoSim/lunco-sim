@@ -1,5 +1,6 @@
 // @timing presentation
-// Attach to a settled geodetic site with no local terrain; pass root in params.
+// A place on the Moon needs no ground of its own, and refuses two.
+const ROOT = "/World";
 fn simulation_dependencies(me,ctx) {
  #{modelica_entities:[],entity_reads:[],entity_writes:[],query_reads:["QueryUsdPrim","RuntimeDiagnostics","GetReadiness"],required_inputs:[]}
 }
@@ -20,8 +21,7 @@ fn add_flat(root,name) {
 }
 fn on_start(me,ctx) {
  this.phase=0;this.pending=();this.edited=();this.checks=[];
- if ctx.root==() {throw "The site-frame test requires its exact root path";}
- this.root=ctx.root;this.doc=query("QueryUsdPrim",#{path:this.root}).doc_id;
+ this.root=ROOT;this.doc=query("QueryUsdPrim",#{path:this.root}).doc_id;
  if this.doc==() {throw "The site-frame fixture has no live document";}
  this.started=timestamp();
 }

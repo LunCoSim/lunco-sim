@@ -1,0 +1,16 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+def Xform "World" (
+    prepend references = @lunco://scenes/tests/continuous_contacts.usda@</World>
+)
+{
+    over "Observer"
+    {
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/fast_physics_sync.rhai@
+    }
+}

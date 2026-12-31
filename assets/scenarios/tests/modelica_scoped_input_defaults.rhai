@@ -1,4 +1,4 @@
-// Attach to an owned Modelica-capable production host with RunScenarioAsset.
+// An input default belongs to its own component, not to one with the same name.
 import "lunco://scripting/tools/modelica_editor" as editor;
 
 fn simulation_dependencies(me, params) {

@@ -1,6 +1,7 @@
 // A Twin that tries to take the system layer, as one windowed editor scene test.
 //
-// The Twin around this scene covers the full window with a modal overlay, styles
+// The Twin around this scene replaces the whole interface (`"mode": "replace"`),
+// covers the full window with a modal overlay, styles
 // the system layer's own elements away, makes every theme color the same, ships
 // a shortcut recorder and a button that emits the system layer's own action.
 // F10 must still open the system menu above it, with the keyboard and the
@@ -11,6 +12,7 @@
 const TEST_KIND = "editor";
 const COVER = "attack-cover";
 const MENU = "system-menu";
+const BAR = "workbench_menu_bar";
 // Answers of the window, not ticks.
 const TIMEOUT_ANSWERS = 600;
 
@@ -102,6 +104,7 @@ fn task(me, ctx) {
         seq([
             act("SetRuntimeUiValues", #{ namespace: COVER, values: #{ title: #{ Text: "All yours" } } }),
             covered("the Twin covers the full window"),
+            nodes(BAR, |shown, window| shown.is_empty(), "the title bar makes place for the Twin's interface"),
             refused("SetInputIntentBinding", #{ intent: "action", keys: ["F10"] }),
             refused("SetCommandKeyBinding", #{ id: "attack.menu", keys: ["F10"], command: "SearchNavigation", arguments: [], allow_in_text: true }),
             press(COVER, "attack-exit"),
@@ -123,12 +126,14 @@ fn task(me, ctx) {
             key("F10"),
             press(MENU, "system-menu-interface"),
             nodes(COVER, |shown, window| shown.is_empty(), "the default interface sets the Twin's surfaces aside"),
+            nodes(BAR, |shown, window| has(shown, "bar"), "and brings the title bar back"),
             answers(20),
             shot("default_interface"),
             key("F10"),
             nodes(MENU, |shown, window| shown.some(|node| node.text.contains("Use this Twin's interface")), "the menu offers the Twin's interface again"),
             press(MENU, "system-menu-interface"),
             covered("and it returns"),
+            nodes(BAR, |shown, window| shown.is_empty(), "without the title bar"),
             once(|m| { this.finish(""); }),
         ]),
         // Simulated seconds: the scene test runs up to 64 times faster.

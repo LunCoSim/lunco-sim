@@ -31,7 +31,7 @@ weaken the claim.
 
 ## Discovery
 
-`luncosim test --list` examines the `.usda` files under `assets/scenes/tests/` and includes a scene whose composed `LunCoProgramAPI` is
+`luncosim test --list` examines the `.usda` and `.usdc` files under `assets/scenes/tests/` and includes a scene whose composed `LunCoProgramAPI` is
 bound to a Rhai source below a `tests/` folder. Other layers are support assets. Composition and missing-source errors fail discovery.
 Constants at the top of the script select how it runs:
 
@@ -39,9 +39,14 @@ Constants at the top of the script select how it runs:
 |---|---|
 | `TEST_KIND` | omitted: deterministic headless. `graphics`: GPU pixel capture. `render-contract`: GPU without a pixel take. `editor`: a real window |
 | `TEST_SCENE` | a shipped scene that `scripts/run_editor_scene_tests.sh` opens unchanged and drives as a user |
+| `TEST_NOT_RUN` | why no gate can run the scenario, for example because it needs two sessions |
 | `TEST_REQUIRES` | `python` or `ray_query`. The test is skipped, and reported so, where it is missing |
 
 Put each windowed fixture in its own folder: an editor run mounts that folder as its Twin.
+
+`run_scene_tests.sh` without a filter ends with an error when a test scene or a test scenario is neither run nor named by another file.
+Give it a scene, name the scene it needs with `TEST_SCENE`, or remove it. It prints each `TEST_NOT_RUN` reason. A scene has one test:
+to test an existing scene in another way, reference it from a new scene and override the `info:sourceAsset` of its test program.
 
 ## Tiers
 
