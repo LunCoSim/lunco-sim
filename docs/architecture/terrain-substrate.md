@@ -221,7 +221,7 @@ byte admission independently accounts transition and cache residency. Cover prep
 bakes share bounded asynchronous admission, upload budgets and cache byte limits.
 The graphics byte ceiling retains its GPU upload meaning. Accounting counts
 unique uploaded geometry across views and sources, including live old generations
-and retiring tiles; retained CPU vertex/index payload is reported separately. Uploads wait
+and retiring tiles; the CPU payload that each tile retains is reported separately. Uploads wait
 before allocation if residents consume the configured limit. Lowering the limit
 does not discard visible coverage; pressure remains explicit in streaming status.
 A required tile larger than the entire byte ceiling is a terminal preparation

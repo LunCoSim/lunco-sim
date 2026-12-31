@@ -5,7 +5,7 @@
 - Check that the body imagery is installed, the composed body look, and that `SceneViewport.active_camera` is bound. It
   also drives globe LOD offscreen; without it the site hangs in space as a square.
 - A body look may add parameters but keeps the installed albedo unless USD gives an albedo layer or `AuthoredBodyAlbedo`.
-- Memory: a Twin sets `"celestial.globe_lod.max_resident_mesh_bytes"` in `[settings]`; the default is 72 MiB. One cover may use
+- Memory: a Twin sets `"celestial.globe_lod.max_resident_mesh_bytes"` in `[settings]`; the default is 44 MiB. One cover may use
   half. "Globe detail is reduced" in Recent Events means that the limit was reached. An invalid value stops globe LOD and is
   reported. Scene: `scenes/tests/globe_memory_limit/runner.usda`.
 - Ground contact comes from the body-driven collision cover with the same geometry; camera LOD cannot remove it.

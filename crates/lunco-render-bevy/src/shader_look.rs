@@ -250,6 +250,7 @@ fn shader_material(
         // on either material path.
         double_sided: look.double_sided,
         volume_resolution: look.volume_resolution,
+        radial_normals: look.radial_normals,
         ..Default::default()
     };
     for (layer, image) in &look.textures {
@@ -1001,6 +1002,7 @@ fn rebind_changed_shader_look(
                     || existing.vertex_shader.as_ref().map(Handle::id) != want_vertex_shader_id
                     || existing.volume_stage.is_some() != look.medium
                     || existing.volume_resolution != look.volume_resolution
+                    || existing.radial_normals != look.radial_normals
                     || !textures_match(&existing, look, &rasters, regolith.as_deref());
                 if structural {
                     let handles =

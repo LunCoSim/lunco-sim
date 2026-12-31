@@ -17,10 +17,13 @@ use sysml_model::{ElementId, ElementKind, Role, Value};
 use sysml_semantics::Workspace;
 use sysml_syntax::{SyntaxKind, SyntaxNode, TextRange};
 
+#[cfg(not(target_arch = "wasm32"))]
+mod library_threads;
+
 thread_local! {
     // `sysml_semantics::Workspace` owns rowan syntax nodes and is deliberately
-    // !Send/!Sync. Keep one resolved library per parsing thread instead of
-    // introducing an unsafe global or reparsing it for every edit.
+    // !Send/!Sync, so the resolved library belongs to the thread that analyses.
+    // `library_threads` bounds how many threads hold one.
     static STANDARD_LIBRARY: std::cell::RefCell<Option<Workspace>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -1679,6 +1682,15 @@ impl SysmlAnalysis {
                 text: text.into(),
             })
             .collect();
+        // A browser worker is one thread and analyses on it.
+        #[cfg(not(target_arch = "wasm32"))]
+        if includes_stdlib {
+            return library_threads::run(move || Self::resolve(files, true, source_revision));
+        }
+        Self::resolve(files, includes_stdlib, source_revision)
+    }
+
+    fn resolve(files: Vec<SysmlFile>, includes_stdlib: bool, source_revision: u64) -> Self {
         let source_fingerprint = source_fingerprint_sysml(&files, includes_stdlib);
         // The official library is immutable data. Parse and resolve it once,
         // then clone the upstream semantic workspace for each source-set

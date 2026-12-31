@@ -15,6 +15,9 @@
 //! Pure + Bevy-free → unit-tested and wasm-safe; the plugin runs it off-thread
 //! and assembles the attributes into a Bevy `Mesh`.
 
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
 use lunco_obstacle_field::field::grid_indices;
 use lunco_terrain_core::{
     HeightSource, normal_at_bounded, square_boundary_height_at, square_boundary_posting_spacing,
@@ -22,6 +25,52 @@ use lunco_terrain_core::{
 };
 
 use lunco_terrain_core::quadtree::Square;
+
+/// The triangles of a tile and the perimeter membership of its vertices.
+///
+/// All regular grids of one resolution have the same, so their tiles share one.
+/// Only a tile stitched to the DEM boundary has its own.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TileTopology {
+    /// Perimeter membership in `[top, bottom, left, right]` order, 255 for a
+    /// member. The streamer uses this to stitch only edges whose neighbour is
+    /// coarser.
+    pub edge_masks: Vec<[u8; 4]>,
+    pub indices: Vec<u32>,
+    /// Whether this is the regular grid that [`TileTopology::grid`] shares.
+    pub is_grid: bool,
+}
+
+impl TileTopology {
+    /// The topology of a regular `res × res` tile. It lives as long as a tile
+    /// of that resolution does.
+    pub fn grid(res: usize) -> Arc<Self> {
+        static GRIDS: Mutex<BTreeMap<usize, Weak<TileTopology>>> = Mutex::new(BTreeMap::new());
+        let grids = || GRIDS.lock().unwrap_or_else(PoisonError::into_inner);
+        let shared = grids().get(&res).and_then(Weak::upgrade);
+        if let Some(shared) = shared {
+            return shared;
+        }
+        // Built without the lock: a cinematic tile has millions of vertices.
+        let built = Arc::new(Self {
+            edge_masks: grid_edge_masks(res),
+            indices: grid_indices(res),
+            is_grid: true,
+        });
+        let mut grids = grids();
+        grids.retain(|_, grid| grid.strong_count() > 0);
+        // Another task may have built it meanwhile.
+        if let Some(shared) = grids.get(&res).and_then(Weak::upgrade) {
+            return shared;
+        }
+        grids.insert(res, Arc::downgrade(&built));
+        built
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        size_of_val(self.edge_masks.as_slice()) + size_of_val(self.indices.as_slice())
+    }
+}
 
 /// CPU vertex data for one CDLOD tile. `morph_targets[i]` is the position on
 /// the parent-lattice surface at vertex `i` as the camera recedes. Positions are in
@@ -35,11 +84,8 @@ pub struct TileMesh {
     /// see `ATTRIBUTE_MORPH_NORMAL`.
     pub morph_normals: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
-    /// Perimeter membership in `[top, bottom, left, right]` order.  The
-    /// streamer uses this to stitch only edges whose neighbour is coarser.
-    pub edge_masks: Vec<[f32; 4]>,
     pub uvs: Vec<[f32; 2]>,
-    pub indices: Vec<u32>,
+    pub topology: Arc<TileTopology>,
 }
 
 /// Bake a `res × res`-vertex CDLOD mesh covering `region`, sampling heights from
@@ -266,28 +312,27 @@ pub fn bake_tile_mesh<S: HeightSource, M: HeightSource>(
     // The shared parent lattice is the exact seam surface. The renderer applies
     // edge stitching only where the draw partition has a coarser neighbour, so
     // this mesh stays a regular grid with no fabricated skirt geometry.
-    let indices = grid_indices(res);
-
     TileMesh {
         positions,
         morph_targets,
         morph_normals,
         normals,
-        edge_masks: grid_edge_masks(res),
         uvs,
-        indices,
+        topology: TileTopology::grid(res),
     }
 }
 
+fn edge_member(member: bool) -> u8 {
+    if member { u8::MAX } else { 0 }
+}
+
 /// Perimeter membership of each vertex of a regular `res × res` tile, in the
-/// order of [`TileMesh::edge_masks`].
-pub(crate) fn grid_edge_masks(res: usize) -> Vec<[f32; 4]> {
+/// order of [`TileTopology::edge_masks`].
+fn grid_edge_masks(res: usize) -> Vec<[u8; 4]> {
     let mut masks = Vec::with_capacity(res * res);
     for iz in 0..res {
         for ix in 0..res {
-            masks.push(
-                [iz == 0, iz == res - 1, ix == 0, ix == res - 1].map(|edge| edge as u8 as f32),
-            );
+            masks.push([iz == 0, iz == res - 1, ix == 0, ix == res - 1].map(edge_member));
         }
     }
     masks
@@ -399,7 +444,9 @@ fn stitch_dem_boundary<B: HeightSource>(
         }
     }
 
-    let mut indices = Vec::with_capacity(mesh.indices.len() + boundary_grid_resolution * 16);
+    let mut edge_masks = mesh.topology.edge_masks.clone();
+    let mut indices =
+        Vec::with_capacity(mesh.topology.indices.len() + boundary_grid_resolution * 16);
     for iz in 0..res - 1 {
         for ix in 0..res - 1 {
             let outer_cell = (active[0] && iz == 0)
@@ -425,6 +472,7 @@ fn stitch_dem_boundary<B: HeightSource>(
         if edge_active(edge, active) {
             stitch_edge_strips(
                 mesh,
+                &mut edge_masks,
                 &mut indices,
                 boundary_src,
                 edge,
@@ -450,6 +498,7 @@ fn stitch_dem_boundary<B: HeightSource>(
         if corner_active(corner, active) {
             stitch_corner(
                 mesh,
+                &mut edge_masks,
                 &mut indices,
                 boundary_src,
                 corner,
@@ -465,7 +514,11 @@ fn stitch_dem_boundary<B: HeightSource>(
             );
         }
     }
-    mesh.indices = indices;
+    mesh.topology = Arc::new(TileTopology {
+        edge_masks,
+        indices,
+        is_grid: false,
+    });
 }
 
 fn edge_active(edge: DemEdge, active: [bool; 4]) -> bool {
@@ -515,6 +568,7 @@ fn edge_world(
 
 fn segment_postings<B: HeightSource>(
     mesh: &mut TileMesh,
+    edge_masks: &mut Vec<[u8; 4]>,
     boundary_src: &B,
     edge: DemEdge,
     segment: usize,
@@ -572,6 +626,7 @@ fn segment_postings<B: HeightSource>(
                 };
                 if let Some(vertex) = append_boundary_vertex(
                     mesh,
+                    edge_masks,
                     boundary_src,
                     wx,
                     wz,
@@ -593,6 +648,7 @@ fn segment_postings<B: HeightSource>(
 
 fn append_boundary_vertex<B: HeightSource>(
     mesh: &mut TileMesh,
+    edge_masks: &mut Vec<[u8; 4]>,
     boundary_src: &B,
     wx: f64,
     wz: f64,
@@ -623,19 +679,19 @@ fn append_boundary_vertex<B: HeightSource>(
         (height - origin_y) as f32,
         (wz - origin_xz[1]) as f32,
     ];
-    let mut edge_mask = [0.0; 4];
+    let mut edge_mask = [0; 4];
     edge_mask[match edge {
         DemEdge::Top => 0,
         DemEdge::Bottom => 1,
         DemEdge::Left => 2,
         DemEdge::Right => 3,
-    }] = 1.0;
+    }] = u8::MAX;
     let index = mesh.positions.len() as u32;
     mesh.positions.push(position);
     mesh.morph_targets.push(position);
     mesh.morph_normals.push(normal);
     mesh.normals.push(normal);
-    mesh.edge_masks.push(edge_mask);
+    edge_masks.push(edge_mask);
     mesh.uvs.push([
         ((wx + dem_half_extent) / (2.0 * dem_half_extent)) as f32,
         ((wz + dem_half_extent) / (2.0 * dem_half_extent)) as f32,
@@ -703,6 +759,7 @@ fn corner_active(corner: Corner, active: [bool; 4]) -> bool {
 
 fn stitch_edge_strips<B: HeightSource>(
     mesh: &mut TileMesh,
+    edge_masks: &mut Vec<[u8; 4]>,
     indices: &mut Vec<u32>,
     boundary_src: &B,
     edge: DemEdge,
@@ -731,6 +788,7 @@ fn stitch_edge_strips<B: HeightSource>(
         }
         let boundary = segment_postings(
             mesh,
+            edge_masks,
             boundary_src,
             edge,
             segment,
@@ -757,6 +815,7 @@ fn stitch_edge_strips<B: HeightSource>(
 
 fn stitch_corner<B: HeightSource>(
     mesh: &mut TileMesh,
+    edge_masks: &mut Vec<[u8; 4]>,
     indices: &mut Vec<u32>,
     boundary_src: &B,
     corner: Corner,
@@ -800,6 +859,7 @@ fn stitch_corner<B: HeightSource>(
         };
     let mut horizontal_points = segment_postings(
         mesh,
+        edge_masks,
         boundary_src,
         horizontal,
         horizontal_segment,
@@ -815,6 +875,7 @@ fn stitch_corner<B: HeightSource>(
     );
     let mut vertical_points = segment_postings(
         mesh,
+        edge_masks,
         boundary_src,
         vertical,
         vertical_segment,
@@ -946,7 +1007,7 @@ mod tests {
         };
         let parent = bake_tile_mesh(&Curved, &Curved, region, 3, 10.0, [0.0, 0.0], 0.0);
         let child = bake_tile_mesh(&Curved, &Curved, region, 5, 10.0, [0.0, 0.0], 0.0);
-        for triangle in parent.indices.chunks_exact(3) {
+        for triangle in parent.topology.indices.chunks_exact(3) {
             let [a, b, c] = std::array::from_fn(|i| parent.positions[triangle[i] as usize]);
             let det = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
             for p in &child.morph_targets {
@@ -983,7 +1044,7 @@ mod tests {
         // A flat source has no LOD height gap, so it needs no invented seam
         // wall. The surface remains exactly the authored grid.
         assert_eq!(m.positions.len(), res * res);
-        assert_eq!(m.indices.len(), (res - 1) * (res - 1) * 6);
+        assert_eq!(m.topology.indices.len(), (res - 1) * (res - 1) * 6);
         assert!(m.positions[..res * res].iter().all(|p| p[1] == 0.0));
         // Flat → up normals.
         assert!(m.normals.iter().all(|n| n[1] > 0.99));
@@ -1007,16 +1068,19 @@ mod tests {
             0.0,
         );
         assert_eq!(interior.positions.len(), res * res);
-        assert!(interior.edge_masks.iter().enumerate().all(|(i, mask)| {
-            let ix = i % res;
-            let iz = i / res;
-            mask == &[
-                (iz == 0) as u8 as f32,
-                (iz == res - 1) as u8 as f32,
-                (ix == 0) as u8 as f32,
-                (ix == res - 1) as u8 as f32,
-            ]
-        }));
+        assert!(
+            interior
+                .topology
+                .edge_masks
+                .iter()
+                .enumerate()
+                .all(|(i, mask)| {
+                    let ix = i % res;
+                    let iz = i / res;
+                    mask == &[iz == 0, iz == res - 1, ix == 0, ix == res - 1]
+                        .map(|member| if member { 255 } else { 0 })
+                })
+        );
 
         let corner = bake_tile_mesh(
             &dem,
@@ -1051,7 +1115,7 @@ mod tests {
         );
 
         assert_eq!(mesh.positions.len(), res * res);
-        assert_eq!(mesh.indices.len(), (res - 1) * (res - 1) * 6);
+        assert_eq!(mesh.topology.indices.len(), (res - 1) * (res - 1) * 6);
     }
 
     #[test]
@@ -1149,7 +1213,7 @@ mod tests {
             }
 
             let mut edge_counts = std::collections::HashMap::<(u32, u32), usize>::new();
-            for triangle in mesh.indices.chunks_exact(3) {
+            for triangle in mesh.topology.indices.chunks_exact(3) {
                 for (a, b) in [
                     (triangle[0], triangle[1]),
                     (triangle[1], triangle[2]),
@@ -1173,7 +1237,7 @@ mod tests {
 
         let mut edge_counts = std::collections::HashMap::<(u32, u32), usize>::new();
         let mut covered_area = 0.0_f64;
-        for triangle in mesh.indices.chunks_exact(3) {
+        for triangle in mesh.topology.indices.chunks_exact(3) {
             let points = [
                 mesh.positions[triangle[0] as usize],
                 mesh.positions[triangle[1] as usize],
@@ -1211,7 +1275,8 @@ mod tests {
         );
 
         assert!(
-            mesh.indices
+            mesh.topology
+                .indices
                 .iter()
                 .all(|&index| (index as usize) < mesh.positions.len())
         );

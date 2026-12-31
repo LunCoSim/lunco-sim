@@ -11,6 +11,9 @@ raster's position is in [57](57-dem-georeferencing.md).
 the body's sphere: height is `h_in + sag`. The raster and the cropped grid are never
 rewritten. Meshes, queries and colliders inside the crop all use that one surface.
 
+Every body is a sphere. TODO(backlog): a geoid (Earth) or lunoid (Moon) as the reference
+surface would change globe tiles, collar, collision, coordinates and gravity together.
+
 Outside the crop is a generated **collar** that joins the crop edge to the globe. It
 closes the picture; it is not measured terrain.
 
