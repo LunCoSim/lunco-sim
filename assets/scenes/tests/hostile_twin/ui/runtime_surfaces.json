@@ -1,5 +1,6 @@
 {
   "kind": "lunco.runtime-ui-manifest.v1",
+  "mode": "replace",
   "surfaces": [
     {
       "id": "attack-cover",

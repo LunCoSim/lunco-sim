@@ -534,6 +534,7 @@ pub(crate) fn sync_runtime_ui_manifest(
     mut faults: ResMut<lunco_core::PresentationFaults>,
     mut panels: ResMut<lunco_workbench_core::AuthoredPanels>,
     default_interface: Res<lunco_workbench_core::DefaultInterface>,
+    mut twin_interface: ResMut<lunco_workbench_core::TwinInterface>,
 ) {
     let selected = workspace.as_ref().and_then(|w| w.active_twin);
     let set_aside = default_interface.covers(selected.map(TwinId::raw));
@@ -583,9 +584,23 @@ pub(crate) fn sync_runtime_ui_manifest(
         .ok()
         .map(|_| state.application_revision);
     state.rebuild_pending = true;
+    twin_interface.set_if_neq(lunco_workbench_core::TwinInterface(
+        resolved
+            .as_ref()
+            .is_ok_and(|manifest| manifest.mode == RuntimeUiMode::Replace),
+    ));
+    let replaced: HashSet<_> = resolved
+        .iter()
+        .flat_map(|manifest| &manifest.surfaces)
+        .filter(|surface| surface.replaced)
+        .map(|surface| surface.id.clone())
+        .collect();
     let mut retained = HashSet::new();
     for (entity, surface) in &roots {
-        if keep_application && surface.owner.is_application() {
+        if keep_application
+            && surface.owner.is_application()
+            && surface.replaced == replaced.contains(&surface.layout_id)
+        {
             retained.insert(surface.layout_id.as_str());
         } else {
             commands.entity(entity).try_despawn();
