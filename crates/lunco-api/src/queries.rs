@@ -881,6 +881,15 @@ impl ApiQueryProvider for NetworkStatusProvider {
             .get_resource::<lunco_core_session::ReplicatedScene>()
             .is_some_and(|scene| scene.0.is_some());
 
+        // The host alone knows the wallets of its sessions; a client knows its own.
+        let wallets = world
+            .get_resource::<lunco_core_session::SessionWallets>()
+            .ok_or_else(|| missing("SessionWallets"))?;
+        let sign_in = world
+            .get_resource::<lunco_core_session::LocalSignIn>()
+            .ok_or_else(|| missing("LocalSignIn"))?;
+        let text = |value: &Option<String>| value.as_ref().map_or(ApiValue::Unit, ApiValue::str);
+
         let mut session_ids: Vec<u64> = profiles
             .profiles
             .keys()
@@ -898,8 +907,19 @@ impl ApiQueryProvider for NetworkStatusProvider {
                     AuthorityRole::Observer => "observer",
                     AuthorityRole::AiAgent => "ai_agent",
                 });
+                let wallet = wallets.get(lunco_command_contracts::SessionId(session));
                 ApiValue::map([
                     ("session", api_value_from_u64(session)),
+                    (
+                        "wallet",
+                        wallet.map_or(ApiValue::Unit, |w| ApiValue::str(&w.address)),
+                    ),
+                    (
+                        "holder",
+                        wallet
+                            .and_then(|w| w.holder)
+                            .map_or(ApiValue::Unit, ApiValue::Bool),
+                    ),
                     (
                         "name",
                         profiles
@@ -971,6 +991,15 @@ impl ApiQueryProvider for NetworkStatusProvider {
                     .map_or(ApiValue::Unit, |link| ApiValue::str(&link.address)),
             ),
             ("local_session", api_value_from_u64(local.0.0)),
+            ("wallet", text(&sign_in.wallet)),
+            (
+                "holder",
+                wallets
+                    .get(local.0)
+                    .and_then(|w| w.holder)
+                    .map_or(ApiValue::Unit, ApiValue::Bool),
+            ),
+            ("sign_in_page", text(&sign_in.page)),
             ("scene_admitted", ApiValue::Bool(scene_admitted)),
             ("sessions", ApiValue::Array(sessions)),
             ("control", ApiValue::Array(control)),
@@ -1422,6 +1451,18 @@ mod tests {
             reason: "held by another session".into(),
         });
         world.insert_resource(refused);
+        let mut wallets = lunco_core_session::SessionWallets::default();
+        wallets.set(
+            SessionId(7),
+            SessionId::LOCAL,
+            Some(lunco_core_session::SessionWallet {
+                address: "guest-wallet".into(),
+                holder: Some(true),
+            }),
+            &mut world.commands(),
+        );
+        world.insert_resource(wallets);
+        world.insert_resource(lunco_core_session::LocalSignIn::default());
 
         let data = NetworkStatusProvider
             .execute(&world, &ApiValue::Unit)
@@ -1435,6 +1476,15 @@ mod tests {
             Some(&ApiValue::str("listener rejected"))
         );
         assert_eq!(data.get("scene_admitted"), Some(&ApiValue::Bool(false)));
+        assert_eq!(data.get("wallet"), Some(&ApiValue::Unit));
+        let Some(ApiValue::Array(sessions)) = data.get("sessions") else {
+            panic!("network status returns the sessions");
+        };
+        assert_eq!(
+            sessions[0].get("wallet"),
+            Some(&ApiValue::str("guest-wallet"))
+        );
+        assert_eq!(sessions[0].get("holder"), Some(&ApiValue::Bool(true)));
         assert_eq!(data.get("refused_total"), Some(&api_value_from_u64(1)));
         let Some(ApiValue::Array(refused)) = data.get("refused") else {
             panic!("network status returns the refused commands");

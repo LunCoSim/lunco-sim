@@ -99,6 +99,8 @@ impl Plugin for LunCoSimServicesPlugin {
                     .resource_mut::<lunco_core_session::NetStatus>()
                     .last_error = error;
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            app.add_plugins(lunco_sign_in::SignInPlugin);
             app.add_plugins(lunco_networking_core::prediction::NetcodePredictionPlugin);
             app.add_systems(Update, load_ready_scenario);
             app.add_systems(Update, replay_scenario_journal);

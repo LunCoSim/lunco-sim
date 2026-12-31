@@ -205,6 +205,7 @@ responsibility or adds, renames or removes a crate.
 
 | Crate | Responsibility |
 | :--- | :--- |
+| **`lunco-sign-in`** | Sign-in with a Solana wallet: the page for the wallet, the host's check, and an optional reading of its coins. Native networking builds. |
 | **`lunco-networking-core`** | Client netcode: interpolation, ownership prediction, reconciliation, host pace. No transport. |
 | **`lunco-networking-scenario`** | Scenario manifest and asset wire messages, with CIDs. |
 | **`lunco-networking-sync`** | Replicated state, journal convergence, scenario asset transfer, sync policy. No transport. |

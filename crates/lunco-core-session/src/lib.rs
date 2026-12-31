@@ -13,11 +13,13 @@ pub mod authority;
 pub mod commands;
 pub mod session;
 pub mod shared;
+pub mod wallet;
 
 pub use archive::*;
 pub use authority::*;
 pub use session::*;
 pub use shared::*;
+pub use wallet::*;
 
 /// Installs the always-on session substrate and the systems that connect it to
 /// core identity and scene-lifecycle mechanisms.
@@ -34,6 +36,8 @@ impl Plugin for LunCoCoreSessionPlugin {
             .init_resource::<RefusedCommands>()
             .init_resource::<SessionRegistry>()
             .init_resource::<SessionProfiles>()
+            .init_resource::<SessionWallets>()
+            .init_resource::<LocalSignIn>()
             .init_resource::<FollowedUser>()
             .init_resource::<SessionRbac>()
             .init_resource::<CommandPolicyRegistry>()

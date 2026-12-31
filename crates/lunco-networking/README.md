@@ -106,6 +106,9 @@ deployment tightens one with `CommandPolicyRegistry::set_override`, and the Rhai
 `rbac.authorize` can restrict further but never allow more. Only declared channel types
 are accepted from a peer.
 
+A user can prove that they own a Solana wallet. The host then knows its address for that
+session; it gives no role by itself. See [`lunco-sign-in`](../lunco-sign-in/README.md).
+
 The local HTTP API has no user authentication; see
 [`open-rbac-not-enforced`](../../docs/reviews/open-rbac-not-enforced.md).
 

@@ -481,6 +481,8 @@ pub enum SyncEnvelope {
     HostPace(HostPaceMsg),
     /// Client → host: whose view the client wants to see.
     FollowUser(crate::user_view::FollowUserMsg),
+    /// Host → one client: the next step of its sign-in with a wallet.
+    SignIn(lunco_core_session::SignInReply),
 }
 
 /// Host → the client that sent a command: the host did not apply it, and why.
@@ -1460,6 +1462,19 @@ fn answer_refused_request(
     ));
 }
 
+/// Host: answer the session that signs in with a wallet, and no other.
+fn answer_sign_in(
+    trigger: On<lunco_core_session::AnswerSignIn>,
+    mut direct: ResMut<SyncDirectOutbox>,
+) {
+    let answer = trigger.event();
+    direct.0.push((
+        answer.session,
+        SyncChannel::CommandBus,
+        SyncEnvelope::SignIn(answer.reply.clone()),
+    ));
+}
+
 /// The host's answer to the session whose command it did not apply.
 fn command_refusal(
     origin: SessionId,
@@ -1923,6 +1938,12 @@ pub fn drain_sync_inbox(
                     command: refused.command,
                     reason: refused.reason,
                 });
+            }
+            SyncEnvelope::SignIn(reply) => {
+                // Authority: only the host accepts a wallet.
+                if !role.is_host() {
+                    commands.trigger(lunco_core_session::SignInAnswered(reply));
+                }
             }
             SyncEnvelope::PausedSystems(message) => {
                 // Authority: only the host pauses an object of the session.
@@ -3086,6 +3107,7 @@ impl Plugin for SyncPlugin {
             .add_observer(apply_sync_command)
             .add_observer(report_refused_command)
             .add_observer(answer_refused_request)
+            .add_observer(answer_sign_in)
             .add_observer(on_update_profile_rbac)
             .add_observer(crate::scenario_sync::on_twin_closed_client)
             .add_observer(crate::journal_plane::on_replication_owner_retired)
