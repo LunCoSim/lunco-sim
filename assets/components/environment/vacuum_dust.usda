@@ -88,5 +88,6 @@ def Xform "VacuumDust" (
         double inputs:base_m.connect = </VacuumDust/Soil.outputs:base_m>
         custom double inputs:grain_mps
         double inputs:grain_mps.connect = </VacuumDust/Soil.outputs:grain_mps>
+        double lunco:surface:volumeResolution = 0.5
     }
 }
