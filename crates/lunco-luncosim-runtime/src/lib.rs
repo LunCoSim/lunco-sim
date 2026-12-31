@@ -626,8 +626,8 @@ pub fn build_headless_app() -> std::io::Result<App> {
 pub fn install_dataset_provisioning(app: &mut App) {
     use lunco_scripting_rhai_world::policy::ScriptedPolicyRegistry;
     app.add_plugins(lunco_assets::datasets::DatasetProvisioningPlugin::default());
-    // The application's scripted plan and download-prepare policies decide
-    // what a request fetches; bind them whenever the policy set changes.
+    // The application's scripted policies decide what starts by itself and what a
+    // request fetches; bind them whenever the policy set changes.
     #[cfg(not(target_arch = "wasm32"))]
     app.add_systems(
         Update,
@@ -647,6 +647,7 @@ fn bind_dataset_plan_policy(
     policy.set(
         policies.application_hook_handle(lunco_assets::datasets::DATASET_PLAN_HOOK),
         policies.application_hook_handle(lunco_assets::datasets::ASSET_DOWNLOAD_PREPARE_HOOK),
+        policies.application_hook_handle(lunco_assets::datasets::DATASET_START_HOOK),
     );
 }
 

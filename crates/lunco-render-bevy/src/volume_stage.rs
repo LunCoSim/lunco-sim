@@ -48,7 +48,7 @@ fn fragment(
     Some(Shader::from_wesl(text, stage_path(shader)?))
 }
 
-/// Compile a stage. An error names the shader that its author wrote.
+/// Compile a stage, or the compute shader of a grid. An error names the shader that its author wrote.
 pub(crate) fn compile_stage(
     library: &ShaderLibrary,
     stage: AssetId<Shader>,
@@ -56,7 +56,8 @@ pub(crate) fn compile_stage(
     shader: &Shader,
 ) -> Result<(), ShaderCompileError> {
     library.compile(stage, definitions).map_err(|error| {
-        if stage_path(shader).as_ref() != Some(&error.file) {
+        let own = [stage_path(shader), crate::volume_grid::grid_path(shader)];
+        if !own.contains(&Some(error.file.clone())) {
             return error;
         }
         let lines = shader.source.as_str().lines().count();
@@ -74,6 +75,8 @@ pub(crate) struct VolumeStages {
     stages: HashMap<AssetId<Shader>, Handle<Shader>>,
     /// Shaders whose stage has no text yet or an old one.
     stale: HashSet<AssetId<Shader>>,
+    /// The shader that each compute shader of a grid was made from.
+    grids: HashMap<AssetId<Shader>, AssetId<Shader>>,
 }
 
 impl VolumeStages {
@@ -92,11 +95,17 @@ impl VolumeStages {
             .clone()
     }
 
-    /// The shader that a stage was made from.
+    pub(crate) fn add_grid(&mut self, grid: AssetId<Shader>, shader: AssetId<Shader>) {
+        self.grids.retain(|_, of| *of != shader);
+        self.grids.insert(grid, shader);
+    }
+
+    /// The shader that a stage or the compute shader of a grid was made from.
     pub(crate) fn shader_of(&self, stage: AssetId<Shader>) -> Option<AssetId<Shader>> {
         self.stages
             .iter()
             .find_map(|(shader, handle)| (handle.id() == stage).then_some(*shader))
+            .or_else(|| self.grids.get(&stage).copied())
     }
 }
 

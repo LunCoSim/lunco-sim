@@ -92,6 +92,7 @@ that owner is not linked and exposes the capability in `policy_status()`.
 | ramp that folds down | `components/mechanisms/folding_ramp.usda` |
 | fog off a cold tank | `components/environment/tank_fog.usda` |
 | puff at a vent | `components/environment/vent_puff.usda` |
+| cold gas from a vent in wind or in flight | `components/environment/vent_plume.usda` |
 | mount-system demo part | `components/mounting/demo_probe.usda` |
 | configurable rover assembly | `vessels/rovers/skid_rover.usda` |
 | environment + tracking regression | `scenes/tests/sun_tracker.usda` |

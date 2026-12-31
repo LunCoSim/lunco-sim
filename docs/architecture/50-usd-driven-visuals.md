@@ -679,6 +679,40 @@ Refused, with prim, file and remedy, as `render-shader-stage`: a shader on `outp
 `outputs:surface` that reads the scene's depth. The rule is `validate_shader_stage` in
 `lunco-materials`. Test: `volume_contract`.
 
+**A grid for the costly part.** A march asks for the medium at many points of every pixel. A volume
+shader whose medium takes long to work out lets the engine keep it: it declares a size and a function,
+
+```wgsl
+//!@grid 160 48 160
+fn grid_point(at: vec3<f32>, m: Material) -> vec4<f32>
+```
+
+and reads the result in `light_along` from `texture_3d<f32>` at binding 29 with the sampler at 11. `at`
+goes from 0 to 1 along each axis, and the shader alone decides which place of the medium it is. A
+compute pass (`volume_grid.rs`) fills the grid when the parameters of the material change, and only for a
+volume that a camera sees. So the cost follows the simulation steps and not the pixels. Each side has at most 256
+texels. A grid softens what is finer than two of its texels: keep the exact outline in `light_along`, as
+`smoke.wesl` does, and store only the pattern. `WEBGL2` has no compute shaders; there the shader calls
+its function at each point. An error in `grid_point` rejects the look like any other shader error.
+
+### Shader functions from Modelica
+
+A shader is WESL. A part of it can come from a Modelica model, which Rumoca turns into WGSL:
+`cargo run -p lunco-modelica-solver --example gen_shader_functions` writes the modules in
+`assets/shaders/modelica/`, and with `-- --check` it fails if one is not what its model gives.
+`-- <package folder> <class> <file.wesl>` writes one module, for a Twin for example. The module has a struct
+`Inputs`, a struct `Outputs` and `fn evaluate(inputs: Inputs) -> Outputs`.
+
+The model holds equations between Real scalars: no state, event, clock, table or implicit equation. It is refused by
+name otherwise. The generated function works out every branch and is as fast as the same formula written
+by hand; the speed comes from where it is called, which is why `smoke.wesl` calls it for its grid.
+`LunCo.Effects.latticeNoise` is a noise whose random values are whole numbers below 2^24, so each graphics card
+finds the same ones in single precision.
+
+The cloud of `smoke.wesl` has its lumps from `smoke_field.wesl` or, with `inputs:modelica_lumps = 1`, from
+`LunCo.Effects.CloudLumps`. The input can change while the scene runs, with `SetObjectProperty` too; the property
+`shader` of that command changes the whole shader.
+
 ### See-through surfaces
 
 **What an additive WESL surface returns.** This is for surfaces.

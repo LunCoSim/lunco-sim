@@ -372,6 +372,23 @@ impl DatasetEntry {
         }
     }
 
+    /// Whether the dataset may start without a user request: every input that is not
+    /// on this computer has a checksum and comes over `https`.
+    pub fn may_start_unasked(&self) -> bool {
+        if self.spec.process.is_some() && self.inputs_ready() {
+            return true;
+        }
+        self.spec.is_pinned()
+            && self
+                .inputs
+                .iter()
+                .filter(|input| input.state != DatasetInputState::Ready)
+                .all(|input| {
+                    self.source_spec(&input.id)
+                        .is_some_and(AssetEntry::is_pinned)
+                })
+    }
+
     /// Physical cache destination of this input, selected by the manifest owner.
     pub fn source_destination(&self, id: &str) -> Option<PathBuf> {
         entry_dest_path(self.source_spec(id)?, Some(&self.scope.local_cache_root())).ok()

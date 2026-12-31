@@ -164,6 +164,10 @@ The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
 
+### 2.8.0 (2026-12-31)
+
+- Added `LunCo.Effects.VentPlume`: cold gas from a vent, bent and thinned by the passing air.
+
 ### 2.7.0 (2026-12-31)
 
 - Added `LunCo.Acoustics` with `RocketNoise`, `HullVibration`, `GroundShake` and

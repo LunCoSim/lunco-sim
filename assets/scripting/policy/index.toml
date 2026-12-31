@@ -103,6 +103,12 @@ entry = "dataset_plan"
 skip_when_hook_unavailable = true
 
 [[policies]]
+hook = "assets.provision.start"
+source = "dataset_start.rhai"
+entry = "dataset_start"
+skip_when_hook_unavailable = true
+
+[[policies]]
 hook = "assets.download.prepare"
 source = "asset_download_prepare.rhai"
 entry = "asset_download_prepare"

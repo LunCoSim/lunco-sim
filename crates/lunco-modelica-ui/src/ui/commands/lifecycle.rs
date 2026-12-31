@@ -827,8 +827,8 @@ pub fn on_browser_modelica_file(
     {
         return;
     }
-    let source = match std::str::from_utf8(bytes) {
-        Ok(source) => source.to_owned(),
+    let source = match lunco_storage::decode_text(bytes.to_vec()) {
+        Ok(source) => source,
         Err(error) => {
             commands.trigger(lunco_core::RuntimeError {
                 name: "modelica-file-open-failed".to_owned(),

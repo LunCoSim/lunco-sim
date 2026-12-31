@@ -1135,7 +1135,8 @@ impl ModelicaCompiler {
         self.session.set_structural_overrides(&root_bindings);
         let compiled = self
             .compile_loaded(&selected)
-            .map_err(|failure| self.retain_compile_failure(model_name, filename, &failure));
+            .map_err(|failure| self.retain_compile_failure(model_name, filename, &failure))
+            .map_err(|summary| explain_dotted_class_name(summary, source, extras));
         self.session.set_structural_overrides(&[]);
         let compiled = compiled?;
         Self::validate_parameter_bindings(&compiled.dae, parameter_bindings)?;
@@ -1754,6 +1755,27 @@ impl ModelicaCompiler {
             }
         }
         Ok(lunco_hash::content::cid(&bytes))
+    }
+}
+
+/// Rumoca splits a class path at every dot, also inside a quoted name, and then
+/// reports the class as missing. Name the real reason when the unit has one.
+fn explain_dotted_class_name(summary: String, source: &str, extras: &[(String, String)]) -> String {
+    let mut parser = lunco_modelica_ast::rumoca_adapter::SourceFileParser::default();
+    let dotted = std::iter::once(source)
+        .chain(extras.iter().map(|(_, text)| text.as_str()))
+        .filter_map(|text| parser.parse("model.mo", text).ok())
+        .flat_map(|file| file.definition.class_paths())
+        .flat_map(|path| lunco_modelica_ast::modelica_path_parts(&path))
+        .find(|name| {
+            name.starts_with('\'') && name.contains('.') && summary.contains(name.as_str())
+        });
+    match dotted {
+        Some(name) => format!(
+            "the class name {name} has a dot inside its quotes, which the Modelica compiler \
+             does not support; rename the class without the dot ({summary})"
+        ),
+        None => summary,
     }
 }
 
@@ -2843,6 +2865,33 @@ end Controls;"
 #[cfg(test)]
 mod compile_diagnostic_receipts {
     use super::*;
+
+    #[test]
+    fn a_class_name_with_a_quoted_dot_is_refused_with_its_reason() {
+        let mut compiler = ModelicaCompiler::new();
+        let source = "package Q model 'a.b' Real x=1; end 'a.b'; \
+            model User 'a.b' part; end User; model Plain Real y=missing; end Plain; end Q;";
+        for class in ["Q.'a.b'", "Q.User"] {
+            let error = compiler.compile_str(class, source, "q.mo").unwrap_err();
+            assert!(
+                error.contains("'a.b' has a dot inside its quotes"),
+                "{error}"
+            );
+        }
+        let other = compiler.compile_str("Q.Plain", source, "q.mo").unwrap_err();
+        assert!(!other.contains("inside its quotes"), "{other}");
+    }
+
+    #[test]
+    fn a_file_with_a_byte_order_mark_compiles() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("Marked.mo");
+        std::fs::write(&path, "\u{feff}model Marked Real x=1; end Marked;").unwrap();
+        let source = lunco_storage::read_text_file_sync(&path).unwrap();
+        ModelicaCompiler::new()
+            .compile_str("Marked", &source, "Marked.mo")
+            .unwrap();
+    }
 
     #[test]
     fn failed_compile_retains_original_locations_without_seated_sources() {

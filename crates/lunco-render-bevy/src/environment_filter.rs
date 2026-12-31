@@ -8,8 +8,12 @@
 //! renderer reports it: [`EnvironmentFiltered`] on the owner names the cubemap
 //! whose filtered maps are complete. An owner with a constant source then
 //! withdraws the request and keeps the maps.
+//!
+//! The report reaches the owner a frame or more later. The renderer filters the
+//! same source into the same maps no second time while the request stays up.
 
-use bevy::light::GeneratedEnvironmentMapLight;
+use bevy::ecs::entity::EntityHashMap;
+use bevy::light::{EnvironmentMapLight, GeneratedEnvironmentMapLight};
 use bevy::pbr::generate::{
     GeneratorBindGroups, GeneratorPipelines, RenderEnvironmentMap, filtering_system,
 };
@@ -21,9 +25,17 @@ use bevy::render::{
 };
 use lunco_render::EnvironmentFiltered;
 
-/// The cubemap the frame's filtering reads, beside Bevy's own render state.
-#[derive(Component)]
-struct FilterSource(AssetId<Image>);
+/// The cubemap the frame's filtering reads and the map it fills, beside Bevy's own
+/// render state.
+#[derive(Component, Clone, Copy, PartialEq)]
+struct FilterSource {
+    source: AssetId<Image>,
+    filtered: Option<AssetId<Image>>,
+}
+
+/// What each present request has had filtered.
+#[derive(Resource, Default)]
+struct AlreadyFiltered(EntityHashMap<FilterSource>);
 
 /// Owners whose maps this frame filtered; delivered at the next extraction.
 #[derive(Resource, Default)]
@@ -35,23 +47,54 @@ pub(crate) fn build(app: &mut App) {
     };
     render_app
         .init_resource::<FilteredThisFrame>()
+        .init_resource::<AlreadyFiltered>()
         .add_systems(ExtractSchedule, (deliver_filtered, extract_filter_sources))
         .add_systems(
             Render,
-            note_filtered
-                .after(filtering_system)
-                .before(RenderSystems::Render),
+            (
+                skip_already_filtered.before(RenderSystems::PrepareResources),
+                note_filtered
+                    .after(filtering_system)
+                    .before(RenderSystems::Render),
+            ),
         );
 }
 
 fn extract_filter_sources(
-    sources: Extract<Query<(RenderEntity, &GeneratedEnvironmentMapLight)>>,
+    sources: Extract<
+        Query<(
+            Entity,
+            RenderEntity,
+            &GeneratedEnvironmentMapLight,
+            Option<&EnvironmentMapLight>,
+        )>,
+    >,
+    mut already: ResMut<AlreadyFiltered>,
     mut commands: Commands,
 ) {
-    for (entity, generated) in &sources {
-        commands
-            .entity(entity)
-            .insert(FilterSource(generated.environment_map.id()));
+    // A request that ends and comes again may have a new picture in the same image.
+    already.0.retain(|owner, _| sources.contains(*owner));
+    for (_, entity, generated, maps) in &sources {
+        commands.entity(entity).insert(FilterSource {
+            source: generated.environment_map.id(),
+            filtered: maps.map(|maps| maps.specular_map.id()),
+        });
+    }
+}
+
+/// Bevy filters every entity with these components. Extraction gives them again as
+/// long as the request is there.
+fn skip_already_filtered(
+    requests: Query<(Entity, &MainEntity, &FilterSource), With<RenderEnvironmentMap>>,
+    already: Res<AlreadyFiltered>,
+    mut commands: Commands,
+) {
+    for (entity, owner, source) in &requests {
+        if already.0.get(&owner.id()) == Some(source) {
+            commands
+                .entity(entity)
+                .remove::<(RenderEnvironmentMap, GeneratorBindGroups)>();
+        }
     }
 }
 
@@ -65,6 +108,7 @@ fn note_filtered(
     pipelines: Option<Res<GeneratorPipelines>>,
     cache: Res<PipelineCache>,
     mut filtered: ResMut<FilteredThisFrame>,
+    mut already: ResMut<AlreadyFiltered>,
 ) {
     let ready = pipelines.is_some_and(|pipelines| {
         [
@@ -80,11 +124,10 @@ fn note_filtered(
     if !ready {
         return;
     }
-    filtered.0.extend(
-        filtered_now
-            .iter()
-            .map(|(owner, source)| (owner.id(), source.0)),
-    );
+    for (owner, source) in &filtered_now {
+        filtered.0.push((owner.id(), source.source));
+        already.0.insert(owner.id(), *source);
+    }
 }
 
 fn deliver_filtered(mut main: ResMut<MainWorld>, mut filtered: ResMut<FilteredThisFrame>) {

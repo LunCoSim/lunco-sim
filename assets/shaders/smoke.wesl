@@ -1,7 +1,8 @@
 //!@capability lunco.medium.v1
+//!@grid 160 48 160
 import super::cloud_light::{MULTIPLE_SCATTERING_SMOKE, even_phase, phase_function, scattered_light};
 import super::medium::MediumSample;
-import super::smoke_field::{CLOCK_S, Smoke, SmokePoint, cloud, is_there, reach_now, sheet_glow, sheet_height, shrink, swelling, thickest};
+import super::smoke_field::{CLOCK_S, Smoke, SmokePoint, cloud, dome, is_there, lumps, lumpy, reach_now, roof_at, sheet_glow, sheet_height, shrink, thickest, top_now};
 import super::sun_direction::{scene_sun, sun_in_object, sun_in_site, sun_past_objects};
 import super::volume::{VolumeLight, VolumeRay, no_light};
 import super::volume_resolution::volume_march_start;
@@ -58,6 +59,8 @@ import super::volume_resolution::volume_march_start;
 //!@default sky_color       0.5,0.58,0.72
 //!@ui      fire_color color "Light of the flame"
 //!@default fire_color      1.0,0.5,0.17
+//!@ui      modelica_lumps 0 1 "Lumps of the cloud: 0 from smoke_field.wesl, 1 from LunCo.Effects.CloudLumps"
+//!@default modelica_lumps  0.0
 //!@engine  site_frame_rotation
 //!@default site_frame_rotation 0,0,0,1
 struct Material {
@@ -81,10 +84,38 @@ struct Material {
     far_albedo: vec3<f32>,
     sky_color: vec3<f32>,
     fire_color: vec3<f32>,
+    modelica_lumps: f32,
     /// The rotation from render axes to the site's, for the height of the Sun.
     site_frame_rotation: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> mat: Material;
+/// `grid_point` at the points of the box round the cloud.
+@if(!WEBGL2)
+@group(constants::MATERIAL_BIND_GROUP) @binding(29) var grid: texture_3d<f32>;
+@if(!WEBGL2)
+@group(constants::MATERIAL_BIND_GROUP) @binding(11) var grid_sampler: sampler;
+
+/// The lumps, for the engine to keep. The box follows the cloud as it grows and drifts.
+fn grid_point(at: vec3<f32>, m: Material) -> vec4<f32> {
+    let smoke = smoke_of(m);
+    if !is_there(smoke) { return vec4<f32>(0.0); }
+    let reach = reach_now(smoke); let side = 2.0*at.xz - 1.0; let out = length(side);
+    // Nothing reads the lumps outside the dome, but for the points next to it.
+    if out > 1.03 || at.y*top_now(smoke) > roof_at(min(out, 1.0), smoke) + 0.1*top_now(smoke) { return vec4<f32>(0.0); }
+    return vec4<f32>(lumps(vec3<f32>(m.drift_x_m + side.x*reach, at.y*top_now(smoke), m.drift_z_m + side.y*reach), smoke), 0.0, 0.0, 0.0);
+}
+
+/// `cloud` with the lumps of the grid.
+@if(!WEBGL2)
+fn kept_cloud(p: vec3<f32>, smoke: Smoke) -> SmokePoint {
+    let d = dome(p, smoke);
+    if d.extinction <= 0.0 { return SmokePoint(0.0, 0.0, 0.0); }
+    let side = (p.xz - smoke.drift_m)/reach_now(smoke);
+    let at = vec3<f32>(0.5*side.x + 0.5, p.y/top_now(smoke), 0.5*side.y + 0.5);
+    return lumpy(d, textureSampleLevel(grid, grid_sampler, at, 0.0).r);
+}
+@if(WEBGL2)
+fn kept_cloud(p: vec3<f32>, smoke: Smoke) -> SmokePoint { return cloud(p, smoke); }
 
 /// Plain grain: a pattern with a direction would show as hatching on the cloud's edge.
 fn jitter(p: vec2<f32>) -> f32 { return fract(sin(dot(p, vec2<f32>(12.9898, 78.233)))*43758.547); }
@@ -92,7 +123,7 @@ fn jitter(p: vec2<f32>) -> f32 { return fract(sin(dot(p, vec2<f32>(12.9898, 78.2
 fn smoke_of(m: Material) -> Smoke {
     return Smoke(m.level, m.bound_m, m.thickness, vec2<f32>(m.drift_x_m, m.drift_z_m),
         fract(atan2(m.clock_sin, m.clock_cos)/6.283185307179586 + 1.0),
-        m.jet_m, m.splash_m, m.fire_luminance_cd_m2, m.fire_color);
+        m.jet_m, m.splash_m, m.fire_luminance_cd_m2, m.fire_color, m.modelica_lumps);
 }
 /// Share of dust in the cloud at a point.
 fn dust(at: SmokePoint, m: Material) -> f32 { return m.far_share*smoothstep(0.08, 0.5, at.out); }
@@ -113,7 +144,7 @@ fn light_along(ray: VolumeRay) -> VolumeLight {
     // Heights are counted from the Cylinder's lower face.
     let eye = ray.start + vec3<f32>(0.0, 0.5*mat.top_m, 0.0); let toward = ray.direction;
     // The samples are spent on the cylinder that holds the cloud as it is now.
-    let reach = reach_now(smoke); let top = min(mat.top_m, 140.0*swelling(smoke));
+    let reach = reach_now(smoke); let top = min(mat.top_m, top_now(smoke));
     let start = eye.xz - vec2<f32>(mat.drift_x_m, mat.drift_z_m);
     let a = max(dot(toward.xz, toward.xz), 1.0e-9); let b = dot(start, toward.xz); let c = dot(start, start) - reach*reach;
     let h = b*b - a*c;
@@ -133,7 +164,7 @@ fn light_along(ray: VolumeRay) -> VolumeLight {
     let n = clamp(mat.steps, 8.0, 128.0); let d = (to_m - from_m)/n;
     var at = from_m + d*volume_march_start(ray.pixel, jitter(ray.pixel), smoke.turns*CLOCK_S); var light = vec3<f32>(0.0); var clear = 1.0;
     for (var i = 0.0; i < n; i += 1.0) {
-        let p = eye + toward*at; let g = cloud(p, smoke);
+        let p = eye + toward*at; let g = kept_cloud(p, smoke);
         if g.extinction > 0.0 {
             // Cloud between the point and the Sun, over three looks, each twice as long as the
             // one before: one look alone gives shade with hard, straight edges. Deep in the
@@ -141,7 +172,7 @@ fn light_along(ray: VolumeRay) -> VolumeLight {
             var direct = 0.0;
             if clear > 0.2 && open > 0.0 {
                 var shaded = 0.0; var away = 0.0; var stretch = 8.0/shrink(smoke);
-                for (var j = 0; j < 3; j += 1) { away += stretch; shaded += cloud(p + to_sun*away, smoke).extinction*stretch; stretch *= 2.0; }
+                for (var j = 0; j < 3; j += 1) { away += stretch; shaded += kept_cloud(p + to_sun*away, smoke).extinction*stretch; stretch *= 2.0; }
                 direct = open*exp(-shaded)*sun_past_objects(sun, ray.world_start + ray.world_direction*at, ray.pixel);
             }
             let far = dust(g, mat); let albedo = mix(mat.near_albedo, mat.far_albedo, far);

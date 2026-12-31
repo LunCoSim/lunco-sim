@@ -1,5 +1,5 @@
 //!@capability lunco.medium.v1
-import super::cloud_light::{phase_function, scattered_light};
+import super::cloud_light::{even_phase, phase_function, scattered_light};
 import super::medium::MediumSample;
 import super::sun_direction::{scene_sun, sun_past_objects};
 import super::volume::{VolumeLight, VolumeRay, no_light};
@@ -9,6 +9,10 @@ import super::volume::{VolumeLight, VolumeRay, no_light};
 //! `length_m` high, upwards. LunCo.Propulsion.ColdGasJet says how much light it stops: `veil_m` over the square of
 //! the distance on the axis, and cos^`spread` of the angle beside it. Next to the nozzle, where the gas is opaque
 //! in any case, `densest` limits it, which keeps the path tracer fast. The fan fades out at the bound.
+//!
+//! Close to a planet its light shines on the grains too; without it a jet before the bright ground would look dark.
+//! `planet_share` is that light, taken as coming from everywhere, as a share of the Sun's: four times the planet's
+//! reflectance times the part of the view that it fills, so 4*0.3*0.5 low over the Earth. The path tracer finds it itself.
 
 //!@ui      veil_m 0 20 "Light lost per metre on the axis, times distance squared (driven)"
 //!@default veil_m    0.0
@@ -18,6 +22,8 @@ import super::volume::{VolumeLight, VolumeRay, no_light};
 //!@default densest   3.0
 //!@ui      asymmetry -0.95 0.95 "Where the grains send light: back -, onward +"
 //!@default asymmetry 0.6
+//!@ui      planet_share 0 1 "Light of a planet close by, as a share of the Sun's"
+//!@default planet_share 0.0
 //!@default steps     48.0
 struct Material {
     veil_m: f32,
@@ -26,6 +32,7 @@ struct Material {
     length_m: f32,
     densest: f32,
     asymmetry: f32,
+    planet_share: f32,
     steps: f32,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> mat: Material;
@@ -71,7 +78,9 @@ fn light_along(ray: VolumeRay) -> VolumeLight {
         let here = lost(eye + toward*at, mat); let part = 1.0 - exp(-here*scale*cosh(u)*du);
         if part > 1.0e-5 {
             let direct = sun_past_objects(sun, ray.world_start + ray.world_direction*at, ray.pixel);
-            light += scattered_light(vec3<f32>(1.0), mat.asymmetry, sun.illuminance*direct, phase, scattered_again(here, length(eye + toward*at), mat))*part*clear;
+            let again = scattered_again(here, length(eye + toward*at), mat);
+            light += (scattered_light(vec3<f32>(1.0), mat.asymmetry, sun.illuminance*direct, phase, again)
+                + sun.illuminance*mat.planet_share*even_phase())*part*clear;
             clear *= 1.0 - part;
         }
     }

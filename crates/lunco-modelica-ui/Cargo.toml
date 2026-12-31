@@ -211,7 +211,7 @@ log = { version = "0.4", features = ["max_level_debug", "release_max_level_info"
 # Enable with `cargo run --features tracy --bin lunica` when profiling.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # `no_thp`: see `lunco-luncosim/Cargo.toml`.
-mimalloc = { version = "0.1", features = ["no_thp"], optional = true }
+mimalloc = { version = "3.7.3", features = ["no_thp"], optional = true }
 
 # Web-specific: wasm32-unknown-unknown needs JS interop for console output,
 # panic hooks, and RNG (std::time is unavailable).

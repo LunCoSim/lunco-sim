@@ -283,4 +283,26 @@ if plan_declared {
     }
 }
 
+// What starts without a request: files that are here and not prepared, and verifiable files
+// that the scene needs or that ask for it. Everything else waits for the user.
+let start_declared = false;
+for hook in hooks { if hook.id == "assets.provision.start" && hook.declared { start_declared = true; } }
+if start_declared {
+    let row = |id, auto, required, downloaded, verifiable| #{id:id, scope:"twin", group:"test",
+        auto:auto, required_for_scene:required, downloaded:downloaded, verifiable:verifiable};
+    let started = invoke_hook("assets.provision.start", [[
+        row.call("downloaded", false, false, true, false),
+        row.call("needed", false, true, false, true),
+        row.call("needed-without-checksum", false, true, false, false),
+        row.call("auto", true, false, false, true),
+        row.call("auto-without-checksum", true, false, false, false),
+        row.call("optional", false, false, false, true),
+    ]]);
+    checks.push(t_true(started.ok, "the application start policy is installed"));
+    if started.ok {
+        checks.push(t_eq(started.value, ["downloaded", "needed", "auto"],
+            "scene data and unprepared files start by themselves, unverifiable and optional files do not"));
+    }
+}
+
 t_report(checks);
