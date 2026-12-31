@@ -5,11 +5,13 @@
 //! runtimes such as `lunco-avatar` translate interaction and source-specific
 //! frames into these contracts. Authored scene policy remains in USD/Rhai.
 
+pub mod arriving;
 pub mod commands;
 pub mod math;
 pub mod pivot;
 pub mod presented;
 
+pub use arriving::ArrivingCameraPoses;
 pub use commands::{
     AnimateOrbitCameraDirection, FocusTarget, FollowTarget, MoveAvatarToCamera, PresentSceneCamera,
     ReleasePivotCamera, ReturnFromOrbit, SetCameraFollow, SetCameraInput, SetCameraLookAt,

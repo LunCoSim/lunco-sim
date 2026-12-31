@@ -26,10 +26,18 @@ Rules that follow:
   physical states. Animation and physical easing consume that sample. It advances
   monotonically across pause and coupling waits, and a retained backlog never
   becomes an extrapolation fraction.
+- The window draws everything in the physics frame at one moment: rigid bodies and
+  the poses that scripts set are both placed after the frame's fixed steps. A
+  camera placed at the start of the frame trails the body it films by one frame
+  time, which changes from frame to frame, and the body jumps about in the picture.
+  Poses outside that frame keep the clock tree's moment, with the orbits.
+  A camera selected together with a new pose is shown when that pose is
+  (`ArrivingCameraPoses`), so a cut never shows its old place.
 - Missing resident terrain collision holds shared simulation admission as well as
   physics, so guidance and engine state cannot run ahead of a waiting body. The
   terrain owner evaluates residency after every physics step, so a burst stops at
-  the first tick whose footprint reaches a tile that is not live. An assembly that
+  the first tick whose footprint reaches a tile that is not live. Tiles are
+  baked and placed before that, so the hold is the exception. An assembly that
   provably cannot reach the surface needs no tiles and does not hold; the decision
   uses only its pose, velocity, ray sensors and the surface. Gates:
   `collider_ring_burst_support.usda` and `collider_ring_out_of_reach.rhai`.

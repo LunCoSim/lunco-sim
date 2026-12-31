@@ -50,6 +50,9 @@ import "lunco://scripting/lib/shot_list.rhai" as shots;
 - **CUTS** is a list; the first that fits is on: `view`, `steps` (the `name` of mission
   steps), `from`, `to`, `when` (port conditions).
 
+Aim the camera with `shots::aim(camera, eye, look, above, cut)`, where `cut` is true on the
+first picture of a shot. Without it the camera is seen flying there from the shot before.
+
 Call `shots::problems(VIEWS, CUTS)` once at the start; it lists every mistake. See
 [camera animation](../../../docs/architecture/35-animate-perspective.md) and
 [`record-video`](../../record-video/SKILL.md).

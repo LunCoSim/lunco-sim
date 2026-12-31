@@ -379,6 +379,7 @@ fn on_end_body_drag(
             translation: drag.current_position.to_array(),
             rotation: drag.current_rotation.to_array(),
             intent,
+            cut: false,
         });
     }
     session.targets.remove(&entity);

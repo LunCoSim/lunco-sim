@@ -89,6 +89,10 @@ pub struct TransformEntity {
     #[serde(default)]
     #[reflect(default)]
     pub intent: EditIntent,
+    /// The entity jumps to this pose, as at a camera cut: no movement from the old pose is drawn.
+    #[serde(default)]
+    #[reflect(default)]
+    pub cut: bool,
 }
 
 /// Set the live contact participation of an already admitted native collider.
