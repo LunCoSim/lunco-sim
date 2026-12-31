@@ -17,13 +17,13 @@
 //! [`CACHE_FORMAT_VERSION`] on any bake-math or layout change.
 
 use std::path::Path;
+use std::sync::Arc;
 
-use lunco_obstacle_field::field::grid_indices;
 use lunco_terrain_core::{HeightSource, QuadCoord, Square};
 
 use crate::band::SurfaceBand;
 use crate::oracle::SurfaceOracle;
-use crate::tile_mesh::{TileMesh, bake_tile_mesh_with_boundary, grid_edge_masks};
+use crate::tile_mesh::{TileMesh, TileTopology, bake_tile_mesh_with_boundary};
 
 /// Current geometry/layout contract for persisted visual tile bakes. Bump on
 /// changes to sampling math, boundary topology, normals, morphs, or blob layout.
@@ -182,21 +182,11 @@ const VERTEX_WORDS: usize = 3 + 3 + 3 + 3 + 2;
 const EDGE_MASK_WORDS: usize = 4;
 const HEADER_BYTES: usize = 16;
 
-/// Whether the triangles and edge masks are those of the regular grid that a
-/// tile with this many vertices has.
-fn is_regular_grid(m: &TileMesh) -> bool {
-    let res = m.positions.len().isqrt();
-    res >= 2
-        && res * res == m.positions.len()
-        && m.edge_masks == grid_edge_masks(res)
-        && m.indices == grid_indices(res)
-}
-
 fn tile_mesh_to_bytes(m: &TileMesh) -> Vec<u8> {
-    let (edge_masks, indices): (&[[f32; 4]], &[u32]) = if is_regular_grid(m) {
+    let (edge_masks, indices): (&[[u8; 4]], &[u32]) = if m.topology.is_grid {
         (&[], &[])
     } else {
-        (&m.edge_masks, &m.indices)
+        (&m.topology.edge_masks, &m.topology.indices)
     };
     let words: Vec<u32> = [
         m.positions.as_flattened(),
@@ -204,11 +194,16 @@ fn tile_mesh_to_bytes(m: &TileMesh) -> Vec<u8> {
         m.morph_normals.as_flattened(),
         m.normals.as_flattened(),
         m.uvs.as_flattened(),
-        edge_masks.as_flattened(),
     ]
     .into_iter()
     .flatten()
     .map(|value| value.to_bits())
+    .chain(
+        edge_masks
+            .as_flattened()
+            .iter()
+            .map(|&mask| (f32::from(mask) / 255.0).to_bits()),
+    )
     .chain(indices.iter().copied())
     .collect();
     let mut out = Vec::with_capacity(HEADER_BYTES + words.len() * 4);
@@ -251,26 +246,38 @@ fn tile_mesh_from_bytes(b: &[u8], resolution: usize) -> Option<TileMesh> {
     let morph_normals = take_vectors(&mut rest, verts)?;
     let normals = take_vectors(&mut rest, verts)?;
     let uvs = take_vectors(&mut rest, verts)?;
-    let (edge_masks, indices) = if regular {
-        (
-            grid_edge_masks(resolution.max(2)),
-            grid_indices(resolution.max(2)),
-        )
+    let topology = if regular {
+        TileTopology::grid(resolution.max(2))
     } else {
         if indices.iter().any(|&index| index as usize >= verts) {
             return None;
         }
-        (take_vectors(&mut rest, verts)?, indices.to_vec())
+        let edge_masks = take_vectors(&mut rest, verts)?
+            .into_iter()
+            .map(edge_mask)
+            .collect::<Option<_>>()?;
+        Arc::new(TileTopology {
+            edge_masks,
+            indices: indices.to_vec(),
+            is_grid: false,
+        })
     };
     Some(TileMesh {
         positions,
         morph_targets,
         morph_normals,
         normals,
-        edge_masks,
         uvs,
-        indices,
+        topology,
     })
+}
+
+/// A stored edge mask holds 1.0 for a member and 0.0 for the rest.
+fn edge_mask(stored: [f32; 4]) -> Option<[u8; 4]> {
+    stored
+        .iter()
+        .all(|&member| member == 0.0 || member == 1.0)
+        .then(|| stored.map(|member| if member == 1.0 { u8::MAX } else { 0 }))
 }
 
 /// Take `count` vectors off the front of `words`. A value that is not finite
@@ -349,9 +356,8 @@ mod tests {
             morph_targets: vec![],
             morph_normals: vec![],
             normals: vec![],
-            edge_masks: vec![],
             uvs: vec![[0.375, 0.625], [0.0, 1.0]],
-            indices: vec![],
+            topology: TileTopology::grid(2),
         };
         let remapped = local_material_uvs(mesh, &oracle);
         assert_eq!(remapped.uvs, vec![[0.0, 1.0], [-1.5, 2.5]]);
@@ -383,37 +389,48 @@ mod tests {
                 res,
             }
             .bake();
-            assert_eq!(is_regular_grid(&mesh), regular);
+            assert_eq!(mesh.topology.is_grid, regular);
             let bytes = tile_mesh_to_bytes(&mesh);
             if regular {
                 assert_eq!(bytes.len(), word_bytes(res * res * VERTEX_WORDS));
             }
-            assert_eq!(tile_mesh_from_bytes(&bytes, res), Some(mesh));
+            let loaded = tile_mesh_from_bytes(&bytes, res).expect("roundtrip");
+            assert_eq!(loaded, mesh);
+            assert_eq!(
+                Arc::ptr_eq(&loaded.topology, &mesh.topology),
+                regular,
+                "regular tiles share one topology"
+            );
             assert_eq!(tile_mesh_from_bytes(&bytes, res + 1), None);
         }
     }
 
     #[test]
     fn roundtrip_bytes() {
+        let stitched = |indices| {
+            Arc::new(TileTopology {
+                edge_masks: vec![[255, 0, 255, 0]; 4],
+                indices,
+                is_grid: false,
+            })
+        };
         let m = TileMesh {
             positions: vec![[0., 1., 0.], [1., 2., 0.], [0., 3., 1.], [1., 4., 1.]],
             morph_targets: vec![[0., 0., 0.], [1., 0., 0.], [0., 0., 1.], [1., 0., 1.]],
             morph_normals: vec![[1., 0., 0.]; 4],
             normals: vec![[0., 1., 0.]; 4],
-            edge_masks: vec![[1., 0., 1., 0.]; 4],
             uvs: vec![[0., 0.], [1., 0.], [0., 1.], [1., 1.]],
-            indices: vec![0, 1, 2, 2, 1, 3],
+            topology: stitched(vec![0, 1, 2, 2, 1, 3]),
         };
-        assert!(!is_regular_grid(&m));
         let b = tile_mesh_to_bytes(&m);
         let r = tile_mesh_from_bytes(&b, 2).expect("roundtrip");
         assert_eq!(m, r);
         assert!(tile_mesh_from_bytes(&b, 3).is_none());
         assert!(tile_mesh_from_bytes(&[0; 16], 2).is_none());
         let mut invalid = m.clone();
-        invalid.indices[0] = 4;
+        invalid.topology = stitched(vec![4, 1, 2, 2, 1, 3]);
         assert!(tile_mesh_from_bytes(&tile_mesh_to_bytes(&invalid), 2).is_none());
-        invalid.indices[0] = 0;
+        invalid.topology = m.topology.clone();
         invalid.positions[0][1] = f32::NAN;
         assert!(tile_mesh_from_bytes(&tile_mesh_to_bytes(&invalid), 2).is_none());
         // Truncated / padded blobs are rejected (→ rebake), never mis-parsed.

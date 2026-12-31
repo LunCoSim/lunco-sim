@@ -42,9 +42,9 @@ pub const ATTRIBUTE_MORPH_NORMAL: MeshVertexAttribute =
 /// per-tile `stitch_edges` uniform; the vertex shader forces only the vertices
 /// on an edge adjacent to a coarser draw tile onto the shared parent lattice.
 /// This is deterministic CDLOD edge stitching, not a visual seam overlay.
-/// Shader side: `@location(10)`.
+/// A member is 255, which the shader reads as 1.0. Shader side: `@location(10)`.
 pub const ATTRIBUTE_MORPH_EDGE: MeshVertexAttribute =
-    MeshVertexAttribute::new("Lunco_MorphEdge", 0x4d_4f_52_52, VertexFormat::Float32x4);
+    MeshVertexAttribute::new("Lunco_MorphEdge", 0x4d_4f_52_52, VertexFormat::Unorm8x4);
 
 /// Custom vertex attribute: a globe vertex's unit **body-fixed radial direction**.
 ///

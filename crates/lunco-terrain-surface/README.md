@@ -14,7 +14,7 @@ to `lunco-terrain-globe` (orbit scale).
 | Module | Role |
 |--------|------|
 | `lunco-terrain-bake` | The pure bevy/avian-free bake pipeline (GeoTIFF decode, crop/resample, crater stamp) is owned by [`lunco-terrain-bake`](../lunco-terrain-bake/README.md) so the wasm DEM Web Worker runs the same code. |
-| `tile_mesh` | per-tile mesh baking (`bake_tile_mesh`, `TileMesh`) |
+| `tile_mesh` | per-tile mesh baking (`bake_tile_mesh`, `TileMesh`) and the triangles that regular tiles share (`TileTopology`) |
 | `collider_ring` | resident avian heightfield collider ring around the focus (`TerrainColliderRing`, `TerrainColliderSettings`, `ColliderTiles`) |
 | `stream_viz` | streamed LOD visuals (`DemHeightField`, `LodTiles`, `TerrainLodViz`) using the owning USD `ShaderLook` |
 | `terrain_layers` | composable USD-prim layer stack (`TerrainLayerStack`, `TerrainLayer`, parser registry) — craters / rocks |

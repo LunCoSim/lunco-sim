@@ -32,6 +32,7 @@
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::math::{DMat4, DQuat, DVec3};
+use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 #[cfg(target_arch = "wasm32")]
 use bevy::tasks::{AsyncComputeTaskPool, Task};
@@ -61,6 +62,7 @@ use crate::derived_layers::{TerrainAuthoredMaps, TerrainDerivedMaps};
 use crate::oracle::{DemHeightField, SurfaceOracle};
 use crate::surface_change::TerrainSurfaceChange;
 use crate::terrain::DemTerrainSurface;
+use crate::tile_mesh::TileTopology;
 use bevy::platform::hash::FixedHasher;
 use lunco_terrain_core::quadtree::{QuadCoord, Quadtree, Selected, Square};
 use lunco_terrain_core::selection::{
@@ -2587,11 +2589,35 @@ struct MeshCacheEntry {
 }
 
 /// The arrays of a drawn tile that the application reads: camera collision,
-/// publication admission and queries. The renderer owns the drawn mesh itself,
-/// which leaves the main World when it is uploaded.
+/// publication admission and queries.
+#[derive(Debug)]
+pub(crate) struct TileSurface {
+    pub(crate) positions: Vec<[f32; 3]>,
+    pub(crate) morph_targets: Vec<[f32; 3]>,
+    pub(crate) uvs: Vec<[f32; 2]>,
+    pub(crate) topology: Arc<TileTopology>,
+}
+
+impl TileSurface {
+    /// The bytes that this tile alone keeps. The topology of a regular grid
+    /// belongs to all tiles of its resolution.
+    fn retained_bytes(&self) -> usize {
+        size_of_val(self.positions.as_slice())
+            + size_of_val(self.morph_targets.as_slice())
+            + size_of_val(self.uvs.as_slice())
+            + if self.topology.is_grid {
+                0
+            } else {
+                self.topology.bytes()
+            }
+    }
+}
+
+/// The surface of a drawn tile. The renderer owns the drawn mesh itself, which
+/// leaves the main World when it is uploaded.
 #[derive(Component, Clone, Debug)]
 pub(crate) struct TerrainTileGeometry {
-    pub(crate) mesh: Arc<Mesh>,
+    pub(crate) surface: Arc<TileSurface>,
     retained_bytes: usize,
     upload_bytes: usize,
 }
@@ -2944,14 +2970,20 @@ fn required_transition_floor(
 
 /// Byte estimate of one cached tile mesh as uploaded: per `res²` vertex, four
 /// 12-B vec3 attributes (position, normal, morph target, morph normal), an
-/// 8-B uv and a 16-B edge mask, plus `(res−1)²·6` u32 indices. A 49² tile
-/// uses about 223 KiB per copy; a 2049² cinematic tile uses about 384 MiB.
+/// 8-B uv and a 4-B edge mask, plus `(res−1)²·6` indices of two bytes, or of
+/// four when the tile has more than 65535 vertices. A 49² tile uses about
+/// 168 KiB; a 2049² cinematic tile uses about 336 MiB.
 /// Admission preserves the graphics setting's GPU upload semantics. The retained
 /// CPU geometry is reported separately. Backend-derived resources, such as
 /// path-tracing geometry, have their own owner.
 #[cfg(test)]
 fn tile_mesh_bytes(res: usize) -> usize {
-    res * res * (4 * 12 + 8 + 16) + (res - 1) * (res - 1) * 6 * 4
+    let index = if res * res <= usize::from(u16::MAX) {
+        2
+    } else {
+        4
+    };
+    res * res * (4 * 12 + 8 + 4) + (res - 1) * (res - 1) * 6 * index
 }
 
 /// Cache-entry cap derived from what streaming terrains can actually keep
@@ -3037,31 +3069,31 @@ fn assemble_baked_tile(
     resolution: usize,
 ) -> BakedTile {
     let draw_bounds = terrain_draw_bounds(&tile_mesh.positions, &tile_mesh.morph_targets);
-    let mut geometry = Mesh::new(
-        bevy::mesh::PrimitiveTopology::TriangleList,
-        bevy::asset::RenderAssetUsages::MAIN_WORLD,
-    );
-    geometry.insert_attribute(Mesh::ATTRIBUTE_POSITION, tile_mesh.positions.clone());
-    geometry.insert_attribute(Mesh::ATTRIBUTE_UV_0, tile_mesh.uvs.clone());
-    geometry.insert_attribute(ATTRIBUTE_MORPH_TARGET, tile_mesh.morph_targets.clone());
-    geometry.insert_attribute(ATTRIBUTE_MORPH_EDGE, tile_mesh.edge_masks.clone());
-    geometry.insert_indices(bevy::mesh::Indices::U32(tile_mesh.indices.clone()));
+    let surface = TileSurface {
+        positions: tile_mesh.positions.clone(),
+        morph_targets: tile_mesh.morph_targets.clone(),
+        uvs: tile_mesh.uvs.clone(),
+        topology: tile_mesh.topology,
+    };
     let mut mesh = grid_mesh(
         tile_mesh.positions,
         tile_mesh.normals,
         tile_mesh.uvs,
-        tile_mesh.indices,
+        &surface.topology.indices,
         bevy::asset::RenderAssetUsages::RENDER_WORLD,
     );
     mesh.insert_attribute(ATTRIBUTE_MORPH_TARGET, tile_mesh.morph_targets);
     mesh.insert_attribute(ATTRIBUTE_MORPH_NORMAL, tile_mesh.morph_normals);
-    mesh.insert_attribute(ATTRIBUTE_MORPH_EDGE, tile_mesh.edge_masks);
+    mesh.insert_attribute(
+        ATTRIBUTE_MORPH_EDGE,
+        VertexAttributeValues::Unorm8x4(surface.topology.edge_masks.clone()),
+    );
     let upload_bytes = measured_mesh_bytes(&mesh);
     BakedTile {
         mesh,
         geometry: TerrainTileGeometry {
-            retained_bytes: measured_mesh_bytes(&geometry),
-            mesh: Arc::new(geometry),
+            retained_bytes: surface.retained_bytes(),
+            surface: Arc::new(surface),
             upload_bytes,
         },
         center,
@@ -4919,7 +4951,7 @@ impl TerrainStreamEnvironment<'_, '_> {
                 )?;
                 let (start, end, _) = snap_band(entry.morph_end, ratio);
                 if !crate::draw_collision::admits_stationary_mesh(
-                    &geometry.mesh,
+                    &geometry.surface,
                     entry.coord,
                     entry.resolution,
                     entry.half_extent,
@@ -9879,10 +9911,12 @@ mod draw_partition_tests {
 
     fn test_geometry(upload_bytes: usize) -> TerrainTileGeometry {
         TerrainTileGeometry {
-            mesh: Arc::new(Mesh::new(
-                bevy::mesh::PrimitiveTopology::TriangleList,
-                bevy::asset::RenderAssetUsages::MAIN_WORLD,
-            )),
+            surface: Arc::new(TileSurface {
+                positions: Vec::new(),
+                morph_targets: Vec::new(),
+                uvs: Vec::new(),
+                topology: TileTopology::grid(2),
+            }),
             retained_bytes: 0,
             upload_bytes,
         }
@@ -12021,12 +12055,15 @@ mod draw_partition_tests {
             vec![[0.0; 3]; vertices],
             vec![[0.0, 1.0, 0.0]; vertices],
             vec![[0.0; 2]; vertices],
-            vec![0; (res - 1) * (res - 1) * 6],
+            &vec![0; (res - 1) * (res - 1) * 6],
             bevy::asset::RenderAssetUsages::default(),
         );
         mesh.insert_attribute(ATTRIBUTE_MORPH_TARGET, vec![[0.0; 3]; vertices]);
         mesh.insert_attribute(ATTRIBUTE_MORPH_NORMAL, vec![[0.0, 1.0, 0.0]; vertices]);
-        mesh.insert_attribute(ATTRIBUTE_MORPH_EDGE, vec![[0.0; 4]; vertices]);
+        mesh.insert_attribute(
+            ATTRIBUTE_MORPH_EDGE,
+            VertexAttributeValues::Unorm8x4(vec![[0; 4]; vertices]),
+        );
         assert_eq!(
             tile_mesh_bytes(res),
             mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().unwrap().len()
@@ -12037,10 +12074,13 @@ mod draw_partition_tests {
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0; 2]; vertices + 1]);
         mesh.insert_attribute(ATTRIBUTE_MORPH_TARGET, vec![[0.0; 3]; vertices + 1]);
         mesh.insert_attribute(ATTRIBUTE_MORPH_NORMAL, vec![[0.0, 1.0, 0.0]; vertices + 1]);
-        mesh.insert_attribute(ATTRIBUTE_MORPH_EDGE, vec![[0.0; 4]; vertices + 1]);
+        mesh.insert_attribute(
+            ATTRIBUTE_MORPH_EDGE,
+            VertexAttributeValues::Unorm8x4(vec![[0; 4]; vertices + 1]),
+        );
         assert_eq!(
             measured_mesh_bytes(&mesh),
-            tile_mesh_bytes(res) + 72,
+            tile_mesh_bytes(res) + 60,
             "boundary remesh vertices participate in admission even beyond the regular lattice"
         );
     }
