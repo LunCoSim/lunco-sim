@@ -69,8 +69,8 @@ for a multi-stage pair. See
   because weights are live inputs.
 - Terrain strokes use producer-owned segment ids and the `lunco-terrain-surface`
   index, with dirty texels through `lunco-render::data_texture`.
-- Analytic primitives share content-only meshes through
-  `lunco-usd-bevy-mesh::PrimitiveMeshAssets`.
+- Analytic primitives and authored `Mesh` prims share content-only meshes through
+  `lunco-usd-bevy-mesh::UsdMeshAssets`.
 - The GUI installs `TerrainSurfaceVisualizationPlugin`; servers and scene tests
   keep physics and queries without LOD or overlays. A split window installs
   `TerrainScatterPlugin` with `TerrainScatterProducts::Visuals`.

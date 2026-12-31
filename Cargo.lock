@@ -11008,6 +11008,7 @@ dependencies = [
  "lunco-precompute",
  "lunco-storage",
  "lunco-terrain-core",
+ "lunco-texture",
  "lunco-worker-transport",
  "serde",
  "tiff",

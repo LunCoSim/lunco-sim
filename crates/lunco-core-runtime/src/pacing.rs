@@ -509,6 +509,8 @@ impl ScenarioEntityAccess {
 /// remain attached to prepared work through its terminal result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SimulationProgressOwner {
+    /// The first scene of the session is chosen but its load has not begun.
+    StartScene,
     /// Scene load, restart, or clear lifecycle transaction.
     SceneLifecycle,
     /// Runtime USD reference topology admission.
@@ -586,6 +588,14 @@ impl SimulationProgressKey {
     pub const fn scene_interaction() -> Self {
         Self {
             owner: SimulationProgressOwner::SceneInteraction,
+            operation_id: 0,
+        }
+    }
+
+    /// Key the wait for the session's first scene. There is one per session.
+    pub const fn start_scene() -> Self {
+        Self {
+            owner: SimulationProgressOwner::StartScene,
             operation_id: 0,
         }
     }

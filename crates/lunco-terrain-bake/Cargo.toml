@@ -17,6 +17,8 @@ path = "src/bin/dem_worker.rs"
 libm = { workspace = true }
 # The pure `HeightSource` trait (std + serde only) the resampler samples through.
 lunco-terrain-core = { workspace = true }
+# The smaller levels of the regolith textures.
+lunco-texture = { path = "../lunco-texture" }
 # `HeightGrid`, `CraterLayer`/`SizeDist`, `sample_layer`/`Placement`, `MeshData`.
 # It drags a bevy/avian dep tree, but the bake path calls only its glam-level
 # pure geometry, so dead-code elimination keeps the worker wasm lean (the worker
