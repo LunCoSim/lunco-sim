@@ -67,11 +67,7 @@ algorithm
       kept_m[k] := if k == newest then distance_m else pre(kept_m[k]);
       kept_pa2[k] := if k == newest then sent_pa2 else pre(kept_pa2[k]);
     end for;
-    // The sound heard now left when the source was where it was: two rounds of looking back find that moment. Behind a
-    // supersonic vehicle's own sound the rounds do not close; what arrives there first is the boom: SonicBoom.
-    travel := distance_m/sound_mps;
-    travel := LunCo.Acoustics.past(kept_m, newest, filled, travel/step_s)/sound_mps;
-    travel := LunCo.Acoustics.past(kept_m, newest, filled, travel/step_s)/sound_mps;
+    travel := LunCo.Acoustics.travelTime(kept_m, newest, filled, step_s, sound_mps);
     // Before the start there is nothing to hear. Sound that travels longer than is kept is the oldest that is.
     sent_then := if filled < places and travel > (filled - 1)*step_s then 0 else LunCo.Acoustics.past(kept_pa2, newest, filled, travel/step_s);
     distance_then := max(1, LunCo.Acoustics.past(kept_m, newest, filled, travel/step_s));
