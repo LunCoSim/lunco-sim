@@ -1747,7 +1747,7 @@ impl ModelicaCompiler {
                 source_content_field(&mut bytes, &(column as u64).to_le_bytes());
             }
             source_content_field(&mut bytes, &(table.data.len() as u64).to_le_bytes());
-            for row in &table.data {
+            for row in table.data.iter() {
                 source_content_field(&mut bytes, &(row.len() as u64).to_le_bytes());
                 for &value in row {
                     source_content_field(&mut bytes, &value.to_bits().to_le_bytes());

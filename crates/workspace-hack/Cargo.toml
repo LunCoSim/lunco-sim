@@ -133,7 +133,7 @@ raw-window-handle = { version = "0.6", default-features = false, features = ["st
 regex-automata = { version = "0.4" }
 regex-syntax = { version = "0.8" }
 rhai = { version = "1", features = ["internals", "metadata", "sync"] }
-rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "00091814889593effd0e65834a902b13b9bbd3be", features = ["wire-replay"] }
+rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8", features = ["wire-replay"] }
 rustc-hash = { version = "1" }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["alloc", "derive", "rc"] }
@@ -280,7 +280,7 @@ raw-window-handle = { version = "0.6", default-features = false, features = ["st
 regex-automata = { version = "0.4" }
 regex-syntax = { version = "0.8" }
 rhai = { version = "1", features = ["internals", "metadata", "sync"] }
-rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "00091814889593effd0e65834a902b13b9bbd3be", features = ["wire-replay"] }
+rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8", features = ["wire-replay"] }
 rustc-hash = { version = "1" }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["alloc", "derive", "rc"] }

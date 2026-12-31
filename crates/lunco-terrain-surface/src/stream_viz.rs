@@ -62,7 +62,6 @@ use crate::derived_layers::{TerrainAuthoredMaps, TerrainDerivedMaps};
 use crate::oracle::{DemHeightField, SurfaceOracle};
 use crate::surface_change::TerrainSurfaceChange;
 use crate::terrain::DemTerrainSurface;
-use crate::tile_mesh::TileTopology;
 use crate::tile_surface::TileSurface;
 use bevy::platform::hash::FixedHasher;
 use lunco_terrain_core::quadtree::{QuadCoord, Quadtree, Selected, Square};
@@ -9836,7 +9835,7 @@ mod draw_partition_tests {
                 morph_normals: Vec::new(),
                 normals: Vec::new(),
                 uvs: Vec::new(),
-                topology: TileTopology::grid(2),
+                topology: crate::tile_mesh::TileTopology::grid(2),
             })),
             retained_bytes: 0,
             upload_bytes,
