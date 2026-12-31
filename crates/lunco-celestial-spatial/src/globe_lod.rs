@@ -93,6 +93,7 @@ impl GlobeLod {
         );
         look.no_shadow_cast = true;
         look.no_shadow_receive = true;
+        look.radial_normals = true;
         look
     }
 }
@@ -1156,10 +1157,10 @@ impl Default for GlobeLodBudget {
             spawn_tiles_per_frame: 16,
             mesh_uploads_per_frame: 4,
             despawn_tiles_per_frame: 32,
-            max_resident_mesh_bytes: 72 * 1024 * 1024,
+            max_resident_mesh_bytes: 44 * 1024 * 1024,
             resident_mesh_budget_valid: true,
-            max_cached_mesh_bytes: 16 * 1024 * 1024,
-            max_fresh_mesh_bytes_per_frame: 4 * 1024 * 1024,
+            max_cached_mesh_bytes: 10 * 1024 * 1024,
+            max_fresh_mesh_bytes_per_frame: 2560 * 1024,
         }
     }
 }
@@ -1253,7 +1254,8 @@ fn select_cover(
 }
 
 /// Conservative CPU/GPU accounting for the mesh layout produced by
-/// `create_quadsphere_tile_mesh` (position, normal, globe direction and indices).
+/// `create_quadsphere_tile_mesh`: position, normal and indices of two bytes,
+/// which hold every vertex of the finest tile.
 fn tile_mesh_bytes(res: u32) -> usize {
     let side = res as usize + 1;
     let vertices = side.saturating_mul(side);
@@ -1261,8 +1263,8 @@ fn tile_mesh_bytes(res: u32) -> usize {
         .saturating_mul(res as usize)
         .saturating_mul(6);
     vertices
-        .saturating_mul((3 + 3 + 3) * std::mem::size_of::<f32>())
-        .saturating_add(indices.saturating_mul(std::mem::size_of::<u32>()))
+        .saturating_mul((3 + 3) * std::mem::size_of::<f32>())
+        .saturating_add(indices.saturating_mul(std::mem::size_of::<u16>()))
 }
 
 fn evict_unused_mesh_cache(tiles: &mut GlobeTiles, budget: &GlobeLodBudget) {
@@ -2135,13 +2137,33 @@ mod tests {
     }
 
     #[test]
+    fn tile_accounting_matches_the_mesh() {
+        for res in [8, 128] {
+            let mesh = create_quadsphere_tile_mesh(
+                Entity::PLACEHOLDER,
+                0,
+                3,
+                1,
+                2,
+                1_737_400.0,
+                res,
+                DVec3::ZERO,
+                None,
+            );
+            assert_eq!(
+                tile_mesh_bytes(res),
+                mesh.get_vertex_buffer_size() + mesh.get_index_buffer_bytes().unwrap().len()
+            );
+        }
+    }
+
+    #[test]
     fn a_cover_leaves_room_for_its_replacement() {
         let budget = GlobeLodBudget::default();
         let tile = tile_mesh_bytes(128);
-        assert_eq!(
-            max_cover_tiles(&budget, tile) * 2,
-            budget.max_resident_mesh_bytes / tile
-        );
+        let cover = max_cover_tiles(&budget, tile);
+        assert!(2 * cover * tile <= budget.max_resident_mesh_bytes);
+        assert!(2 * (cover + 1) * tile > budget.max_resident_mesh_bytes);
         let tiny = GlobeLodBudget {
             max_resident_mesh_bytes: 1,
             ..budget

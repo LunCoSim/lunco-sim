@@ -281,6 +281,7 @@ without a rebuild. The browser uses the compiled copy.
 - **Shared sessions**: `ask_host(action, value)`, `refuse_request(peer, action, reason)`, `publish_session_value(key, value)`, `session_value(key)`. A
   user asks, the host decides, everyone sees the result
   ([rules](architecture/62-deterministic-runtime-and-async-boundaries.md#scripts-in-a-network-session)).
+  `cmd("SignIn", #{})` lets the user prove a Solana wallet to the host ([sign-in](../crates/lunco-sign-in/README.md)).
 - **Mission progress**: `fn mission_progress() { #{ id: "survey-v1", save: true, restore: true } }` keeps finished objectives between runs. Change the id
   when objectives change meaning. `mission_checkpoint_write`, `_read` and `_clear` store a phase of your own.
 - **Science**: `photo_from(vessel)`.

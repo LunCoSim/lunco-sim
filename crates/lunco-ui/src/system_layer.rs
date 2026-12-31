@@ -13,7 +13,7 @@
 
 use super::*;
 use bevy::input_focus::{FocusCause, InputFocus};
-use lunco_workbench_core::DefaultInterface;
+use lunco_workbench_core::{DefaultInterface, TwinInterface};
 
 const MENU: &str = "system-menu";
 const NOTICE: &str = "system-notice";
@@ -73,6 +73,7 @@ impl SystemLayer {
 pub(super) fn install(app: &mut App) {
     app.init_resource::<SystemLayer>()
         .init_resource::<DefaultInterface>()
+        .init_resource::<TwinInterface>()
         .add_observer(on_system_layer_action)
         .add_observer(forget_closed_twin)
         .add_systems(

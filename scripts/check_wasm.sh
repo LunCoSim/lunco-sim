@@ -48,7 +48,9 @@ if ! rustup target list --installed | grep -q '^wasm32-unknown-unknown$'; then
     rustup target add wasm32-unknown-unknown
 fi
 
-BASE_RUSTFLAGS="${RUSTFLAGS:-}"
+source "$SCRIPT_DIR/wasm_cargo.sh"
+
+target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
 
 build_one() {
     local bin="$1"
@@ -56,20 +58,16 @@ build_one() {
     local features="${3:-}"
     echo
     echo "── building $bin ($crate) ─────────────────────────"
-    # --cfg=web_sys_unstable_apis is required for wgpu's WebGPU backend
-    # bindings; see build_web.sh for the long-form rationale.
     local flags=(
         --profile web-dev
-        --target wasm32-unknown-unknown
-        --bin "$bin"
         -p "$crate"
         --no-default-features ${features:+--features "$features"}
     )
-    export RUSTFLAGS="$BASE_RUSTFLAGS --cfg=web_sys_unstable_apis --cfg=getrandom_backend=\"wasm_js\""
     # Calls that compile and then panic in a page: the ban list of ci/wasm-lint.
-    CLIPPY_CONF_DIR="$PROJECT_DIR/ci/wasm-lint" cargo clippy "${flags[@]}" \
+    CLIPPY_CONF_DIR="$PROJECT_DIR/ci/wasm-lint" wasm_cargo "$bin" clippy "${flags[@]}" \
         -- -A clippy::all -D clippy::disallowed_methods
-    cargo build "${flags[@]}"
+    wasm_cargo "$bin" build "${flags[@]}"
+    "$SCRIPT_DIR/check_wasm_exports.py" "$target_dir/wasm32-unknown-unknown/web-dev/$bin.wasm"
 }
 
 # Build both browser applications. Failure short-circuits via `set -e`.
@@ -87,7 +85,6 @@ echo "── wasm build gate passed ──"
 if [ "$QUICK" = "1" ]; then exit 0; fi
 
 # Report sizes for context (not a gate — purely informational).
-target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
 for bin in lunica luncosim lunica_worker dem_worker; do
     wasm="$target_dir/wasm32-unknown-unknown/web-dev/$bin.wasm"
     if [ -f "$wasm" ]; then

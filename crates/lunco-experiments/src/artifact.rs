@@ -168,14 +168,15 @@ impl ScalarBudget {
         Ok(())
     }
 }
-struct ValuesSeed<'a>(&'a mut ScalarBudget);
+/// Reads numbers, of which `1` are expected, if that is known.
+struct ValuesSeed<'a>(&'a mut ScalarBudget, usize);
 impl<'de> DeserializeSeed<'de> for ValuesSeed<'_> {
     type Value = Vec<f64>;
     fn deserialize<D: serde::Deserializer<'de>>(
         self,
         deserializer: D,
     ) -> Result<Self::Value, D::Error> {
-        struct ValuesVisitor<'a>(&'a mut ScalarBudget);
+        struct ValuesVisitor<'a>(&'a mut ScalarBudget, usize);
         impl<'de> Visitor<'de> for ValuesVisitor<'_> {
             type Value = Vec<f64>;
             fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -186,6 +187,9 @@ impl<'de> DeserializeSeed<'de> for ValuesSeed<'_> {
                 mut sequence: A,
             ) -> Result<Self::Value, A::Error> {
                 let mut values = Vec::new();
+                values
+                    .try_reserve_exact(self.1.min(self.0.remaining))
+                    .map_err(A::Error::custom)?;
                 while let Some(value) = sequence.next_element::<f64>()? {
                     self.0.consume::<A::Error>()?;
                     values.try_reserve(1).map_err(A::Error::custom)?;
@@ -194,7 +198,7 @@ impl<'de> DeserializeSeed<'de> for ValuesSeed<'_> {
                 Ok(values)
             }
         }
-        deserializer.deserialize_seq(ValuesVisitor(self.0))
+        deserializer.deserialize_seq(ValuesVisitor(self.0, self.1))
     }
 }
 struct SeriesSeed<'a>(&'a mut ScalarBudget, usize);
@@ -223,7 +227,7 @@ impl<'de> DeserializeSeed<'de> for SeriesSeed<'_> {
                             "experiment artifact column count exceeds scalar budget",
                         ));
                     }
-                    let values = map.next_value_seed(ValuesSeed(self.0))?;
+                    let values = map.next_value_seed(ValuesSeed(self.0, self.1))?;
                     if values.len() != self.1 {
                         return Err(A::Error::custom(
                             "artifact series length does not match admitted times",
@@ -321,12 +325,13 @@ pub fn decode_run_artifact(bytes: &[u8], limits: RunResultLimits) -> Result<RunA
     let mut budget = ScalarBudget {
         remaining: limits.max_values,
     };
-    let times = ValuesSeed(&mut budget)
+    let mut times = ValuesSeed(&mut budget, 0)
         .deserialize(&mut serde_json::Deserializer::from_str(result.times.get()))
         .map_err(|error| error.to_string())?;
     if times.is_empty() {
         return Err("complete experiment artifact has no times".into());
     }
+    times.shrink_to_fit();
     let series = SeriesSeed(&mut budget, times.len())
         .deserialize(&mut serde_json::Deserializer::from_str(result.series.get()))
         .map_err(|error| error.to_string())?;

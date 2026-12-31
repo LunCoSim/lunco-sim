@@ -9,9 +9,9 @@ struct Material { unused: f32, }
 @group(constants::MATERIAL_BIND_GROUP) @binding(17) var detail_albedo_tex: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(18) var detail_sampler: sampler;
 
-fn detail(uv: vec2<f32>) -> vec3<f32> {
+fn detail(uv: vec2<f32>) -> f32 {
     return sample_regolith_detail(detail_albedo_tex, detail_albedo_tex, detail_albedo_tex,
-        detail_sampler, uv, vec2(0.0), vec2(0.0), false, false, false).albedo;
+        detail_sampler, uv, vec2(0.0), vec2(0.0), false, false, false).luminance;
 }
 
 @fragment
@@ -33,7 +33,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let across = vec2(-direction.y, direction.x) * 0.0001;
         // The sharpened blend is steep and the probes are 0.0002 tiles apart,
         // so equal cells still differ slightly; other cells differ by far more.
-        valid = valid && length(detail(uv - across) - detail(uv + across)) < 0.12;
+        valid = valid && abs(detail(uv - across) - detail(uv + across)) < 0.07;
     }
     return select(vec4(1.0, 0.0, 0.0, 1.0), vec4(0.0, 1.0, 0.0, 1.0), valid);
 }

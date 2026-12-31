@@ -13,3 +13,10 @@ impl DefaultInterface {
         twin.is_some() && self.0 == twin
     }
 }
+
+/// The active Twin's manifest replaces the application's interface
+/// (`"mode": "replace"`): the workbench leaves the whole window to the scene and
+/// the Twin's surfaces. The runtime UI derives it from the manifest in use, so it
+/// is false while [`DefaultInterface`] covers the Twin or its manifest is refused.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TwinInterface(pub bool);

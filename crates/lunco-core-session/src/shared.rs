@@ -80,7 +80,7 @@ impl SessionValues {
     }
 }
 
-fn event(name: &str, data: BTreeMap<String, TelemetryValue>) -> OrderedTelemetryEvent {
+pub(crate) fn event(name: &str, data: BTreeMap<String, TelemetryValue>) -> OrderedTelemetryEvent {
     OrderedTelemetryEvent(TelemetryEvent {
         name: name.to_owned(),
         source: 0,

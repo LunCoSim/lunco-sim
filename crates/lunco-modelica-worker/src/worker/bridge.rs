@@ -309,7 +309,9 @@ pub fn request_modelica_compiles(
 /// on the next lifecycle pass. A terminal Modelica error releases the
 /// preparation hold; the readiness owner continues to report the failure.
 /// Intentionally paused models do not gate world time. Every projected active
-/// model must finish preparation before consuming physics time.
+/// model must finish preparation before consuming physics time. A page that
+/// follows a host waits for no model here either
+/// ([`ModelResultAdmission::WhenArrived`]): the host already runs the scene.
 pub fn reconcile_modelica_preparation_progress(
     models: Query<(
         Entity,
@@ -321,11 +323,14 @@ pub fn reconcile_modelica_preparation_progress(
     names: Query<&Name>,
     mut removed_models: RemovedComponents<ModelicaModel>,
     participants: Option<Res<lunco_core_runtime::SimulationBarrierParticipants>>,
+    result_admission: Option<Res<ModelResultAdmission>>,
     progress: Option<ResMut<lunco_core_runtime::SimulationProgress>>,
 ) {
     let Some(mut progress) = progress else {
         return;
     };
+    let waits_for_models =
+        result_admission.is_none_or(|admission| *admission == ModelResultAdmission::BeforeNextStep);
     let mut models: Vec<_> = models.iter().collect();
     models.sort_unstable_by_key(|(entity, _, _, global_id, _)| {
         (
@@ -347,7 +352,7 @@ pub fn reconcile_modelica_preparation_progress(
                 || (!model.paused
                     && variables.is_none_or(|variables| variables.values().is_empty())));
 
-        if causal_participant && run_requested && preparation_pending {
+        if waits_for_models && causal_participant && run_requested && preparation_pending {
             // Name what initialization is waiting for, so a stuck load states
             // its cause instead of an unexplained "preparing".
             let reason = match wait {
@@ -436,6 +441,34 @@ mod compile_admission_tests {
                 ("throttle".to_owned(), 0.75),
             ]
         );
+    }
+
+    #[test]
+    fn a_page_that_follows_a_host_runs_while_its_models_compile() {
+        use lunco_core_runtime::{SimulationBarrierParticipants, SimulationProgress};
+
+        let mut app = App::new();
+        app.init_resource::<SimulationProgress>()
+            .init_resource::<SimulationBarrierParticipants>()
+            .init_resource::<ModelResultAdmission>()
+            .add_systems(PreUpdate, reconcile_modelica_preparation_progress);
+        let model = ModelicaModel {
+            paused: false,
+            ..Default::default()
+        };
+        let model = app.world_mut().spawn(model).id();
+        let mut participants = app
+            .world_mut()
+            .resource_mut::<SimulationBarrierParticipants>();
+        participants.replace([model]);
+        participants.replace_modelica_entities([model]);
+
+        app.world_mut().run_schedule(PreUpdate);
+        assert!(app.world().resource::<SimulationProgress>().is_held());
+
+        app.insert_resource(ModelResultAdmission::WhenArrived);
+        app.world_mut().run_schedule(PreUpdate);
+        assert!(!app.world().resource::<SimulationProgress>().is_held());
     }
 
     #[test]
@@ -550,6 +583,12 @@ pub fn select_model_result_admission(
     });
 }
 
+/// On a page that follows a host, the shortest time between two steps of a model
+/// whose object this page does not simulate. The host moves that object, so the
+/// model here only feeds what is shown. Each step costs messages and bookkeeping
+/// whatever time it covers.
+const SHOWN_MODEL_PERIOD_SECS: f64 = 0.1;
+
 /// Sends `Step` commands for each active model — **the co-simulation master's
 /// macro-step dispatch**.
 ///
@@ -573,6 +612,14 @@ pub fn spawn_modelica_requests(
         Option<&lunco_core::GlobalEntityId>,
     )>,
     suspended: Query<(), With<lunco_core::SimulationObjectPaused>>,
+    simulated_here: Query<
+        (),
+        Or<(
+            With<lunco_core_session::OwnedLocally>,
+            With<lunco_core_session::PredictedDynamic>,
+        )>,
+    >,
+    parents: Query<&ChildOf>,
     mut lag: ResMut<CosimLag>,
     participants: Option<Res<lunco_core_runtime::SimulationBarrierParticipants>>,
     coupling: Option<ResMut<lunco_core_runtime::SimulationBarrier>>,
@@ -742,6 +789,19 @@ pub fn spawn_modelica_requests(
             }
         };
         if model.master_clock.elapsed_ticks() < stop_tick {
+            continue;
+        }
+        if !awaits_results
+            && model
+                .master_clock
+                .seconds_at(model.master_clock.elapsed_ticks())
+                - model.master_clock.seconds_at(model.communication_tick)
+                < SHOWN_MODEL_PERIOD_SECS
+            && !simulated_here.contains(entity)
+            && !parents
+                .iter_ancestors(entity)
+                .any(|owner| simulated_here.contains(owner))
+        {
             continue;
         }
         let start_time = model.master_clock.seconds_at(model.communication_tick);
@@ -2357,6 +2417,7 @@ mod compile_fault_tests {
                     ..Default::default()
                 },
                 ModelicaVariables::default(),
+                lunco_core_session::OwnedLocally,
             ))
             .id();
         app.world_mut().run_schedule(PreUpdate);
@@ -2394,6 +2455,35 @@ mod compile_fault_tests {
         let secs_per_tick = stop_time;
         assert_eq!(start_time, stop_time);
         assert!((dt - 4.0 * secs_per_tick).abs() < 1e-9, "{dt}");
+
+        // The host takes the object over: the model now only feeds the picture.
+        tx_result
+            .send(ModelicaResult {
+                entity,
+                session_id: 1,
+                step_id: Some(step_id + 1),
+                new_time: start_time + dt,
+                ..Default::default()
+            })
+            .unwrap();
+        app.world_mut().run_schedule(First);
+        app.world_mut()
+            .entity_mut(entity)
+            .remove::<lunco_core_session::OwnedLocally>();
+        let mut tick = 5;
+        let shown = loop {
+            tick += 1;
+            step_to(&mut app, tick);
+            if let Ok(ModelicaCommand::Step { dt, .. }) = commands.try_recv() {
+                break dt;
+            }
+            assert!(tick < 100, "a shown model still advances");
+        };
+        assert!(shown >= SHOWN_MODEL_PERIOD_SECS, "{shown}");
+        assert!(
+            shown < SHOWN_MODEL_PERIOD_SECS + 2.0 * secs_per_tick,
+            "{shown}"
+        );
     }
 
     #[test]

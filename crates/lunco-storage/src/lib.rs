@@ -41,6 +41,12 @@ pub mod file_storage;
 
 pub use file_storage::FileStorage;
 
+/// Documents of one program in one SQLite file.
+#[cfg(not(target_arch = "wasm32"))]
+mod document_store;
+#[cfg(not(target_arch = "wasm32"))]
+pub use document_store::{DocumentStore, DocumentStoreError};
+
 /// Browser-`localStorage` backend. Only built for wasm targets — the
 /// native build has no `localStorage` and uses [`FileStorage`] instead.
 #[cfg(any(target_arch = "wasm32", test))]

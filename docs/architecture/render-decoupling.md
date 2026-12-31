@@ -354,20 +354,21 @@ shadow state when output becomes nonzero, including the smallest positive value.
 Only cameras that show the 3D scene (`Camera3d`) get shadow cascades of a
 directional light; `sunlit_cameras` drops those of the interface cameras.
 
-Native CPU camera visibility and directional-shadow visibility retain exact
-per-view sorted membership. The view key is the frustum and render layers;
-directional views also compare the computed receiver hulls, and camera views
-include their CPU-culling marker. Changed candidates and component retirement
-reconcile the original eligibility predicates, including final-state
-remove/re-add, class multiplicity and visibility ranges. Range-controlled
-candidates are checked each frame against the current range owner. A changed
-view, replaced output, or broadly changed inventory uses the same native
-parallel full traversal. The sparse path merges sorted candidate decisions
-into retained class/cascade lists using reusable scratch storage. Both paths
-still publish the complete per-frame `ViewVisibility` union; directional
-marking borrows immutable retained membership through the deferred boundary.
-Inactive/retired views and disabled lights retire their cache. No shadow,
-frustum, layer, LOD or draw-admission policy is changed.
+CPU culling reads two compact tables that stay from frame to frame: one of all
+objects for the cameras, one of the shadow casters for suns and lamps. A system
+updates only the objects that changed; an object written again with the same
+values does not count. Each camera, cascade and lamp face keeps which objects it
+reached. While it rests it tests only the changed objects. Otherwise it goes
+through the table in order with a quick test of four planes at a time, which
+decides about every object that is surely outside or whose center is inside. The
+full test decides about the objects at an edge, so the lists are those of a full
+test of every object. A list is written only when an object entered or left it.
+Small tables are tested on one thread, because handing out the work costs more.
+
+`ViewVisibility` is the union of all views. An entity keeps the mark of the
+cameras until their view of it changes; suns, lamps and other systems mark theirs
+in every frame. A value that another system inserts lacks the mark, and the next
+frame restores it.
 
 The desktop host selects `PbrPlugin::use_gpu_instance_buffer_builder = false`
 for native CPU mesh-instance preparation. This bounds per-view preparation
@@ -522,8 +523,8 @@ GPU passes use the native plugin setting and device capability admission, with
 the native global prepass query conditions. The admitted GPU systems form
 a dependency chain, so this schedule uses Bevy's `SingleThreadedExecutor`
 without worker dispatch between stages. The two-pass CPU preparation mode uses
-the same executor and native early-before-late order. Frame-level Render and
-Core3d retain their existing executors. CPU preparation remains in the
+the same executor and native early-before-late order. The window also runs the
+frame-level Render schedule single-threaded; Core3d retains its executor. CPU preparation remains in the
 frame-level Render schedule. Automatic intermediate deferred flushes are off,
 as in native Core3d; final buffer application retains the preparation and draw
 order. Camera passes and post-processing do not enter this schedule. Shadow

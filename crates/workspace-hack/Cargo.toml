@@ -36,37 +36,37 @@ approx = { version = "0.5" }
 arrayvec = { version = "0.7", default-features = false, features = ["std"] }
 async-task = { version = "4" }
 bevy = { version = "0.20", default-features = false, features = ["bevy_anti_alias", "bevy_asset", "bevy_camera", "bevy_color", "bevy_curve", "bevy_gilrs", "bevy_gizmos", "bevy_gizmos_render", "bevy_gltf", "bevy_image", "bevy_light", "bevy_log", "bevy_mesh", "bevy_mikktspace", "bevy_pbr", "bevy_picking", "bevy_post_process", "bevy_render", "bevy_shader", "bevy_solari", "bevy_sprite_render", "bevy_state", "bevy_text", "bevy_ui_render", "bevy_ui_widgets", "bevy_window", "bevy_winit", "default_font", "file_watcher", "hdr", "jpeg", "keyboard", "ktx2", "mesh_picking", "mouse", "multi_threaded", "png", "serialize", "std", "sysinfo_plugin", "system_clipboard", "tonemapping_luts", "ui_picking", "zstd_rust"] }
-bevy_a11y = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", features = ["serialize"] }
+bevy_a11y = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", features = ["serialize"] }
 bevy_app = { version = "0.20" }
-bevy_asset = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", default-features = false, features = ["file_watcher"] }
+bevy_asset = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", default-features = false, features = ["file_watcher"] }
 bevy_clipboard = { version = "0.20", default-features = false, features = ["system_clipboard"] }
 bevy_color = { version = "0.20", features = ["serialize", "wgpu-types"] }
-bevy_core_pipeline = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", default-features = false, features = ["tonemapping_luts"] }
+bevy_core_pipeline = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", default-features = false, features = ["tonemapping_luts"] }
 bevy_curve = { version = "0.20", features = ["approx", "bevy_reflect", "serialize"] }
 bevy_diagnostic = { version = "0.20", features = ["sysinfo_plugin"] }
-bevy_ecs = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", features = ["multi_threaded", "serialize"] }
+bevy_ecs = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", features = ["multi_threaded", "serialize"] }
 bevy_egui = { git = "https://github.com/LunCoSim/bevy_egui", rev = "6e4db5e74b54a3622a1470e2bc36616679839e1e", default-features = false, features = ["accesskit", "bevy_ui", "default_fonts", "manage_clipboard", "open_url", "picking", "serde"] }
 bevy_image = { version = "0.20", features = ["hdr", "jpeg", "ktx2", "png", "serialize", "zstd_rust"] }
 bevy_input = { version = "0.20", features = ["gamepad", "gestures", "keyboard", "mouse", "serialize", "touch"] }
 bevy_input_focus = { version = "0.20", features = ["bevy_picking"] }
 bevy_internal = { version = "0.20", default-features = false, features = ["bevy_anti_alias", "bevy_curve", "bevy_gilrs", "bevy_gizmos_render", "bevy_gltf", "bevy_input_focus", "bevy_log", "bevy_mikktspace", "bevy_post_process", "bevy_solari", "bevy_state", "bevy_ui_render", "bevy_ui_widgets", "bevy_winit", "default_font", "file_watcher", "gamepad", "hdr", "jpeg", "keyboard", "mesh_picking", "mouse", "multi_threaded", "png", "serialize", "sysinfo_plugin", "system_clipboard", "tonemapping_luts", "ui_picking", "zstd_rust"] }
-bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", features = ["bevy_gizmos"] }
+bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", features = ["bevy_gizmos"] }
 bevy_math = { version = "0.20", features = ["approx", "bevy_reflect", "libm", "mint", "nostd-libm", "serialize"] }
 bevy_mesh = { version = "0.20", features = ["bevy_mikktspace", "morph", "serialize"] }
-bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", default-features = false, features = ["bevy_gltf", "dfg_lut"] }
-bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", default-features = false, features = ["mesh_picking"] }
+bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", default-features = false, features = ["bevy_gltf", "dfg_lut"] }
+bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", default-features = false, features = ["mesh_picking"] }
 bevy_platform = { version = "0.20", features = ["bytemuck", "futures-lite", "serialize"] }
 bevy_reflect = { version = "0.20", features = ["glam", "smol_str", "uuid", "wgpu-types"] }
-bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", default-features = false, features = ["morph", "multi_threaded", "serialize"] }
+bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", default-features = false, features = ["morph", "multi_threaded", "serialize"] }
 bevy_shape = { version = "0.20", features = ["approx", "bevy_reflect", "serialize"] }
-bevy_tasks = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", features = ["multi_threaded"] }
-bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", default-features = false, features = ["default_font", "system_clipboard"] }
+bevy_tasks = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", features = ["multi_threaded"] }
+bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", default-features = false, features = ["default_font", "system_clipboard"] }
 bevy_time = { version = "0.20", features = ["serialize"] }
 bevy_transform = { version = "0.20", features = ["multi_threaded", "serialize"] }
-bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", features = ["bevy_picking", "serialize"] }
+bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", features = ["bevy_picking", "serialize"] }
 bevy_utils = { version = "0.20", features = ["debug", "serialize", "std"] }
 bevy_window = { version = "0.20", features = ["serialize"] }
-bevy_winit = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", features = ["serialize"] }
+bevy_winit = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", features = ["serialize"] }
 bitflags = { version = "2", default-features = false, features = ["bytemuck", "serde", "std"] }
 blake3 = { version = "1" }
 bstr = { version = "1" }
@@ -104,6 +104,8 @@ half = { version = "2", features = ["bytemuck", "num-traits", "serde"] }
 harfrust = { version = "0.12" }
 hashbrown-9067fe90e8c1f593 = { package = "hashbrown", version = "0.17", default-features = false, features = ["default-hasher", "inline-more", "raw-entry"] }
 hashbrown-986da7b5efc2b80e = { package = "hashbrown", version = "0.16", features = ["serde"] }
+http = { version = "1" }
+httparse = { version = "1" }
 icu_locale_core = { version = "2", default-features = false, features = ["alloc", "zerovec"] }
 icu_provider = { version = "2", default-features = false, features = ["alloc", "baked"] }
 image = { version = "0.25", default-features = false, features = ["hdr", "jpeg", "png", "tiff"] }
@@ -145,6 +147,7 @@ smallvec = { version = "1", default-features = false, features = ["const_new", "
 smol_str = { version = "0.2", features = ["serde"] }
 spade = { version = "2" }
 stable_deref_trait = { version = "1" }
+subtle = { version = "2", default-features = false, features = ["const-generics"] }
 syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "full", "visit", "visit-mut"] }
 syn-f595c2ba2a3f28df = { package = "syn", version = "2", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
 textwrap = { version = "0.16", default-features = false, features = ["smawk", "unicode-linebreak", "unicode-width"] }
@@ -178,38 +181,38 @@ approx = { version = "0.5" }
 arrayvec = { version = "0.7", default-features = false, features = ["std"] }
 async-task = { version = "4" }
 bevy = { version = "0.20", default-features = false, features = ["bevy_anti_alias", "bevy_asset", "bevy_camera", "bevy_color", "bevy_curve", "bevy_gilrs", "bevy_gizmos", "bevy_gizmos_render", "bevy_gltf", "bevy_image", "bevy_light", "bevy_log", "bevy_mesh", "bevy_mikktspace", "bevy_pbr", "bevy_picking", "bevy_post_process", "bevy_render", "bevy_shader", "bevy_solari", "bevy_sprite_render", "bevy_state", "bevy_text", "bevy_ui_render", "bevy_ui_widgets", "bevy_window", "bevy_winit", "default_font", "file_watcher", "hdr", "jpeg", "keyboard", "ktx2", "mesh_picking", "mouse", "multi_threaded", "png", "serialize", "std", "sysinfo_plugin", "system_clipboard", "tonemapping_luts", "ui_picking", "zstd_rust"] }
-bevy_a11y = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", features = ["serialize"] }
+bevy_a11y = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", features = ["serialize"] }
 bevy_app = { version = "0.20" }
-bevy_asset = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", default-features = false, features = ["file_watcher"] }
+bevy_asset = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", default-features = false, features = ["file_watcher"] }
 bevy_clipboard = { version = "0.20", default-features = false, features = ["system_clipboard"] }
 bevy_color = { version = "0.20", features = ["serialize", "wgpu-types"] }
-bevy_core_pipeline = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", default-features = false, features = ["tonemapping_luts"] }
+bevy_core_pipeline = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", default-features = false, features = ["tonemapping_luts"] }
 bevy_curve = { version = "0.20", features = ["approx", "bevy_reflect", "serialize"] }
 bevy_diagnostic = { version = "0.20", features = ["sysinfo_plugin"] }
-bevy_ecs = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", features = ["multi_threaded", "serialize"] }
+bevy_ecs = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", features = ["multi_threaded", "serialize"] }
 bevy_egui = { git = "https://github.com/LunCoSim/bevy_egui", rev = "6e4db5e74b54a3622a1470e2bc36616679839e1e", default-features = false, features = ["accesskit", "bevy_ui", "default_fonts", "manage_clipboard", "open_url", "picking", "serde"] }
 bevy_image = { version = "0.20", features = ["hdr", "jpeg", "ktx2", "png", "serialize", "zstd_rust"] }
 bevy_input = { version = "0.20", features = ["gamepad", "gestures", "keyboard", "mouse", "serialize", "touch"] }
 bevy_input_focus = { version = "0.20", features = ["bevy_picking"] }
 bevy_internal = { version = "0.20", default-features = false, features = ["bevy_anti_alias", "bevy_curve", "bevy_gilrs", "bevy_gizmos_render", "bevy_gltf", "bevy_input_focus", "bevy_log", "bevy_mikktspace", "bevy_post_process", "bevy_solari", "bevy_state", "bevy_ui_render", "bevy_ui_widgets", "bevy_winit", "default_font", "file_watcher", "gamepad", "hdr", "jpeg", "keyboard", "mesh_picking", "mouse", "multi_threaded", "png", "serialize", "sysinfo_plugin", "system_clipboard", "tonemapping_luts", "ui_picking", "zstd_rust"] }
-bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", features = ["bevy_gizmos"] }
+bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", features = ["bevy_gizmos"] }
 bevy_math = { version = "0.20", features = ["approx", "bevy_reflect", "libm", "mint", "nostd-libm", "serialize"] }
 bevy_mesh = { version = "0.20", features = ["bevy_mikktspace", "morph", "serialize"] }
-bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", default-features = false, features = ["bevy_gltf", "dfg_lut"] }
-bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", default-features = false, features = ["mesh_picking"] }
+bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", default-features = false, features = ["bevy_gltf", "dfg_lut"] }
+bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", default-features = false, features = ["mesh_picking"] }
 bevy_platform = { version = "0.20", features = ["bytemuck", "futures-lite", "serialize"] }
 bevy_reflect = { version = "0.20", features = ["glam", "smol_str", "uuid", "wgpu-types"] }
-bevy_reflect_derive = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", features = ["auto_register_inventory"] }
-bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", default-features = false, features = ["morph", "multi_threaded", "serialize"] }
+bevy_reflect_derive = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", features = ["auto_register_inventory"] }
+bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", default-features = false, features = ["morph", "multi_threaded", "serialize"] }
 bevy_shape = { version = "0.20", features = ["approx", "bevy_reflect", "serialize"] }
-bevy_tasks = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", features = ["multi_threaded"] }
-bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", default-features = false, features = ["default_font", "system_clipboard"] }
+bevy_tasks = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", features = ["multi_threaded"] }
+bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", default-features = false, features = ["default_font", "system_clipboard"] }
 bevy_time = { version = "0.20", features = ["serialize"] }
 bevy_transform = { version = "0.20", features = ["multi_threaded", "serialize"] }
-bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", features = ["bevy_picking", "serialize"] }
+bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", features = ["bevy_picking", "serialize"] }
 bevy_utils = { version = "0.20", features = ["debug", "serialize", "std"] }
 bevy_window = { version = "0.20", features = ["serialize"] }
-bevy_winit = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", features = ["serialize"] }
+bevy_winit = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", features = ["serialize"] }
 bitflags = { version = "2", default-features = false, features = ["bytemuck", "serde", "std"] }
 blake3 = { version = "1" }
 bstr = { version = "1" }
@@ -248,6 +251,8 @@ half = { version = "2", features = ["bytemuck", "num-traits", "serde"] }
 harfrust = { version = "0.12" }
 hashbrown-9067fe90e8c1f593 = { package = "hashbrown", version = "0.17", default-features = false, features = ["default-hasher", "inline-more", "raw-entry"] }
 hashbrown-986da7b5efc2b80e = { package = "hashbrown", version = "0.16", features = ["serde"] }
+http = { version = "1" }
+httparse = { version = "1" }
 icu_locale_core = { version = "2", default-features = false, features = ["alloc", "zerovec"] }
 icu_provider = { version = "2", default-features = false, features = ["alloc", "baked"] }
 image = { version = "0.25", default-features = false, features = ["hdr", "jpeg", "png", "tiff"] }
@@ -289,6 +294,7 @@ smallvec = { version = "1", default-features = false, features = ["const_new", "
 smol_str = { version = "0.2", features = ["serde"] }
 spade = { version = "2" }
 stable_deref_trait = { version = "1" }
+subtle = { version = "2", default-features = false, features = ["const-generics"] }
 syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "full", "visit", "visit-mut"] }
 syn-f595c2ba2a3f28df = { package = "syn", version = "2", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
 textwrap = { version = "0.16", default-features = false, features = ["smawk", "unicode-linebreak", "unicode-width"] }
@@ -319,9 +325,11 @@ zerovec = { version = "0.11", default-features = false, features = ["alloc", "de
 [target."cfg(all(target_arch = \"x86_64\", target_os = \"linux\", target_env = \"gnu\", not(lunco_shipping)))".dependencies]
 anyhow = { version = "1" }
 arboard = { version = "3" }
+axum = { version = "0.8", features = ["ws"] }
+axum-core = { version = "0.5", default-features = false, features = ["tracing"] }
 bevy = { version = "0.20", default-features = false, features = ["area_light_luts"] }
 bevy_internal = { version = "0.20", default-features = false, features = ["area_light_luts"] }
-bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", default-features = false, features = ["area_light_luts"] }
+bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", default-features = false, features = ["area_light_luts"] }
 block-buffer = { version = "0.12", default-features = false, features = ["zeroize"] }
 bumpalo = { version = "3", features = ["allocator-api2"] }
 codespan-reporting = { version = "0.13" }
@@ -331,8 +339,6 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"] 
 getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
 gimli = { version = "0.32", default-features = false, features = ["read", "std", "write"] }
 hashbrown-3575ec1268b04181 = { package = "hashbrown", version = "0.15", default-features = false, features = ["default-hasher", "inline-more", "serde"] }
-http = { version = "1" }
-httparse = { version = "1" }
 libc = { version = "0.2", features = ["extra_traits"] }
 linux-raw-sys = { version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
 mio = { version = "1", features = ["net", "os-ext"] }
@@ -343,6 +349,8 @@ rand = { version = "0.10" }
 regex = { version = "1" }
 rustix = { version = "1", features = ["event", "net", "pipe", "process", "shm", "system", "termios", "time"] }
 scopeguard = { version = "1" }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tower = { version = "0.5", default-features = false, features = ["log", "make", "util"] }
 tracing = { version = "0.1", default-features = false, features = ["log"] }
 ureq = { version = "3", features = ["platform-verifier"] }
 uuid = { version = "1", default-features = false, features = ["fast-rng", "macro-diagnostics"] }
@@ -362,9 +370,11 @@ zstd-sys = { version = "2", default-features = false, features = ["legacy", "std
 [target."cfg(all(target_arch = \"x86_64\", target_os = \"linux\", target_env = \"gnu\", not(lunco_shipping)))".build-dependencies]
 anyhow = { version = "1" }
 arboard = { version = "3" }
+axum = { version = "0.8", features = ["ws"] }
+axum-core = { version = "0.5", default-features = false, features = ["tracing"] }
 bevy = { version = "0.20", default-features = false, features = ["area_light_luts"] }
 bevy_internal = { version = "0.20", default-features = false, features = ["area_light_luts"] }
-bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69", default-features = false, features = ["area_light_luts"] }
+bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec", default-features = false, features = ["area_light_luts"] }
 block-buffer = { version = "0.12", default-features = false, features = ["zeroize"] }
 bumpalo = { version = "3", features = ["allocator-api2"] }
 cc = { version = "1", default-features = false, features = ["parallel"] }
@@ -375,8 +385,6 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"] 
 getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
 gimli = { version = "0.32", default-features = false, features = ["read", "std", "write"] }
 hashbrown-3575ec1268b04181 = { package = "hashbrown", version = "0.15", default-features = false, features = ["default-hasher", "inline-more", "serde"] }
-http = { version = "1" }
-httparse = { version = "1" }
 libc = { version = "0.2", features = ["extra_traits"] }
 linux-raw-sys = { version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
 mio = { version = "1", features = ["net", "os-ext"] }
@@ -387,6 +395,8 @@ rand = { version = "0.10" }
 regex = { version = "1" }
 rustix = { version = "1", features = ["event", "net", "pipe", "process", "shm", "system", "termios", "time"] }
 scopeguard = { version = "1" }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tower = { version = "0.5", default-features = false, features = ["log", "make", "util"] }
 tracing = { version = "0.1", default-features = false, features = ["log"] }
 ureq = { version = "3", features = ["platform-verifier"] }
 uuid = { version = "1", default-features = false, features = ["fast-rng", "macro-diagnostics"] }

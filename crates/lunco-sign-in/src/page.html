@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>LunCoSim sign-in</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #060c13; color: #eef3f8; font: 16px/1.5 system-ui, sans-serif; }
+  main { width: min(30rem, 90vw); }
+  h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 .5rem; }
+  p { color: #a9b8c8; margin: .5rem 0; }
+  button { display: flex; align-items: center; gap: .75rem; width: 100%; margin: .5rem 0; padding: .8rem 1rem; font: inherit; color: inherit; background: #142230; border: 1px solid #33475c; border-radius: 4px; cursor: pointer; }
+  button:hover, button:focus-visible { border-color: #ffb454; outline: none; }
+  button:disabled { opacity: .5; cursor: default; }
+  img { width: 1.5rem; height: 1.5rem; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; background: #0f1a26; border: 1px solid #24364a; border-radius: 4px; font-size: .85rem; }
+  #state { min-height: 1.5rem; }
+  .bad { color: #ff8a8a; } .good { color: #6ee7b7; }
+</style>
+<main>
+  <h1>Sign in to LunCoSim</h1>
+  <p>Your wallet will ask you to sign a short text. That shows that the wallet is yours. It costs nothing and moves nothing. LunCoSim never asks for a transaction or for your recovery phrase.</p>
+  <div id="wallets"></div>
+  <p id="state" role="status">Looking for wallets…</p>
+  <pre id="text" hidden></pre>
+</main>
+<script>
+"use strict";
+const wallets = new Map();
+const $ = (id) => document.getElementById(id);
+
+function say(text, kind) { $("state").textContent = text; $("state").className = kind || ""; }
+
+const DIGITS = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+function base58(bytes) {
+  let number = 0n, out = "";
+  for (const byte of bytes) number = number * 256n + BigInt(byte);
+  while (number > 0n) { out = DIGITS[Number(number % 58n)] + out; number /= 58n; }
+  for (const byte of bytes) { if (byte !== 0) break; out = "1" + out; }
+  return out;
+}
+
+async function ask(what, value) {
+  const answer = await fetch(what, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ value }) });
+  const text = await answer.text();
+  if (!answer.ok) throw new Error(text || "LunCoSim did not accept this.");
+  return text;
+}
+
+async function signIn(wallet) {
+  const buttons = document.querySelectorAll("button");
+  buttons.forEach((button) => { button.disabled = true; });
+  try {
+    say("Waiting for " + wallet.name + "…");
+    const { address, sign } = await wallet.connect();
+    const text = await ask("address", address);
+    $("text").textContent = text;
+    $("text").hidden = false;
+    say("Compare the text in your wallet with this one, then sign.");
+    const signature = await sign(new TextEncoder().encode(text));
+    say("Checking…");
+    await ask("signature", base58(signature));
+    $("wallets").hidden = true;
+    say("You are signed in. Close this page and go back to LunCoSim.", "good");
+  } catch (error) {
+    say(error && error.message ? error.message : "The wallet did not sign.", "bad");
+    buttons.forEach((button) => { button.disabled = false; });
+  }
+}
+
+function add(wallet) {
+  if (wallets.has(wallet.name)) return;
+  wallets.set(wallet.name, wallet);
+  const button = document.createElement("button");
+  if (typeof wallet.icon === "string" && wallet.icon.startsWith("data:image/")) {
+    const image = document.createElement("img");
+    image.src = wallet.icon; image.alt = "";
+    button.append(image);
+  }
+  button.append(wallet.name);
+  button.onclick = () => signIn(wallet);
+  $("wallets").append(button);
+  say("Choose your wallet.");
+}
+
+// Wallets announce themselves with the Wallet Standard.
+function register(...found) {
+  for (const wallet of found) {
+    const connect = wallet.features["standard:connect"], sign = wallet.features["solana:signMessage"];
+    if (!connect || !sign) continue;
+    add({
+      name: wallet.name, icon: wallet.icon,
+      connect: async () => {
+        const { accounts } = await connect.connect();
+        const account = accounts.find((one) => one.features.includes("solana:signMessage"));
+        if (!account) throw new Error("This wallet has no Solana account that can sign.");
+        return { address: account.address, sign: async (message) => (await sign.signMessage({ account, message }))[0].signature };
+      },
+    });
+  }
+  return () => {};
+}
+const api = Object.freeze({ register });
+window.addEventListener("wallet-standard:register-wallet", (event) => event.detail(api));
+window.dispatchEvent(new CustomEvent("wallet-standard:app-ready", { detail: api }));
+
+setTimeout(() => {
+  if (wallets.size === 0) say("No Solana wallet was found in this browser. Install one, or open this address in the browser that has it, then reload.", "bad");
+}, 1500);
+</script>
+</html>

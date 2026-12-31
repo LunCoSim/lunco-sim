@@ -1416,11 +1416,15 @@ fn finish_derived_bakes(
             maps.res,
             maps.surface,
             profile.terrain_derived_texture_anisotropy,
+            // Only the GPU reads the texels, so no copy stays in main memory.
+            RenderAssetUsages::RENDER_WORLD,
         ));
         let normal = images.add(data_texture(
             maps.res,
             maps.normal,
             profile.terrain_derived_texture_anisotropy,
+            // Only the GPU reads the texels, so no copy stays in main memory.
+            RenderAssetUsages::RENDER_WORLD,
         ));
         // `try_*`: a terrain re-bake / doc-backed scene reload can despawn +
         // re-instantiate this terrain while its derived-layer bake is still in flight,
@@ -1664,11 +1668,13 @@ fn update_derived_status(
 /// an encoded normal, and the albedo scalar, and are sampled out to the horizon.
 /// Takes the PREBUILT chain (`(data, level_count)` from
 /// [`lunco_texture::rgba8_mip_chain`],
-/// run in the bake task) — this only wraps it in an `Image`.
+/// run in the bake task) — this only wraps it in an `Image`. `usage` keeps a
+/// main-memory copy only for an owner that writes into it later.
 pub(crate) fn data_texture(
     res: usize,
     (data, mip_levels): (Vec<u8>, u32),
     anisotropy_clamp: u16,
+    usage: RenderAssetUsages,
 ) -> Image {
     use bevy::image::ImageSamplerDescriptor;
     // `new_uninit` + manual data: `Image::new` debug-asserts data == base level,
@@ -1681,7 +1687,7 @@ pub(crate) fn data_texture(
         },
         TextureDimension::D2,
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        usage,
     );
     image.data = Some(data);
     image.texture_descriptor.mip_level_count = mip_levels;

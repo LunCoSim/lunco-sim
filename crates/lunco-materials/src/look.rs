@@ -256,6 +256,13 @@ pub struct ShaderLook {
     /// **Not part of [`key`](Self::key).** It says what the geometry is to the
     /// path tracer; the material is the same.
     pub volume_light: bool,
+    /// The mesh is a sphere whose normals are its unit body-fixed radial
+    /// directions. The vertex shader reads them as the globe direction too, so
+    /// the mesh carries no [`ATTRIBUTE_GLOBE_DIRECTION`](crate::ATTRIBUTE_GLOBE_DIRECTION).
+    /// A mesh that has this attribute uses it.
+    ///
+    /// **Part of [`key`](Self::key):** it selects the render pipeline.
+    pub radial_normals: bool,
 }
 
 /// Main-world proof that [`ShaderLook`] has been resolved to a concrete mesh
@@ -555,6 +562,7 @@ impl ShaderLook {
         self.double_sided.hash(&mut h);
         self.volume_resolution.hash(&mut h);
         self.medium.hash(&mut h);
+        self.radial_normals.hash(&mut h);
         ShaderLookKey(h.finish())
     }
 }

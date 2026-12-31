@@ -192,6 +192,11 @@ program:
 3. The host's program calls `publish_session_value(key, value)`. Every peer, also one
    that joins later, gets a `session.value` event and `session_value(key)`.
 
+The host's program can also know who asks. After a user has signed in with a Solana
+wallet (`SignIn`), `query("NetworkStatus", #{})` on the host has the address in
+`sessions[].wallet`, and a `session.wallet` event tells of each change
+([sign-in](../../crates/lunco-sign-in/README.md)).
+
 Scene end clears the published values. Reference: `twin_navigation.rhai`.
 
 ## 3. One authoritative simulation transaction
@@ -538,10 +543,12 @@ diagnostics.
 
 `lunco_luncosim_simulation::install_frame_schedule_executors` runs `First`, `PreUpdate`,
 `Update`, `PostUpdate`, `Last` and `InteractionSchedule` single-threaded in every
-simulation host; `lunco-luncosim-ui::frame_schedules` does so for the window. The
+simulation host; `lunco-luncosim-ui::frame_schedules` does so for the window and adds the
+egui pass and the render app's `ExtractSchedule` and `Render`. The
 fixed schedules and `SimulationCompletions` are single-threaded too. These schedules hold
 hundreds of short systems, so worker dispatch costs more than it returns. System order,
-parallel queries, the render world and Modelica workers are unchanged.
+parallel queries, the parallel recording of camera passes in `Core3d` and Modelica
+workers are unchanged.
 
 Modelica steps dispatch in `FixedPostUpdate` before Avian integrates the same tick. The
 Jacobi exchange makes the step and the solve independent within a tick, so the workers run

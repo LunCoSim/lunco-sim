@@ -11,13 +11,12 @@ use bevy::prelude::*;
 /// Uploaded regolith detail rasters and the facts a shader needs to use them.
 #[derive(Resource, Clone, PartialEq, Debug)]
 pub struct RegolithDetail {
-    /// sRGB grey reflectance, bound to the `DetailAlbedo` role.
-    pub albedo: Handle<Image>,
-    /// Tangent-space normal, bound to the `DetailNormal` role.
+    /// Tangent-space normal, bound to the `DetailNormal` role. Alpha is the
+    /// sRGB grey reflectance, so the `DetailAlbedo` role stays empty.
     pub normal: Handle<Image>,
     /// R = roughness, G = ambient occlusion, bound to the `DetailSurface` role.
     pub surface: Handle<Image>,
-    /// Mean linear luminance of `albedo`. Shaders scale tone relative to it so
+    /// Mean linear luminance of the reflectance. Shaders scale tone relative to it so
     /// the material's broad reflectance is preserved.
     pub albedo_mean_linear: f32,
     /// Physical width of one repeat in metres.

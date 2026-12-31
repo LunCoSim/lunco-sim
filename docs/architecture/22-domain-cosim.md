@@ -252,8 +252,11 @@ running interval. A pause sends no new step, but a step already sent may complet
 **One exception:** a browser page that follows a host uses
 `ModelResultAdmission::WhenArrived`. It receives worker results only between frames, so
 the barrier would slow it below its host. Its models take results when they arrive and
-cover the missed time in the next step. The host's state is authoritative and corrects
-the page. A host, a desktop client and a page with its own session keep the barrier.
+cover the missed time in the next step. A model whose object the page does not simulate
+steps at most ten times a second. The page also runs while its models compile, and
+solves their initial values from the samples of one moment. The host's state is
+authoritative and corrects the page. A host, a desktop client and a page with its own
+session keep the barrier.
 
 Pause and rate are set with `SetTimeTransport`
 ([19](19-unified-time-and-clock.md)). `CosimLag` and `CosimStatus` show how far a

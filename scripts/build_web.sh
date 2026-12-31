@@ -36,6 +36,7 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 WASM_BINDGEN="$PROJECT_DIR/.cargo-bin/bin/wasm-bindgen"
 # shellcheck source=cache_dir.sh
 source "$SCRIPT_DIR/cache_dir.sh"
+source "$SCRIPT_DIR/wasm_cargo.sh"
 
 # Print colored message
 info() {
@@ -79,12 +80,6 @@ get_binary_config() {
 # future target ever does need a different cargo bin name.
 get_cargo_bin_name() {
     echo "$1"
-}
-
-# Whether the page of an application starts threads on its own memory. Such
-# a page needs the isolation headers that `serve` and the deploy's nginx send.
-has_threads() {
-    [ "$1" = luncosim ]
 }
 
 # Pack one Twin folder next to the wasm and echo its scenes.json entry.
@@ -341,38 +336,10 @@ build_wasm() {
             info "net-diag ENABLED for this web build (jitter/velocity/correction census → browser console)"
         fi
     fi
-    # `getrandom_backend="wasm_js"`: ahash (via egui → catppuccin-egui →
-    # lunco-theme) pulls getrandom 0.3 and lightyear 0.27's RNG (rand 0.10 in
-    # lightyear_link) pulls getrandom 0.4 — both refuse to compile for
-    # wasm32-unknown-unknown unless a backend is named. This cfg is version-
-    # agnostic (covers 0.3 and 0.4 alike); the matching `wasm_js` *feature* is
-    # enabled per-version on getrandom in the crates' wasm deps (lunco-luncosim /
-    # lunco-networking). Both cfg and feature are required.
     # `${wasm_features:+--features ...}` omits the flag entirely when empty
     # (the web luncosim build uses the explicit networking + UI features above).
-    # `simd128`: the vector instructions that every browser with shared memory has.
-    local wasm_flags="${RUSTFLAGS:-} --cfg=web_sys_unstable_apis --cfg=getrandom_backend=\"wasm_js\" -Ctarget-feature=+simd128"
-    local page_flags="$wasm_flags"
-    if has_threads "$binary"; then
-        # The simulation runs on a thread of the page (docs/architecture/63): the
-        # module's memory is shared, and the standard library is built for it,
-        # which the compiler offers as an unstable option.
-        page_flags+=" -Ctarget-feature=+atomics,+bulk-memory,+mutable-globals"
-        page_flags+=" -Clink-arg=--shared-memory -Clink-arg=--import-memory"
-        page_flags+=" -Clink-arg=--max-memory=4294967296"
-        local symbol
-        for symbol in __wasm_init_tls __tls_size __tls_align __tls_base; do
-            page_flags+=" -Clink-arg=--export=$symbol"
-        done
-        # Dependencies that link a module of their own do not have this one.
-        page_flags+=" -Clink-arg=--export-if-defined=lunco_thread_wait32"
-        rustup component list --installed | grep -q '^rust-src' || rustup component add rust-src
-        RUSTC_BOOTSTRAP=1 RUSTFLAGS="$page_flags" \
-            cargo build -Zbuild-std=std,panic_abort --profile "$profile" --target wasm32-unknown-unknown --bin "$cargo_bin" -p "$crate" --no-default-features --features "$wasm_features"
-    else
-        RUSTFLAGS="$page_flags" \
-            cargo build --profile "$profile" --target wasm32-unknown-unknown --bin "$cargo_bin" -p "$crate" --no-default-features ${wasm_features:+--features "$wasm_features"}
-    fi
+    wasm_cargo "$cargo_bin" build --profile "$profile" -p "$crate" \
+        --no-default-features ${wasm_features:+--features "$wasm_features"}
 
     # Off-thread Modelica worker bundle, a module and memory of its own.
     # Without it every rumoca compile (a few seconds for non-trivial models)
@@ -388,8 +355,7 @@ build_wasm() {
                 info "Building companion worker bundle: lunica_worker"
                 # The worker is a headless core binary, regardless of which
                 # main bundle is asking for it.
-                RUSTFLAGS="$wasm_flags" \
-                    cargo build --profile "$profile" --target wasm32-unknown-unknown --bin lunica_worker -p lunco-modelica-execution --no-default-features
+                wasm_cargo lunica_worker build --profile "$profile" -p lunco-modelica-execution --no-default-features
             else
                 # See should_rebuild_worker rustdoc — finding "newer" .rs
                 # under crates/ forces a rebuild even when the diff was in a
@@ -404,8 +370,7 @@ build_wasm() {
             local dem_worker_wasm="$base_target_dir/wasm32-unknown-unknown/$profile/dem_worker.wasm"
             if should_rebuild_worker "$dem_worker_wasm"; then
                 info "Building companion worker bundle: dem_worker"
-                RUSTFLAGS="$wasm_flags" \
-                    cargo build --profile "$profile" --target wasm32-unknown-unknown --bin dem_worker -p lunco-terrain-bake
+                wasm_cargo dem_worker build --profile "$profile" -p lunco-terrain-bake
             else
                 info "DEM worker bundle up-to-date; skipping cargo build"
             fi
@@ -456,6 +421,7 @@ generate_bindings() {
     # Downstream code (dist copy, index.html `import init from
     # './<binary>.js'`) keeps using `$binary` throughout.
     local linked="$cargo_out_dir/${cargo_bin}.wasm"
+    "$SCRIPT_DIR/check_wasm_exports.py" "$linked" || exit 1
     if has_threads "$binary"; then
         # The page must never sleep on a lock that a thread holds.
         mkdir -p "$base_target_dir/web/finished"
@@ -509,7 +475,8 @@ generate_bindings() {
         [ "$binary" = "luncosim" ] && app_name="LunCoSim"
         local build_name
         build_name="$(git -C "$PROJECT_DIR" describe --always --dirty --exclude '*') of $(date -u +%F)"
-        sed -i "s/__LC_BUNDLE__/$binary/g; s|__LC_NAME__|$app_name|g; s|__LC_BUILD__|$build_name|g" "$dist_dir/index.html"
+        sed -i "s/__LC_BUNDLE__/$binary/g; s|__LC_NAME__|$app_name|g; s|__LC_BUILD__|$build_name|g; s|shadersUrl: __LC_SHADERS__|shadersUrl: null|" "$dist_dir/index.html"
+        rm -f "$dist_dir/shaders.json"
         info "Filled template: bundle=$binary, name=$app_name"
         # Inject the actual uncompressed WASM size so the loading UI
         # can show accurate progress even when nginx serves a
@@ -572,6 +539,13 @@ generate_bindings() {
             --binary "${binary}-web" \
             --cache "$web_cache" \
             --destination "$dist_dir/assets"
+
+        # What each USD file offers in the catalogs. The next step packs it.
+        cargo run -q -p lunco-scene-catalog --bin build_usd_catalog -- \
+            "$dist_dir/assets" || {
+            error "failed to write assets/usd_catalog.json — the web build could offer no part or scene"
+            exit 1
+        }
 
         # The browser discovers source assets from the staged bundle manifest.
         # Its generator uses lunco_assets_runtime::discovery::scan_library,
@@ -638,6 +612,7 @@ generate_bindings() {
         if [ -f "$dw_wasm_src" ]; then
             info "Generating bindings for worker bundle: $dw_bin"
             mkdir -p "$dw_bindgen_dir"
+            "$SCRIPT_DIR/check_wasm_exports.py" "$dw_wasm_src" || exit 1
             "$WASM_BINDGEN" "$dw_wasm_src" --out-dir "$dw_bindgen_dir" --target web
             if [ $? -ne 0 ]; then
                 error "DEM worker binding generation failed"
@@ -743,6 +718,7 @@ generate_bindings() {
         fi
         info "Generating bindings for worker bundle: $worker_bin"
         mkdir -p "$worker_bindgen_dir" "$worker_dist_dir"
+        "$SCRIPT_DIR/check_wasm_exports.py" "$worker_wasm_src" || exit 1
         "$WASM_BINDGEN" "$worker_wasm_src" \
             --out-dir "$worker_bindgen_dir" \
             --target web
@@ -851,6 +827,20 @@ hash_worker_wasm() {
     # hashed request and would otherwise linger.
     rm -f "$dir/${bin}_bg.wasm.br" "$dir/${bin}_bg.wasm.gz"
     info "Worker wasm content-hashed → $hashed"
+}
+
+# Give the page the shaders of its first scene, which it links while it
+# downloads. Without them it draws the same, some seconds later.
+capture_shaders() {
+    local dist_dir="$PROJECT_DIR/dist/$1"
+    [ "$1" = "luncosim" ] && [ "$BUILD_PROFILE" = "web-release" ] || return 0
+    if ! command -v google-chrome >/dev/null && ! command -v chromium >/dev/null; then
+        warn "No Chrome or Chromium here: this page links its shaders while it opens the scene, which takes longer"
+        return 0
+    fi
+    info "Recording the shaders of the first scene"
+    python3 "$PROJECT_DIR/scripts/capture_page_shaders.py" "$dist_dir"
+    sed -i "s|shadersUrl: null|shadersUrl: './shaders.json'|" "$dist_dir/index.html"
 }
 
 # Regenerate `library_index.json` (the palette's component metadata: icons,
@@ -1131,6 +1121,7 @@ main() {
             build_wasm "$binary" "$crate"
             generate_bindings "$binary" "$crate"
             build_source_library_bundle "$binary"
+            capture_shaders "$binary"
             success "Build complete! Run '$0 serve $binary' to start the server"
             ;;
         serve)
@@ -1162,6 +1153,7 @@ main() {
             build_wasm "$binary" "$crate"
             generate_bindings "$binary" "$crate"
             build_source_library_bundle "$binary"
+            capture_shaders "$binary"
             serve_web "$binary" "$crate" "${port:-$default_port}"
             ;;
         clean)

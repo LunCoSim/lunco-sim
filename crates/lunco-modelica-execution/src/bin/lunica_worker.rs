@@ -444,6 +444,7 @@ mod wasm {
 
     #[wasm_bindgen(start)]
     pub(crate) fn run() -> Result<(), JsValue> {
+        lunco_worker_transport::run_constructors();
         console_error_panic_hook::set_once();
         web_sys::console::log_1(&"[lunica_worker] starting".into());
 

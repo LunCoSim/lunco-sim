@@ -295,9 +295,7 @@ impl Plugin for LuncoRenderPlugin {
 
     fn finish(&self, app: &mut App) {
         shadow_view_schedule::finish(app);
-    }
-
-    fn cleanup(&self, app: &mut App) {
+        // Before the cleanup, in which a window moves its render app to a thread.
         local_light_shadow_relevance::finish(app);
     }
 }

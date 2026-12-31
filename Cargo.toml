@@ -210,6 +210,7 @@ members = [
     "crates/lunco-canvas",
     "crates/lunco-theme",
     "crates/lunco-storage",
+    "crates/lunco-sign-in",
     "crates/lunco-workspace",
     "crates/lunco-workspace-api",
     "crates/lunco-settings",
@@ -584,8 +585,15 @@ opt-level = 1
 debug = "line-tables-only"
 split-debuginfo = "unpacked"
 
+# The libraries check themselves in their own test suites. In the application these
+# checks run on every component access and every draw call, which takes a tenth of
+# each picture, and Rumoca's compare every compiled Jacobian, torn sweep and grouped
+# residual with a reference path, which doubles the live solver work. No computed
+# value depends on them. Workspace crates keep theirs, and so do the libraries named
+# below.
 [profile.dev.package."*"]
 opt-level = 3
+debug-assertions = false
 
 # Named, so that Cargo does not lower it for build scripts and macros in some
 # commands and not in others, which compiles them and all that uses them again.
@@ -632,6 +640,28 @@ opt-level = 3
 [profile.dev.package.lunco-usd-bevy-light]
 opt-level = 3
 
+# The workspace crates that do the most work in every picture of the window.
+[profile.dev.package.lunco-render-bevy]
+opt-level = 3
+
+[profile.dev.package.lunco-ui]
+opt-level = 3
+
+[profile.dev.package.lunco-workbench]
+opt-level = 3
+
+[profile.dev.package.lunco-luncosim-ui]
+opt-level = 3
+
+[profile.dev.package.lunco-luncosim-runtime]
+opt-level = 3
+
+[profile.dev.package.lunco-avatar-camera]
+opt-level = 3
+
+[profile.dev.package.lunco-usd-bevy-camera]
+opt-level = 3
+
 # Fixed-cycle scheduling and its workspace-owned numerical/input consumers.
 # The dependency wildcard excludes these callers and their monomorphizations.
 [profile.dev.package.lunco-time]
@@ -649,25 +679,13 @@ opt-level = 3
 [profile.dev.package.lunco-usd-sim-cosim]
 opt-level = 3
 
-# Rumoca's runtime crates use `debug_assertions` to re-evaluate every compiled
-# Jacobian, torn sweep and grouped residual through a reference path and
-# compare the results bit for bit. That doubles live solver work in development
-# builds without changing a computed value; Rumoca's own test suite owns those
-# equivalence checks.
-[profile.dev.package.rumoca-solver]
-debug-assertions = false
+# Its development plugin checks the hierarchy of grids; LunCoSim decides when it runs.
+[profile.dev.package.big_space]
+debug-assertions = true
 
-[profile.dev.package.rumoca-sim]
-debug-assertions = false
-
-[profile.dev.package.rumoca-eval-solve]
-debug-assertions = false
-
-[profile.dev.package.rumoca-exec-cranelift]
-debug-assertions = false
-
-[profile.dev.package.rumoca-ir-solve]
-debug-assertions = false
+# Its style has the options of the layout debugger only with them.
+[profile.dev.package.egui]
+debug-assertions = true
 
 # Keep Avian's overflow checks enabled in development. Physics teardown is
 # explicitly retired through Avian's graph-removal components above, so the
@@ -675,6 +693,7 @@ debug-assertions = false
 # check rather than suppressing a crash.
 [profile.dev.package.avian3d]
 opt-level = 3
+debug-assertions = true
 overflow-checks = true
 
 # ── Release profile (native, speed-first) ────────────────────────────
@@ -1088,26 +1107,26 @@ strip = "none"
 # - reflect_derive: one compiled copy of the methods of a reflected type
 # - render, tasks, winit: a browser page with threads, and one whose tab is hidden
 # - camera, core_pipeline, render: a smaller scene picture enlarged into the window, and shared main textures written once
-bevy_a11y = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_asset = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_world_serialization = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_core_pipeline = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_ecs = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_reflect_derive = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_tasks = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_ui_widgets = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
-bevy_winit = { git = "https://github.com/LunCoSim/bevy", rev = "b9e1988e1ad27cd9ce0ff121b3b34f2a9a90ec69" }
+bevy_a11y = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_asset = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_world_serialization = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_core_pipeline = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_ecs = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_reflect_derive = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_tasks = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_ui_widgets = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_winit = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
 # egui 0.37, whose handles of dropped files may cross threads in a browser.
 bevy_egui = { git = "https://github.com/LunCoSim/bevy_egui", rev = "6e4db5e74b54a3622a1470e2bc36616679839e1e" }
 # `TaffyTree` resolves `calc()` lengths through a caller-supplied function.

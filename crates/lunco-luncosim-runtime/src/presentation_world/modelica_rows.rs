@@ -3,8 +3,9 @@
 //! The simulation owns every [`ModelicaModel`] and steps it. The window's
 //! workbench panels read a replica on the presentation entity with the same
 //! [`GlobalEntityId`]: the participant's facts, its inputs and clock, and its
-//! [`ModelicaVariables`]. Variable names cross once per inventory layout;
-//! afterwards a row carries the values in inventory order.
+//! [`ModelicaVariables`]. Names cross once per inventory layout; afterwards a
+//! row carries the values in inventory order. A participant that neither
+//! advanced nor changed sends no row.
 
 use super::{FeedApply, FeedMessage, PresentationFeed, publish_presentation_feed};
 use bevy::platform::collections::HashMap;
@@ -77,7 +78,9 @@ struct ModelicaRow {
     /// Variable names in inventory order, when the layout changed.
     names: Option<Vec<String>>,
     current_time: f64,
-    inputs: HashMap<String, f64>,
+    /// Input names in the order of `inputs`, when they changed.
+    input_names: Option<Vec<String>>,
+    inputs: Vec<f64>,
     values: Vec<f64>,
 }
 
@@ -86,8 +89,25 @@ struct HeldParticipant {
     facts: ModelicaRowFacts,
     names: Vec<String>,
     current_time: f64,
-    inputs: HashMap<String, f64>,
+    input_names: Vec<String>,
+    inputs: Vec<f64>,
     values: Vec<f64>,
+}
+
+impl HeldParticipant {
+    fn write_inputs(&self, inputs: &mut HashMap<String, f64>, renamed: bool) {
+        if renamed {
+            inputs.clear();
+        }
+        for (name, value) in self.input_names.iter().zip(&self.inputs) {
+            match inputs.get_mut(name) {
+                Some(input) => *input = *value,
+                None => {
+                    inputs.insert(name.clone(), *value);
+                }
+            }
+        }
+    }
 }
 
 /// Which parts of a [`HeldParticipant`] its latest row changed.
@@ -95,6 +115,7 @@ struct HeldParticipant {
 struct ChangedParts {
     facts: bool,
     names: bool,
+    input_names: bool,
 }
 
 /// What the simulation last sent for one participant.
@@ -102,6 +123,9 @@ struct SentModelicaRow {
     id: GlobalEntityId,
     facts: ModelicaRowFacts,
     layout: ModelicaValueLayout,
+    current_time: f64,
+    input_names: Vec<String>,
+    inputs: Vec<f64>,
 }
 
 /// Present the simulation's Modelica participants in the window World, for
@@ -133,30 +157,51 @@ fn send_modelica_rows(
         if !model.is_changed() && !variables.is_changed() {
             continue;
         }
-        let previous = sent.get(&entity).filter(|row| row.id == *id);
-        let facts = match previous {
-            Some(row) if row.facts.same_as(&model) => None,
-            _ => Some(ModelicaRowFacts::of(&model)),
-        };
+        let previous = sent.remove(&entity).filter(|row| row.id == *id);
         let layout = variables.layout();
-        let names = match previous {
-            Some(row) if row.layout == layout => None,
-            _ => Some(variables.values().keys().cloned().collect()),
-        };
-        if let Some(facts) = &facts {
-            sent.insert(
-                entity,
-                SentModelicaRow {
+        let inputs: Vec<f64> = model.inputs.values().copied().collect();
+        let (facts, names, input_names, sent_row) = match previous {
+            Some(mut row) => {
+                let facts = (!row.facts.same_as(&model)).then(|| ModelicaRowFacts::of(&model));
+                let renamed = row.layout != layout;
+                let input_names = (!row.input_names.iter().eq(model.inputs.keys()))
+                    .then(|| model.inputs.keys().cloned().collect::<Vec<_>>());
+                // The inputs of a running participant go along with its next result.
+                let advanced = row.current_time.to_bits() != model.current_time.to_bits()
+                    || variables.is_changed()
+                    || model.paused && row.inputs != inputs;
+                if facts.is_none() && !renamed && input_names.is_none() && !advanced {
+                    sent.insert(entity, row);
+                    continue;
+                }
+                if let Some(facts) = &facts {
+                    row.facts = facts.clone();
+                }
+                if let Some(names) = &input_names {
+                    row.input_names.clone_from(names);
+                }
+                let names = renamed.then(|| variables.values().keys().cloned().collect());
+                row.layout = layout;
+                row.current_time = model.current_time;
+                row.inputs.clone_from(&inputs);
+                (facts, names, input_names, row)
+            }
+            None => {
+                let facts = ModelicaRowFacts::of(&model);
+                let input_names: Vec<_> = model.inputs.keys().cloned().collect();
+                let row = SentModelicaRow {
                     id: *id,
                     facts: facts.clone(),
-                    layout: layout.clone(),
-                },
-            );
-        } else if names.is_some()
-            && let Some(row) = sent.get_mut(&entity)
-        {
-            row.layout = layout;
-        }
+                    layout,
+                    current_time: model.current_time,
+                    input_names: input_names.clone(),
+                    inputs: inputs.clone(),
+                };
+                let names = variables.values().keys().cloned().collect();
+                (Some(facts), Some(names), Some(input_names), row)
+            }
+        };
+        sent.insert(entity, sent_row);
         rows.push((
             *id,
             Some(ModelicaRow {
@@ -164,7 +209,8 @@ fn send_modelica_rows(
                 facts,
                 names,
                 current_time: model.current_time,
-                inputs: model.inputs.clone(),
+                input_names,
+                inputs,
                 values: variables.values().values().copied().collect(),
             }),
         ));
@@ -215,6 +261,7 @@ fn apply_modelica_rows(world: &mut World, rows: Vec<(GlobalEntityId, Option<Mode
         let changed = ChangedParts {
             facts: row.facts.is_some(),
             names: row.names.is_some(),
+            input_names: row.input_names.is_some(),
         };
         if let Err(error) = hold_participant(world, id, row) {
             error!("[presentation] Modelica participant {id:?}: {error}");
@@ -243,12 +290,16 @@ fn hold_participant(
         if let Some(names) = row.names {
             held.names = names;
         }
+        if let Some(names) = row.input_names {
+            held.input_names = names;
+        }
         held.current_time = row.current_time;
         held.inputs = row.inputs;
         held.values = row.values;
         return Ok(());
     }
-    let (Some(facts), Some(names)) = (row.facts, row.names) else {
+    let (Some(facts), Some(names), Some(input_names)) = (row.facts, row.names, row.input_names)
+    else {
         return Err("its first row describes no facts and variables");
     };
     participants.0.insert(
@@ -257,6 +308,7 @@ fn hold_participant(
             facts,
             names,
             current_time: row.current_time,
+            input_names,
             inputs: row.inputs,
             values: row.values,
         },
@@ -285,14 +337,14 @@ fn present_participant(
                     held.facts.write(&mut model);
                 }
                 model.current_time = held.current_time;
-                model.inputs.clone_from(&held.inputs);
+                held.write_inputs(&mut model.inputs, changed.input_names);
             }
             None => {
                 let mut model = ModelicaModel {
                     current_time: held.current_time,
-                    inputs: held.inputs.clone(),
                     ..default()
                 };
+                held.write_inputs(&mut model.inputs, true);
                 held.facts.write(&mut model);
                 inserted = Some(model);
             }
@@ -331,6 +383,7 @@ fn apply_modelica_rows_on_bind(bound: On<Insert<GlobalEntityId>>, mut commands: 
         let all = ChangedParts {
             facts: true,
             names: true,
+            input_names: true,
         };
         present_participant(world, entity, id, all);
     });
@@ -439,6 +492,66 @@ mod tests {
         simulation.world_mut().despawn(participant);
         publish(&mut simulation, &mut window, &receiver);
         assert!(window.world().get_entity(entity).is_err());
+    }
+
+    #[test]
+    fn inputs_cross_with_the_next_result_and_an_unchanged_participant_sends_nothing() {
+        let (mut simulation, mut window, receiver) = mirror();
+        let id = GlobalEntityId::from_raw(7);
+        let mut model = ModelicaModel::default();
+        model.inputs.insert("valve".into(), 0.25);
+        let participant = simulation
+            .world_mut()
+            .spawn((id, model, values(&[("level", 1.0)])))
+            .id();
+        publish(&mut simulation, &mut window, &receiver);
+        let entity = resolve(&window, id).unwrap();
+        let shown = |window: &App| {
+            let model = window.world().get::<ModelicaModel>(entity).unwrap();
+            let mut inputs: Vec<_> = model.inputs.clone().into_iter().collect();
+            inputs.sort_by(|a, b| a.0.cmp(&b.0));
+            inputs
+        };
+        assert_eq!(shown(&window), [("valve".to_owned(), 0.25)]);
+
+        // The simulation touches its model in every step.
+        simulation
+            .world_mut()
+            .get_mut::<ModelicaModel>(participant)
+            .unwrap()
+            .set_changed();
+        simulation.update();
+        assert!(receiver.is_empty());
+
+        let write = |simulation: &mut App, name: &str, value: f64, time: f64| {
+            let mut model = simulation
+                .world_mut()
+                .get_mut::<ModelicaModel>(participant)
+                .unwrap();
+            model.inputs.insert(name.into(), value);
+            model.current_time = time;
+        };
+        write(&mut simulation, "valve", 0.5, 0.0);
+        simulation.update();
+        assert!(receiver.is_empty(), "the model has no result yet");
+        write(&mut simulation, "valve", 0.75, 1.0);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(shown(&window), [("valve".to_owned(), 0.75)]);
+
+        // A paused model has no next result: its inputs cross alone.
+        simulation
+            .world_mut()
+            .get_mut::<ModelicaModel>(participant)
+            .unwrap()
+            .paused = true;
+        publish(&mut simulation, &mut window, &receiver);
+        write(&mut simulation, "pump", 1.0, 1.0);
+        publish(&mut simulation, &mut window, &receiver);
+        let both = [("pump".to_owned(), 1.0), ("valve".to_owned(), 0.75)];
+        assert_eq!(shown(&window), both);
+        write(&mut simulation, "valve", 0.1, 1.0);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(shown(&window)[1].1, 0.1);
     }
 
     #[test]

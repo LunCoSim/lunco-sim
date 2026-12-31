@@ -1,9 +1,10 @@
 //! Small JSON documents a Twin's scripts keep on this computer.
 //!
-//! `SaveTwinData` writes `<twin>/.lunco/data/<name>.json`; `LoadTwinData`
-//! answers with a `twin.data` event. A script picks a name, never a path, so it
-//! cannot reach outside that folder. `.lunco` is local state: a Twin keeps it
-//! out of version control, and nothing here sends it anywhere.
+//! `SaveTwinData` writes into the SQLite file `<twin>/.lunco/data.sqlite`, in the
+//! browser into its own storage; `LoadTwinData` answers with a `twin.data` event.
+//! A script picks a name, never a path, so it cannot reach outside that file.
+//! `.lunco` is local state: a Twin keeps it out of version control, and nothing
+//! here sends it anywhere.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -32,15 +33,12 @@ pub struct LoadTwinData {
     pub name: String,
 }
 
-fn data_path(root: &Path, name: &str) -> Result<PathBuf, String> {
+fn check_name(name: &str) -> Result<(), String> {
     let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     if name.is_empty() || name.len() > 64 || !name.chars().all(plain) {
         return Err("A data name is 1 to 64 letters, digits, '-' or '_'".into());
     }
-    Ok(root
-        .join(".lunco")
-        .join("data")
-        .join(format!("{name}.json")))
+    Ok(())
 }
 
 fn active_root(workspace: &WorkspaceResource) -> Result<PathBuf, String> {
@@ -52,24 +50,91 @@ fn active_root(workspace: &WorkspaceResource) -> Result<PathBuf, String> {
 }
 
 fn save(root: &Path, name: &str, json: &str) -> Result<(), String> {
-    let path = data_path(root, name)?;
+    check_name(name)?;
     if json.len() > MAX_BYTES {
         return Err("Twin data is limited to 1 MiB".into());
     }
     serde_json::from_str::<serde_json::Value>(json).map_err(|e| format!("Not JSON: {e}"))?;
-    lunco_storage::write_file_sync(&path, json.as_bytes()).map_err(|e| e.to_string())
+    store::write(root, name, json)
 }
 
 /// The stored document, or `None` when nothing was saved under this name.
 fn load(root: &Path, name: &str) -> Result<Option<serde_json::Value>, String> {
-    let path = data_path(root, name)?;
-    if !path.exists() {
-        return Ok(None);
+    check_name(name)?;
+    store::read(root, name)?
+        .map(|text| serde_json::from_str(&text).map_err(|e| format!("Twin data `{name}`: {e}")))
+        .transpose()
+}
+
+/// `<twin>/.lunco/data.sqlite`. A Twin without it brings the files
+/// `.lunco/data/<name>.json` of earlier versions, which are read once and stay.
+#[cfg(not(target_arch = "wasm32"))]
+mod store {
+    use super::*;
+    use lunco_storage::DocumentStore;
+
+    fn open(root: &Path) -> Result<DocumentStore, String> {
+        DocumentStore::open(&root.join(".lunco").join("data.sqlite"), || {
+            json_files(root)
+        })
+        .map_err(|e| e.to_string())
     }
-    let text = lunco_storage::read_text_file_sync(&path).map_err(|e| e.to_string())?;
-    serde_json::from_str(&text)
-        .map(Some)
-        .map_err(|e| format!("{}: {e}", path.display()))
+
+    pub(super) fn write(root: &Path, name: &str, json: &str) -> Result<(), String> {
+        open(root)?.put(name, json).map_err(|e| e.to_string())
+    }
+
+    pub(super) fn read(root: &Path, name: &str) -> Result<Option<String>, String> {
+        let path = root.join(".lunco").join("data.sqlite");
+        if !path.exists() && json_files(root).is_empty() {
+            return Ok(None);
+        }
+        open(root)?.get(name).map_err(|e| e.to_string())
+    }
+
+    fn json_files(root: &Path) -> Vec<(String, String)> {
+        let folder = root.join(".lunco").join("data");
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        for file in entries.flatten().map(|entry| entry.file_name()) {
+            let file = file.to_string_lossy();
+            let Some(name) = file.strip_suffix(".json").filter(|n| check_name(n).is_ok()) else {
+                continue;
+            };
+            match lunco_storage::read_text_file_sync(&folder.join(&*file)) {
+                Ok(text) => found.push((name.to_owned(), text)),
+                Err(error) => warn!("Twin data file {file} could not be taken over: {error}"),
+            }
+        }
+        found
+    }
+}
+
+/// The browser's own storage.
+#[cfg(target_arch = "wasm32")]
+mod store {
+    use super::*;
+
+    fn path(root: &Path, name: &str) -> PathBuf {
+        root.join(".lunco")
+            .join("data")
+            .join(format!("{name}.json"))
+    }
+
+    pub(super) fn write(root: &Path, name: &str, json: &str) -> Result<(), String> {
+        lunco_storage::write_file_sync(&path(root, name), json.as_bytes())
+            .map_err(|e| e.to_string())
+    }
+
+    pub(super) fn read(root: &Path, name: &str) -> Result<Option<String>, String> {
+        match lunco_storage::read_text_file_sync(&path(root, name)) {
+            Ok(text) => Ok(Some(text)),
+            Err(lunco_storage::StorageError::NotFound) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
 }
 
 fn value(json: serde_json::Value) -> TelemetryValue {
@@ -150,11 +215,34 @@ mod tests {
             load(root, "farm-log").unwrap().unwrap()["entries"][0]["kg"],
             4.5
         );
-        assert!(root.join(".lunco/data/farm-log.json").is_file());
+        assert!(root.join(".lunco/data.sqlite").is_file());
         for name in ["", "../escape", "a/b", ".hidden"] {
             assert!(save(root, name, "{}").is_err(), "{name}");
         }
         assert!(save(root, "farm-log", "not json").is_err());
         assert!(load(root, "farm-log").unwrap().is_some());
+    }
+
+    #[test]
+    fn takes_over_json_files_once_and_leaves_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(load(root, "colony-a"), Ok(None));
+        assert!(!root.join(".lunco").exists(), "looking creates nothing");
+        let folder = root.join(".lunco/data");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (file, text) in [
+            ("colony-a.json", r#"{"saves":7}"#),
+            ("broken.json", "{"),
+            ("not a name.json", "{}"),
+        ] {
+            std::fs::write(folder.join(file), text).unwrap();
+        }
+        assert_eq!(load(root, "colony-a").unwrap().unwrap()["saves"], 7);
+        assert!(load(root, "broken").is_err(), "a damaged document says so");
+        save(root, "colony-a", r#"{"saves":8}"#).unwrap();
+        assert_eq!(load(root, "colony-a").unwrap().unwrap()["saves"], 8);
+        let kept = std::fs::read_to_string(folder.join("colony-a.json")).unwrap();
+        assert_eq!(kept, r#"{"saves":7}"#);
     }
 }

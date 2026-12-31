@@ -12,6 +12,16 @@ pub struct RuntimeUiManifest {
     /// The asset layer reads them; see `lunco_twin::document_part_paths`.
     #[serde(default)]
     pub(crate) parts: Vec<String>,
+    /// Whether a Twin's surfaces join the application's interface or take its place.
+    #[serde(default)]
+    pub(crate) mode: RuntimeUiMode,
+    /// Built-in surfaces, by id, that a Twin still shows in `replace` mode.
+    #[serde(default)]
+    pub(crate) keep: Vec<String>,
+    /// Where a Twin puts `essential` surfaces of the application, by id, so that
+    /// they do not cover its own.
+    #[serde(default)]
+    pub(crate) place: BTreeMap<String, RuntimeUiPlacementDefinition>,
     #[serde(default)]
     pub surfaces: Vec<RuntimeUiSurfaceDefinition>,
 }
@@ -50,6 +60,21 @@ pub(crate) fn style_variables<'a>(
     }
     names
 }
+
+/// What a Twin's manifest does with the application's interface.
+#[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RuntimeUiMode {
+    /// The Twin's surfaces are added to it.
+    #[default]
+    Extend,
+    /// Only the Twin's surfaces show over the scene, with the system layer and
+    /// what is `essential`.
+    Replace,
+}
+
+/// Smallest area, in logical pixels, that a Twin may give an `essential` surface.
+const LEAST_ESSENTIAL_SIZE: [f32; 2] = [240.0, 80.0];
 
 /// Ownership of the authored surface and its interaction context.
 #[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -224,6 +249,13 @@ pub struct RuntimeUiSurfaceDefinition {
     /// application manifest.
     #[serde(skip)]
     pub twin_authored: bool,
+    /// What the user must not miss, such as notifications: it shows also when a
+    /// Twin replaces the interface. Only the application manifest declares it.
+    #[serde(default)]
+    pub essential: bool,
+    /// The selected Twin's manifest takes the place of this surface.
+    #[serde(skip)]
+    pub replaced: bool,
     /// A modal surface owns the full window while visible and may provide an
     /// authored semantic dismissal action for Escape.
     #[serde(default)]
@@ -896,10 +928,19 @@ pub enum RuntimeUiWindowAnchor {
 
 impl RuntimeUiManifest {
     pub(crate) fn apply_workspace_layer(&mut self, layer: &Self) -> Result<(), String> {
+        if layer.mode == RuntimeUiMode::Replace {
+            self.set_aside(&layer.keep)?;
+        } else if let Some(id) = layer.keep.first() {
+            return Err(format!(
+                "Twin runtime UI manifest keeps '{id}', which needs \"mode\": \"replace\""
+            ));
+        }
+        self.mode = layer.mode;
+        self.place_essential(&layer.place)?;
         for surface in &layer.surfaces {
-            if surface.owner.is_application() || surface.built_in_hud {
+            if surface.owner.is_application() || surface.built_in_hud || surface.essential {
                 return Err(format!(
-                    "Twin runtime UI surface '{}' cannot declare application or system ownership or built-in HUD membership",
+                    "Twin runtime UI surface '{}' cannot declare application or system ownership, built-in HUD membership or `essential`",
                     surface.id
                 ));
             }
@@ -935,6 +976,63 @@ impl RuntimeUiManifest {
             }
         }
         self.validate()
+    }
+
+    /// Move what the user must not miss to where the Twin has room for it. It stays
+    /// large enough to read, and the renderer keeps it inside the window.
+    fn place_essential(
+        &mut self,
+        place: &BTreeMap<String, RuntimeUiPlacementDefinition>,
+    ) -> Result<(), String> {
+        for (id, placement) in place {
+            let Some(surface) = self
+                .surfaces
+                .iter_mut()
+                .find(|surface| surface.id == *id && surface.essential)
+            else {
+                return Err(format!(
+                    "Twin runtime UI manifest places '{id}', which is no `essential` built-in surface"
+                ));
+            };
+            let RuntimeUiPlacementDefinition::Window { width, height, .. } = placement else {
+                return Err(format!(
+                    "Twin runtime UI manifest must place '{id}' with \"mode\": \"window\""
+                ));
+            };
+            let [least_width, least_height] = LEAST_ESSENTIAL_SIZE;
+            if *width < least_width || *height < least_height {
+                return Err(format!(
+                    "Twin runtime UI manifest places '{id}' in less than {least_width} x {least_height} pixels, too small to read"
+                ));
+            }
+            surface.placement = placement.clone();
+        }
+        Ok(())
+    }
+
+    /// Hide the application's interface for a Twin that brings its own. The system
+    /// layer, dialogs and essential surfaces stay, and so do dock panels, which
+    /// show only where a layout places them.
+    fn set_aside(&mut self, keep: &[String]) -> Result<(), String> {
+        for id in keep {
+            if !self.surfaces.iter().any(|surface| surface.id == *id) {
+                return Err(format!(
+                    "Twin runtime UI manifest keeps '{id}', which is no built-in surface"
+                ));
+            }
+        }
+        for surface in &mut self.surfaces {
+            surface.replaced = surface.owner != RuntimeUiSurfaceOwner::System
+                && !surface.modal
+                && !surface.essential
+                && !keep.contains(&surface.id)
+                && matches!(
+                    surface.placement,
+                    RuntimeUiPlacementDefinition::Window { .. }
+                        | RuntimeUiPlacementDefinition::Viewport
+                );
+        }
+        Ok(())
     }
 
     pub(crate) fn dropdown_key_for_action(

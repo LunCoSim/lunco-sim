@@ -1119,7 +1119,7 @@ pub(crate) fn finish_static_terrain_visuals(
             positions,
             normals,
             uvs,
-            indices,
+            &indices,
             bevy::asset::RenderAssetUsages::default(),
         ));
         commands
@@ -1969,7 +1969,7 @@ fn assemble_dem_build(
             positions,
             normals,
             uvs,
-            indices,
+            &indices,
             bevy::asset::RenderAssetUsages::default(),
         ));
         commands.entity(entity).try_insert(Mesh3d(handle));
@@ -2347,7 +2347,7 @@ fn swap_terrain_grid(
                 positions,
                 normals,
                 uvs,
-                indices,
+                &indices,
                 bevy::asset::RenderAssetUsages::default(),
             ));
             commands.entity(entity).insert(Mesh3d(handle));
@@ -2827,7 +2827,7 @@ pub(crate) fn finish_dem_restamp(
                         positions,
                         normals,
                         uvs,
-                        indices,
+                        &indices,
                         bevy::asset::RenderAssetUsages::default(),
                     ),
                 )));

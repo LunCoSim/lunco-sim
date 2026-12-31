@@ -52,6 +52,7 @@ pub(crate) fn runtime_ui_is_allowed(
         SurfaceRules {
             owner: surface.owner,
             twin_authored: surface.twin_authored,
+            replaced: surface.replaced,
             perspective: surface.visible_in_perspective.as_ref(),
             gate: surface.gate.as_deref(),
             interface: surface.interface,
@@ -65,6 +66,7 @@ pub(crate) fn runtime_ui_is_allowed(
 pub(crate) struct SurfaceRules<'a> {
     pub(crate) owner: RuntimeUiSurfaceOwner,
     pub(crate) twin_authored: bool,
+    pub(crate) replaced: bool,
     pub(crate) perspective: Option<&'a RuntimeUiPerspectiveFilter>,
     pub(crate) gate: Option<&'a str>,
     pub(crate) interface: Option<RuntimeUiInterface>,
@@ -96,7 +98,8 @@ pub(crate) fn runtime_ui_visibility_allows(
         }
     }
     let interface = gates.map(|gates| gates.interface).unwrap_or_default();
-    in_perspective(active)
+    !rules.replaced
+        && in_perspective(active)
         && rules.interface.is_none_or(|only| only == interface)
         && rules
             .gate
@@ -126,6 +129,7 @@ pub(crate) fn runtime_surface_available(
             SurfaceRules {
                 owner: surface.owner,
                 twin_authored: surface.twin_authored,
+                replaced: surface.replaced,
                 perspective: surface.visible_in_perspective.as_ref(),
                 gate: surface.gate.as_deref(),
                 interface: surface.interface,

@@ -224,7 +224,8 @@ are solved as one model per connected network; do not attach one program per par
 
 Native builds list the folder. The web build reads `manifest.json`, which
 `./scripts/build_web.sh build luncosim` writes with the same scan
-(`build_asset_manifest`). There is no separate command; rebuild after adding a file.
+(`build_asset_manifest`), and takes part and scene descriptions from `usd_catalog.json`
+(`build_usd_catalog`). There is no separate command; rebuild after adding a file.
 
 A binary the package must contain needs a `bundle` target on its `Assets.toml` entry. A
 missing or incomplete one fails the build. Planet imagery, external models and source

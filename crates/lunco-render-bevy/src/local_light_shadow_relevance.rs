@@ -346,7 +346,9 @@ mod tests {
             let mut schedule = Schedule::default();
             schedule.add_systems(check_point_light_mesh_visibility);
             let mut world = World::new();
-            // `LightPlugin` owns the caster publication the native system fills.
+            // `LightPlugin` owns the caster table the native system reads and the
+            // publication it fills.
+            world.init_resource::<bevy::light::ShadowCasterTable>();
             world.init_resource::<bevy::light::LocalShadowCasterPublication>();
             if initialized {
                 schedule.initialize(&mut world).unwrap();

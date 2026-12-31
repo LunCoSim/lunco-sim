@@ -21,6 +21,7 @@
         //   __LC_NAME__      display name (capitalised bundle, e.g. Lunica)
         //   __LC_WORKER_WASM__ content-hashed wasm of the Modelica workers
         //   __LC_BUILD__  commit and day of the build, for the details of a failure
+        //   __LC_SHADERS__   texts of the programs the first scene draws with, or null
         //   __LC_PICTURE__   picture of the scene the page opens by itself, or null
         //   __LC_WASM_SIZE__ unpacked wasm bytes, for the progress of a packed download
         import init, * as wasm from './__LC_BUNDLE__.js';
@@ -58,6 +59,7 @@
             wasmUrl: './__LC_BUNDLE___bg.wasm',
             wasmSize: __LC_WASM_SIZE__,
             early: ['./assets/sources.json'],
+            shadersUrl: __LC_SHADERS__,
             workerWasmUrl: '__LC_WORKER_WASM__',
             picture: startPicture(__LC_PICTURE__),
             title: '__LC_NAME__',

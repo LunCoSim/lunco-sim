@@ -103,24 +103,36 @@ Each application or open Twin scope declares one `runtime_ui` document
 
 ## Interface packages a Twin can replace
 
-> Status: the system layer, F10 and the default-interface choice work. The manifest does not accept `mode` yet, so a Twin
-> can only extend the interface. The choice of the default interface lasts until the Twin closes.
-
 An interface is made of files a Twin already ships: surfaces (`runtime_ui` in `[documents]`), layouts (the policy
 `workbench.perspectives.twin`), `default_perspective` in `twin.toml`, and Rhai policies.
 
 ### Modes
 
-Planned: one optional field, `"mode"`.
+The manifest has one optional field, `"mode"`.
 
 | `mode` | Result |
 |---|---|
 | `extend` (default) | the default interface plus the Twin's surfaces and layouts |
-| `replace` | only the Twin's surfaces and layouts over the 3D view. It needs at least one layout, named by `default_perspective` |
+| `replace` | only the Twin's surfaces over the 3D view, without title bar, status bar and floating panels |
 
-A `replace` package applies without asking, because the system layer always offers the way back. An invalid package shows
-the complete default interface and the reason; an edit that breaks a working package keeps the last valid version. The new
-interface appears in one step. The simulation keeps running in every case.
+- `"keep": ["vessel-hud"]` names built-in surfaces that a `replace` manifest still shows. An unknown id is refused.
+- The system layer, dialogs and surfaces with `"essential": true` always stay. Only the application manifest can declare
+  `essential`; it is for what the user must not miss: notifications, downloads and terrain progress.
+- `"place"` moves an `essential` surface in either mode, so that it does not cover the Twin's own. Without it the surface
+  stays where the application puts it. The value is a `window` [placement](#placement-and-workbench-coexistence) of at least 240 x 80 pixels, and the
+  surface always stays inside the window. Notifications fill their area from the top:
+
+  ```json
+  "place": { "notifications": { "mode": "window", "anchor": "top_right", "offset": [-16, 440], "width": 320, "height": 220 } }
+  ```
+
+- The interface starts in the scene view. Layouts of the Twin work in both modes.
+- The window has no title bar, so a Twin offers its own controls: `tag:ui_window_drag="true"` on a node, and buttons with
+  `tag:command="MinimizeWindow"`, `MaximizeWindow` and `CloseWindow`. It should also name the F10 key.
+- A `replace` package applies without asking, because the system layer always offers the way back. That choice lasts until
+  the Twin closes. An invalid package shows the complete default interface and the reason. The simulation keeps running in
+  every case.
+- `lunco_workbench_core::TwinInterface` tells the workbench that the mode is in use.
 
 ### Layers
 

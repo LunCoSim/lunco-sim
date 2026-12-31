@@ -75,6 +75,11 @@ fn on_tick(me, ctx) {
     ];
     let slide = shots::place(views.Slide, 2.0, 0.0, [0.0, 0.0, 0.0], ());
     let round = shots::place(views.Round, 2.0, 0.0, [100.0, 0.0, 0.0], ());
+    // A camera on the ground that looks north, 10 m ahead, and one on a body turned a quarter about Y.
+    let ahead = [0.0, 0.0, -10.0]; let here = [0.0, 0.0, 0.0];
+    let legs = shots::shaken_as(here, ahead, #{ shake_x_m: 0.01, shake_y_m: 0.0, turn_x_deg: 1.0, turn_y_deg: 0.0 }, ());
+    let hull = shots::shaken_as(here, ahead, #{ shake_x_m: 0.01, shake_y_m: 0.0, shake_z_m: 0.0, turn_x_deg: 0.0, turn_z_deg: 0.0 }, [0.0, 0.70710678, 0.0, 0.70710678]);
+    let still = shots::shaken(here, ahead, ROOT + "/NoSuchModel", ());
     let at = world_pos(find_path(ROOT + "/SlideBody"));
     print("[timeline] shots " + slide + " " + round);
     print("[timeline] " + this.steps + " late " + this.late + " slide " + this.far + " counter " + this.count + " after " + this.t + " s");
@@ -94,5 +99,8 @@ fn on_tick(me, ctx) {
             == ["Slide", "Round", "Round"], "step, time and ports choose the shot"),
         t_true((slide.eye[1] - slide.look[1] - 2.0).abs() < 0.001 && (slide.look[0] - at[0]).abs() < 0.01, "a view goes with its prim, got " + slide),
         t_true((round.eye[0] - 110.0).abs() < 0.001 && round.eye[2].abs() < 0.001 && round.look == [100.0, 1.0, 0.0], "a view goes round the origin, got " + round),
+        t_true((legs.eye[0] - 0.01).abs() < 1.0e-9 && (legs.look[1] - 0.1745).abs() < 0.001, "a camera on the ground shakes to its right and nods up, got " + legs),
+        t_true((hull.eye[2] + 0.01).abs() < 1.0e-6 && hull.eye[0].abs() < 1.0e-6, "a camera on a body shakes in the body's axes, got " + hull),
+        t_true(still.eye == here && still.look == ahead, "without a model's values it stands still, got " + still),
     ], "MISSION TIMELINE", "MISSION_TIMELINE");
 }

@@ -96,6 +96,9 @@ fn authored_data_source_publication_is_twin_scoped_typed_and_key_safe() {
     manifest_state.scopes.insert(
         Some(TwinId::new(41)),
         Ok(Some(RuntimeUiManifest {
+            mode: Default::default(),
+            keep: Vec::new(),
+            place: Default::default(),
             _kind: lunco_twin::DocumentRole::RuntimeUi.kind().to_owned(),
             parts: Vec::new(),
             surfaces: vec![definition],
@@ -1792,6 +1795,7 @@ fn a_picture_shows_the_surfaces_that_its_take_asks_for() {
         let rules = SurfaceRules {
             owner,
             twin_authored,
+            replaced: false,
             perspective: perspective.as_ref(),
             gate: Some("closed"),
             interface: None,
@@ -1816,6 +1820,7 @@ fn a_picture_shows_the_surfaces_that_its_take_asks_for() {
         let rules = SurfaceRules {
             owner,
             twin_authored: true,
+            replaced: false,
             perspective: None,
             gate: None,
             interface: None,
@@ -1841,6 +1846,7 @@ fn a_surface_of_one_interface_is_hidden_in_the_other() {
         let rules = SurfaceRules {
             owner: RuntimeUiSurfaceOwner::Workspace,
             twin_authored: false,
+            replaced: false,
             perspective: None,
             gate: None,
             interface: surface,
@@ -1850,6 +1856,107 @@ fn a_surface_of_one_interface_is_hidden_in_the_other() {
     assert!(shown(None, Full) && shown(None, Simple));
     assert!(shown(Some(Full), Full) && !shown(Some(Full), Simple));
     assert!(shown(Some(Simple), Simple) && !shown(Some(Simple), Full));
+}
+
+#[test]
+fn a_twin_replaces_the_interface_but_not_what_the_user_must_see() {
+    let parse = |text: &str| -> RuntimeUiManifest { serde_json::from_str(text).unwrap() };
+    let surface = |id: &str, more: &str| {
+        format!(
+            r#"{{"id":"{id}","namespace":"{id}","template":"t.html","stylesheet":"t.css",
+                "placement":{{"mode":"viewport"}}{more}}}"#
+        )
+    };
+    let application = parse(&format!(
+        r#"{{"surfaces":[{},{},{},{}]}}"#,
+        surface("bar", r#","owner":"application""#),
+        surface("messages", r#","owner":"application","essential":true"#),
+        surface("menu", r#","owner":"system""#),
+        surface("readings", ""),
+    ));
+    let composed = |head: &str| {
+        let mut manifest = application.clone();
+        let layer = parse(&format!(
+            r#"{{{head}"surfaces":[{}]}}"#,
+            surface("game", "")
+        ));
+        manifest.apply_workspace_layer(&layer).map(|()| {
+            let shown = manifest.surfaces.iter().filter(|s| !s.replaced);
+            shown.map(|s| s.id.clone()).collect::<Vec<_>>()
+        })
+    };
+    let all = ["bar", "messages", "menu", "readings", "game"];
+    assert_eq!(composed("").unwrap(), all);
+    assert_eq!(composed(r#""mode":"extend","#).unwrap(), all);
+    assert_eq!(
+        composed(r#""mode":"replace","#).unwrap(),
+        ["messages", "menu", "game"]
+    );
+    assert_eq!(
+        composed(r#""mode":"replace","keep":["readings"],"#).unwrap(),
+        ["messages", "menu", "readings", "game"]
+    );
+    assert!(composed(r#""mode":"replace","keep":["nothing"],"#).is_err());
+    assert!(composed(r#""keep":["readings"],"#).is_err());
+
+    let shown = |replaced| {
+        let rules = SurfaceRules {
+            owner: RuntimeUiSurfaceOwner::Workspace,
+            twin_authored: false,
+            replaced,
+            perspective: None,
+            gate: None,
+            interface: None,
+        };
+        runtime_ui_visibility_allows(rules, None, Some(&RuntimeUiGates::default()))
+    };
+    assert!(shown(false) && !shown(true));
+}
+
+#[test]
+fn a_twin_places_what_the_user_must_see() {
+    let parse = |text: &str| -> RuntimeUiManifest { serde_json::from_str(text).unwrap() };
+    let surface = |id: &str, essential: bool| {
+        format!(
+            r#"{{"id":"{id}","namespace":"{id}","template":"t.html","stylesheet":"t.css",
+                "owner":"application","essential":{essential},
+                "placement":{{"mode":"window","anchor":"top_center","width":640,"height":280}}}}"#
+        )
+    };
+    let application = parse(&format!(
+        r#"{{"surfaces":[{},{}]}}"#,
+        surface("messages", true),
+        surface("bar", false),
+    ));
+    let placed = |place: &str| {
+        let mut manifest = application.clone();
+        manifest
+            .apply_workspace_layer(&parse(&format!(r#"{{"place":{{{place}}}}}"#)))
+            .map(|()| RuntimeUiPlacement::of(&manifest.surfaces[0]))
+    };
+    let window = |anchor, width, height| RuntimeUiPlacement::Window {
+        anchor,
+        region: RuntimeUiWindowRegion::Application,
+        offset: Vec2::ZERO,
+        width,
+        height,
+    };
+    assert_eq!(
+        placed(""),
+        Ok(window(RuntimeUiWindowAnchor::TopCenter, 640.0, 280.0))
+    );
+    assert_eq!(
+        placed(r#""messages":{"mode":"window","anchor":"bottom_right","width":360,"height":200}"#),
+        Ok(window(RuntimeUiWindowAnchor::BottomRight, 360.0, 200.0))
+    );
+    for refused in [
+        r#""bar":{"mode":"window","anchor":"top_left","width":360,"height":200}"#,
+        r#""nothing":{"mode":"window","anchor":"top_left","width":360,"height":200}"#,
+        r#""messages":{"mode":"window","anchor":"top_left","width":4,"height":200}"#,
+        r#""messages":{"mode":"viewport"}"#,
+    ] {
+        assert!(placed(refused).is_err(), "{refused}");
+    }
 }
 
 #[test]
@@ -2184,6 +2291,7 @@ fn only_explicit_drag_handle_moves_its_draggable_surface_root() {
             Node::default(),
             RuntimeUiSurface {
                 twin_authored: false,
+                replaced: false,
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
                 layout_id: "view-switcher".to_owned(),
@@ -2298,6 +2406,7 @@ fn only_explicit_resize_handle_changes_resizable_surface_size() {
             Node::default(),
             RuntimeUiSurface {
                 twin_authored: false,
+                replaced: false,
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
                 layout_id: "resizable-window".to_owned(),
@@ -2509,6 +2618,7 @@ fn only_painted_parts_of_a_surface_cover_the_scene() {
     use bevy::ecs::system::RunSystemOnce;
     let surface = RuntimeUiSurface {
         twin_authored: false,
+        replaced: false,
         owner: RuntimeUiSurfaceOwner::Workspace,
         overlay: false,
         layout_id: "painted".to_owned(),
@@ -2590,6 +2700,7 @@ fn viewport_surface_does_not_blanket_scene_input() {
             Node::default(),
             RuntimeUiSurface {
                 twin_authored: false,
+                replaced: false,
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
                 layout_id: "hud".to_owned(),
@@ -2711,6 +2822,7 @@ fn non_recording_surface_does_not_wait_for_render_acknowledgement() {
             TemplateProperties::default().with("value", "initial"),
             RuntimeUiSurface {
                 twin_authored: false,
+                replaced: false,
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
                 layout_id: "control-hud".to_owned(),
@@ -2810,6 +2922,7 @@ fn non_recording_surface_does_not_wait_for_render_acknowledgement() {
 fn presentation_generation_tracks_visibility_lifecycle_not_value_updates() {
     let mut surface = RuntimeUiSurface {
         twin_authored: false,
+        replaced: false,
         owner: RuntimeUiSurfaceOwner::Workspace,
         overlay: false,
         layout_id: "recorded".to_owned(),
@@ -2896,6 +3009,7 @@ fn mounted_surface_is_fully_despawned_when_exposure_or_user_visibility_turns_off
                 TemplateProperties::default(),
                 RuntimeUiSurface {
                     twin_authored: false,
+                    replaced: false,
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
                     layout_id: "terrain-progress".to_owned(),
@@ -2977,6 +3091,7 @@ fn retained_unmounted_surface_is_fully_despawned_when_exposure_turns_off() {
             TemplateProperties::default(),
             RuntimeUiSurface {
                 twin_authored: false,
+                replaced: false,
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
                 layout_id: "terrain-progress".to_owned(),

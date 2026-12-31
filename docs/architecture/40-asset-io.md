@@ -443,7 +443,11 @@ The page starts by reading `assets/sources.json`, which the
 `build_asset_manifest` step of `scripts/build_web.sh` writes: the text files of
 the library, scenes included, up to 2 MB each. `lunco-storage::shipped_files`
 answers reads and directory listings of those files, and the page's asset
-readers take them from there before they ask the server. The Modelica runtime
+readers take them from there before they ask the server. One of them,
+`usd_catalog.json`, holds what every library USD file says about itself (whether it is
+a placeable part, and its description). `build_usd_catalog` writes it with the same
+parser, so the page fills its part and scene lists without reading those USD files.
+The Modelica runtime
 inventory (`lunco-assets-runtime::models`) reads the authored `assets/models/`
 tree through `lunco-storage`; no snapshot is compiled into the binary.
 

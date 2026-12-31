@@ -271,6 +271,7 @@
     },
     {
       "id": "terrain-progress",
+      "essential": true,
       "requires": "simulator",
       "title": "Terrain preparation",
       "template": "ui/terrain_progress.html",
@@ -289,6 +290,7 @@
     },
     {
       "id": "scenario-download",
+      "essential": true,
       "requires": "simulator",
       "title": "Scenario download",
       "template": "ui/scenario_download.html",
