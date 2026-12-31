@@ -9647,6 +9647,7 @@ dependencies = [
  "rumoca-core",
  "rumoca-eval-dae",
  "rumoca-ir-dae",
+ "rumoca-ir-solve",
  "rumoca-sim",
  "workspace-hack",
 ]

@@ -130,6 +130,9 @@ tick in a script is animation and is not allowed here.
 
 - Connect `outputs:volume` and define `light_along(ray) -> VolumeLight` from `lunco://shaders/volume.wesl`, without
   `@fragment`. Return cd/m² and the stopped share of the light behind. End the march at `ray.solid_m`.
+- If the medium takes long to work out, declare a grid (`//!@grid x y z` and `grid_point`): the engine fills it once per
+  change of the parameters. A formula can come from a Modelica model (`gen_shader_functions`). Both:
+  [drawing volumes](../../docs/architecture/50-usd-driven-visuals.md#what-a-volume-shader-is).
 - Start the march with `volume_march_start(ray.pixel, full, moment)`, with the moment from a model, never
   `globals.time`.
 - Sunlight inside: import `sun_direction.wesl`. The site's up and height: import `site_frame.wesl`. The render

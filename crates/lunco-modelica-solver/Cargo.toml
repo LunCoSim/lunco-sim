@@ -7,14 +7,13 @@ description = "Renderer-free Modelica solver backends and live integration sessi
 
 [dependencies]
 lunco-experiments = { path = "../lunco-experiments", default-features = false }
+rumoca-compile = { workspace = true }
 rumoca-core = { workspace = true }
 rumoca-eval-dae = { workspace = true }
 rumoca-ir-dae = { workspace = true }
+rumoca-ir-solve = { workspace = true }
 rumoca-sim = { workspace = true }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
-
-[dev-dependencies]
-rumoca-compile = { workspace = true }
 
 [lints]
 workspace = true

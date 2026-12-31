@@ -52,6 +52,7 @@ def Xform "GroundCloud" (
                 float inputs:top_m = 150.0
                 float inputs:far_share = 0.5
                 token outputs:volume
+                custom float inputs:modelica_lumps = 1.0
             }
         }
     }
@@ -84,5 +85,6 @@ def Xform "GroundCloud" (
         double inputs:splash_m.connect = </GroundCloud/Growth.outputs:splash_m>
         custom double inputs:fire_luminance_cd_m2
         double inputs:fire_luminance_cd_m2.connect = </GroundCloud/Growth.outputs:fire_luminance_cd_m2>
+        double lunco:surface:volumeResolution = 0.5
     }
 }

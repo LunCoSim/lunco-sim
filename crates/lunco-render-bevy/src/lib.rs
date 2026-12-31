@@ -51,6 +51,7 @@ mod sunlit_cameras;
 mod traced_functions;
 mod traced_media;
 mod traced_surfaces;
+mod volume_grid;
 mod volume_resolution;
 mod volume_stage;
 
@@ -250,6 +251,7 @@ impl Plugin for LuncoRenderPlugin {
         data_texture::build(app);
         horizon_cache::build(app);
         draw_order::build(app);
+        volume_grid::build(app);
         volume_resolution::build(app);
         light_transform_safety::build(app);
         light_texture::build(app);

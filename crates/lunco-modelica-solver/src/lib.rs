@@ -6,5 +6,6 @@
 //! model. Keeping that boundary separate prevents solver implementation
 //! changes from enlarging the compiler host's source and test target.
 
+pub mod shader_function;
 pub mod simulation_session;
 pub mod solver_backends;

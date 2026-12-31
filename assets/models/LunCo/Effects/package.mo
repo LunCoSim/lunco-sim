@@ -14,6 +14,9 @@ from the ground, in air.</li>
 <li><code>VentPuff</code>, for <code>smoke.wesl</code>: the white cloud at an open vent.</li>
 <li><code>ColdWallFog</code>, for <code>mist.wesl</code>: the fog that damp air makes on a
 cold tank wall.</li>
+<li><code>CloudLumps</code>, the lumps of the cloud in <code>smoke.wesl</code>. This
+model runs on the graphics card: <code>gen_shader_functions</code> makes the shader
+module of it.</li>
 </ul>
 <p>A parameter described as set by eye has no source but pictures and films of real
 flights. A value described as an assumption has no source yet. Everything else names

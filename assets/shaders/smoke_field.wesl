@@ -1,4 +1,5 @@
 import super::lunco_noise::vnoise;
+import super::modelica::cloud_lumps::{Inputs, evaluate};
 import super::plume_field::periodic_noise;
 
 //! The cloud that `smoke.wesl` draws, as a function of the place, for either renderer.
@@ -20,6 +21,8 @@ struct Smoke {
     splash_m: f32,
     fire_luminance_cd_m2: f32,
     fire_color: vec3<f32>,
+    /// Over 0.5: the lumps come from the Modelica model.
+    modelica_lumps: f32,
 }
 
 struct SmokePoint {
@@ -71,32 +74,63 @@ fn thickest(s: Smoke) -> f32 {
     return max(s.thickness, 0.0)*shrink(s)*s.level;
 }
 
-/// The cloud at a point over the surface.
-fn cloud(p: vec3<f32>, s: Smoke) -> SmokePoint {
-    let nothing = SmokePoint(0.0, 0.0, 0.0);
+/// The smooth dome that the lumps are cut out of, at a point.
+struct Dome {
+    /// Light lost in each metre where the cloud is full; 0 outside the dome.
+    extinction: f32,
+    /// 1 at the source, nothing at the edge and at the top.
+    full: f32,
+    high: f32,
+    out: f32,
+}
+
+/// Height of the dome at `out` of its radius.
+fn roof_at(out: f32, s: Smoke) -> f32 { return (50.0 + 230.0*out*(1.0 - out*out))*swelling(s); }
+
+fn dome(p: vec3<f32>, s: Smoke) -> Dome {
+    let nothing = Dome(0.0, 0.0, 0.0, 0.0);
     if !is_there(s) { return nothing; }
     let from_middle = p.xz - s.drift_m;
     let r = length(from_middle); let reach = reach_now(s);
     if r > reach || p.y < 0.0 { return nothing; }
-    let k = shrink(s); let out = r/reach;
-    let roof = (50.0 + 230.0*out*(1.0 - out*out))*swelling(s);
+    let out = r/reach;
+    let roof = roof_at(out, s);
     if p.y > roof { return nothing; }
-    // The pattern swells for one period at a time, in two copies half a period apart that
-    // fade into each other. Each turn of the clock holds a whole number of periods.
-    let t = s.turns*CLOCK_S/PERIOD_S; let count = CLOCK_S/PERIOD_S;
-    let one = fract(t); let two = fract(t + 0.5); let second = floor(t + 0.5);
-    let q = vec3<f32>(from_middle.x, p.y, from_middle.y)*k;
-    let lump = mix(puffs(q, one*PERIOD_S, floor(t)),
-        puffs(q, two*PERIOD_S, select(second, second - count, second >= count) + 71.0), abs(1.0 - 2.0*one));
-    // Full at the source, nothing at the edge and at the top. The lumps decide where it
-    // ends, so its surface is lumps and folds and not a smooth dome.
-    let high = p.y/roof; let full = 1.0 - max(out*out, high);
+    let high = p.y/roof;
     var shaft = 1.0;
     if s.jet_m > 0.0 { shaft = smoothstep(1.2, 3.0, length(p.xz)/s.jet_m); }
     // A cloud that the wind takes to the side of the bound fades out there.
     let inside = 1.0 - smoothstep(0.85, 1.0, length(p.xz)/s.bound_m);
-    return SmokePoint(thickest(s)*shaft*inside*smoothstep(0.0, 0.22, full + 0.95*lump - 0.74), clamp(2.0*high, 0.0, 1.0), out);
+    return Dome(thickest(s)*shaft*inside, 1.0 - max(out*out, high), clamp(2.0*high, 0.0, 1.0), out);
 }
+
+/// The lumps at a point, 0 to 1: the part of the cloud that takes time to work out.
+fn lumps(p: vec3<f32>, s: Smoke) -> f32 {
+    let q = vec3<f32>(p.x - s.drift_m.x, p.y, p.z - s.drift_m.y)*shrink(s);
+    if s.modelica_lumps > 0.5 { return evaluate(Inputs(q.x, q.y, q.z, s.turns)).lump; }
+    // The pattern swells for one period at a time, in two copies half a period apart that
+    // fade into each other. Each turn of the clock holds a whole number of periods.
+    let t = s.turns*CLOCK_S/PERIOD_S; let count = CLOCK_S/PERIOD_S;
+    let one = fract(t); let two = fract(t + 0.5); let second = floor(t + 0.5);
+    return mix(puffs(q, one*PERIOD_S, floor(t)),
+        puffs(q, two*PERIOD_S, select(second, second - count, second >= count) + 71.0), abs(1.0 - 2.0*one));
+}
+
+/// The cloud where the dome has these lumps. They decide where it ends, so its surface
+/// is lumps and folds and not a smooth dome.
+fn lumpy(d: Dome, lump: f32) -> SmokePoint {
+    return SmokePoint(d.extinction*smoothstep(0.0, 0.22, d.full + 0.95*lump - 0.74), d.high, d.out);
+}
+
+/// The cloud at a point over the surface.
+fn cloud(p: vec3<f32>, s: Smoke) -> SmokePoint {
+    let d = dome(p, s);
+    if d.extinction <= 0.0 { return SmokePoint(0.0, 0.0, 0.0); }
+    return lumpy(d, lumps(p, s));
+}
+
+/// Height over which there is no cloud.
+fn top_now(s: Smoke) -> f32 { return 140.0*swelling(s); }
 
 /// How thick the sheet of flame is, `r` metres from the jet: it widens as a jet along a
 /// wall does.
