@@ -36,6 +36,7 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 WASM_BINDGEN="$PROJECT_DIR/.cargo-bin/bin/wasm-bindgen"
 # shellcheck source=cache_dir.sh
 source "$SCRIPT_DIR/cache_dir.sh"
+source "$SCRIPT_DIR/wasm_cargo.sh"
 
 # Print colored message
 info() {
@@ -79,12 +80,6 @@ get_binary_config() {
 # future target ever does need a different cargo bin name.
 get_cargo_bin_name() {
     echo "$1"
-}
-
-# Whether the page of an application starts threads on its own memory. Such
-# a page needs the isolation headers that `serve` and the deploy's nginx send.
-has_threads() {
-    [ "$1" = luncosim ]
 }
 
 # Pack one Twin folder next to the wasm and echo its scenes.json entry.
@@ -341,38 +336,10 @@ build_wasm() {
             info "net-diag ENABLED for this web build (jitter/velocity/correction census → browser console)"
         fi
     fi
-    # `getrandom_backend="wasm_js"`: ahash (via egui → catppuccin-egui →
-    # lunco-theme) pulls getrandom 0.3 and lightyear 0.27's RNG (rand 0.10 in
-    # lightyear_link) pulls getrandom 0.4 — both refuse to compile for
-    # wasm32-unknown-unknown unless a backend is named. This cfg is version-
-    # agnostic (covers 0.3 and 0.4 alike); the matching `wasm_js` *feature* is
-    # enabled per-version on getrandom in the crates' wasm deps (lunco-luncosim /
-    # lunco-networking). Both cfg and feature are required.
     # `${wasm_features:+--features ...}` omits the flag entirely when empty
     # (the web luncosim build uses the explicit networking + UI features above).
-    # `simd128`: the vector instructions that every browser with shared memory has.
-    local wasm_flags="${RUSTFLAGS:-} --cfg=web_sys_unstable_apis --cfg=getrandom_backend=\"wasm_js\" -Ctarget-feature=+simd128"
-    local page_flags="$wasm_flags"
-    if has_threads "$binary"; then
-        # The simulation runs on a thread of the page (docs/architecture/63): the
-        # module's memory is shared, and the standard library is built for it,
-        # which the compiler offers as an unstable option.
-        page_flags+=" -Ctarget-feature=+atomics,+bulk-memory,+mutable-globals"
-        page_flags+=" -Clink-arg=--shared-memory -Clink-arg=--import-memory"
-        page_flags+=" -Clink-arg=--max-memory=4294967296"
-        local symbol
-        for symbol in __wasm_init_tls __tls_size __tls_align __tls_base; do
-            page_flags+=" -Clink-arg=--export=$symbol"
-        done
-        # Dependencies that link a module of their own do not have this one.
-        page_flags+=" -Clink-arg=--export-if-defined=lunco_thread_wait32"
-        rustup component list --installed | grep -q '^rust-src' || rustup component add rust-src
-        RUSTC_BOOTSTRAP=1 RUSTFLAGS="$page_flags" \
-            cargo build -Zbuild-std=std,panic_abort --profile "$profile" --target wasm32-unknown-unknown --bin "$cargo_bin" -p "$crate" --no-default-features --features "$wasm_features"
-    else
-        RUSTFLAGS="$page_flags" \
-            cargo build --profile "$profile" --target wasm32-unknown-unknown --bin "$cargo_bin" -p "$crate" --no-default-features ${wasm_features:+--features "$wasm_features"}
-    fi
+    wasm_cargo "$cargo_bin" build --profile "$profile" -p "$crate" \
+        --no-default-features ${wasm_features:+--features "$wasm_features"}
 
     # Off-thread Modelica worker bundle, a module and memory of its own.
     # Without it every rumoca compile (a few seconds for non-trivial models)
@@ -388,8 +355,7 @@ build_wasm() {
                 info "Building companion worker bundle: lunica_worker"
                 # The worker is a headless core binary, regardless of which
                 # main bundle is asking for it.
-                RUSTFLAGS="$wasm_flags" \
-                    cargo build --profile "$profile" --target wasm32-unknown-unknown --bin lunica_worker -p lunco-modelica-execution --no-default-features
+                wasm_cargo lunica_worker build --profile "$profile" -p lunco-modelica-execution --no-default-features
             else
                 # See should_rebuild_worker rustdoc — finding "newer" .rs
                 # under crates/ forces a rebuild even when the diff was in a
@@ -404,8 +370,7 @@ build_wasm() {
             local dem_worker_wasm="$base_target_dir/wasm32-unknown-unknown/$profile/dem_worker.wasm"
             if should_rebuild_worker "$dem_worker_wasm"; then
                 info "Building companion worker bundle: dem_worker"
-                RUSTFLAGS="$wasm_flags" \
-                    cargo build --profile "$profile" --target wasm32-unknown-unknown --bin dem_worker -p lunco-terrain-bake
+                wasm_cargo dem_worker build --profile "$profile" -p lunco-terrain-bake
             else
                 info "DEM worker bundle up-to-date; skipping cargo build"
             fi
