@@ -18,6 +18,7 @@ def Xform "SonicBoomTest" (
     {
         uniform token info:implementationSource = "sourceAsset"
         uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/LandingBoom.mo@
+        custom double outputs:noise_pa = 0.0
         custom double outputs:heard = 0.0
         custom double outputs:since_s = 0.0
         custom double outputs:peak_pa = 0.0
@@ -32,6 +33,7 @@ def Xform "SonicBoomTest" (
         uniform token info:implementationSource = "sourceAsset"
         uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/LandingBoom.mo@
         custom double parameters:fall_mps = 250.0
+        custom double outputs:noise_pa = 0.0
         custom double outputs:heard = 0.0
         custom double outputs:since_s = 0.0
         custom double outputs:peak_pa = 0.0
@@ -48,6 +50,7 @@ def Xform "SonicBoomTest" (
         custom double parameters:fall_mps = -390.0
         custom double parameters:brake_mps2 = 0.0
         custom double parameters:height_m = 500.0
+        custom double outputs:noise_pa = 0.0
         custom double outputs:heard = 0.0
         custom double outputs:since_s = 0.0
         custom double outputs:peak_pa = 0.0
