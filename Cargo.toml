@@ -1135,8 +1135,8 @@ openusd-schemas = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797e
 openusd-build = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797eadfdb5e8759cb060b7733b7fc962747e" }
 # Orders the Flair style recalculation set after Bevy UI propagation; mixed-unit
 # `calc()`, `min()`, `max()` and `clamp()` lengths parse to `Val::Calc`.
-bevy_flair_style = { git = "https://github.com/LunCoSim/bevy_flair", rev = "9e8601ecbbee28b7b965400c2b7067a59aa87f57" }
-bevy_flair_css_parser = { git = "https://github.com/LunCoSim/bevy_flair", rev = "9e8601ecbbee28b7b965400c2b7067a59aa87f57" }
+bevy_flair_style = { git = "https://github.com/LunCoSim/bevy_flair", rev = "747e715770b7addf0b85ada02956e6b9e88855dc" }
+bevy_flair_css_parser = { git = "https://github.com/LunCoSim/bevy_flair", rev = "747e715770b7addf0b85ada02956e6b9e88855dc" }
 # Contacts on jointed mechanisms are solved through their joints and engaged
 # prismatic stops, contact impulses honour a per-point cap, joint velocity solves
 # unroll by mobile rank, and coupled contacts keep exact graph rows. A diverged

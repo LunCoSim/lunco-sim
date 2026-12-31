@@ -13,7 +13,8 @@ the reference.
 ## Version and capability baseline
 
 `Cargo.toml` holds the versions: `bevy_hui` 0.8, `bevy_flair` 0.9 and Bevy 0.20. `bevy_flair_style` is pinned
-to the LunCoSim fork, which orders style recalculation after Bevy UI propagation.
+to the LunCoSim fork, which orders style recalculation after Bevy UI propagation and skips it in frames
+without style work.
 
 | Capability | Contract |
 |---|---|
