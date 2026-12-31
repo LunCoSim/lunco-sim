@@ -225,6 +225,7 @@ mod wasm {
     #[wasm_bindgen(start)]
     #[allow(unreachable_pub)]
     pub fn run() -> Result<(), JsValue> {
+        lunco_worker_transport::run_constructors();
         console_error_panic_hook::set_once();
         let cb = Closure::wrap(Box::new(handle) as Box<dyn FnMut(MessageEvent)>);
         scope().set_onmessage(Some(cb.as_ref().unchecked_ref()));

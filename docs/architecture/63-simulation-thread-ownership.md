@@ -263,6 +263,12 @@ memory (`lunco-wasm-thread`), so channels, rings and `Arc`s cross unchanged.
 Modelica and DEM workers stay modules of their own; the thread that asks for
 their work owns them.
 
+The start function of every module calls
+`lunco_worker_transport::run_constructors`. Otherwise the linker puts all
+constructors in front of each exported function, and a compiled model that calls
+the module for a sine repeats the start of the whole module. The browser builds
+check this in the linked files (`scripts/check_wasm_exports.py`).
+
 ## 5. Which World owns what
 
 | Subject | Simulation | Window |

@@ -8,7 +8,8 @@
 //! posted as bytes (bincode) or Transferable `ArrayBuffer`s (zero-copy) and
 //! results come back through a caller-registered [`Callbacks::on_message`].
 //!
-//! This crate owns ONLY the generic concerns: spawn / lazy-grow, the boot
+//! This crate owns ONLY the generic concerns: the start of a module
+//! ([`run_constructors`]), spawn / lazy-grow, the boot
 //! wire-id handshake (stale-worker guard), byte + transfer posting, and crash
 //! respawn. Message framing, readiness gating, and result routing stay with the
 //! caller, which wraps a [`WorkerPool`] in its own singleton and supplies the
@@ -21,6 +22,25 @@ use js_sys::{Array, Uint8Array};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{ErrorEvent, MessageEvent, Worker, WorkerOptions, WorkerType};
+
+unsafe extern "C" {
+    /// Synthesized by the linker: runs every constructor of the module.
+    fn __wasm_call_ctors();
+}
+
+/// Run what a desktop program does before `main`: the constructors in which
+/// hooks, reflected types and settings register themselves. The start function
+/// of every module of the page calls this first.
+///
+/// A module must do it itself. For one that does not, the linker puts all
+/// constructors in front of every exported function, so each small call from
+/// JavaScript or from a compiled model repeats them
+/// (`scripts/check_wasm_exports.py`).
+pub fn run_constructors() {
+    // SAFETY: the start function runs once, before anything reads what the
+    // constructors set.
+    unsafe { __wasm_call_ctors() };
+}
 
 /// Caller-supplied event handlers. All are `Rc<dyn Fn>` so the pool can keep them
 /// alive across respawns and share them into every worker's `onmessage` closure.

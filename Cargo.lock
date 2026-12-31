@@ -7895,6 +7895,7 @@ dependencies = [
  "lunco-settings",
  "lunco-storage",
  "lunco-twin",
+ "lunco-worker-transport",
  "lunco-workspace",
  "serde",
  "serde_json",
