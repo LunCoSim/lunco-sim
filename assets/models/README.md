@@ -123,6 +123,11 @@ Something else decides which of them is in charge; use a behaviour tree. Wire it
 outputs to `components/propulsion/cold_gas_jet.usda`, which shows the gas where the Sun
 lights it (`LunCo.Propulsion.ColdGasJet`). `attitude_pilot.usda` is the gate.
 
+`LunCo.Storage.TankLiquid` says where the liquid in a tank is without gravity: how much
+floats, how much a push has settled, how it sloshes, whether it covers the outlet, and the
+force it puts on the tank. `components/propulsion/tank_liquid.usda` draws it, and
+`tank_liquid.usda` in `scenes/tests` is the gate.
+
 `LunCo/Acoustics/` has the sound and the shaking of a rocket, from the thrust, engines,
 air and place that the scene's other models give. All of it runs in real time.
 

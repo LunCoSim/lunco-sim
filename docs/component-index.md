@@ -75,7 +75,7 @@ rg -n "^ *(model|function|block|connector) " assets/models/LunCo   # Modelica cl
 | `mounting/` | `demo_probe.usda`: plug and socket example |
 | `payload/` | `science_camera.usda` |
 | `power/` | `battery.usda`, `solar_panel.usda`, `rover_array.usda`, `ideal_voltage_source.usda`, `power_bus.usda` (a wiring node without geometry) |
-| `propulsion/` | `pressure_fed_engine.usda` (valves and chamber), `rocket_engine_visual.usda` (plume from `PlumePhotometry`), `vacuum_exhaust.usda` (exhaust of one engine or a ring, without air), `cold_gas_jet.usda` (gas of a control thruster in space) ([wiring](../assets/components/propulsion/README.md)) |
+| `propulsion/` | `pressure_fed_engine.usda` (valves and chamber), `rocket_engine_visual.usda` (plume from `PlumePhotometry`), `vacuum_exhaust.usda` (exhaust of one engine or a ring, without air), `cold_gas_jet.usda` (gas of a control thruster in space), `tank_liquid.usda` (propellant that floats, settles and sloshes in a tank) ([wiring](../assets/components/propulsion/README.md)) |
 | `terrain/` | `lunar_basin.usda`, `rocker_bogie_articulation_course.usda`, `soils/lunar_regolith.usda` (wheel-soil contact) |
 | `thermal/` | `motor_thermal.usda` (heat loads, masses and sinks for a rover), `limited_cooling_sink.usda` |
 
