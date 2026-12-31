@@ -475,8 +475,8 @@ impl ModelicaEngineHandle {
         Some(engine.uri_for(doc_id))
     }
 
-    /// Prepare the session's owned AST before taking its lock, then install
-    /// it and queue the matching syntax in one atomic completion boundary.
+    /// Install the syntax in the session, which shares its tree, and queue it
+    /// for the document in one atomic completion boundary.
     /// Native callers run this on the admitted parse worker; WASM callers
     /// receive an owned AST from the worker transport.
     pub fn install_worker_parse_results(
@@ -484,12 +484,8 @@ impl ModelicaEngineHandle {
         doc_id: DocumentId,
         syntax: lunco_modelica_document::SyntaxCache,
     ) {
-        let ast = {
-            let _span = bevy::log::debug_span!("modelica_engine_syntax_prepare").entered();
-            (*syntax.ast).clone()
-        };
         let mut engine = self.lock();
-        engine.install_parsed_ast(doc_id, ast);
+        engine.install_parsed_ast(doc_id, syntax.ast.clone());
         engine.finish_parse(doc_id, syntax);
         self.wake_sync();
     }
@@ -912,7 +908,7 @@ pub fn drive_engine_sync(
             return;
         };
         for (doc_id, r#gen, ast) in sync_only {
-            engine.upsert_document_with_ast(doc_id, (*ast).clone());
+            engine.upsert_document_with_ast(doc_id, ast);
             bevy::log::info!(
                 "[EngineSync] upsert(parsed) doc={} gen={}",
                 doc_id.raw(),

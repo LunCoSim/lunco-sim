@@ -985,7 +985,7 @@ mod tests {
             Arc::new(
                 dae.with_external_tables(vec![rumoca_core::ExternalTableData {
                     id: 1,
-                    data: vec![vec![0.0, 1.0], vec![1.0, 2.0]],
+                    data: vec![vec![0.0, 1.0], vec![1.0, 2.0]].into(),
                     columns: vec![2],
                     smoothness: 1,
                     extrapolation: 1,

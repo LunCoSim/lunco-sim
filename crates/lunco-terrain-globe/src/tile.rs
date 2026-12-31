@@ -11,7 +11,7 @@ use lunco_terrain_core::{
 };
 
 /// Canonical f64 surface geometry shared by physical collision and rendering.
-/// Only `into_render_mesh` narrows positions and normals for Bevy's GPU ABI.
+/// Only `to_render_mesh` narrows positions and normals for Bevy's GPU ABI.
 #[derive(Clone, Debug, Default)]
 pub struct GlobeSurfaceGeometry {
     /// Surface vertices relative to the tile or collar's native frame, metres.
@@ -30,7 +30,7 @@ pub struct GlobeSurfaceGeometry {
 impl GlobeSurfaceGeometry {
     /// Convert native geometry at the explicit Bevy/GPU f32 boundary. The
     /// indices take two bytes each when all of them fit.
-    pub fn into_render_mesh(self) -> Mesh {
+    pub fn to_render_mesh(&self) -> Mesh {
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             bevy::asset::RenderAssetUsages::default(),
@@ -38,14 +38,14 @@ impl GlobeSurfaceGeometry {
         mesh.insert_attribute(
             Mesh::ATTRIBUTE_POSITION,
             self.positions
-                .into_iter()
+                .iter()
                 .map(|v| v.as_vec3().to_array())
                 .collect::<Vec<_>>(),
         );
         mesh.insert_attribute(
             Mesh::ATTRIBUTE_NORMAL,
             self.normals
-                .into_iter()
+                .iter()
                 .map(|v| v.as_vec3().to_array())
                 .collect::<Vec<_>>(),
         );
@@ -53,16 +53,16 @@ impl GlobeSurfaceGeometry {
             mesh.insert_attribute(
                 ATTRIBUTE_GLOBE_DIRECTION,
                 self.directions
-                    .into_iter()
+                    .iter()
                     .map(|v| v.as_vec3().to_array())
                     .collect::<Vec<_>>(),
             );
         }
         if !self.render_uvs.is_empty() {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.render_uvs);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.render_uvs.clone());
         }
         let mut indices = Indices::U16(Vec::with_capacity(self.indices.len()));
-        indices.extend(self.indices);
+        indices.extend(self.indices.iter().copied());
         mesh.insert_indices(indices);
         mesh
     }
@@ -468,7 +468,7 @@ pub fn create_quadsphere_tile_mesh(
         tile_center,
         cutout,
     )
-    .into_render_mesh()
+    .to_render_mesh()
 }
 
 /// Generate canonical sphere/cutout triangles before the GPU precision boundary.
@@ -1042,7 +1042,7 @@ mod tests {
             assert!((b - a).cross(c - a).dot(center + a) > 0.0);
         }
         let native = geometry.positions.clone();
-        let mesh = geometry.into_render_mesh();
+        let mesh = geometry.to_render_mesh();
         let Some(VertexAttributeValues::Float32x3(rendered)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -1147,7 +1147,7 @@ mod tests {
             radial_segments,
         )
         .expect("valid finite crop collar")
-        .into_render_mesh();
+        .to_render_mesh();
         let VertexAttributeValues::Float32x3(positions) = mesh
             .attribute(Mesh::ATTRIBUTE_POSITION)
             .expect("collar positions")
@@ -1257,7 +1257,7 @@ mod tests {
             4,
         )
         .expect("valid finite crop collar")
-        .into_render_mesh();
+        .to_render_mesh();
         let VertexAttributeValues::Float32x3(normals) = mesh
             .attribute(Mesh::ATTRIBUTE_NORMAL)
             .expect("collar normals")
@@ -1551,7 +1551,7 @@ mod tests {
             16,
         )
         .unwrap()
-        .into_render_mesh();
+        .to_render_mesh();
         let VertexAttributeValues::Float32x3(positions) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
         else {

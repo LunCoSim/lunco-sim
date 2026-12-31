@@ -844,6 +844,9 @@ explicit query reads retained CPU collar geometry and performs no per-frame
 readback. A local terrain tile gives its drawn mesh to the renderer on upload
 and keeps, in `TerrainTileGeometry`, only the arrays that camera collision,
 publication admission and this query read. `mesh_cpu_bytes` reports them.
+A regular tile keeps the position of each grid line once and two heights per
+point, and gives back every position and morph target bit for bit; a tile that
+is no such grid keeps its full arrays.
 The triangles and edge masks of a regular tile follow from its resolution, so
 all such tiles share one `TileTopology`; only a tile stitched to the DEM
 boundary has its own. In the drawn mesh an edge mask takes four bytes, and an
