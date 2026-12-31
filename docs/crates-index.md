@@ -177,7 +177,7 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-usd-sim-authoring`** | Readers for PhysX wheel and gear-drive attributes, shared with validation. |
 | **`lunco-usd-sim`** | `UsdSimPlugin`: PhysX vehicle schemas to LunCo mobility. `AuthoredSunPlugin` publishes the Sun of a scene without a celestial source. |
 | **`lunco-usd-sim-cosim`** | `UsdSimCosimPlugin`: authored programs, connections, readiness, `LunCoDatasetAPI`, and [coupled initial admission](architecture/20-domain-modelica.md#coupled-initial-admission). |
-| **`lunco-usd-sim-cosim-api`** | Port, status, causal-trace, binding, camera-audit and broken-connection queries. |
+| **`lunco-usd-sim-cosim-api`** | Port, status, program-model, causal-trace, binding, camera-audit and broken-connection queries. |
 | **`lunco-usd-sim-domain`** | Component networks in USD to generated Modelica (`network`, `synthesis`), chosen by Rhai synthesizers. |
 | **`lunco-usd-sim-domain-api`** | Queries for the generated Modelica source. |
 | **`lunco-usd-sim-celestial`** | Anchors, orbits, link nodes, occluders. `SceneTimeSelectionPlugin` runs `scene.time.select` in the simulation World only. |

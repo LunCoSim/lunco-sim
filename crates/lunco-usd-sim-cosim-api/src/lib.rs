@@ -26,6 +26,7 @@ use lunco_usd_sim_core::PendingDifferential;
 use lunco_usd_sim_cosim::{BindingEpochWait, modelica_models_terminal};
 
 mod broken_connections;
+mod program_models;
 mod shadow_inputs;
 
 fn api_ok(value: ApiValue) -> ApiQueryResult {
@@ -173,6 +174,7 @@ impl Plugin for UsdSimCosimApiPlugin {
                 if let Some(mut registry) = registry {
                     registry.register(ListPortsProvider);
                     registry.register(GetPortProvider);
+                    registry.register(program_models::ProgramModelsProvider);
                     registry.register(CausalTraceProvider);
                     registry.register(CosimStatusProvider);
                     registry.register(BindingStatusProvider);

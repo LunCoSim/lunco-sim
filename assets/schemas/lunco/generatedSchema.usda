@@ -213,6 +213,19 @@ class "LunCoProgramAPI"
     uniform double lunco:program:solverTolerance
 }
 
+class "LunCoProgramModelsAPI"
+{
+    uniform token[] lunco:programModels:sharedState = []
+    uniform token lunco:programModels:ownName = "default"
+    uniform double lunco:programModels:minimumTime = 1.0
+}
+
+class "LunCoProgramModelAPI"
+{
+    uniform asset lunco:programModel:sourceAsset = @@
+    uniform token lunco:programModel:subIdentifier = ""
+}
+
 class "LunCoModelicaTopologyAPI"
 {
     uniform token lunco:modelica:topologyRole = "neutral" (

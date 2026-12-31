@@ -133,6 +133,9 @@ must still be fixed-step and deterministic, whatever carries it.
   equations ([29](29-rumoca-runtime-contracts.md#parameter-authoring-and-session-replacement)).
 - **Structure.** Edit the source and compile; the new session replaces the old one
   at admission.
+- **Another model.** `SelectProgramModel` changes a program to one of its authored
+  models and passes their shared state on
+  ([14](14-simulation-layers.md#several-clocks-and-fidelities)).
 
 On a predicted body, a change must reach every peer at the same tick through the
 ordered command channel. A local edit makes the peers diverge.

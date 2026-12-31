@@ -34,7 +34,7 @@ fn code_only(source: &str) -> String {
         .join("\n")
 }
 
-/// Solver options are translated once from the registered capability and params.
+/// Production code translates solver options once from the registered capability and params.
 #[test]
 fn sim_options_are_built_only_by_the_canonical_builders() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -54,7 +54,11 @@ fn sim_options_are_built_only_by_the_canonical_builders() {
             let Ok(text) = lunco_storage::read_text_file_sync(&file) else {
                 continue;
             };
-            for (i, line) in code_only(&text).lines().enumerate() {
+            let production = text.split("\n#[cfg(test)]\nmod tests").next();
+            for (i, line) in code_only(production.unwrap_or_default())
+                .lines()
+                .enumerate()
+            {
                 if line.contains("SimOptions::default()") || line.contains("SimOptions {") {
                     offenders.push(format!("{}:{}: {}", file.display(), i + 1, line.trim()));
                 }

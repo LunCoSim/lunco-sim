@@ -453,6 +453,10 @@ pub enum ModelicaCommand {
         /// Accepted free-state coordinates become exact initialization
         /// constraints, never numerical start guesses.
         initial_state_values: Option<Vec<(String, f64)>>,
+        /// Clock reading of the running instance at which this one takes over
+        /// from it. The running instance stays installed, under this session,
+        /// when the new one is refused. None starts a new instance at zero.
+        take_over_at: Option<f64>,
     },
     UpdateParameters {
         entity: Entity,
@@ -925,6 +929,31 @@ pub struct ModelicaModel {
     pub pending_generation: u64,
     #[reflect(ignore)]
     pub resume_after_compile: bool,
+    /// Another model of this participant that is about to take over its state.
+    /// The shared clock stands until it has, or was refused.
+    #[reflect(ignore)]
+    pub take_over: Option<ModelicaTakeOver>,
+}
+
+/// Progress of a model that takes over from the running one between two steps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelicaTakeOver {
+    /// Selected at the current tick; the running model first finishes it.
+    Due,
+    /// Sent to the worker, which keeps the running model until the new one has
+    /// started.
+    Started {
+        model_name: String,
+        source_uri: String,
+    },
+}
+
+/// The outcome of a take-over. After an error the previous model goes on from
+/// the state it had.
+#[derive(Message, Clone, Debug)]
+pub struct ModelicaTakeOverFinished {
+    pub entity: Entity,
+    pub result: Result<(), String>,
 }
 
 impl Default for ModelicaModel {
@@ -962,6 +991,7 @@ impl Default for ModelicaModel {
             construction_profile: None,
             pending_generation: 0,
             resume_after_compile: false,
+            take_over: None,
         }
     }
 }
