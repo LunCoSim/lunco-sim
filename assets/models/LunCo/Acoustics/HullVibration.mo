@@ -15,6 +15,7 @@ model HullVibration "Hull that engines and air shake, and the motion of a camera
   parameter Real camera_m = 33 "Camera above the hull's lower end (m)";
   parameter Real damping = 0.015 "Of critical, all shapes; 0.5 to 2 % is usual for launch vehicles";
   parameter Real rough = 0.03 "Unsteady part of one engine's thrust, root mean square; assumed; Examples.PublishedLimits compares the shaking with a launcher's guide";
+  parameter Real own_rough = 1 "1: the hull is shaken along its length by `rough`; 0: thrust_n varies by itself, as that of LunCo.Propulsion.UnsteadyCluster does";
   parameter Real sideways = 0.1 "Of that, the share across the hull; assumed";
   parameter Real gust_share = 0.03 "Unsteady part of the air load, slow enough to bend the hull; assumed";
   parameter Real bracket_hz = 11 "Camera on its bracket (Hz); assumed";
@@ -101,7 +102,7 @@ equation
   // A steady thrust squeezes the hull without shaking it: only its change does.
   der(steady) = (thrust_n - steady)/0.5;
   der(u) = w;
-  der(w) = (thrust_n - steady + engine_n*r[2])/(0.5*m) - 2*damping*stretch*w - stretch^2*u;
+  der(w) = (thrust_n - steady + own_rough*engine_n*r[2])/(0.5*m) - 2*damping*stretch*w - stretch^2*u;
   a[1] = shape[1]*der(v[1]) + shape[2]*der(v[2]);
   a[2] = stretch_shape*der(w);
   a[3] = shape[1]*der(v[3]) + shape[2]*der(v[4]);
