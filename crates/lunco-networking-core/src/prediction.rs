@@ -3100,6 +3100,7 @@ pub struct PredictionStateLifecycle<'w> {
     wheel_spins: Option<ResMut<'w, crate::wheel_spin::WheelSpinBuffers>>,
     broken_joints: Option<ResMut<'w, crate::session::HostBrokenJoints>>,
     vessel_inputs: Option<ResMut<'w, crate::session::HostVesselInputs>>,
+    program_models: Option<ResMut<'w, lunco_cosim_core::HostProgramModels>>,
     host_pace: Option<ResMut<'w, crate::host_pace::HostPace>>,
     paced_rate: Option<ResMut<'w, lunco_time::HostPacedRate>>,
     fixed: Option<Res<'w, Time<Fixed>>>,
@@ -3152,12 +3153,24 @@ impl PredictionStateLifecycle<'_> {
         }
     }
 
+    /// Take the host's list of running program models, which the owner of the
+    /// models follows.
+    pub fn adopt_host_program_models(
+        &mut self,
+        models: std::collections::BTreeMap<u64, lunco_cosim_core::RunningProgramModel>,
+    ) {
+        if let Some(value) = self.program_models.as_mut() {
+            value.0 = models;
+        }
+    }
+
     /// Drop what the host said for good about its scene, because this client
     /// leaves that scene. [`Self::reset`] keeps it: the host does not repeat it
     /// when the client reloads the same scene.
     pub fn forget_host_verdicts(&mut self) {
         self.adopt_host_pauses(Vec::new());
         self.adopt_host_broken_joints(Vec::new());
+        self.adopt_host_program_models(Default::default());
         if let Some(value) = self.vessel_inputs.as_mut() {
             value.0.clear();
         }

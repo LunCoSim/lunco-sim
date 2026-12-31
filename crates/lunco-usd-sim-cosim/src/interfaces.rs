@@ -562,6 +562,11 @@ pub(super) fn publish(
             surface,
         ))
         .remove::<(PendingInterface, lunco_port_core::PortSurfacePending)>();
+    // Another tick may follow in this frame, before the structural check at its
+    // end: consumers must resolve these ports again before they use them.
+    world
+        .resource_mut::<lunco_port_core::ports::PortTopologyRevision>()
+        .bump();
     Ok(())
 }
 
