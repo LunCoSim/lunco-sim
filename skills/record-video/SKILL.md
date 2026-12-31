@@ -27,6 +27,8 @@ simulation Twin and not in this repository. A take that only checks a change, a 
    **where to render: on this computer or on a rented Vast.ai machine.** `tools/film.py plan FILM` gives time and cost for both; add your
    advice. Rented suits 4K, long films and a busy computer. This computer suits drafts and trials, and is the only place for a private Twin.
 3. **Agree on a spending limit** before you rent. Then `tools/film.py rent FILM --max-usd LIMIT`; here it is `tools/film.py make FILM`.
+   Hyperdrive tracks each rental in *Cloud renders* and stops a machine that makes no progress for 5 minutes. After a failure read its logs
+   first, agree on a new limit, then use `--resume`: stored takes are not recorded again.
 4. `tools/film.py setup FILM` uses the Twins that are already on this computer and downloads the others from GitHub.
 5. Results go to Hyperdrive's storage (`tools/film.py store`), never into a Twin or a repository. Twins hold no films, takes or sound.
 
