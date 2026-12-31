@@ -538,10 +538,12 @@ diagnostics.
 
 `lunco_luncosim_simulation::install_frame_schedule_executors` runs `First`, `PreUpdate`,
 `Update`, `PostUpdate`, `Last` and `InteractionSchedule` single-threaded in every
-simulation host; `lunco-luncosim-ui::frame_schedules` does so for the window. The
+simulation host; `lunco-luncosim-ui::frame_schedules` does so for the window and adds the
+egui pass and the render app's `ExtractSchedule` and `Render`. The
 fixed schedules and `SimulationCompletions` are single-threaded too. These schedules hold
 hundreds of short systems, so worker dispatch costs more than it returns. System order,
-parallel queries, the render world and Modelica workers are unchanged.
+parallel queries, the parallel recording of camera passes in `Core3d` and Modelica
+workers are unchanged.
 
 Modelica steps dispatch in `FixedPostUpdate` before Avian integrates the same tick. The
 Jacobi exchange makes the step and the solve independent within a tick, so the workers run
