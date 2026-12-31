@@ -771,7 +771,12 @@ teardown cancel queued work.
 - **The collider ring.** 3×3 physics tiles around each focus, with authored `colliderDepth` and
   `colliderResolution` and `FIX_INTERNAL_EDGES`. A stale collider lives until its replacement lands on
   the same entity. Residency is checked after every physics step, so a burst of fixed steps cannot
-  carry a body past its live tiles.
+  carry a body past its live tiles. A body needs tiles only while the surface is within its reach:
+  50 m, plus one second of travel at its speed, plus the longest ray sensor mounted on it, measured
+  from its lowest point to the proven top of the surface under its tiles. Flight above that neither
+  bakes nor waits for tiles, and a script ray cast from there finds no terrain collider; use
+  `TerrainHeight` or `TerrainRaycast` for ground far below. A surface without a height certificate
+  keeps its tiles at any altitude. Gate: `collider_ring_out_of_reach`.
 - **Rocks.** Rock colliders are spheres at 0.6 times the visual radius of their size bucket.
 - **Placement and maps.** Tiles are anchored per `big_space` cell. `TerrainLayerStack` comes from the
   `lunco:layer` child prims and `TerrainGeoref` from `lunco:anchor:*`. Surface and normal maps are

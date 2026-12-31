@@ -22,6 +22,11 @@
 //! Avian's joint graph; no USD prim, schema, or authoring marker participates in
 //! the selection. The global wanted set is deduplicated before it is diffed
 //! against the resident set.
+//!
+//! An assembly that provably cannot reach the surface needs no tiles, so flight
+//! high above the ground neither bakes them nor waits for them. Selection and
+//! the physics hold share that decision through [`SupportDemand`]. It is a pure
+//! function of pose, velocity, mounted ray sensors, and the surface.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -29,7 +34,8 @@ use std::sync::Arc;
 use avian3d::parry::math::Pose;
 use avian3d::prelude::{
     Collider, ColliderAabb, ColliderDisabled, ColliderOf, ColliderTransform, CollisionLayers,
-    Position, RayHitData, RayHits, RigidBody, Rotation, Sensor, SimpleCollider, SpatialQueryFilter,
+    LinearVelocity, Position, RayHitData, RayHits, RigidBody, Rotation, Sensor, SimpleCollider,
+    SpatialQueryFilter,
 };
 use bevy::ecs::system::SystemParam;
 use bevy::math::{DQuat, DVec3, Dir3};
@@ -37,6 +43,7 @@ use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
 use big_space::prelude::{CellCoord, Grid};
 use lunco_core::{Command, on_command, register_commands};
+use lunco_physics::raycast::RaycastObservation;
 use lunco_spatial::coords::{GridPos, GridRot};
 use lunco_terrain_core::{HeightSource, quantize};
 use serde::{Deserialize, Serialize};
@@ -222,6 +229,47 @@ pub struct ColliderTiles {
     /// is unchanged by construction, so with nothing stale and nothing baking
     /// the whole wanted/diff/queue rebuild is skipped for the frame.
     last_ring_nodes: Vec<QuadCoord>,
+    /// Proven top of the collision surface over each node lately under a body.
+    ceilings: SurfaceCeilings,
+}
+
+/// Upper bounds of the collision surface per ring node, for one surface.
+#[derive(Default)]
+struct SurfaceCeilings {
+    surface: Option<(u64, u64)>,
+    tops: HashMap<QuadCoord, f64>,
+}
+
+impl SurfaceCeilings {
+    /// Nodes remembered before the map starts over. Values are pure functions
+    /// of the surface, so forgetting one only costs its recomputation.
+    const CAPACITY: usize = 4096;
+
+    /// Terrain-local height the collider over `coord` cannot exceed. A surface
+    /// without a height certificate has no ceiling, so nothing is above it.
+    fn top(
+        &mut self,
+        oracle: &SurfaceOracle,
+        ring: &TerrainColliderRing,
+        qt: &Quadtree,
+        coord: QuadCoord,
+    ) -> f64 {
+        let surface = (
+            oracle.surface_key(),
+            ring.physics_band.min_wavelength.to_bits(),
+        );
+        if self.surface != Some(surface) || self.tops.len() >= Self::CAPACITY {
+            self.tops.clear();
+            self.surface = Some(surface);
+        }
+        *self.tops.entry(coord).or_insert_with(|| {
+            let region = qt.region(coord);
+            ring.physics_band
+                .limited_region(oracle, region, 1.0)
+                .square_height_bounds(region)
+                .map_or(f64::INFINITY, |bounds| bounds[1])
+        })
+    }
 }
 
 impl ColliderTiles {
@@ -944,7 +992,6 @@ fn runtime_support_bounds(
         .map_or(bounds, |contact_bounds| bounds.union(contact_bounds))
 }
 
-#[cfg(test)]
 fn bounds3_to_xz(bounds: Bounds3) -> [f64; 4] {
     [bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z]
 }
@@ -954,30 +1001,110 @@ fn bounds3_to_xz(bounds: Bounds3) -> [f64; 4] {
 /// selecting a ring from root-frame X/Z is not valid. All eight corners are
 /// transformed: Y matters because a tilted terrain changes which local X/Z
 /// extrema are occupied by the body's 3D footprint.
-fn terrain_local_xz_bounds(
+fn terrain_local_bounds(
     bounds: Bounds3,
     terrain_world: GridPos,
     terrain_rotation: GridRot,
-) -> [f64; 4] {
+) -> Bounds3 {
     let inverse = terrain_rotation.0.inverse();
-    let mut local_bounds = [
-        f64::INFINITY,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        f64::NEG_INFINITY,
-    ];
+    let mut local_bounds = Bounds3 {
+        min: DVec3::INFINITY,
+        max: DVec3::NEG_INFINITY,
+    };
     for &x in &[bounds.min.x, bounds.max.x] {
         for &y in &[bounds.min.y, bounds.max.y] {
             for &z in &[bounds.min.z, bounds.max.z] {
                 let local = inverse * (DVec3::new(x, y, z) - terrain_world.0);
-                local_bounds[0] = local_bounds[0].min(local.x);
-                local_bounds[1] = local_bounds[1].min(local.z);
-                local_bounds[2] = local_bounds[2].max(local.x);
-                local_bounds[3] = local_bounds[3].max(local.z);
+                local_bounds = local_bounds.union(Bounds3::point(local));
             }
         }
     }
     local_bounds
+}
+
+/// Height above the proven surface top within which a body always has tiles. It
+/// covers the relief a fast body meets beside its footprint, the collider's own
+/// sampling, and vehicles that hop or bounce over the same ground.
+const SUPPORT_CLEARANCE_M: f64 = 50.0;
+/// Travel, in seconds at the assembly's fastest member speed, that must stay
+/// clear of the surface before its tiles are let go.
+const SUPPORT_LOOK_AHEAD_S: f64 = 1.0;
+
+/// What decides whether an assembly can reach the ground, beside its pose.
+#[derive(SystemParam)]
+pub struct SupportDemand<'w, 's> {
+    velocities: Query<'w, 's, &'static LinearVelocity>,
+    rays: Query<'w, 's, (Entity, &'static RaycastObservation)>,
+    owners: Query<'w, 's, &'static ChildOf>,
+}
+
+impl SupportDemand<'_, '_> {
+    /// Distance below the assembly's lowest point that must have live ground.
+    fn reach(&self, cache: &PhysicsSupportCache, index: usize) -> f64 {
+        let speed = cache.assemblies[index]
+            .members
+            .iter()
+            .filter_map(|member| self.velocities.get(*member).ok())
+            .map(|velocity| velocity.0.as_dvec3().length())
+            .fold(0.0, f64::max);
+        let ray = self
+            .rays
+            .iter()
+            .filter(|(entity, _)| {
+                std::iter::once(*entity)
+                    .chain(self.owners.iter_ancestors(*entity))
+                    .find_map(|owner| cache.assembly_of.get(&owner))
+                    == Some(&index)
+            })
+            .map(|(_, ray)| ray.max_distance)
+            .fold(0.0, f64::max);
+        SUPPORT_CLEARANCE_M + speed * SUPPORT_LOOK_AHEAD_S + ray
+    }
+
+    /// Add to `out` the ring nodes whose collision tiles this assembly needs:
+    /// its footprint and build-ahead, or none while the surface is out of reach.
+    fn push_nodes(
+        &self,
+        cache: &PhysicsSupportCache,
+        index: usize,
+        surface: &SupportSurface,
+        ceilings: &mut SurfaceCeilings,
+        out: &mut Vec<QuadCoord>,
+    ) {
+        let bounds = terrain_local_bounds(
+            cache.assemblies[index].bounds,
+            surface.position,
+            surface.rotation,
+        );
+        let first = out.len();
+        push_assembly_ring_nodes(
+            &surface.quadtree,
+            surface.ring.depth,
+            surface.half_extent,
+            1u32 << surface.ring.depth,
+            bounds3_to_xz(bounds),
+            out,
+        );
+        let top = out[first..].iter().fold(f64::NEG_INFINITY, |top, coord| {
+            top.max(ceilings.top(surface.oracle, surface.ring, &surface.quadtree, *coord))
+        });
+        // Most assemblies stand on the ground, so test the fixed clearance
+        // before resolving speed and sensors.
+        let clearance = bounds.min.y - top;
+        if clearance > SUPPORT_CLEARANCE_M && clearance > self.reach(cache, index) {
+            out.truncate(first);
+        }
+    }
+}
+
+/// One terrain's collision surface, placed in the active physics frame.
+struct SupportSurface<'a> {
+    oracle: &'a SurfaceOracle,
+    ring: &'a TerrainColliderRing,
+    quadtree: Quadtree,
+    half_extent: f64,
+    position: GridPos,
+    rotation: GridRot,
 }
 
 /// Add the canonical-depth footprint and one tile of build-ahead to `out`.
@@ -1046,6 +1173,7 @@ pub(crate) fn update_collider_ring(
     grids: Query<&Grid>,
     spatial: Query<(Option<&CellCoord>, &Transform)>,
     active_frame: Res<lunco_spatial::ActivePhysicsFrame>,
+    demand: SupportDemand,
     mut faults: ResMut<lunco_core::RuntimeFaults>,
 ) {
     if faults.first.is_some() {
@@ -1100,8 +1228,7 @@ pub(crate) fn update_collider_ring(
         };
         let oracle = &hf.0;
         let h = oracle.domain_half_extent() as f64;
-        let nodes = 1u32 << ring.depth;
-        let side = (2.0 * h) / nodes as f64;
+        let side = (2.0 * h) / f64::from(1u32 << ring.depth);
         // Quadtree only for the coord↔region maps (range_factor irrelevant here).
         let qt = Quadtree::new(h, ring.depth, 1.0, h);
         // Oracle swapped (layer recompose / live edit) → resident tiles baked from the
@@ -1143,14 +1270,28 @@ pub(crate) fn update_collider_ring(
                 .map_or(0, |change| change.revision);
         }
 
-        // Each assembly's canonical-depth footprint plus one tile of build-ahead.
-        // The support cache is in the physics root frame; the oracle and
-        // quadtree are in the terrain-local frame. Cross that pose boundary once
-        // here, using the same composed terrain pose as visual tile placement.
+        // Each assembly's canonical-depth footprint plus one tile of build-ahead,
+        // for assemblies that can reach the surface. The support cache is in the
+        // physics root frame; the oracle and quadtree are in the terrain-local
+        // frame. The demand crosses that pose boundary, using the same composed
+        // terrain pose as visual tile placement.
         ring_nodes.clear();
-        for assembly in &cache.assemblies {
-            let bounds = terrain_local_xz_bounds(assembly.bounds, terrain_world, terrain_rotation);
-            push_assembly_ring_nodes(&qt, ring.depth, h, nodes, bounds, &mut ring_nodes);
+        let surface = SupportSurface {
+            oracle: oracle.as_ref(),
+            ring,
+            quadtree: Quadtree::new(h, ring.depth, 1.0, h),
+            half_extent: h,
+            position: terrain_world,
+            rotation: terrain_rotation,
+        };
+        for index in 0..cache.assemblies.len() {
+            demand.push_nodes(
+                &cache,
+                index,
+                &surface,
+                &mut tiles.ceilings,
+                &mut ring_nodes,
+            );
         }
         // Sorted so the comparison is order-independent (entity iteration order
         // is not a signal; two assemblies swapping nodes is still "unchanged").
@@ -1396,17 +1537,18 @@ fn ring_node(half: f64, depth: u8, x: f64, z: f64) -> Option<QuadCoord> {
 /// in that window let a joint-suspension (fully `Dynamic`) rover free-fall,
 /// tunnel under the heightfield, and be gone (the raycast rovers merely hovered).
 /// The transport stays `Paused` until every `Dynamic` body inside a ring
-/// terrain's footprint has a RESIDENT ring tile under it. Never dead-locks:
+/// terrain's footprint and within reach of its surface ([`SupportDemand`]) has a
+/// RESIDENT ring tile under it. Never dead-locks:
 /// `update_collider_ring` derives its wanted set from the same bodies every
 /// frame, so the awaited tiles are exactly the ones already baking.
 #[allow(clippy::type_complexity)]
 pub fn hold_physics_until_dem_ready(
     building: Query<(), With<crate::terrain::DemTerrainRequest>>,
-    rings: Query<(
+    mut rings: Query<(
         Entity,
         &DemHeightField,
         &TerrainColliderRing,
-        &ColliderTiles,
+        &mut ColliderTiles,
     )>,
     cache: Res<PhysicsSupportCache>,
     // The support cache is in avian's grid-absolute frame while the DEM quadtree
@@ -1425,12 +1567,13 @@ pub fn hold_physics_until_dem_ready(
     grids: Query<&Grid>,
     spatial: Query<(Option<&CellCoord>, &Transform)>,
     active_frame: Res<lunco_spatial::ActivePhysicsFrame>,
+    demand: SupportDemand,
 ) {
     let Some(mut holds) = holds else { return };
     let mut wait = !building.is_empty();
     let mut blocker = wait.then_some(TerrainReadinessBlocker::DemGeneration);
     if !wait {
-        'terrains: for (terrain, hf, ring, tiles) in &rings {
+        'terrains: for (terrain, hf, ring, mut tiles) in &mut rings {
             let Some((terrain_world, terrain_rotation)) = lunco_spatial::coords::pose_in_grid(
                 terrain,
                 active_frame.0,
@@ -1444,23 +1587,27 @@ pub fn hold_physics_until_dem_ready(
                 break 'terrains;
             };
             let half = hf.0.domain_half_extent() as f64;
-            let qt = Quadtree::new(half, ring.depth, 1.0, half);
-            for assembly in &cache.assemblies {
+            let surface = SupportSurface {
+                oracle: hf.0.as_ref(),
+                ring,
+                quadtree: Quadtree::new(half, ring.depth, 1.0, half),
+                half_extent: half,
+                position: terrain_world,
+                rotation: terrain_rotation,
+            };
+            for index in 0..cache.assemblies.len() {
                 required_nodes.clear();
-                let bounds =
-                    terrain_local_xz_bounds(assembly.bounds, terrain_world, terrain_rotation);
-                push_assembly_ring_nodes(
-                    &qt,
-                    ring.depth,
-                    half,
-                    1u32 << ring.depth,
-                    bounds,
+                demand.push_nodes(
+                    &cache,
+                    index,
+                    &surface,
+                    &mut tiles.ceilings,
                     &mut required_nodes,
                 );
                 required_nodes.sort_unstable_by_key(|coord| (coord.depth, coord.x, coord.z));
                 required_nodes.dedup();
                 if required_nodes.is_empty() {
-                    continue; // off this terrain — its ring doesn't apply
+                    continue; // off this terrain, or out of its surface's reach
                 }
                 // Gate on avian broad-phase LIVENESS, not `tiles.map` membership.
                 // The map gains a coordinate when its tile is QUEUED, one or more
@@ -3133,7 +3280,11 @@ mod tests {
             }
         }
 
-        let actual = terrain_local_xz_bounds(world_bounds, terrain_world, terrain_rotation);
+        let actual = bounds3_to_xz(terrain_local_bounds(
+            world_bounds,
+            terrain_world,
+            terrain_rotation,
+        ));
         let inverse = terrain_rotation.0.inverse();
         let mut expected = [
             f64::INFINITY,
@@ -3159,6 +3310,65 @@ mod tests {
         assert!(actual[1] <= local_bounds.min.z);
         assert!(actual[2] >= local_bounds.max.x);
         assert!(actual[3] >= local_bounds.max.z);
+    }
+
+    #[test]
+    fn only_an_assembly_within_reach_of_the_surface_selects_tiles() {
+        let mut grid = HeightGrid::new_flat(3, 100.0);
+        grid.heights.fill(BASE_H);
+        let oracle = SurfaceOracle::bare(Arc::new(grid));
+        let ring = TerrainColliderRing::from_settings(100.0, TerrainColliderSettings::default());
+        let surface = SupportSurface {
+            oracle: &oracle,
+            ring: &ring,
+            quadtree: Quadtree::new(100.0, ring.depth, 1.0, 100.0),
+            half_extent: 100.0,
+            position: GridPos(DVec3::ZERO),
+            rotation: GridRot(DQuat::IDENTITY),
+        };
+        let mut world = World::new();
+        let body = world.spawn(LinearVelocity::ZERO).id();
+        let select = |world: &mut World, clearance: f64| {
+            let mut cache = PhysicsSupportCache::default();
+            cache.assemblies.push(CachedAssembly {
+                members: vec![body],
+                bounds: Bounds3::point(DVec3::new(1.0, BASE_H + clearance, 1.0)),
+            });
+            cache.assembly_of.insert(body, 0);
+            let mut state = bevy::ecs::system::SystemState::<SupportDemand>::new(world);
+            let demand = state.get(world).expect("read-only demand queries");
+            let mut nodes = Vec::new();
+            demand.push_nodes(
+                &cache,
+                0,
+                &surface,
+                &mut SurfaceCeilings::default(),
+                &mut nodes,
+            );
+            nodes.len()
+        };
+
+        assert_eq!(select(&mut world, 0.0), 9, "a standing body");
+        assert_eq!(select(&mut world, -5.0), 9, "a body under the surface");
+        assert_eq!(select(&mut world, 49.0), 9, "a hovering body");
+        assert_eq!(select(&mut world, 51.0), 0, "a body out of reach");
+
+        world
+            .entity_mut(body)
+            .insert(LinearVelocity(Vec3::new(0.0, -100.0, 0.0).into()));
+        assert_eq!(select(&mut world, 149.0), 9, "a fast body");
+        assert_eq!(select(&mut world, 151.0), 0, "a fast body out of reach");
+
+        let mount = world.spawn(ChildOf(body)).id();
+        world.spawn((
+            ChildOf(mount),
+            RaycastObservation {
+                max_distance: 220.0,
+                ..default()
+            },
+        ));
+        assert_eq!(select(&mut world, 369.0), 9, "a mounted altimeter's range");
+        assert_eq!(select(&mut world, 371.0), 0, "beyond the altimeter's range");
     }
 
     #[test]

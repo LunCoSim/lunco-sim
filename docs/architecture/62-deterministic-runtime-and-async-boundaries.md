@@ -29,8 +29,10 @@ Rules that follow:
 - Missing resident terrain collision holds shared simulation admission as well as
   physics, so guidance and engine state cannot run ahead of a waiting body. The
   terrain owner evaluates residency after every physics step, so a burst stops at
-  the first tick whose footprint reaches a tile that is not live. Gate:
-  `collider_ring_burst_support.usda`.
+  the first tick whose footprint reaches a tile that is not live. An assembly that
+  provably cannot reach the surface needs no tiles and does not hold; the decision
+  uses only its pose, velocity, ray sensors and the surface. Gates:
+  `collider_ring_burst_support.usda` and `collider_ring_out_of_reach.rhai`.
 - Fixed admission refreshes the physics hold after asynchronous coupling
   completion, so force delivery and integration use the same clock state.
 - Avian's native XPBD passes and island sleeping order by ascending live entity
