@@ -696,7 +696,7 @@ fn scene_globs_of_twin(_root: &Path) -> Result<Vec<String>, lunco_assets_core::T
 /// `twin.toml` is a Twin, and its files are that Twin's documents rather than
 /// engine configuration.
 #[cfg(not(target_arch = "wasm32"))]
-const MANIFEST_EXTS: &[&str] = &["json", "rhai", "toml", "usda", "wesl"];
+const MANIFEST_EXTS: &[&str] = &["json", "rhai", "toml", "usda", "usdc", "wesl"];
 
 #[cfg(not(target_arch = "wasm32"))]
 fn catalog_files(dir: &Path, extensions: &[&str]) -> std::io::Result<Vec<String>> {

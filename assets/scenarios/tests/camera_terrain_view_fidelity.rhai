@@ -7,7 +7,7 @@ const TEST_KIND = "graphics";
 
 fn simulation_dependencies(me, params) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["TerrainLodStatus"], required_inputs: [] }
+       query_reads: ["TerrainContacts"], required_inputs: [] }
 }
 
 fn view_of(rows, camera, source) {
@@ -27,6 +27,7 @@ fn view_published(row) {
 }
 
 fn on_start(me, params) {
+    this.done = false;
     if params.camera_raw == () || params.other_camera_raw == () || params.source_raw == ()
         || params.camera_raw == params.other_camera_raw || params.require_distinct_depths == ()
         || !(params.min_spacing_m > 0.0 && params.max_spacing_m >= params.min_spacing_m
@@ -35,17 +36,20 @@ fn on_start(me, params) {
         && params.maximum_budget_refused >= 0) {
         throw "view-fidelity gate requires two exact camera identities and metric bounds";
     }
-    let status = query("TerrainLodStatus", #{});
+}
+
+fn on_tick(me, params) {
+    if this.done { return; }
+    let status = this.window_query("terrain", "TerrainLodStatus", #{});
+    if status == () { return; }
+    this.done = true;
     let main = view_of(status.camera_cover, params.camera_raw, params.source_raw);
     let other = view_of(status.camera_cover, params.other_camera_raw, params.source_raw);
     let physical_count = 0;
     let physical_ready = true;
-    for contact in status.contacts {
-        if contact.source == params.source_raw {
-            physical_count += 1;
-            physical_ready = physical_ready && contact.ready && contact.resolution > 1
-                && contact.min_wavelength_m > 0.0;
-        }
+    for tile in query("TerrainContacts", #{}).tiles {
+        physical_count += 1;
+        physical_ready = physical_ready && tile.ready && tile.resolution > 1 && tile.min_wavelength_m > 0.0;
     }
     let checks = [
         t_true(main != (), "main output has its exact camera/source demand"),

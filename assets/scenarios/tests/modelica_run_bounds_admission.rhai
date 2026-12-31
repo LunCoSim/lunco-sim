@@ -1,5 +1,4 @@
-// Production bounds admission regression. Attach through RunScenarioAsset to
-// a loaded scene root in an owned UI-capable Modelica host.
+// Run bounds that no solver can use are refused before a run starts.
 import "lunco://scripting/tools/modelica_editor" as modelica_editor;
 
 fn simulation_dependencies(me, params) {

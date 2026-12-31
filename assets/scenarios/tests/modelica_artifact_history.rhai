@@ -1,3 +1,4 @@
+const TEST_NOT_RUN = "needs two sessions: one saves runs in a Twin, the next restores them";
 // Run in two fresh owned sessions with a prepared, active Twin. Seed uses
 // an API-authored entry scene; restore reopens the saved Twin. Parameters:
 // mode, plus seed_id, seed_cid and corrupt_id for restore. Inspect ListRuns

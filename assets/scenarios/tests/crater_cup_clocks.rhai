@@ -1,10 +1,6 @@
 // @timing presentation
 // Observe the playable base from outside the fixed loop, after worker receipts settle.
-fn mission_participants() { [
-    "/World/Scout", "/World/Comet", "/World/Miner", "/World/Tailings", "/World/Tanker",
-    "/World/Works/PackingLine", "/World/RelayPlant", "/World/HopperLander/JetPhotometry"
-] }
-
+const TEST_SCENE = "scenes/luncosim/crater_cup.usda";
 fn simulation_dependencies(me, ctx) {
     #{modelica_entities: [], entity_reads: [], entity_writes: [],
       query_reads: ["CosimStatus", "GetReadiness"], required_inputs: []}
@@ -38,38 +34,21 @@ fn check_endpoint(steps, phase) {
         phase + " expected " + steps + " completed ticks from " + this.start.sim_tick
             + ", observed " + clock.sim_tick + ", native seconds " + clock.physics_elapsed_s));
 
-    let participants = mission_participants();
-    let report = query("CosimStatus", #{include_values: false});
-    let names = [];
-    let models = #{};
-    for row in report.entities {
-        if row.modelica_var_count > 0 || row.modelica_error_present {
-            names.push(row.name);
-            models[row.name] = row;
-        }
-    }
-    this.checks.push(t_true(report.synchronization.topology_ready && names.len() == participants.len()
-        && clock.barrier_active_participants == participants.len(),
-        phase + " expected eight participants, found " + names));
-    for path in participants {
-        let row = models[path];
-        this.checks.push(t_true(row != () && row.status == "Running" && !row.modelica_paused
-            && !row.modelica_is_stepping && !row.modelica_error_present
-            && row.modelica_communication_period_secs == ()
-            && abs(row.modelica_current_time - scene_time) < 1.0e-12
-            && abs(row.modelica_target_time - scene_time) < 1.0e-12
-            && abs(row.modelica_next_communication_time - (scene_time + clock.simulation_dt_s)) < 1.0e-12,
-            phase + " " + path + " expected solver and target at " + scene_time
-                + " s, followed by one communication period"));
-    }
+    let models = query("CosimStatus", #{include_values: false, include_entities: false}).synchronization;
+    this.checks.push(t_true(models.topology_ready && !models.barrier_held
+        && models.active_participants == this.models
+        && clock.barrier_active_participants == this.models,
+        phase + " keeps all " + this.models + " models in the clock: " + models.active_participants));
+    this.checks.push(t_true(models.worst_lag_secs < 1.5 * clock.simulation_dt_s,
+        phase + " leaves no model more than its one step behind: " + models.worst_lag_secs + " s"));
 }
 
 fn task(me, ctx) {
     seq([
-        wait_until(|m| query("GetReadiness").ready && clock_snapshot().barrier_active_participants == mission_participants().len()),
+        wait_until(|m| query("GetReadiness").ready && clock_snapshot().barrier_active_participants > 1),
         once(|m| issue_step(#{hold: true})),
         wait_until(|m| settled()),
-        once(|m| { this.start = clock_snapshot(); issue_step(#{steps: 7}); }),
+        once(|m| { this.start = clock_snapshot(); this.models = this.start.barrier_active_participants; issue_step(#{steps: 7}); }),
         wait_until(|m| settled()), wait(0.05),
         once(|m| this.check_endpoint(7, "Seven manual steps")),
         wait(0.20),

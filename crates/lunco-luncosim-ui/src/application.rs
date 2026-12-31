@@ -1955,6 +1955,10 @@ fn build_split_window_app(
     app.world_mut()
         .resource_mut::<lunco_api::ApiQueryRegistry>()
         .register(lunco_api::queries::ReadExposuresProvider);
+    // The cameras a user looks through, a supplied avatar's included, are here.
+    app.world_mut()
+        .resource_mut::<lunco_api::ApiQueryRegistry>()
+        .register(lunco_usd_sim_cosim_api::SceneCameraAuditProvider);
     // Terrain tiles stream from the surface the simulation built; the
     // application's status, environment and horizon projections run here.
     lunco_luncosim_presentation::register(&mut app);

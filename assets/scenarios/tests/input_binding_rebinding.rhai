@@ -1,7 +1,6 @@
 // @timing presentation
 const TEST_KIND = "editor";
 // `input_binding` and `input_hint` follow a rebinding made in the window.
-// Run it in the GUI with `RunScenarioAsset`.
 fn simulation_dependencies(me, ctx) {
     #{modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: [], required_inputs: []}
 }

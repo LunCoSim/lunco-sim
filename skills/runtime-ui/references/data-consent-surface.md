@@ -27,8 +27,8 @@ downloads. The pipeline is in
 
 ## Verify
 
-1. `assets/scripting/tests/test_download_policies.rhai` and the windowed
-   `dataset_provisioning_surface.rhai` gate with a declared missing scope, including
+1. `assets/scripting/tests/test_download_policies.rhai` and the editor
+   scene `presentation_readiness/runner.usda` (`presentation_readiness.rhai`), including an
    invalid scope and request.
 2. `scripts/api/test_scene_asset_requirements.py --exercise-controls`: enter logical
    coordinates from the captured screenshots, then replay them with

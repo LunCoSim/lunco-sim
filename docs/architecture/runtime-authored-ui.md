@@ -68,7 +68,7 @@ model output. Missing, compiling, paused and failed states stay explicit.
 `assets.provision` (declared by `lunco-core-session`) turns registry and scene facts into the `startup-assets` card and
 the required-data notice. Rhai owns wording and actions; the host validates the view. The hook grants no network access:
 user actions send typed dataset commands. Dismissing a notice keeps the holds and the transport state, and a new
-requirement opens it again. Gates: `test_download_policies.rhai`, `dataset_provisioning_surface.rhai`. See
+requirement opens it again. Gates: `test_download_policies.rhai`, `presentation_readiness`. See
 [asset processing](asset-processing.md#desktop-startup-assets).
 
 ## Where to work

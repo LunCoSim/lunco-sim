@@ -1,6 +1,4 @@
-// Production command/query regression for same-name Modelica documents.
-// Attach through RunScenarioAsset to a loaded scene root in an owned UI-capable Modelica host.
-
+// Two Modelica documents with the same class name keep their own runs.
 import "lunco://scripting/tools/modelica_editor" as modelica_editor;
 
 fn simulation_dependencies(me, params) {

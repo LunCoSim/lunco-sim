@@ -9245,6 +9245,7 @@ dependencies = [
  "lunco-usd-prim-tree-ui",
  "lunco-usd-sim",
  "lunco-usd-sim-celestial",
+ "lunco-usd-sim-cosim-api",
  "lunco-usd-sim-shader",
  "lunco-usd-ui",
  "lunco-usd-viewport-runtime",

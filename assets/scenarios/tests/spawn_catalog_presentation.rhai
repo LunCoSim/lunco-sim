@@ -4,6 +4,8 @@
 //
 // The catalog is served by the window World, so the scenario requests it and
 // reads the answer on a later tick.
+const TEST_KIND = "editor";
+
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
        query_reads: [], required_inputs: [] }

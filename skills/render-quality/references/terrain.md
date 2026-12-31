@@ -56,8 +56,8 @@ stitched edges, `include_geometry: true` pages of mesh.
 - Windowless recording: `scripts/api/test_offscreen_terrain_recording.py`. If it stays armed, read `startup_blocker` and
   `camera_cover[].presentation_reason`.
 - Upload fault: `stream.mesh_transition_required_bytes` against the byte ceiling.
-- Wheels: `TerrainLodStatus.contacts` reports the physical lattice. Compare contacts with `TerrainHeight` at triangle
+- Wheels: `TerrainContacts` reports the physical lattice. Compare contacts with `TerrainHeight` at triangle
   interiors, rims and seams. It needs no visual tiles, and physics never waits for them.
 - Live digs: a consumer may reuse data only when its source key equals the change record's previous key.
 - Diagnostic overlays use the same morph law: `scripts/api/test_terrain_overlay_prepasses.py --output <dir>`.
-- Solar traversal failures: run `celestial_terrain_clock.rhai`. Do not raise quotas or invent sunlight.
+- Solar traversal failures: run the scene test `celestial_terrain_clock`. Do not raise quotas or invent sunlight.

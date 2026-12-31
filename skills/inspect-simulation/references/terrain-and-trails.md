@@ -10,7 +10,7 @@ Read `TerrainLodStatus`, not the status bar text.
   `presented_ready` describes only what is kept on screen.
 - `derived` is the visual map work: ready when `active == false`, `pending == 0` and
   `ready == total`. It does not affect simulation readiness.
-- `contacts` is the physics support. It and `camera_cover` do not prove each other. Native
+- `TerrainContacts` lists the tiles that physics holds as colliders. It and `camera_cover` do not prove each other. Native
   `Raycast` contacts prove physical support.
 - Use `include_geometry` and `mesh_entity` to examine one visual mesh.
 

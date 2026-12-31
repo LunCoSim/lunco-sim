@@ -944,27 +944,6 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
                     }
                     rows
                 });
-        let contacts = QueryState::<(Entity, &DemHeightField,
-            &crate::collider_ring::TerrainColliderRing,
-            &crate::collider_ring::ColliderTiles)>::try_new(world).map(|mut query| {
-            let mut rows = Vec::new();
-            for (terrain, field, ring, physical) in query.iter(world) {
-                for coord in physical.contact_nodes() {
-                    let collider = physical.map.get(coord).copied();
-                    rows.push(api_value!({
-                        "source": terrain.to_bits(),
-                        "depth": coord.depth, "x": coord.x, "z": coord.z,
-                        "resolution": ring.res,
-                        "min_wavelength_m": ring.physics_band.min_wavelength,
-                        "entity": collider.map(Entity::to_bits),
-                        "ready": physical.support_ready(*coord, field.0.surface_key()) && collider.is_some_and(|entity| world.get::<avian3d::prelude::Collider>(entity).is_some() && world.get::<avian3d::prelude::ColliderDisabled>(entity).is_none()),
-                    }));
-                }
-            }
-            rows.sort_by_key(|row| (row.get("source").and_then(ApiValue::as_u64),
-                row.get("x").and_then(ApiValue::as_u64), row.get("z").and_then(ApiValue::as_u64)));
-            rows
-        });
         let mut continuations: Vec<_> = continuation_query.iter(world).map(|(entity, continuation, look, visibility, ready, mesh)| {
             let source = world.get::<lunco_materials::ShaderLook>(continuation.source);
             let source_reflection = world.get::<lunco_materials::ShaderLookSourceInterface>(continuation.source);
@@ -1108,13 +1087,67 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
                 .filter(|entity| world.get::<bevy::camera::Camera>(*entity).is_some_and(|camera| camera.is_active))
                 .map(|entity| entity.to_bits()),
             "visual_foci": visual_foci,
-            "contacts": contacts,
             "camera_cover": camera_cover,
             "continuations": continuations,
             "shadow_meshes": shadow_meshes,
             "shadow_caches": shadow_caches,
             "tiles": tiles,
         })))
+    }
+}
+
+/// `TerrainContacts` — the terrain tiles that physics holds as colliders.
+///
+/// `tiles` has one row for each tile a body needs: the `terrain` it belongs to,
+/// its `depth`, `x` and `z` in the terrain's quadtree, its lattice `resolution`,
+/// the shortest surface wave it keeps, and `ready` when its collider is current
+/// and enabled. The simulation answers this; `TerrainLodStatus` describes only
+/// what the window draws.
+pub struct TerrainContactsProvider;
+
+impl ApiQueryProvider for TerrainContactsProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
+    fn name(&self) -> &'static str {
+        "TerrainContacts"
+    }
+
+    fn execute(&self, world: &World, _params: &ApiValue) -> ApiQueryResult {
+        let mut rows = Vec::new();
+        if let Some(mut terrains) = QueryState::<(
+            &DemHeightField,
+            &crate::collider_ring::TerrainColliderRing,
+            &crate::collider_ring::ColliderTiles,
+            Option<&lunco_core::GlobalEntityId>,
+        )>::try_new(world)
+        {
+            for (field, ring, physical, id) in terrains.iter(world) {
+                for coord in physical.contact_nodes() {
+                    let enabled = physical.map.get(coord).is_some_and(|entity| {
+                        world.get::<avian3d::prelude::Collider>(*entity).is_some()
+                            && world
+                                .get::<avian3d::prelude::ColliderDisabled>(*entity)
+                                .is_none()
+                    });
+                    rows.push((
+                        (id.map(|id| id.get()), coord.depth, coord.x, coord.z),
+                        api_value!({
+                            "terrain": id.map(|id| id.get()),
+                            "depth": coord.depth, "x": coord.x, "z": coord.z,
+                            "resolution": ring.res,
+                            "min_wavelength_m": ring.physics_band.min_wavelength,
+                            "ready": enabled
+                                && physical.support_ready(*coord, field.0.surface_key()),
+                        }),
+                    ));
+                }
+            }
+        }
+        rows.sort_by_key(|(key, _)| *key);
+        let tiles: Vec<_> = rows.into_iter().map(|(_, row)| row).collect();
+        Ok(Some(api_value!({ "tiles": tiles })))
     }
 }
 
@@ -1128,6 +1161,7 @@ pub fn register_terrain_queries(app: &mut App) {
     reg.register(TerrainHeightsProvider);
     reg.register(TerrainFieldProvider);
     reg.register(TerrainRaycastProvider);
+    reg.register(TerrainContactsProvider);
 }
 
 #[cfg(test)]

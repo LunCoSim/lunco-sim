@@ -1,8 +1,8 @@
-// The API caller supplies the exact authored DescentGuidance source snapshot.
+// The control law of the bundled DescentGuidance model, driven through its inputs.
 import "lunco://scripting/tools/modelica_editor" as editor;
 fn simulation_dependencies(me, ctx) {
     #{modelica_entities: [], entity_reads: [], entity_writes: [],
-      query_reads: ["CompileStatus", "SnapshotVariables"], required_inputs: []}
+      query_reads: ["CompileStatus", "SnapshotVariables", "ListOpenDocuments", "GetDocumentSource"], required_inputs: []}
 }
 fn finish(state, failures) {
     state.done = true;
@@ -11,18 +11,29 @@ fn finish(state, failures) {
     state
 }
 fn on_start(me, ctx) {
-    this = #{done: false, ticks: 0, phase: "prepare", doc: (), checks: []};
-    if ctx.source == () || ctx.source_uri != "lunco://models/DescentGuidance.mo" {
-        this = finish(this, ["the authored DescentGuidance source snapshot is required"]); return;
+    this = #{done: false, ticks: 0, phase: "open", doc: (), checks: []};
+    let opened = cmd("OpenFile", #{path: "lunco://models/DescentGuidance.mo"});
+    if opened == () || opened.ok != true { this = finish(this, ["OpenFile failed: " + opened]); }
+}
+// The bundled file is read-only, so the inputs are set on a scratch copy of it.
+fn copy_source(state) {
+    for entry in query("ListOpenDocuments", #{}).open_documents {
+        if entry.title != "DescentGuidance" { continue; }
+        let source = query("GetDocumentSource", #{doc_id: entry.doc_id});
+        if source == () || source.ok == false { return state; }
+        let created = editor::new_scratch(source.source, "Controller input contract");
+        if created.ok != true { return finish(state, ["source admission failed"]); }
+        state.doc = created.doc_id;
+        state.phase = "prepare";
+        return state;
     }
-    let created = editor::new_scratch(ctx.source, "Controller input contract");
-    if created.ok != true { this = finish(this, ["source admission failed"]); return; }
-    this.doc = created.doc_id;
+    state
 }
 fn on_tick(me, ctx) {
     if this.done { return; }
     this.ticks += 1;
     if this.ticks > 6000 { this = finish(this, ["controller input check timed out at " + this.phase]); return; }
+    if this.phase == "open" { this = copy_source(this); return; }
     let status = query("CompileStatus", #{doc_id: this.doc});
     if status.state == "error" { this = finish(this, ["compile failed: " + status.to_string()]); return; }
     if this.phase == "prepare" {

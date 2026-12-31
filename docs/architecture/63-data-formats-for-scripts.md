@@ -110,11 +110,6 @@ The tiles use no colliders and leave the scene document unchanged.
 `assets/scenes/tests/file_formats/` reads good and malformed GeoJSON, CSV and
 JSONL files and checks the conversions against reference values.
 
-For the heatmap, open the same Twin in a window with `OpenTwinAsset` using
-`lunco://scenes/tests/file_formats/twin.toml`. Once ready, run
-`RunScenarioAsset` with `source_asset` set to
-`lunco://scenarios/tests/field_heatmap.rhai`, `owner_twin_id` from
-`InspectWorkbench.twin_id`, `target` from `find_path("/FileFormats")` and
-`reload_policy` set to `"restart"`. Look for `FIELD HEATMAP: PASS`. The test
+The editor scene `file_formats/heatmap.usda` tests the heatmap. It
 reads the field boundary, checks live geometry, materials and legend, then
 replaces and clears the group.

@@ -20,6 +20,12 @@
 
 set -uo pipefail
 
+# The name of a scene is its file name without `.usda` or `.usdc`.
+scene_name() {
+    local name="${1##*/}"
+    printf '%s' "${name%.usd[ac]}"
+}
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT" || exit 1
 # shellcheck source=python_interpreter.sh
@@ -124,7 +130,7 @@ SCENES=()
 while IFS=$'\t' read -r kind scene missing; do
     [[ "$kind" == "graphics" && -n "${scene:-}" ]] || continue
     if [[ -n "$missing" ]]; then
-        echo "==> SKIP $(basename "$scene" .usda) — needs $missing"
+        echo "==> SKIP $(scene_name "$scene") — needs $missing"
         continue
     fi
     SCENES+=("$scene")
@@ -133,7 +139,7 @@ if [[ -n "$FILTER" ]]; then
     filtered=()
     for scene in "${SCENES[@]}"; do
         if ((EXACT)); then
-            [[ "$(basename "$scene" .usda)" == "$FILTER" || "$scene" == "$FILTER" ]] && filtered+=("$scene")
+            [[ "$(scene_name "$scene")" == "$FILTER" || "$scene" == "$FILTER" ]] && filtered+=("$scene")
         else
             [[ "$scene" == *"$FILTER"* ]] && filtered+=("$scene")
         fi
@@ -162,7 +168,7 @@ take() {
     local scene="$1" output="$2" log="$3"
     shift 3
     local length=(--record-frames "$RENDER_FRAMES")
-    ends_its_take "$(basename "$scene" .usda)" && length=()
+    ends_its_take "$(scene_name "$scene")" && length=()
     mkdir -p "$output"
     LUNCOSIM_CONFIG="$REPO_ROOT/$LOG_DIR/config-$(basename "$output")" \
         timeout --kill-after=10 "$RENDER_TIMEOUT" "$@" \
@@ -179,7 +185,7 @@ ends_its_take() {
 }
 
 for scene in "${SCENES[@]}"; do
-    name="$(basename "$scene" .usda)"
+    name="$(scene_name "$scene")"
     output="$RENDER_ROOT/${name}-${RUN_ID}"
     log="$LOG_DIR/${name}.render.log"
 
@@ -410,7 +416,7 @@ for scene in "${SCENES[@]}"; do
         # Keep the material resident while crossing the horizon and changing
         # the authored angle; an initial frame alone cannot exercise coalescing.
         if ! "$PYTHON" scripts/api/test_sun_material_precision.py \
-            --port "$RENDER_API_PORT" --scene "$REPO_ROOT/assets/scenes/tests/${name}.usda" \
+            --port "$RENDER_API_PORT" --scene "$REPO_ROOT/assets/$scene" \
             --output "$output/transitions" >"$output/transitions.log" 2>&1; then
             reason="live Sun material GPU transitions failed; see $output/transitions.log"
         fi

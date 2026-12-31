@@ -1,5 +1,8 @@
-// Attach to the mounted fixture with RunScenarioAsset and params: #{ doc_id: owning_document }.
-const ROOT = "/ModelicaRuntimeContracts";
+// A curve view needs a mounted owner, and an edit without one is refused.
+const TEST_KIND = "editor";
+const ROOT = "/RouteViewAdmission";
+
+import "lunco://scripting/tools/waypoint_editor" as waypoint_editor;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
@@ -13,7 +16,7 @@ fn finish(state, checks) {
 }
 
 fn on_start(me, ctx) {
-    this = #{done:false, phase:0, ticks:0, doc:ctx.doc_id, waiting_for:"mounted route owner"};
+    this = #{done:false, phase:0, ticks:0, doc:query("QueryUsdPrim", #{path:ROOT}).doc_id, waiting_for:"mounted route owner"};
     if this.doc == () {
         this = finish(this, [t_true(false, "route admission requires the mounted document ID")]);
     }
@@ -47,8 +50,9 @@ fn on_tick(me, ctx) {
         this.phase = 2;
         return;
     }
-    let view = query("InspectUsdCurveView", #{ doc_id: this.doc, entity_id: this.curve });
-    if view == () || view.ok == false || view.state == "failed" {
+    let view = this.window_query("curve", "InspectUsdCurveView", #{ doc_id: this.doc, entity_id: this.curve });
+    if view == () { return; }
+    if view.ok == false || view.state == "failed" {
         this = finish(this, [t_true(false, "curve publication failed: " + view.to_string())]); return;
     }
     this.waiting_for = "curve publication " + view.to_string();

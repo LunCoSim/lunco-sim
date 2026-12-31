@@ -1,4 +1,5 @@
 // @timing presentation
+const TEST_SCENE = "scenes/luncosim/crater_cup.usda";
 const COMET = "/World/Comet";
 
 fn simulation_dependencies(me, ctx) {
