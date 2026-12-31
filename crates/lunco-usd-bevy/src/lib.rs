@@ -1601,7 +1601,7 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
                 authored: if invisible {
                     Visibility::Hidden
                 } else {
-                    Visibility::Inherited
+                    Visibility::Visible
                 },
                 animated: attr_has_time_samples(reader, &sdf_path, "visibility"),
                 failure: None,
@@ -3833,7 +3833,7 @@ fn refresh_visibility(
                     {
                         Visibility::Hidden
                     } else {
-                        Visibility::Inherited
+                        Visibility::Visible
                     };
                     let Some(mut state) = target.get_mut::<UsdVisualVisibility>() else {
                         continue;
