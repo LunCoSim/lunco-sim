@@ -135,7 +135,9 @@ USD; keep the current open/closed state in the scenario or actuator owner.
 Use joint input ports for continuously simulated hinges and sliders.
 For discrete placement of an already admitted object, `TransformEntity`
 with interactive intent uses the same active-frame pose and BigSpace/Avian
-bridge as the editor, without journaling a USD opinion. Both intents share
+bridge as the editor, without journaling a USD opinion. The window draws the
+movement between two poses, in step with the rigid bodies; `cut: true` makes a
+jump instead, for a camera cut or a teleport. Both intents share
 one validated f64 parent-local pose; a rejected pose never reaches the journal. The fixed bridge
 updates physical descendant poses from their changed hierarchy; it does not
 recreate their colliders. Use `SetColliderEnabled` only for an existing native

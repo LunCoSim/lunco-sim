@@ -4865,6 +4865,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `translation` | `[f64 ; 3]` |  Target translation in the active physics frame. |
 | `rotation` | `[f64 ; 4]` |  Target orientation in the active physics frame, `[x, y, z, w]`. |
 | `intent` | `EditIntent` |  Interactive (default) changes only the live pose; Persistent authors the accepted pose. |
+| `cut` | `bool` |  The entity jumps to this pose, as at a camera cut: no movement from the old pose is drawn. |
 
 #### `UpdateBodyDrag`
 

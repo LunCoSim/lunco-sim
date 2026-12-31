@@ -44,6 +44,7 @@ impl Plugin for UsdCameraPlugin {
             .init_resource::<lunco_core::SceneMountState>()
             .init_resource::<camera_switch::ViewportCameraSelection>()
             .init_resource::<camera_switch::CameraSelectionStatus>()
+            .init_resource::<camera_switch::WaitingCameraActivation>()
             .init_resource::<camera_switch::CameraContractStatus>()
             .init_resource::<camera_switch::StandalonePresentationState>()
             .init_resource::<camera_switch::StandalonePresentationSettings>()
@@ -53,6 +54,11 @@ impl Plugin for UsdCameraPlugin {
             .register_type::<camera_aim::CameraAim>()
             .configure_sets(Update, UsdCameraProjectionSet)
             .add_observer(camera_switch::on_activate_camera)
+            .add_systems(
+                bevy::app::RunFixedMainLoop,
+                camera_switch::activate_posed_camera
+                    .in_set(bevy::app::RunFixedMainLoopSystems::AfterFixedMainLoop),
+            )
             .add_observer(camera_switch::on_request_local_avatar_view)
             .add_observer(camera_path::queue_camera_path_candidate)
             .add_observer(camera_switch::cycle_active_camera)
@@ -75,7 +81,11 @@ impl Plugin for UsdCameraPlugin {
                         .after(camera_switch::reconcile_scene_viewport)
                         .run_if(camera_switch::camera_selection_status_changed)
                         // A World whose selection the window presents keeps it.
-                        .run_if(bevy::ecs::schedule::common_conditions::not(bevy::ecs::schedule::common_conditions::resource_exists::<camera_switch::CameraSelectionPresented>)),
+                        .run_if(bevy::ecs::schedule::common_conditions::not(
+                            bevy::ecs::schedule::common_conditions::resource_exists::<
+                                camera_switch::CameraSelectionPresented,
+                            >,
+                        )),
                 ),
             )
             .add_systems(
