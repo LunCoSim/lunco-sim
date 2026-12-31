@@ -301,7 +301,7 @@ mod native {
                         if n.is_multiple_of(500) || n == total {
                             eprintln!("  parsed {n} / {total}");
                         }
-                        let source = fs::read_to_string(path)
+                        let source = lunco_storage::read_text_file_sync(path)
                             .map_err(|error| format!("{uri}: source read failed: {error}"))?;
                         parser
                             .parse(uri.clone(), source)
