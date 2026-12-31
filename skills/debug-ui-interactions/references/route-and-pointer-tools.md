@@ -43,8 +43,7 @@ Contract: [scene pointer](../../../docs/architecture/rhai-integration.md#scene-p
 per leg. The separate mesh stays hidden; the terrain shader paints the line. During an edit the displayed line stays:
 check `displayed_surface_binding_count` and `surface_texture`.
 
-`route_surface_annotation.rhai` checks publication, long routes and missing coverage. Run it with `RunScenarioAsset`
-and its explicit `view_owner`. Its terrain must cover a 40 m circle around the first waypoint and a leg that ends
+The editor scene `route_surface_annotation` checks publication, long routes and missing coverage. Its terrain must cover a 40 m circle around the first waypoint and a leg that ends
 300 m away along +X/+Z.
 
 ## Gates

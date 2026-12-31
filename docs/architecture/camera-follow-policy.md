@@ -58,7 +58,8 @@ diagnostic until the next valid answer. Read it with `RuntimeDiagnostics`.
 - Too much requested terrain is refused and reported.
 
 Gates: the scenes `follow_camera_vehicle_overlap`, `follow_camera_default_near` (no authored near plane) and
-`follow_camera_large_near` (a near plane of 1 m), `camera_rebase_terrain`, and `scripts/api/test_camera_terrain_follow.py`. Ridges, steep slopes and near-plane clearance still
+`follow_camera_large_near` (a near plane of 1 m), `camera_rebase_terrain`, and the scenarios
+`camera_terrain_follow`, `camera_rapid_terrain_motion` and `camera_terrain_policy`. Ridges, steep slopes and near-plane clearance still
 need a look at real pictures.
 
 ## Orbiting subjects

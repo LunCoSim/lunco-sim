@@ -1,14 +1,14 @@
-// Attach through RunScenarioAsset to a settled celestial DEM scene with a
-// wired environment probe, passing its stable probe_id in params.
+// The sun crosses more than a lunar day over a terrain while physics keeps its own time.
+const PROBE = "/TerrainSolarVisibility/Power/Panel/Environment";
 const DURATION_S = 40.0;
 
 fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [], entity_reads: [ctx.probe_id], entity_writes: [],
+    #{ modelica_entities: [], entity_reads: [find_path(PROBE)], entity_writes: [],
        query_reads: [], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
-    this.probe = ctx.probe_id;
+    this.probe = find_path(PROBE);
     this.started = false;
     this.done = false;
     this.samples = 0;

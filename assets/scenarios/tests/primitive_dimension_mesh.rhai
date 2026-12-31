@@ -1,10 +1,8 @@
-// Attach through RunScenarioAsset to the settled replacement fixture in a
-// windowed or --offscreen session: render geometry exists only where
-// UsdVisualPlugin is installed.
 // A live primitive dimension edit replaces only the edited prim's mesh, keeps
 // its entity, and leaves an equal neighbour on its shared mesh. A nonpositive
 // size is reported by the projector and leaves that prim with no fallback
 // geometry; nothing else changes.
+const TEST_KIND = "render-contract";
 const ROOT = "/World/PrimitiveDimensionMesh";
 const EDITED = "/World/PrimitiveDimensionMesh/Edited";
 const NEIGHBOUR = "/World/PrimitiveDimensionMesh/Neighbour";

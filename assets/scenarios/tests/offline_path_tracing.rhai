@@ -1,4 +1,5 @@
 // @timing presentation
+const TEST_NOT_RUN = "needs a recording with the path tracer, started with a frame and sample count";
 //! Native render/capture gate. Run on a compatible standard-material scene.
 //! Parameters: output_dir, frames, samples, camera_path.
 const TEST_KIND = "graphics";

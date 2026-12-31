@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    defaultPrim = "PhysicalRoverControls"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+def Xform "PhysicalRoverControls" (
+    prepend references = @lunco://scenes/tests/physical_rover_controls.usda@</PhysicalRoverControls>
+)
+{
+    over "Scenario"
+    {
+        over "ControlsTest"
+        {
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/physical_input_stream_capture.rhai@
+        }
+    }
+}

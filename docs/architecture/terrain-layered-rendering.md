@@ -591,8 +591,7 @@ refinement without changing the sampled terrain, fresh ray, work budgets or
 unavailable-data behavior. The population generator and enclosure share their
 rim-ratio and per-cell count constants.
 
-`scenarios/tests/celestial_terrain_clock.rhai` attaches to a settled celestial DEM
-through `RunScenarioAsset`, with the wired environment probe's `probe_id`. Its
+The scene test `celestial_terrain_clock` runs on a celestial DEM. Its
 40-second fixed-step window at 100,000× covers more than forty celestial days and
 checks every demanded solar sample, physical elapsed time and transport rate.
 

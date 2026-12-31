@@ -1,0 +1,36 @@
+#usda 1.0
+(
+    defaultPrim = "RouteViewAdmission"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+def Xform "RouteViewAdmission"
+{
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 1
+    }
+    def Camera "Avatar" (
+        prepend apiSchemas = ["LunCoCameraAPI", "LunCoAvatarAPI"]
+    )
+    {
+        uniform bool lunco:avatar = true
+        double3 lunco:cameraLookAt = (0, 1, 0)
+        double3 xformOp:translate = (0, 4, 12)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def "Controls" (
+            prepend references = @lunco://vessels/control_profiles.usda@</AvatarControls>
+        )
+        {
+        }
+    }
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/route_view_admission.rhai@
+        uniform bool lunco:program:realtimeSafe = false
+    }
+}

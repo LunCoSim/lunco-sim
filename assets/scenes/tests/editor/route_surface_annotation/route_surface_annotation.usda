@@ -1,0 +1,49 @@
+#usda 1.0
+(
+    defaultPrim = "CameraFlatTerrain"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+def Xform "CameraFlatTerrain" (
+    prepend references = @lunco://scenes/tests/camera_flat_terrain.usda@</CameraFlatTerrain>
+)
+{
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/route_surface_annotation.rhai@
+        uniform bool lunco:program:realtimeSafe = false
+    }
+    def Xform "Subject" (
+        prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+    )
+    {
+        double3 xformOp:translate = (5, -1916.4, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel programs = </CameraFlatTerrain/Route/Program>
+    }
+    def Scope "Route" (
+        prepend references = @lunco://scenes/base/route_plan_lifecycle.usda@</Route>
+    )
+    {
+        over "Program"
+        {
+            rel inputs:subject = </CameraFlatTerrain/Subject>
+        }
+        over "P0"
+        {
+            double3 xformOp:translate = (100, -1917.9, 0)
+        }
+        over "P1"
+        {
+            double3 xformOp:translate = (110, -1917.9, -10)
+        }
+        over "P2"
+        {
+            double3 xformOp:translate = (120, -1917.9, 10)
+        }
+    }
+}

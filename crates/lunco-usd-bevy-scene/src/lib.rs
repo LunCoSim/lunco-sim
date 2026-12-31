@@ -283,6 +283,30 @@ pub struct UsdAnimationSampleSet;
 #[derive(Component, Debug, Clone, Copy)]
 pub struct UsdVisualMeshTarget(pub Entity);
 
+/// Marker: native USD composition reports a `!resetXformStack!`
+/// sentinel, so UsdGeomXformable defines its local-to-world as its OWN op stack
+/// alone — the ancestor chain is not part of it.
+///
+/// Composition of the prim's local transform already honours the sentinel
+/// ([`lunco_usd_bevy_stage::local_transform_at`]); the marker is what carries that fact into the
+/// ECS, where "world" is an accumulated `GlobalTransform` and the only way to
+/// ignore ancestors is to stop being their descendant.
+/// The visual projection does the reparent.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct UsdResetXformStack;
+
+/// The projection expressed this resetting prim in the world frame of its stage.
+///
+/// A reset prim may already be directly under the stage root, so its parent alone
+/// cannot tell "already corrected" from "still carrying the root's authored
+/// transform".
+#[derive(Component, Debug, Clone, Copy)]
+pub struct UsdResetXformStackApplied {
+    /// The parent to return to when the prim stops resetting its stack.
+    pub authored_parent: Entity,
+}
+
 /// Primitive geometry basis that this entity's `Transform` includes.
 ///
 /// The visual projection composes the `axis` rotation into the pose of a

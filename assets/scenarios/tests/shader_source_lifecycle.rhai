@@ -1,5 +1,5 @@
-// Run on a celestial DEM scene through the production scenario API.
-const TEST_KIND = "graphics";
+// Reloading the shader of the terrain around the drawn tiles keeps that terrain drawn.
+const TEST_KIND = "render-contract";
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
@@ -22,7 +22,7 @@ fn finish(state, failures) {
 fn on_start(me, ctx) {
     this.done = false;
     this.elapsed = 0.0;
-    this.phase = "ready";
+    this.phase = "waiting for the one terrain continuation";
     this.samples = 0;
     this.failures = [];
 }
@@ -34,11 +34,10 @@ fn on_tick(me, ctx) {
         this = finish(this, ["shader source lifecycle timed out in " + this.phase]); return;
     }
     let status = query("TerrainLodStatus", #{});
-    if status == () || status.continuations == () || status.continuations.len() != 1 {
-        this = finish(this, ["the scene must expose one terrain continuation"]); return;
-    }
+    // The terrain around the tiles appears some time after the scene opens.
+    if status == () || status.continuations == () || status.continuations.len() != 1 { return; }
     let collar = status.continuations[0];
-    if this.phase == "ready" {
+    if this.phase == "waiting for the one terrain continuation" {
         if !collar.source_reflected || collar.source_valid != true || collar.hidden || !collar.ready {
             return;
         }

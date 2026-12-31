@@ -1,4 +1,4 @@
-// Attach to an owned production host through RunScenarioAsset after readiness.
+// The parse of an edited source ends with a result or with a diagnostic.
 import "lunco://scripting/tools/modelica_editor" as editor;
 
 fn simulation_dependencies(me, params) {

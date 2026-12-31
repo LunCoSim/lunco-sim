@@ -1,5 +1,5 @@
 // @timing presentation
-// RunScenarioAsset with the mounted file_formats Twin owner and /FileFormats as target.
+// A GeoJSON field becomes coloured cells in the scene, with its legend.
 import "lunco://scripting/lib/geojson.rhai" as geojson;
 import "lunco://scripting/lib/field_heatmap.rhai" as heat;
 const TEST_KIND = "editor";

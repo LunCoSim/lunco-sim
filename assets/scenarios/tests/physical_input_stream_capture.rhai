@@ -1,8 +1,8 @@
 // Headful production acceptance for physical keyboard input admission.
-// Run on physical_rover_controls.usda with RunScenarioAsset so the configured
-// key follows InjectWindowInput -> Bevy input mapping -> vessel controller ->
+// The configured key follows InjectWindowInput -> Bevy input mapping -> vessel controller ->
 // the bounded fixed-tick SessionInputStream.
 
+const TEST_KIND = "editor";
 const AVATAR_PATH = "/PhysicalRoverControls/Avatar";
 const TARGET_PATH = "/PhysicalRoverControls/SkidPhysical";
 

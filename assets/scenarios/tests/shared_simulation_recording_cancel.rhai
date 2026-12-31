@@ -1,5 +1,6 @@
 // @timing presentation
-// Run against the mesh-free modelica_initialization_network fixture.
+// The scene has no mesh, so an armed recording waits for something to draw.
+const TEST_KIND = "editor";
 fn on_start(me, ctx) {
     this.failures = [];
     this.observations = 0;

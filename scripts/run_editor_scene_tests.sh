@@ -6,6 +6,12 @@
 
 set -uo pipefail
 
+# The name of a scene is its file name without `.usda` or `.usdc`.
+scene_name() {
+    local name="${1##*/}"
+    printf '%s' "${name%.usd[ac]}"
+}
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT" || exit 1
 # shellcheck source=python_interpreter.sh
@@ -85,7 +91,7 @@ SCENES=()
 while IFS=$'\t' read -r kind scene missing; do
     [[ "$kind" == "editor" && -n "${scene:-}" ]] || continue
     if [[ -n "$missing" ]]; then
-        echo "==> SKIP $(basename "$scene" .usda) — needs $missing"
+        echo "==> SKIP $(scene_name "$scene") — needs $missing"
         continue
     fi
     SCENES+=("$scene")
@@ -95,7 +101,13 @@ done <<< "$LIST_OUTPUT"
 # It acts as a user of an unchanged scene, so it runs alone in real time.
 while IFS=: read -r script line; do
     scene="${line#*\"}"
-    SCENES+=("${scene%%\"*}|${script#assets/}")
+    scene="${scene%%\"*}"
+    # The verdict of the scene's own test would pass for the scenario's.
+    if grep -Fq $'\t'"$scene" <<< "$LIST_OUTPUT"; then
+        echo "editor scene gate: $script names $scene, which has a test of its own" >&2
+        exit 2
+    fi
+    SCENES+=("$scene|${script#assets/}")
 done < <(grep -HE '^const TEST_SCENE = "' assets/scenarios/tests/*.rhai)
 
 if [[ -n "$FILTER" ]]; then
@@ -103,7 +115,7 @@ if [[ -n "$FILTER" ]]; then
     for scene in "${SCENES[@]}"; do
         if ((EXACT)); then
             name="${scene##*|}"
-            name="${name%.usda}"
+            name="${name%.usd[ac]}"
             [[ "$(basename "$name" .rhai)" == "$FILTER" || "$scene" == "$FILTER" ]] && filtered+=("$scene")
         else
             [[ "$scene" == *"$FILTER"* ]] && filtered+=("$scene")
@@ -140,7 +152,7 @@ run_scene() {
     local attach=()
     # Many scenes share a file name, so the log is named by the scene path.
     name="${scene#scenes/tests/}"
-    name="${name%.usda}"
+    name="${name%.usd[ac]}"
     if [[ "$1" == *"|"* ]]; then
         name="$(basename "${1##*|}" .rhai)"
         attach=(--scenario "lunco://${1##*|}" --rate 1)

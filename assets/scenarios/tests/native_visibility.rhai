@@ -1,4 +1,4 @@
-// Attach through RunScenarioAsset to the settled replacement fixture.
+const TEST_KIND = "render-contract";
 const ROOT = "/World/NativeVisibility";
 fn simulation_dependencies(me, ctx) {
     #{modelica_entities: [], entity_reads: [], entity_writes: [],

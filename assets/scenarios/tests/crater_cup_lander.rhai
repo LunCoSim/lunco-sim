@@ -1,4 +1,5 @@
 // @timing presentation
+const TEST_SCENE = "scenes/luncosim/crater_cup.usda";
 const LANDER = "/World/HopperLander";
 const PLANT = "/World/RelayPlant";
 

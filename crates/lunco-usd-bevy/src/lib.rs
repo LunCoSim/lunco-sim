@@ -67,12 +67,13 @@ use lunco_usd_bevy_mesh::{
 };
 use lunco_usd_bevy_scene::{
     AuthoredPlaceholder, GlbPlaceholder, PlaceholderAssetUri, UsdAnimated, UsdPointInstance,
-    UsdPointInstancer, UsdPoseGeometryBasis, UsdPreviewOnly, UsdPrimPath, UsdSceneAwaitingStage,
-    UsdSceneChangeBatch, UsdSceneGeometryPending, UsdScenePlugin, UsdSceneProjected,
-    UsdSceneProjectionFailed, UsdSceneProjectionQueued, UsdSceneRoot, UsdSceneSyncSet,
-    UsdSurfaceDependencies, UsdVisualMeshTarget, UsdVisualProjectionSet, UsdVisualVisibility,
-    is_preview_only, primitive_frame_is_shared, read_geometry_orientation, read_primitive_axis,
-    read_shape_dims, scene_root_ancestor, usd_axis_to_quat,
+    UsdPointInstancer, UsdPoseGeometryBasis, UsdPreviewOnly, UsdPrimPath, UsdResetXformStack,
+    UsdResetXformStackApplied, UsdSceneAwaitingStage, UsdSceneChangeBatch, UsdSceneGeometryPending,
+    UsdScenePlugin, UsdSceneProjected, UsdSceneProjectionFailed, UsdSceneProjectionQueued,
+    UsdSceneRoot, UsdSceneSyncSet, UsdSurfaceDependencies, UsdVisualMeshTarget,
+    UsdVisualProjectionSet, UsdVisualVisibility, is_preview_only, primitive_frame_is_shared,
+    read_geometry_orientation, read_primitive_axis, read_shape_dims, scene_root_ancestor,
+    usd_axis_to_quat,
 };
 use lunco_usd_bevy_stage::read::{
     attr_has_time_samples, read_authored_bool_strict, read_primvar_f32_strict,
@@ -379,19 +380,6 @@ enum PendingUsdMeshBuild {
 /// handle is an entity-specific edit and must not be replaced by prototype sync.
 #[derive(Component)]
 struct PointInstanceMeshBinding(AssetId<Mesh>);
-
-/// Marker: native USD composition reports a `!resetXformStack!`
-/// sentinel, so UsdGeomXformable defines its local-to-world as its OWN op stack
-/// alone — the ancestor chain is not part of it.
-///
-/// Composition of the prim's local transform already honours the sentinel
-/// ([`local_transform_at`]); the marker is what carries that fact into the
-/// ECS, where "world" is an accumulated `GlobalTransform` and the only way to
-/// ignore ancestors is to stop being their descendant.
-/// [`detach_reset_xform_stack_prims`] does the reparent.
-#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
-#[reflect(Component)]
-pub struct UsdResetXformStack;
 
 /// Main-thread budget for USD structural projection.
 ///
@@ -4170,23 +4158,17 @@ fn refresh_standard_surface_material_intents(
     }
 }
 
-/// Internal lifecycle marker for the one-time ECS re-expression performed by
-/// [`detach_reset_xform_stack_prims`]. A reset prim may already be directly
-/// under the stage root, so parent equality alone cannot distinguish "already
-/// corrected" from "still carrying the root's authored transform".
-#[derive(Component)]
-struct ResetXformStackApplied {
-    authored_parent: Entity,
-}
-
 type PendingResetXformStack = (
     With<UsdResetXformStack>,
-    Or<(Without<ResetXformStackApplied>, Changed<UsdResetXformStack>)>,
+    Or<(
+        Without<UsdResetXformStackApplied>,
+        Changed<UsdResetXformStack>,
+    )>,
 );
 
 fn has_reset_xform_stack_work(
     pending: Query<(), PendingResetXformStack>,
-    restore: Query<(), (With<ResetXformStackApplied>, Without<UsdResetXformStack>)>,
+    restore: Query<(), (With<UsdResetXformStackApplied>, Without<UsdResetXformStack>)>,
 ) -> bool {
     !pending.is_empty() || !restore.is_empty()
 }
@@ -4221,11 +4203,14 @@ fn detach_reset_xform_stack_prims(
             &UsdPrimPath,
             &ChildOf,
             &Transform,
-            Option<&ResetXformStackApplied>,
+            Option<&UsdResetXformStackApplied>,
         ),
         PendingResetXformStack,
     >,
-    q_restore: Query<(Entity, &UsdPrimPath, &ResetXformStackApplied), Without<UsdResetXformStack>>,
+    q_restore: Query<
+        (Entity, &UsdPrimPath, &UsdResetXformStackApplied),
+        Without<UsdResetXformStack>,
+    >,
     q_prims: Query<(&UsdPrimPath, Option<&ChildOf>, &Transform)>,
     q_grids: Query<&big_space::prelude::Grid>,
     q_entities: Query<()>,
@@ -4243,14 +4228,14 @@ fn detach_reset_xform_stack_prims(
                     UsdSceneProjectionFailed(message.clone()),
                     Visibility::Hidden,
                 ))
-                .remove::<ResetXformStackApplied>();
+                .remove::<UsdResetXformStackApplied>();
             lunco_core::trigger_runtime_error(&mut commands, "usd-visual-sync-failed", message);
             continue;
         }
         let mut restored = commands.entity(entity);
         restored
             .try_insert(ChildOf(parent))
-            .remove::<ResetXformStackApplied>();
+            .remove::<UsdResetXformStackApplied>();
         if q_grids.get(parent).is_err() {
             restored.try_remove::<CellCoord>();
         }
@@ -4271,7 +4256,7 @@ fn detach_reset_xform_stack_prims(
                         Visibility::Hidden,
                     ))
                     .remove::<UsdResetXformStack>()
-                    .remove::<ResetXformStackApplied>();
+                    .remove::<UsdResetXformStackApplied>();
                 lunco_core::trigger_runtime_error(&mut commands, "usd-visual-sync-failed", message);
                 failed = true;
                 break;
@@ -4299,7 +4284,7 @@ fn detach_reset_xform_stack_prims(
             // No same-stage ancestor contributes a transform at this boundary.
             commands
                 .entity(entity)
-                .try_insert(ResetXformStackApplied { authored_parent });
+                .try_insert(UsdResetXformStackApplied { authored_parent });
             continue;
         };
         let Ok((_, _, stage_root_local)) = q_prims.get(anchor) else {
@@ -4354,13 +4339,13 @@ fn detach_reset_xform_stack_prims(
                     ..reset_local
                 },
                 cell,
-                ResetXformStackApplied { authored_parent },
+                UsdResetXformStackApplied { authored_parent },
             ));
         } else {
             entity_commands.try_insert((
                 ChildOf(anchor),
                 reset_local,
-                ResetXformStackApplied { authored_parent },
+                UsdResetXformStackApplied { authored_parent },
             ));
             entity_commands.try_remove::<CellCoord>();
         }
@@ -4597,7 +4582,11 @@ mod reset_xform_stack_tests {
         app.update();
         let first = app.world().get::<Transform>(reset).unwrap().translation.x;
         assert!((first + 7.0).abs() < 1e-5);
-        assert!(app.world().get::<ResetXformStackApplied>(reset).is_some());
+        assert!(
+            app.world()
+                .get::<UsdResetXformStackApplied>(reset)
+                .is_some()
+        );
 
         app.update();
         let second = app.world().get::<Transform>(reset).unwrap().translation.x;

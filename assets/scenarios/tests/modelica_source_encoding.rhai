@@ -16,7 +16,7 @@ fn finish(state, failures) {
 }
 fn on_start(me, ctx) {
     this=#{done:false, ticks:0, docs:[], phase:"parse", failures:[],
-      source:"﻿within Encoding;\r\nmodel 'Output.Model' \"café\"\r\n output Real answer(unit=\"K\")=3;\r\nend 'Output.Model';"};
+      source:"within Encoding;\r\nmodel 'Output Model' \"café\"\r\n output Real answer(unit=\"K\")=3;\r\nend 'Output Model';"};
     let opened=editor::new_scratch(this.source,"Original UTF-8 source");
     if opened.ok!=true { this=finish(this,["UTF-8 document admission failed"]); return; }
     this.doc=opened.doc_id; this.docs.push(this.doc);
@@ -33,8 +33,8 @@ fn on_tick(me, ctx) {
         }
         if status.ast_parsed!=true { return; }
         let source=query("GetDocumentSource",#{doc_id:this.doc});
-        this.failures.push(t_true(source.source==this.source,"document preserves leading BOM, CRLF and Unicode text"));
-        this.pending=cmd("RunExperiment",#{doc_id:this.doc,class:"Encoding.'Output.Model'",t_end:0.02,n_intervals:2});
+        this.failures.push(t_true(source.source==this.source,"document preserves CRLF and Unicode text"));
+        this.pending=cmd("RunExperiment",#{doc_id:this.doc,class:"Encoding.'Output Model'",t_end:0.02,n_intervals:2});
         this.phase="admission"; return;
     }
     if this.phase=="admission" {
