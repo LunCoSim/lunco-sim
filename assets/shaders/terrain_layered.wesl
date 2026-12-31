@@ -8,7 +8,8 @@ import bevy_pbr::render::{
     mesh_view_bindings::view,
     mesh_view_bindings::lights,
 };
-import super::fine_craters::fine_craters;
+import super::crater_page::stored_craters;
+import super::fine_craters::{fine_craters, FineCraters};
 import super::horizon_march::terrain_horizon_visibility;
 import super::lunar_brdf::regolith_factor;
 import super::regolith_detail::{apply_regolith_detail_normal, regolith_detail_sun_visibility, regolith_detail_tone, sample_regolith_detail};
@@ -226,6 +227,8 @@ var detail_surface_tex: texture_2d<f32>;
 var regional_albedo_tex: texture_2d<f32>;
 @if(!WEBGL2) @group(constants::MATERIAL_BIND_GROUP) @binding(27)
 var terrain_relief_tex: texture_2d<f32>;
+@if(!WEBGL2) @group(constants::MATERIAL_BIND_GROUP) @binding(30)
+var crater_page: texture_2d_array<f32>;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0)
 var<uniform> mat: Material;
@@ -484,13 +487,23 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     }
 
     @if((VERTEX_UVS_A)) if (mat.fine_craters.z > 0.0) {
-        let off = max(abs(in.uv.x - 0.5), abs(in.uv.y - 0.5));
-        let craters = fine_craters(detail_p.xz, mat.fine_craters, mat.fine_craters_shape, mat.fine_craters_reach,
-            mat.fine_craters_clear_a, mat.fine_craters_clear_b, mat.fine_craters_clear, mat.sun_dir, max(pw, 1.0e-4),
-            smoothstep(0.47, 0.52, off));
         let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
-        n = normalize(n - normalize(world_from_local[0].xyz) * craters.slope.x
-            - normalize(world_from_local[2].xyz) * craters.slope.y);
+        let east = normalize(world_from_local[0].xyz);
+        let south = normalize(world_from_local[2].xyz);
+        let pixel = max(pw, 1.0e-4);
+        var craters = FineCraters(vec2<f32>(0.0), -1.0, 0.0);
+        @if(!WEBGL2) {
+            let to_camera = view.world_position.xyz - in.world_position.xyz;
+            craters = stored_craters(crater_page, detail_sampler, detail_p.xz,
+                vec2<f32>(dot(to_camera, east), dot(to_camera, south)), pixel);
+        }
+        if (craters.sun < 0.0) {
+            let off = max(abs(in.uv.x - 0.5), abs(in.uv.y - 0.5));
+            craters = fine_craters(detail_p.xz, mat.fine_craters, mat.fine_craters_shape, mat.fine_craters_reach,
+                mat.fine_craters_clear_a, mat.fine_craters_clear_b, mat.fine_craters_clear, mat.sun_dir, pixel,
+                smoothstep(0.47, 0.52, off));
+        }
+        n = normalize(n - east * craters.slope.x - south * craters.slope.y);
         detail_sun_vis *= craters.sun;
         albedo *= 1.0 + craters.tone;
     }
