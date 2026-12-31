@@ -99,6 +99,13 @@ cell curve, charger or thermal pack. `stored_energy_j`, `stored_power_w` and
 full battery rejects. An externally forced reverse bus at empty heats the series
 resistor and adds no stored energy. `drained` holds through the reserve.
 
+**One battery on a bus.** The series drop follows the current at once by default, so
+the voltage and every load on the bus are solved together, many times in a step.
+`parameters:delayed_drop = true` lets the drop build up within `response_time`, 20 ms,
+as in a real cell. Each load is then solved alone; the settled voltage is the same.
+For a six-wheel rover this halves the solver step. Batteries in parallel share one
+voltage and need the default.
+
 ```bash
 LUNCOSIM_BIN="$PWD/target/debug/luncosim" python3 scripts/api/test_battery_energy.py \
   --port 4193 --output target/battery-energy \
@@ -106,7 +113,7 @@ LUNCOSIM_BIN="$PWD/target/debug/luncosim" python3 scripts/api/test_battery_energ
   --battery-path /ThermalWithBatteryTest/Rover/Battery
 ```
 
-It covers full storage, series loss, depletion and recharge, the full-charge shunt,
+It covers full storage, series loss, the delayed drop, depletion and recharge, the full-charge shunt,
 passive loads at empty, motor regeneration and invalid parameters.
 
 ## 5. Replication roles (design)

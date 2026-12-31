@@ -122,6 +122,17 @@ fn on_tick(me, params) {
     checks.push(t_true(nonnegative(regen.series.terminal_power_w,1.0e-8),
         "regeneration supplies positive power into the battery"));
     checks.push(t_true(nonnegative(regen.series.heat_w,1.0e-8),"regeneration has nonnegative heat"));
+    let delay=results.delay;
+    // 10 A through 0.1 ohm drop 1 V; one response time leaves 1/e of it missing.
+    checks.push(t_true(window_near(delay,"missing_drop_v",0.0199,0.0201,0.367879,1.0e-4)
+        && window_near(delay,"missing_drop_v",1.0199,1.0201,-0.367879,1.0e-4),
+        "a delayed drop builds up and decays with its response time"));
+    checks.push(t_true(window_near(delay,"missing_drop_v",0.5,0.99,0.0,1.0e-6)
+        && window_near(delay,"missing_drop_v",1.5,2.0,0.0,1.0e-6),
+        "a delayed drop settles at the voltage of the one that acts at once"));
+    checks.push(t_true(near_all(delay.series.energy_error_j,0.0,1.0e-4)
+        && nonnegative(delay.series.heat_w,1.0e-9),
+        "a delayed drop conserves energy and only makes heat"));
     for name in ["voltage_v","current_a","discharge_w","stored_j"] {
         checks.push(t_true(near_all(results.empty.series[name],0.0,1.0e-10),
             "empty passive circuit has zero "+name));

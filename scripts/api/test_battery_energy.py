@@ -9,7 +9,7 @@ from pathlib import Path
 
 from runtime import ROOT, ProductionSession, port_is_open, run_authored_scenario
 
-CHECKS = 38
+CHECKS = 42
 DISCHARGE_VARIABLES = [
     'state_of_charge', 'stored_energy_j', 'absorbed_energy_j', 'heat_energy_j',
     'delivered_energy_j', 'series_loss_j', 'transferred_charge_ah',
@@ -19,6 +19,7 @@ CYCLE_VARIABLES = [
     'state_of_charge', 'stored_energy_j', 'absorbed_energy_j', 'heat_energy_j',
     'terminal_power_w', 'heat_w',
 ]
+DELAY_VARIABLES = ['missing_drop_v', 'heat_w', 'energy_error_j']
 INVALID = [
     'ZeroCapacity', 'ZeroVoltage', 'NegativeResistance', 'NegativeInitialCharge',
     'ExcessInitialCharge', 'ZeroReserve', 'FullReserve',
@@ -38,7 +39,7 @@ def main():
     os.environ['LUNCOSIM_EPHEMERAL_SETTINGS'] = '1'
     runs = []
     with ProductionSession(args.port, windowed=True,
-                           extra_args=('--scene', str(args.scene.resolve())),
+                           extra_args=('--offscreen', '--scene', str(args.scene.resolve())),
                            log_path=output / 'runtime.log') as session:
         def execute(command, **params):
             response = session.post({'type': 'ExecuteCommand', 'command': command, 'params': params})
@@ -46,7 +47,7 @@ def main():
                 raise RuntimeError(response)
             return response.get('data', response)
 
-        execute('Open', uri=str(args.scene.resolve()))
+        execute('OpenFile', path=str(args.scene.resolve()))
         deadline = time.monotonic() + 120
         while True:
             documents = execute('ListOpenDocuments')['open_documents']
@@ -56,12 +57,7 @@ def main():
             readiness = execute('GetReadiness')
             if readiness.get('faulted'):
                 raise RuntimeError(readiness)
-            viewport = execute('InspectUsdViewport')
-            preview = next((p for p in viewport['previews']
-                            if document and p['doc_id'] == document['doc_id']), None)
-            if (document and preview and preview['projection_ready']
-                    and preview['text_ready'] and readiness.get('ready')):
-                (output / 'source-viewport.json').write_text(json.dumps(viewport, indent=2))
+            if document and readiness.get('ready'):
                 break
             if time.monotonic() > deadline:
                 raise RuntimeError('The explicitly launched scene did not finish document admission')
@@ -102,6 +98,7 @@ def main():
                 ('cycle', 'Cycle', 4., .01, CYCLE_VARIABLES),
                 ('empty', 'EmptyLoad', 1., .01,
                  ['voltage_v', 'current_a', 'discharge_w', 'stored_j']),
+                ('delay', 'Delay', 2., .001, DELAY_VARIABLES),
                 ('regeneration', 'Regeneration', 1., .01, CYCLE_VARIABLES),
             ]
             cases += [(name, name, 1., .01, []) for name in INVALID]

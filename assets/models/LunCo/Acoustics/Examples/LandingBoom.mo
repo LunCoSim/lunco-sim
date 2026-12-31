@@ -5,9 +5,10 @@ model LandingBoom "A stage that falls to a landing site, slows down and lights i
   parameter Real brake_mps2 = 35 "Deceleration (m/s2)";
   parameter Real slowest_mps = 60 "Speed that it keeps then (m/s)";
   parameter Real beside_m = 800 "Camera beside the site (m)";
+  parameter Real late_m = 0 "Camera further off in the first tenth of a second, as one that a script puts in its place (m)";
   parameter Real light_s = 3 "Engines light (s)";
   LunCo.Propulsion.UnsteadyCluster fire(engines = if time < light_s then 0 else 13, thrust_n = if time < light_s then 0 else 2.6e7);
-  LunCo.Acoustics.RocketNoise sound(engines = fire.engines_out, thrust_n = fire.thrust_out_n, length_m = 71, place_y_m = y, listener_z_m = beside_m);
+  LunCo.Acoustics.RocketNoise sound(engines = fire.engines_out, thrust_n = fire.thrust_out_n, length_m = 71, place_y_m = y, listener_z_m = beside_m + (if time < 0.1 then late_m else 0));
   output Real noise_pa = sound.pressure_pa "Roar at the camera now (Pa)";
   output Real wave_pa = sound.wave_pa "Slow waves at the camera now (Pa)";
   output Real pitch = sound.pitch;
