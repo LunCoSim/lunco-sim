@@ -121,9 +121,10 @@ impl ShaderTexture {
             TextureLayer::Normal | TextureLayer::DetailNormal | TextureLayer::TerrainRelief => {
                 Some(Rgba8MipMode::Normal)
             }
-            TextureLayer::Height | TextureLayer::ShadowCache | TextureLayer::SurfaceAnnotations => {
-                None
-            }
+            TextureLayer::Height
+            | TextureLayer::ShadowCache
+            | TextureLayer::CraterPage
+            | TextureLayer::SurfaceAnnotations => None,
         };
         let load =
             server

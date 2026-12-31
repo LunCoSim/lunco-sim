@@ -8,6 +8,9 @@
 //! starts from it at the same clock reading while the shared clock stands.
 //! After a refusal the running model goes on.
 //!
+//! A peer that follows a host does not decide: [`follow_host`] selects the model
+//! the host reports, and that peer's own commands go to the host.
+//!
 //! The policy that selects is Rhai's; see
 //! `docs/architecture/14-simulation-layers.md`.
 
@@ -15,7 +18,10 @@ use super::interfaces::{ResolvedUsdModelicaInterface, SourceLease};
 use super::preparations::ModelicaPreparations;
 use super::*;
 use lunco_command_contracts::{Ack, OpId};
-use lunco_core::{Command, on_command, register_commands};
+use lunco_core::{on_command, register_commands};
+use lunco_core_session::NetworkRole;
+use lunco_cosim_core::commands::{SelectProgramModel, UnpinProgramModel};
+use lunco_cosim_core::{HostProgramModels, RunningProgramModel};
 use lunco_modelica_runtime::{
     ModelicaPreparationId, ModelicaPreparationOutcome, ModelicaTakeOver, ModelicaTakeOverFinished,
 };
@@ -29,37 +35,6 @@ pub const PROGRAM_MODEL_REFUSED: &str = "PROGRAM_MODEL_REFUSED";
 /// Name of the model a program carries itself, unless the prim names it.
 const OWN_MODEL_NAME: &str = "default";
 
-/// Change a Modelica program to another of its authored models while the scene
-/// runs. The models share their ports and the authored shared state, which
-/// passes unchanged. The change takes place after the current tick; the scene
-/// reports `PROGRAM_MODEL_CHANGED`, or `PROGRAM_MODEL_REFUSED` with the reason.
-///
-/// An accepted command says that the change was requested; whether the model fits
-/// is known when it takes over. Without `pin` the command is refused while
-/// another model is pinned, and before the running model has had its minimum
-/// time.
-#[Command(simulation)]
-pub struct SelectProgramModel {
-    /// The program prim's entity.
-    #[authz_target]
-    pub target: Entity,
-    /// Name of the model: that of its child prim, or the program's own.
-    pub model: String,
-    /// Keep this model until `UnpinProgramModel`. For a person's choice.
-    #[serde(default)]
-    #[reflect(default)]
-    pub pin: bool,
-}
-
-/// Let policy select the model of a program again after a pinned
-/// `SelectProgramModel`. The running model stays until it does.
-#[Command(simulation)]
-pub struct UnpinProgramModel {
-    /// The program prim's entity.
-    #[authz_target]
-    pub target: Entity,
-}
-
 /// The models of one program and which of them runs.
 #[derive(Component)]
 pub struct ProgramModels {
@@ -72,6 +47,9 @@ pub struct ProgramModels {
     pinned: bool,
     /// Reading of the program's clock at the last change.
     changed_at: Option<f64>,
+    /// The host's model this peer last tried to follow. A refusal is final
+    /// until the host reports another one.
+    followed: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -125,6 +103,7 @@ impl ProgramModels {
         self.selected = None;
         self.pinned = false;
         self.changed_at = None;
+        self.followed = None;
         for model in &mut self.models {
             model.preparation = Preparation::Waiting;
         }
@@ -132,6 +111,29 @@ impl ProgramModels {
             self.models[0].asset_path.clone(),
             self.models[0].class.clone(),
         )
+    }
+
+    /// Select the model the host runs. Returns whether an exchange is due.
+    fn follow(&mut self, host: &RunningProgramModel) -> Result<bool, String> {
+        if self.selected.is_some() {
+            return Ok(false);
+        }
+        let index = self
+            .models
+            .iter()
+            .position(|model| model.name == host.model)
+            .ok_or_else(|| format!("the host runs `{}`, which is no model here", host.model))?;
+        self.pinned = host.pinned;
+        if index == self.running {
+            self.followed = None;
+            return Ok(false);
+        }
+        if self.followed == Some(index) {
+            return Ok(false);
+        }
+        self.followed = Some(index);
+        self.selected = Some(Selection { index, pin: false });
+        Ok(true)
     }
 
     fn select(&mut self, name: &str, pin: bool, clock: f64) -> Result<bool, String> {
@@ -259,14 +261,25 @@ pub(super) fn read(
         selected: None,
         pinned: false,
         changed_at: None,
+        followed: None,
     }))
+}
+
+/// Whether the models of this peer are copies that follow those of a host.
+fn follows_host(role: Option<&NetworkRole>) -> bool {
+    role == Some(&NetworkRole::Client)
 }
 
 #[on_command(SelectProgramModel)]
 fn on_select_program_model(
     trigger: On<SelectProgramModel>,
+    role: Option<Res<NetworkRole>>,
     mut programs: Query<(&mut ProgramModels, &mut ModelicaModel)>,
 ) -> Result<Ack, String> {
+    if follows_host(role.as_deref()) {
+        // The host has the command and decides.
+        return Ok(Ack::default());
+    }
     let request = trigger.event();
     let (mut models, mut model) = programs
         .get_mut(request.target)
@@ -284,8 +297,12 @@ fn on_select_program_model(
 #[on_command(UnpinProgramModel)]
 fn on_unpin_program_model(
     trigger: On<UnpinProgramModel>,
+    role: Option<Res<NetworkRole>>,
     mut programs: Query<&mut ProgramModels>,
 ) -> Result<Ack, String> {
+    if follows_host(role.as_deref()) {
+        return Ok(Ack::default());
+    }
     programs
         .get_mut(trigger.event().target)
         .map_err(|_| "the target runs no Modelica program with several models".to_owned())?
@@ -297,6 +314,7 @@ register_commands!(on_select_program_model, on_unpin_program_model,);
 
 pub(super) fn register(app: &mut App) {
     register_all_commands(app);
+    app.init_resource::<HostProgramModels>();
     app.add_observer(cancel_removed_preparations);
 }
 
@@ -502,6 +520,60 @@ fn check(
         return Err(format!("it lacks the shared state {}", list(missing)));
     }
     Ok(())
+}
+
+/// Report which model runs, for the peers that follow this one.
+pub(super) fn report_running(
+    mut commands: Commands,
+    programs: Query<(Entity, &ProgramModels, Option<&RunningProgramModel>), Changed<ProgramModels>>,
+) {
+    for (entity, models, reported) in &programs {
+        let running = RunningProgramModel {
+            model: models.running().to_owned(),
+            pinned: models.pinned,
+        };
+        if reported != Some(&running) {
+            commands.entity(entity).try_insert(running);
+        }
+    }
+}
+
+/// On a peer that follows a host: run the models the host runs.
+pub(super) fn follow_host(
+    host: Res<HostProgramModels>,
+    role: Option<Res<NetworkRole>>,
+    mut programs: Query<(
+        &lunco_core::GlobalEntityId,
+        &UsdPrimPath,
+        &mut ProgramModels,
+        &mut ModelicaModel,
+    )>,
+    mut unknown: Local<std::collections::BTreeSet<u64>>,
+) {
+    if !follows_host(role.as_deref()) {
+        return;
+    }
+    for (gid, path, mut models, mut model) in &mut programs {
+        let Some(reported) = host.0.get(&gid.get()) else {
+            continue;
+        };
+        if (models.running() == reported.model && models.pinned == reported.pinned)
+            || !model.is_compiled
+            || model.is_compiling
+            || model.last_error.is_some()
+        {
+            continue;
+        }
+        match models.follow(reported) {
+            Ok(true) => model.take_over = Some(ModelicaTakeOver::Due),
+            Ok(false) => {}
+            Err(error) => {
+                if unknown.insert(gid.get()) {
+                    error!("[usd-cosim] {}: {error}", path.path);
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn exchange_needed(
@@ -717,6 +789,7 @@ mod tests {
             selected: None,
             pinned: false,
             changed_at: None,
+            followed: None,
         }
     }
 
@@ -744,6 +817,24 @@ mod tests {
         assert!(program.select("simple", false, 9.0).is_err());
         program.pinned = false;
         assert_eq!(program.select("simple", false, 9.0), Ok(true));
+    }
+
+    #[test]
+    fn a_peer_tries_the_hosts_model_once_until_the_host_changes_it() {
+        let mut program = models(5.0);
+        let host = |model: &str, pinned| RunningProgramModel {
+            model: model.to_owned(),
+            pinned,
+        };
+        assert_eq!(program.follow(&host("simple", true)), Ok(true));
+        assert!(program.pinned);
+        program.selected = None; // refused here
+        assert_eq!(program.follow(&host("simple", true)), Ok(false));
+        assert_eq!(program.follow(&host("detailed", false)), Ok(false));
+        assert_eq!(program.follow(&host("simple", false)), Ok(true));
+        assert!(program.follow(&host("missing", false)).is_ok());
+        program.selected = None;
+        assert!(program.follow(&host("missing", false)).is_err());
     }
 
     #[test]

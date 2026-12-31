@@ -14,6 +14,7 @@ pub mod contract;
 pub mod diagnostics;
 pub mod initialization;
 pub mod input_authority;
+pub mod program_models;
 pub mod schedule;
 
 pub use actuation::{ForceActuator, TorqueActuator};
@@ -24,3 +25,4 @@ pub use contract::*;
 pub use diagnostics::{AlgebraicLoopDiagnostic, BrokenConnection, CosimDiagnostics};
 pub use input_authority::LayeredInputWriter;
 pub use lunco_port_core::ports::ScalarPortMap;
+pub use program_models::{HostProgramModels, RunningProgramModel};

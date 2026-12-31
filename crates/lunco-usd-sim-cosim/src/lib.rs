@@ -795,7 +795,10 @@ fn reset_standalone_modelica_projection(
                 SimComponent,
                 UsdInputDefaults,
                 UsdProgramParameters,
-                program_models::ProgramModels,
+                (
+                    program_models::ProgramModels,
+                    lunco_cosim_core::RunningProgramModel,
+                ),
                 DeclaredOutputPorts,
                 UsdModelicaSchedule,
                 ModelicaSignalLayout,
@@ -3518,7 +3521,9 @@ impl Plugin for UsdSimCosimPlugin {
                 lunco_core_runtime::SimulationCompletions,
                 (
                     preparations::pump.run_if(preparations::pump_needed),
+                    program_models::follow_host,
                     program_models::exchange.run_if(program_models::exchange_needed),
+                    program_models::report_running,
                     validate_usd_modelica_port_contracts,
                     sync::sync_modelica_outputs,
                     interfaces::receive_interfaces

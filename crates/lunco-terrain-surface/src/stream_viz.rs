@@ -702,6 +702,17 @@ impl TerrainDetailDemands {
             .get(&terrain)
             .copied()
     }
+    /// Perspective cameras that look at some terrain.
+    pub(crate) fn perspective_views(&self) -> usize {
+        self.visual
+            .iter()
+            .filter(|demand| {
+                matches!(demand.projection, TerrainProjection::Perspective { .. })
+                    && !demand.terrain_poses.is_empty()
+            })
+            .count()
+    }
+
     /// Relief windows use the same consumed camera lease and local precision frame
     /// as geometry. Ground windows ignore heading; elevated windows use the
     /// projected ground focus.

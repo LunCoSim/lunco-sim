@@ -43,6 +43,7 @@ pub mod annotations;
 pub mod band;
 pub mod collider_ring;
 mod collision;
+mod crater_pages;
 pub mod derived_layers;
 mod draw_collision;
 pub mod far_horizon;

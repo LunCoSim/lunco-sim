@@ -79,6 +79,7 @@ use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
+use crate::crater_pages::PAGE_BINDING;
 use crate::volume_grid::GRID_BINDING;
 use lunco_materials::dyn_params::{self, ParamSchema, ParamValue, shader_capabilities};
 use lunco_materials::{
@@ -158,6 +159,8 @@ pub struct ShaderMaterial {
     pub regional_albedo_map: Option<Handle<Image>>,
     /// World-aligned local terrain normal page.
     pub terrain_relief_map: Option<Handle<Image>>,
+    /// Small craters around the camera (`crater_pages`).
+    pub crater_page: Option<Handle<Image>>,
     /// Per-instance fragment shader. **Not** a bind-group resource — it drives
     /// pipeline specialization (see [`ShaderMaterial::specialize`]) and is kept
     /// as a strong handle so the asset stays loaded.
@@ -245,6 +248,7 @@ impl Default for ShaderMaterial {
             displacement_map: None,
             regional_albedo_map: None,
             terrain_relief_map: None,
+            crater_page: None,
             shader: Handle::default(),
             volume_stage: None,
             volume_grid: None,
@@ -547,6 +551,14 @@ impl AsBindGroup for ShaderMaterial {
                     grid.texture_view.clone(),
                 ),
             ));
+            let page = image_for_binding(self.crater_page.as_ref(), images, &fallback.d2_array)?;
+            output.binding_resources.push((
+                PAGE_BINDING,
+                UnpreparedBindingResource::TextureView(
+                    TextureViewDimension::D2Array,
+                    page.texture_view.clone(),
+                ),
+            ));
         }
         let profiles = samplers.entry(quality.0).or_insert_with(|| {
             SAMPLER_PROFILES.map(|(_, repeat_u, repeat_v, anisotropic)| {
@@ -623,16 +635,22 @@ impl AsBindGroup for ShaderMaterial {
         }
         material_textures!(texture_layout);
         if !WEBGL {
-            entries.push(BindGroupLayoutEntry {
-                binding: GRID_BINDING,
-                visibility: ShaderStages::FRAGMENT,
-                ty: BindingType::Texture {
-                    sample_type: TextureSampleType::Float { filterable: true },
-                    view_dimension: TextureViewDimension::D3,
-                    multisampled: false,
-                },
-                count: None,
-            });
+            entries.extend(
+                [
+                    (GRID_BINDING, TextureViewDimension::D3),
+                    (PAGE_BINDING, TextureViewDimension::D2Array),
+                ]
+                .map(|(binding, view_dimension)| BindGroupLayoutEntry {
+                    binding,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension,
+                        multisampled: false,
+                    },
+                    count: None,
+                }),
+            );
         }
         entries.extend(
             SAMPLER_PROFILES
