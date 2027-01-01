@@ -59,6 +59,9 @@ pub(super) fn install(app: &mut App) {
                     _ => true,
                 })
             });
+            if idle && !shutdown.0.idle.load(Ordering::Acquire) {
+                lunco_render_bevy::save_compiled_pipelines(world);
+            }
             shutdown.0.idle.store(idle, Ordering::Release);
         }
     });
