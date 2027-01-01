@@ -134,6 +134,9 @@ Rules:
   Core/Application route with a generation other than zero.
 - A script of a scene reads and drives that scene in the same way with and without an
   owning Twin. A library scene in a web page and the scene of a joined client have none.
+  The scene of a joined client brings the `tools/*.rhai` libraries of the host's Twin in
+  a scope of its own (`ToolScope::Scene`). No program compiles while a library that it
+  names is still loading, and the scope ends with the scene.
 - An owner with no classified cycle uses `invoke_unclassified`. Its `scope`, `cycle`
   and `generation` are Rhai unit; no route is invented.
 - `sim_tick()`, `dt()` and `elapsed_seconds()` are Rhai errors outside simulation

@@ -491,6 +491,10 @@ the program logs a warning that names both. Rename the function in one of them, 
 `ListToolLibraries` and `GetToolLibrary { name }` show what is installed and from which scope. The active Twin wins over the application, and the application over the
 engine.
 
+A network client receives the `tools/*.rhai` files of the host's Twin with the scene, checked against the host's list, and they leave with it. While that scene is open they
+take the place of the client's own Twin. An import that names neither a file beside the script nor a library is the finding `script-library-missing` in Diagnostics, on every
+computer where it happens.
+
 | Library | Use |
 |---|---|
 | `assets` | `assets::request(id)`, `assets::bake(id)`, `assets::bake_scope(scope)`, `assets::request_recommended(scope)`; state from `ListDatasets` |

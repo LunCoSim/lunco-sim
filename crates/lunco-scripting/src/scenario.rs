@@ -1354,13 +1354,13 @@ fn held_recording_step(world: &World) -> Option<HeldRecordingStep> {
 /// Whether fixed cycles of the last applied grant are still to come, so that
 /// the simulation is between two pictures.
 fn held_recording_step_is_open(world: &mut World) -> bool {
-    use lunco_time::RecordingClockWait::{FixedCycle, Grant, Participant, Progress};
+    use lunco_time::RecordingClockWait::{FixedCycle, Grant, HostScene, Participant, Progress};
     let state = world
         .run_system_cached(|now: lunco_time::RecordingClockNow| now.state())
         .expect("reading the recording clock needs no resource");
     match state.and_then(|state| state.waits_for) {
         Some(FixedCycle | Participant | Progress) => true,
-        Some(Grant) | None => false,
+        Some(HostScene | Grant) | None => false,
     }
 }
 
