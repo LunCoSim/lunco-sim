@@ -21,7 +21,7 @@ tools without pulling rhai in.
   downcasts via `Tool::as_any` or reads `Tool::source` to actually bind it.
 - **`register(Arc<dyn Tool>)`** + the application-layer registry / discovery
   functions; explicit `ToolScope` registration is used for standard, core,
-  and Twin-owned state.
+  Twin-owned state and the scene that a network client received.
 
 ```rust
 // a native Rust adapter registers a tool…

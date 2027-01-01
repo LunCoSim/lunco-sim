@@ -55,6 +55,8 @@ space at the end.
 - Address prims by full path and assets by `lunco://` or `twin://`. Never find a part by its name prefix.
 - Import another tool by name; it loads on first use. A Twin tool can import an engine tool this way. A path import
   (`./helper`, `lunco://…`) names a file.
+- A joined client gets the files `tools/*.rhai` of the host's Twin with the scene, so a `@peer both` or `client`
+  script imports them by name. Files in folders below `tools/` are not libraries.
 
 ```rhai
 import "assembly_edit" as assembly_edit;

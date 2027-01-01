@@ -130,6 +130,17 @@ impl Plugin for LunCoSimServicesPlugin {
     }
 }
 
+/// The folder of the host's Twin inside the mount. A manifest whose scene uses
+/// files outside the Twin is rooted above it, so its entry scene is longer than
+/// the same scene's path inside the Twin.
+#[cfg(feature = "networking")]
+fn twin_prefix<'a>(mounted_scene: &'a str, twin_scene: Option<&str>) -> &'a str {
+    twin_scene
+        .and_then(|twin_scene| mounted_scene.strip_suffix(twin_scene))
+        .filter(|prefix| prefix.is_empty() || prefix.ends_with('/'))
+        .unwrap_or_default()
+}
+
 #[cfg(feature = "networking")]
 fn load_ready_scenario(
     role: Res<lunco_core_session::NetworkRole>,
@@ -222,6 +233,13 @@ fn load_ready_scenario(
                 },
             ),
             root: owner.root.clone(),
+        });
+    }
+    if let Some(owner) = replica.0.as_ref() {
+        commands.trigger(lunco_core_session::ReplicatedSceneMounted {
+            scene: owner.clone(),
+            twin_prefix: twin_prefix(scene, m.twin_scene.as_deref()).to_owned(),
+            files: m.assets.iter().map(|asset| asset.path.clone()).collect(),
         });
     }
     info!("[net] scenario fully cached; loading entry scene (read-only): {scene}");
@@ -1184,6 +1202,22 @@ fn startup_scene_failguard(
     // failure (API/UI) never trips this fatal guard.
     if !scene.is_empty() {
         commands.remove_resource::<StartupSceneGuard>();
+    }
+}
+
+#[cfg(all(test, feature = "networking"))]
+mod twin_prefix_tests {
+    use super::twin_prefix;
+
+    #[test]
+    fn the_twin_folder_of_a_mount_is_what_precedes_its_scene() {
+        assert_eq!(twin_prefix("scene.usda", Some("scene.usda")), "");
+        assert_eq!(
+            twin_prefix("twins/base/sim/scene.usda", Some("sim/scene.usda")),
+            "twins/base/"
+        );
+        assert_eq!(twin_prefix("otherscene.usda", Some("scene.usda")), "");
+        assert_eq!(twin_prefix("scene.usda", None), "");
     }
 }
 
