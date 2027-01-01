@@ -429,7 +429,7 @@ anyhow = "1.0"
 # that compiles, and the code it writes must fit the engine of every target.
 # Its functions call the C library of the computer. `lunco-hooks-rhai` registers
 # ones with the same bits on every computer in their place.
-rhai = { version = "1.25.1", features = ["sync", "serde", "metadata"] }
+rhai = { version = "1.28.1", features = ["sync", "serde", "metadata"] }
 toml = "1.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 indexmap = { version = "2.14", features = ["serde"] }
