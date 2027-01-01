@@ -11,10 +11,11 @@
 //! the first edit every read comes from the immutable plan a stage loaded with,
 //! so those facts hold for as long as the stage has that plan.
 
-use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
 use bevy::asset::AssetId;
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::Entity;
 use lunco_usd_bevy_stage::{UsdStageAsset, UsdStageProjectionPlan};
 
@@ -22,24 +23,24 @@ use crate::UsdSceneChangeBatch;
 
 /// Facts of type `T`, one per projected entity. See the module documentation.
 pub struct PrimFactCache<T> {
-    by_entity: HashMap<Entity, Entry<T>>,
+    by_entity: EntityHashMap<Entry<T>>,
     described: HashMap<AssetId<UsdStageAsset>, u64>,
     /// The plan every kept fact of an unedited stage was read from.
     plans: HashMap<AssetId<UsdStageAsset>, Weak<UsdStageProjectionPlan>>,
     changed: HashMap<AssetId<UsdStageAsset>, ChangedPrims>,
     pass: HashMap<AssetId<UsdStageAsset>, u64>,
-    seen: HashSet<Entity>,
+    seen: EntityHashSet,
 }
 
 impl<T> Default for PrimFactCache<T> {
     fn default() -> Self {
         Self {
-            by_entity: HashMap::new(),
+            by_entity: EntityHashMap::default(),
             described: HashMap::new(),
             plans: HashMap::new(),
             changed: HashMap::new(),
             pass: HashMap::new(),
-            seen: HashSet::new(),
+            seen: EntityHashSet::default(),
         }
     }
 }
@@ -138,8 +139,12 @@ impl<T: Clone> PrimFactCache<T> {
     /// did not ask about are gone. A pass over only some entities must not call
     /// this, or the changes it did not visit would be forgotten.
     pub fn finish_full_pass(&mut self) {
-        let seen = std::mem::take(&mut self.seen);
-        self.by_entity.retain(|entity, _| seen.contains(entity));
+        // Every entity seen has a fact, so equal counts mean none is gone.
+        if self.seen.len() != self.by_entity.len() {
+            self.by_entity
+                .retain(|entity, _| self.seen.contains(entity));
+        }
+        self.seen.clear();
         for (stage, generation) in self.pass.drain() {
             self.described.insert(stage, generation);
             self.changed.remove(&stage);

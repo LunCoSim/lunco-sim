@@ -1359,7 +1359,7 @@ fn process_usd_sim_prims(
         entities.dedup();
         let mut candidates = Vec::new();
         let mut unidentified_prims = Vec::new();
-        let mut stage_sources = HashMap::new();
+        let mut stage_sources = bevy::platform::collections::HashMap::new();
         for entity in entities {
             let Ok(item) = query.get(entity) else {
                 continue;

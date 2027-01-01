@@ -10,7 +10,9 @@ struct WiringFactsKey {
 }
 
 #[derive(Resource, Default)]
-pub(super) struct WiringFactsCache(std::collections::HashMap<WiringFactsKey, StageWiringFacts>);
+pub(super) struct WiringFactsCache(
+    bevy::platform::collections::HashMap<WiringFactsKey, StageWiringFacts>,
+);
 
 #[derive(Default)]
 struct StageWiringFacts {
@@ -660,7 +662,7 @@ pub(super) fn rewire_usd_connections(
             &wiring.instance_roots,
         )
     };
-    let mut active_cache_keys = HashSet::new();
+    let mut active_cache_keys = bevy::platform::collections::HashSet::new();
 
     // Editor previews can project the same stage-relative paths as the mounted
     // scene, but they do not own runtime connections or simulation endpoints.
