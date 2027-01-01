@@ -22,6 +22,8 @@ use std::thread;
 
 #[cfg(any(target_arch = "wasm32", test))]
 mod model_homes;
+#[cfg(any(target_arch = "wasm32", test))]
+pub mod observation_names;
 #[cfg(target_arch = "wasm32")]
 pub mod worker_transport;
 
