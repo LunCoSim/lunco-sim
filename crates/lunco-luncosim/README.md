@@ -45,6 +45,10 @@ terminal output or allocates an explicitly requested debug console. See the
 [Windows debug-console guide](../../docs/apps/luncosim/README.md#windows-debug-console)
 for the restart preference, `--console`, and native acceptance check.
 
+The `luncosim run FILE.rhai` subcommand evaluates one Rhai tool with
+`lunco-rhai-run` and exits. It builds no app; the launcher gives it the USD check
+of `lunco-scene-validation`.
+
 The `luncosim rhai` subcommand is a terminal adapter from
 `lunco-rhai-repl`. It never embeds a Rhai engine: the running simulator
 executes the reflected `RunRhai` command, while `lunco-api-client` owns the

@@ -44,6 +44,15 @@ fn main() -> lunco_luncosim_core::AppExit {
         if args.first().is_some_and(|arg| arg == "twin") {
             std::process::exit(lunco_luncosim_runtime::run_twin_command(&args[1..]));
         }
+        // `luncosim run FILE.rhai …` runs a Rhai tool and exits; no app is built.
+        // The arguments after the file are the tool's own, so it comes before
+        // the modes that search every argument for their name.
+        if args.first().is_some_and(|arg| arg == "run") {
+            std::process::exit(lunco_rhai_run::run(
+                &args[1..],
+                lunco_scene_validation::layer_text::check_usd_text,
+            ));
+        }
     }
 
     #[cfg(not(target_family = "wasm"))]
