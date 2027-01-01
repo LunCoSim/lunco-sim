@@ -1,6 +1,5 @@
 use super::*;
 use lunco_usd_bevy_scene::{UsdPreviewOnly, UsdSceneAwaitingStage};
-use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct WiringFactsKey {
