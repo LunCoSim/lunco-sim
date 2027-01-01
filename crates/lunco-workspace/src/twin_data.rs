@@ -6,8 +6,9 @@
 //! `.lunco` is local state: a Twin keeps it out of version control, and nothing
 //! here sends it anywhere.
 //!
-//! An event has no form for `()` (JSON `null`), so a document that holds one is
-//! refused when it is saved, with the name of the key.
+//! An event has no form for `()` (JSON `null`). In a map the member is left out, which
+//! a script reads as `()` again. A list with one is refused when it is saved, with the
+//! name of the key, because its place would be lost.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -23,7 +24,7 @@ use crate::WorkspaceResource;
 const MAX_BYTES: usize = 1 << 20;
 
 /// Replace the Twin's local data document `name` with `json`. Refused when a
-/// value in it is `null`, which a script writes for `()`.
+/// list in it holds `null`, which a script writes for `()`.
 #[Command(default, simulation)]
 pub struct SaveTwinData {
     /// Letters, digits, `-` and `_`.
@@ -59,7 +60,7 @@ fn save(root: &Path, name: &str, json: &str) -> Result<(), String> {
         return Err("Twin data is limited to 1 MiB".into());
     }
     let document = serde_json::from_str(json).map_err(|e| format!("Not JSON: {e}"))?;
-    if let Some(key) = null_key("", &document) {
+    if let Some(key) = lost_null("", &document) {
         return Err(format!(
             "Twin data `{name}`: {key} is () and would not come back as (); leave it out or save a value"
         ));
@@ -67,8 +68,9 @@ fn save(root: &Path, name: &str, json: &str) -> Result<(), String> {
     store::write(root, name, json)
 }
 
-/// Where the first `null` of `value` stands, such as `yard.slots[2]`.
-fn null_key(path: &str, value: &serde_json::Value) -> Option<String> {
+/// Where the first `null` stands that would not come back: in a list, such as
+/// `yard.slots[2]`, or the whole document. In a map a script reads it as `()`.
+fn lost_null(path: &str, value: &serde_json::Value) -> Option<String> {
     use serde_json::Value;
     match value {
         Value::Null if path.is_empty() => Some("the whole document".to_owned()),
@@ -76,15 +78,18 @@ fn null_key(path: &str, value: &serde_json::Value) -> Option<String> {
         Value::Array(items) => items
             .iter()
             .enumerate()
-            .find_map(|(index, item)| null_key(&format!("{path}[{index}]"), item)),
-        Value::Object(members) => members.iter().find_map(|(key, member)| {
-            let inner = if path.is_empty() {
-                key.clone()
-            } else {
-                format!("{path}.{key}")
-            };
-            null_key(&inner, member)
-        }),
+            .find_map(|(index, item)| lost_null(&format!("{path}[{index}]"), item)),
+        Value::Object(members) => members
+            .iter()
+            .filter(|(_, member)| !member.is_null())
+            .find_map(|(key, member)| {
+                let inner = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
+                lost_null(&inner, member)
+            }),
         _ => None,
     }
 }
@@ -169,35 +174,31 @@ mod store {
 }
 
 /// `json` as an event value, or `None` for `null`, which an event cannot hold.
-/// A stored document may hold one in a map, where a script reads the absent
-/// member as `()`. In a list it would move the items after it, so it is an error.
-fn value(json: serde_json::Value) -> Result<Option<TelemetryValue>, String> {
+/// In a map the member is left out: a script reads it as `()`. In a list of a
+/// document from an earlier version an empty text keeps the place.
+fn value(json: serde_json::Value) -> Option<TelemetryValue> {
     use serde_json::Value;
-    Ok(Some(match json {
-        Value::Null => return Ok(None),
+    Some(match json {
+        Value::Null => return None,
         Value::Bool(b) => TelemetryValue::Bool(b),
         Value::Number(n) => n
             .as_i64()
             .map(TelemetryValue::I64)
             .unwrap_or_else(|| TelemetryValue::F64(n.as_f64().unwrap_or(0.0))),
         Value::String(s) => TelemetryValue::String(s),
-        Value::Array(items) => {
-            let mut list = Vec::with_capacity(items.len());
-            for item in items {
-                list.push(value(item)?.ok_or("a list in it holds ()")?);
-            }
-            TelemetryValue::Array(list)
-        }
-        Value::Object(members) => {
-            let mut map = BTreeMap::new();
-            for (key, member) in members {
-                if let Some(member) = value(member)? {
-                    map.insert(key, member);
-                }
-            }
-            TelemetryValue::Map(map)
-        }
-    }))
+        Value::Array(items) => TelemetryValue::Array(
+            items
+                .into_iter()
+                .map(|item| value(item).unwrap_or_else(|| TelemetryValue::String(String::new())))
+                .collect(),
+        ),
+        Value::Object(members) => TelemetryValue::Map(
+            members
+                .into_iter()
+                .filter_map(|(key, member)| Some((key, value(member)?)))
+                .collect(),
+        ),
+    })
 }
 
 #[on_command(SaveTwinData)]
@@ -219,11 +220,7 @@ fn on_load_twin_data(
     let name = trigger.event().name.clone();
     let stored = load(&active_root(&workspace)?, &name)?;
     let found = stored.is_some();
-    let stored = stored
-        .map(value)
-        .transpose()
-        .map_err(|e| format!("Twin data `{name}`: {e}"))?
-        .flatten();
+    let stored = stored.and_then(value);
     let data = BTreeMap::from([
         ("name".to_owned(), TelemetryValue::String(name)),
         ("found".to_owned(), TelemetryValue::Bool(found)),
@@ -273,12 +270,12 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_document_with_an_empty_value_and_names_its_key() {
+    fn an_empty_value_comes_back_from_a_map_and_is_refused_in_a_list() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         for (json, key) in [
             (r#"{"yard":{"slots":[1,null]}}"#, "`yard.slots[1]`"),
-            (r#"{"yard":null}"#, "`yard`"),
+            (r#"{"crew":null,"due":[{"who":null},null]}"#, "`due[1]`"),
             ("null", "the whole document"),
         ] {
             let error = save(root, "farm-log", json).unwrap_err();
@@ -286,16 +283,23 @@ mod tests {
         }
         assert_eq!(load(root, "farm-log"), Ok(None), "nothing was written");
 
-        // Documents stored before saving refused them.
-        let old = serde_json::json!({ "kept": 1, "empty": null });
+        save(root, "farm-log", r#"{"kept":1,"crew":null}"#).unwrap();
+        let kept = || ("kept".to_owned(), TelemetryValue::I64(1));
+        assert_eq!(
+            load(root, "farm-log").unwrap().and_then(value),
+            Some(TelemetryValue::Map(BTreeMap::from([kept()]))),
+            "a script reads the absent member as ()"
+        );
+
+        // A document stored before lists were refused still opens.
+        let old = serde_json::json!([null, 2]);
         assert_eq!(
             value(old),
-            Ok(Some(TelemetryValue::Map(BTreeMap::from([(
-                "kept".to_owned(),
-                TelemetryValue::I64(1)
-            )]))))
+            Some(TelemetryValue::Array(vec![
+                TelemetryValue::String(String::new()),
+                TelemetryValue::I64(2)
+            ]))
         );
-        assert!(value(serde_json::json!({ "list": [null, 2] })).is_err());
     }
 
     #[test]
