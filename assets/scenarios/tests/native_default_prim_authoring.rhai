@@ -1,7 +1,7 @@
 // Standard defaultPrim is owned by the root layer, regardless of edit scope.
 fn simulation_dependencies(me, ctx) {
     #{modelica_entities: [], entity_reads: [], entity_writes: [],
-      query_reads: ["ListOpenDocuments", "InspectUsdDocument"], required_inputs: []}
+      query_reads: ["ListOpenDocuments", "InspectUsdDocument", "QueryUsdPrim", "ResolveUsdTarget"], required_inputs: []}
 }
 
 fn on_start(me, ctx) {

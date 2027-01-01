@@ -200,6 +200,7 @@ members = [
     "crates/lunco-scripting-rhai",
     "crates/lunco-scripting-ui",
     "crates/lunco-rhai-repl",
+    "crates/lunco-rhai-run",
     "crates/lunco-scripting-bridge-core",
     "crates/lunco-scripting-bridge-spatial",
     "crates/lunco-scripting-bridge-time",
@@ -850,6 +851,9 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.lunco-rhai-repl]
+opt-level = "s"
+
+[profile.release.package.lunco-rhai-run]
 opt-level = "s"
 
 [profile.release.package.lunco-scene-authoring]

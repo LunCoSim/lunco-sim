@@ -433,7 +433,7 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
     (
         "query",
         "value | ()",
-        "READ. Invoke a registered ApiQueryProvider by name (Raycast, Nearest, …). Successful data is returned directly; no-data is (); failures return #{ok:false,status,code,error}, where status distinguishes not_found, invalid, unauthorized, rejected, and failed. A query the other World serves is rejected; use request_query.",
+        "READ. Invoke a registered ApiQueryProvider by name (Raycast, Nearest, …). Successful data is returned directly; no-data is (); failures return #{ok:false,status,code,error}, where status distinguishes not_found, invalid, rejected, and failed. A read that simulation_dependencies does not declare is an error. A query the other World serves is rejected; use request_query.",
     ),
     (
         "request_query",

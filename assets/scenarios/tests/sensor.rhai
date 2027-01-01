@@ -97,9 +97,11 @@ fn undeclared_broad_query_source() {
     source += "  #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: [], required_inputs: [] }\n";
     source += "}\n";
     source += "fn on_start(me, ctx) {\n";
-    source += "  let status = query(\"CosimStatus\", #{ include_values: false });\n";
-    source += "  let rejected = status != () && status.ok == false && status.error.contains(\"query_reads\");\n";
+    source += "  let rejected = false;\n";
+    source += "  try { query(\"CosimStatus\", #{ include_values: false }); }\n";
+    source += "  catch (error) { rejected = error.to_string().contains(\"query_reads\"); }\n";
     source += "  emit(\"sensor_undeclared_broad_query_rejected\", rejected);\n";
+    source += "  session_value(\"sensor/absent\");\n";
     source += "}\n";
     source
 }
@@ -112,6 +114,23 @@ fn start_undeclared_broad_query_probe(target) {
         params: #{},
     });
     scenario_command_succeeded(result)
+}
+
+// `session_value` reads one field of the answer. Its undeclared query must stop
+// the program and name the query and the line of the program, not give `()`.
+fn poll_undeclared_library_query(target) {
+    if target < 0 { return false; }
+    let status = query("ScriptStatus", #{ target: target });
+    if status == () || status.state != "error" || status.diagnostics == () {
+        return false;
+    }
+    for diagnostic in status.diagnostics {
+        if diagnostic.message.contains("did not declare the query 'SessionValue'")
+            && diagnostic.line == 9 {
+            return true;
+        }
+    }
+    false
 }
 
 fn invalid_modelica_dependency_source() {
@@ -224,8 +243,10 @@ fn undeclared_modelica_access_source() {
     source += "  let error = \"\";\n";
     source += "  try { error = result.error; } catch (failure) { }\n";
     source += "  emit(\"sensor_undeclared_command_rejected\", result != () && result.ok == false && error.contains(\"without this scenario's declared dependency\"));\n";
-    source += "  let ports = query(\"ReadPorts\", #{ api_id: ctx.modelica_target, port_names: [\"specific_force_x\"] });\n";
-    source += "  emit(\"sensor_undeclared_readports_rejected\", ports != () && ports.ok == false && ports.error.contains(\"without this scenario's declared dependency\"));\n";
+    source += "  let ports_error = \"\";\n";
+    source += "  try { query(\"ReadPorts\", #{ api_id: ctx.modelica_target, port_names: [\"specific_force_x\"] }); }\n";
+    source += "  catch (failure) { ports_error = failure.to_string(); }\n";
+    source += "  emit(\"sensor_undeclared_readports_rejected\", ports_error.contains(\"without this scenario's declared dependency\"));\n";
     source += "  port(ctx.modelica_target, \"specific_force_x\");\n";
     source += "}\n";
     source
@@ -278,8 +299,9 @@ fn undeclared_modelica_event_consumer_source() {
     source += "  let rejected = false;\n";
     source += "  try { get(ctx.generic_target, \"Transform.translation\"); } catch (error) { rejected = true; }\n";
     source += "  emit(\"sensor_undeclared_entity_read_rejected\", rejected);\n";
-    source += "  let entity = query(\"QueryEntity\", #{ id: ctx.generic_target });\n";
-    source += "  let query_rejected = entity != () && entity.ok == false && entity.error.contains(\"without this scenario's declared dependency\");\n";
+    source += "  let query_rejected = false;\n";
+    source += "  try { query(\"QueryEntity\", #{ id: ctx.generic_target }); }\n";
+    source += "  catch (error) { query_rejected = error.to_string().contains(\"without this scenario's declared dependency\"); }\n";
     source += "  emit(\"sensor_undeclared_query_entity_rejected\", query_rejected);\n";
     source += "  let write_rejected = set(ctx.generic_target, \"Transform.translation.x\", ctx.generic_target_x) == false;\n";
     source += "  emit(\"sensor_undeclared_entity_write_rejected\", write_rejected);\n";
@@ -488,6 +510,7 @@ fn on_start(me, ctx) {
     this.query_read_schema_rejected = false;
     this.undeclared_broad_query_setup_ok = false;
     this.undeclared_broad_query_rejected = false;
+    this.undeclared_library_query_rejected = false;
     let undeclared_access_probe = start_undeclared_modelica_access_probe(
         find_path("/SandboxScene/Box/Altimeter"), this.imu,
     );
@@ -513,6 +536,12 @@ fn on_start(me, ctx) {
     this.undeclared_query_entity_rejected = false;
     this.undeclared_entity_write_rejected = false;
     this.phase = "settle";
+    // The probes above are programs that must fail.
+    expect_script_fault("must include `entity_reads`");
+    expect_script_fault("must include `query_reads`");
+    expect_script_fault("not a live Modelica participant");
+    expect_script_fault("did not declare the query 'SessionValue'");
+    expect_script_fault("without this scenario's declared dependency");
     print("[sensors] ── raw Avian + Modelica ─────────────────────────");
 }
 
@@ -593,6 +622,11 @@ fn on_tick(me, ctx) {
     }
     if this.query_read_schema_rejected && !this.undeclared_broad_query_setup_ok {
         this.undeclared_broad_query_setup_ok = start_undeclared_broad_query_probe(
+            this.dependency_schema_target,
+        );
+    }
+    if this.undeclared_broad_query_rejected && !this.undeclared_library_query_rejected {
+        this.undeclared_library_query_rejected = poll_undeclared_library_query(
             this.dependency_schema_target,
         );
     }
@@ -686,6 +720,7 @@ fn on_tick(me, ctx) {
             invalid_dependency_started: this.invalid_dependency_started,
             undeclared_broad_query_setup_ok: this.undeclared_broad_query_setup_ok,
             undeclared_broad_query_rejected: this.undeclared_broad_query_rejected,
+            undeclared_library_query_rejected: this.undeclared_library_query_rejected,
             dependency_schema_setup_ok: this.dependency_schema_setup_ok,
             dependency_schema_rejected: this.dependency_schema_rejected,
             dependency_schema_started: this.dependency_schema_started,
@@ -764,6 +799,8 @@ fn verdict(s, dependency_port_read_rejected, dependency_mutation_rejected, first
     f.push(t_true(s.undeclared_broad_query_setup_ok == true
         && s.undeclared_broad_query_rejected == true,
         "a scenario read a broad simulation query without declaring its provider"));
+    f.push(t_true(s.undeclared_library_query_rejected == true,
+        "an undeclared session_value() stops the program and names the query and its line"));
     f.push(t_true(s.dependency_schema_setup_ok == true
         && s.dependency_schema_rejected == true
         && s.dependency_schema_started == false,

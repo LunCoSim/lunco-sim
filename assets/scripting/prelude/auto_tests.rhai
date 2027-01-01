@@ -153,6 +153,16 @@ fn expect_runtime_fault(kind) {
     emit("EXPECT_RUNTIME_FAULT", kind);
 }
 
+/// Declare that a program of this scene must fail with `text` in its message.
+///
+/// A program that does not compile, or that ends with an error, fails the test
+/// even when the scenario reports PASS. Declare the faults a test causes on
+/// purpose; one text may cover several. A declared fault that never comes fails
+/// the test too.
+fn expect_script_fault(text) {
+    emit("EXPECT_SCRIPT_FAULT", text);
+}
+
 /// Assert that a later load_scene(path) request fails with the specified
 /// terminal scene-transition detail. The runner keeps this assertion alive
 /// after the load stops and removes the calling scenario.

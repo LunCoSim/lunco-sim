@@ -9,6 +9,8 @@
 //! recompile validation code, while the headless application can still install
 //! the same validation plugin and CLI entry point.
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod layer_text;
 pub mod lint_command;
 #[cfg(not(target_arch = "wasm32"))]
 mod parallel;

@@ -13,7 +13,7 @@ fn simulation_dependencies(me, ctx) {
     #{
         modelica_entities: [],
         entity_reads: [], entity_writes: [],
-        query_reads: ["AnalyzeSysml", "ReadActiveTwinContract"],
+        query_reads: ["AnalyzeSysml", "ReadActiveTwinContract", "QueryUsdPrim"],
         required_inputs: [
             #{ owner: "sysml.twin-analysis", identity: twin_source_identity() },
         ],

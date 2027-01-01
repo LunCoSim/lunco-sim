@@ -33,7 +33,8 @@ use std::sync::{Arc, RwLock};
 ///
 /// Layers are resolved from broad to narrow: the standard library is the base,
 /// core mechanisms may replace it, application state may replace core tools,
-/// and the active Twin has the narrowest scope. The registry stores every
+/// and the active Twin has the narrowest scope. On a network client the scene
+/// of its host stands in the place of the active Twin. The registry stores every
 /// layer separately, so closing a Twin cannot restore a stale snapshot over a
 /// newer application or core registration.
 #[derive(
@@ -48,6 +49,9 @@ pub enum ToolScope {
     Application,
     /// The currently active Twin's authored state.
     Twin(String),
+    /// The scene a network client received from its host, which brings the
+    /// libraries of the host's Twin.
+    Scene(String),
 }
 
 impl ToolScope {
@@ -58,6 +62,7 @@ impl ToolScope {
             Self::Core => "core",
             Self::Application => "application",
             Self::Twin(_) => "twin",
+            Self::Scene(_) => "scene",
         }
     }
 
@@ -68,6 +73,7 @@ impl ToolScope {
             Self::Core => "core".into(),
             Self::Application => "application".into(),
             Self::Twin(id) => format!("twin:{id}"),
+            Self::Scene(id) => format!("scene:{id}"),
         }
     }
 }
@@ -118,12 +124,15 @@ type ToolLayers = HashMap<ToolScope, Arc<dyn Tool>>;
 struct ToolLayerState {
     tools: HashMap<String, ToolLayers>,
     active_twin: Option<ToolScope>,
+    active_scene: Option<ToolScope>,
 }
 
 impl ToolLayerState {
     fn resolve<'a>(&'a self, layers: &'a ToolLayers) -> Option<(&'a ToolScope, &'a Arc<dyn Tool>)> {
-        self.active_twin
-            .iter()
+        self.active_scene
+            .as_ref()
+            .or(self.active_twin.as_ref())
+            .into_iter()
             .chain([
                 &ToolScope::Application,
                 &ToolScope::Core,
@@ -201,6 +210,19 @@ impl ToolRegistry {
             return;
         }
         state.active_twin = scope;
+        self.bump();
+    }
+
+    /// Select the overlay of a scene received from a host. While it is set it
+    /// hides the active Twin overlay: the scripts of a host's scene see only
+    /// the libraries that host serves.
+    pub fn set_active_scene(&self, scene: Option<String>) {
+        let mut state = self.write();
+        let scope = scene.map(ToolScope::Scene);
+        if state.active_scene == scope {
+            return;
+        }
+        state.active_scene = scope;
         self.bump();
     }
 
@@ -477,5 +499,26 @@ mod tests {
         tools.unregister_scoped(&ToolScope::Core, name);
         tools.unregister_scoped(&ToolScope::Standard, name);
         assert!(tools.get(name).is_none());
+    }
+
+    #[test]
+    fn a_hosts_scene_hides_the_local_twin_until_it_is_left() {
+        let tools = ToolRegistry::default();
+        let twin = ToolScope::Twin("7".into());
+        let scene = ToolScope::Scene("9".into());
+        tools.register_scoped(twin.clone(), Arc::new(ScopedDummy("only_in_the_twin")));
+        tools.register_scoped(twin.clone(), Arc::new(ScopedDummy("in_both")));
+        tools.register_scoped(scene.clone(), Arc::new(ScopedDummy("in_both")));
+        tools.set_active_twin(Some("7".into()));
+        assert_eq!(tools.active_scope("in_both"), Some(twin.clone()));
+
+        tools.set_active_scene(Some("9".into()));
+        assert_eq!(tools.active_scope("in_both"), Some(scene.clone()));
+        assert!(tools.get("only_in_the_twin").is_none());
+
+        assert_eq!(tools.unregister_scope(&scene), 1);
+        tools.set_active_scene(None);
+        assert_eq!(tools.active_scope("in_both"), Some(twin.clone()));
+        assert_eq!(tools.active_scope("only_in_the_twin"), Some(twin));
     }
 }

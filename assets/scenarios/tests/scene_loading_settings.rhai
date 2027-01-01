@@ -3,7 +3,8 @@ const TEST_KIND = "headless";
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["GetSceneLoadingSettings"], required_inputs: [] }
+       query_reads: ["GetSceneLoadingSettings", "GetReadiness", "ListToolLibraries",
+                     "ReadActiveTwinContract", "ReadActiveWorkspace"], required_inputs: [] }
 }
 
 fn runner_ready(me) {

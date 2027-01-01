@@ -120,6 +120,11 @@ publish when their writable stream closes. Detached retired downloads may finish
 persisting immutable cache bytes, but cannot change another revision or publish
 into its live download state.
 
+When such a mount is about to load, `ReplicatedSceneMounted` carries its exact
+owner, the folder of the host's Twin in it and the files of the manifest. The
+script runtime loads `tools/*.rhai` from it, and nothing that the manifest does not
+name. `ReplicationOwnerRetired` takes these libraries away again.
+
 `mount_scenario_twin` returns `ScenarioTwinMount` with its stable scene URI,
 actual internal authority, root, and ownership. It acquires retirement ownership only for a newly
 registered authority; existing exact cache mounts retain their previous owner.

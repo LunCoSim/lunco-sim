@@ -470,7 +470,9 @@ fn verify_modelica_retirement(ids) {
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["ListOpenDocuments", "InspectSysmlDocument"], required_inputs: [] }
+       query_reads: ["ListOpenDocuments", "InspectSysmlDocument", "AnalyzeSysml", "GetExperimentResult",
+                     "ListCompileCandidates", "ListTelemetryChannels", "ListTwin",
+                     "QueryTelemetryHistory", "ReadExposures", "SnapshotVariables"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {

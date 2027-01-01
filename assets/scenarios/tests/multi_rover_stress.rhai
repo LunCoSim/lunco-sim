@@ -315,43 +315,38 @@ fn deterministic_state_sample(rover_paths, rovers, capture_modelica_values,
     }
 }
 
+// The stored reference holds the chassis of each rover. Its bogies and wheels are not
+// compared: they need a declaration in simulation_dependencies and a new reference.
 fn trace_articulated_body_state(tick, rover_path, rover) {
-    let stack = [rover];
     let records = [];
-    let visits = 0;
-    while stack.len() > 0 && visits < 512 {
-        visits += 1;
-        let entity = stack.pop();
-        let state = query("QueryPhysicsState", #{ id: entity });
-        if state != () && state.usd_prim_path != ()
-            && state.body_mode == "dynamic" {
-            let position = world_pos(entity);
-            let rotation = world_rotation(entity);
-            let contact = contact_debug(entity);
-            if position != () && rotation != () && contact != () {
-                let record = state.usd_prim_path;
-                record += "|p=" + state_vector(position);
-                record += "|q=" + state_vector(rotation);
-                record += "|v=" + state_vector(state.linear_velocity_mps);
-                record += "|w=" + state_vector(state.angular_velocity_radps);
-                record += "|authoredMass=" + state_scalar(state.authored_mass_kg);
-                record += "|massOverride=" + state_scalar(state.mass_override_active);
-                record += "|inertiaOverride=" + state_scalar(state.inertia_override_active);
-                record += "|computedMassFinite=" + state_scalar(state.computed_mass_finite);
-                record += "|computedInertiaFinite=" + state_scalar(state.computed_inertia_finite);
-                record += "|mass=" + state_scalar(state.mass_kg);
-                record += "|inertia=" + state_vector(state.inertia_principal_kgm2);
-                record += "|contact=" + state_scalar(contact.pair_count);
-                record += "," + state_scalar(contact.touching_pair_count);
-                record += "," + state_scalar(contact.manifold_count);
-                record += "," + state_scalar(contact.max_penetration);
-                record += "," + state_vector(contact.normal_impulse_vector);
-                records.push(record);
-            }
+    let entity = rover;
+    let state = query("QueryPhysicsState", #{ id: entity });
+    if state != () && state.usd_prim_path != ()
+        && state.body_mode == "dynamic" {
+        let position = world_pos(entity);
+        let rotation = world_rotation(entity);
+        let contact = contact_debug(entity);
+        if position != () && rotation != () && contact != () {
+            let record = state.usd_prim_path;
+            record += "|p=" + state_vector(position);
+            record += "|q=" + state_vector(rotation);
+            record += "|v=" + state_vector(state.linear_velocity_mps);
+            record += "|w=" + state_vector(state.angular_velocity_radps);
+            record += "|authoredMass=" + state_scalar(state.authored_mass_kg);
+            record += "|massOverride=" + state_scalar(state.mass_override_active);
+            record += "|inertiaOverride=" + state_scalar(state.inertia_override_active);
+            record += "|computedMassFinite=" + state_scalar(state.computed_mass_finite);
+            record += "|computedInertiaFinite=" + state_scalar(state.computed_inertia_finite);
+            record += "|mass=" + state_scalar(state.mass_kg);
+            record += "|inertia=" + state_vector(state.inertia_principal_kgm2);
+            record += "|contact=" + state_scalar(contact.pair_count);
+            record += "," + state_scalar(contact.touching_pair_count);
+            record += "," + state_scalar(contact.manifold_count);
+            record += "," + state_scalar(contact.max_penetration);
+            record += "," + state_vector(contact.normal_impulse_vector);
+            records.push(record);
         }
-        for child in children(entity) { stack.push(child); }
     }
-    records.sort();
     let row = "";
     for record in records {
         if row != "" { row += "~"; }

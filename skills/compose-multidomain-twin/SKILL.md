@@ -39,7 +39,9 @@ except rigid bodies, also when it updates once an hour; see
    tutorial is not a production contract. Classify each gap as engine substrate,
    reusable asset, mission assembly, external dependency or missing evidence. Only an
    engine gap justifies Rust.
-2. **Twin.** Create the folder and `twin.toml`.
+2. **Twin.** Create the folder and `twin.toml`, or start from a working Twin with
+   `CreateTwin { path, starter }`: `tank` has a model and a dashboard, `generated` writes
+   its scenes with a Rhai tool.
 3. **Vehicles.** Reference authored assets. Reuse the exemplar's shape and override
    geometry, parameters and initial conditions; do not copy the files. Use a part of
    another Twin through
