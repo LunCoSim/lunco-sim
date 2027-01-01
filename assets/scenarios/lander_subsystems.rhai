@@ -29,7 +29,9 @@ fn own_gnc(me) {
 }
 
 fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [own_gnc(me)], entity_reads: [], entity_writes: [], query_reads: [], required_inputs: [] }
+    // A lander flown by hand has no guidance program.
+    let gnc = own_gnc(me);
+    #{ modelica_entities: if gnc < 0 { [] } else { [gnc] }, entity_reads: [], entity_writes: [], query_reads: [], required_inputs: [] }
 }
 
 fn on_event(me, evt, ctx) {

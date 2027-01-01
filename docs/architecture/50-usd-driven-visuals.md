@@ -129,6 +129,15 @@ rejected with the missing bodies' names otherwise. The joints follow the bodies:
 they leave the solver when the bodies do and return with them. A static body that
 a joint is anchored to keeps its own state.
 
+`SetSceneParticipation` is also the way to put a rigid body anywhere. It takes out
+the bodies with `active: false`, writes the poses, and then lets in the bodies with
+`active: true`. A body that is out of physics has no contacts, joints or islands, so
+its pose has no distance limit, and it comes back at rest. Give the pose together with
+`active: false`, or later together with `active: true`. The world bounds still apply.
+A body that stays in physics moves at most 500 m in one command, like `MoveEntity`.
+A static body (`physics:rigidBodyEnabled = false`) can be posed too. It stays static:
+`active: true` does not make it a moving body.
+
 Opening a physical door is a runtime action.
 Read its authored initial state, limits, travel, or hinge configuration from
 USD; keep the current open/closed state in the scenario or actuator owner.
@@ -455,9 +464,11 @@ Invalid source ids reject rather than selecting another mount.
 
 Complete pose transitions use the same native validation and storage mechanism
 as interactive `TransformEntity`. A compound `SetSceneParticipation` can include
-independent pose targets, colliders, bodies, and views; duplicate or
-ancestor/descendant pose targets are rejected because their active-frame
-destinations would otherwise depend on application order. Validate all
+pose targets, colliders, bodies, and views. Poses are applied from the top of the
+hierarchy down, whatever their order in the list, so a part below another target
+lands on the new pose of that target. A pose with `local: true` is relative to the
+parent as it is after the command. Duplicate targets are rejected, and so is a rigid
+body below a moved rigid body: the upper one carries the lower one. Validate all
 destinations before any owner changes. For authored policy, `world_pose(id)`
 returns position and rotation from one authoritative active-frame sample.
 

@@ -13,7 +13,7 @@ connection. Geometry belongs to the [component](../components/README.md#vehicle-
 | `MliFoil` | Crinkled thermal blankets using [the foil shader](../shaders/mli_foil.wesl) |
 | `SolarPanel` | Photovoltaic cells with integrated conductor coverage using [the array shader](../shaders/solar_panel.wesl): a sheet with UVs, divided into rows and columns |
 | `SolarCells` | Cells of a fixed size in metres, on a flat sheet or round a hull, using [the cell shader](../shaders/solar_cells.wesl); no UVs needed |
-| `WornPaint` | Paint, bare metal or cloth with mottling, grain and moon dust below a height, using [the worn finish](../shaders/worn_finish.wesl) |
+| `WornPaint` | Paint, bare metal or cloth with mottling, grain and moon dust below a height, using [the worn finish](../shaders/worn_finish.wesl). Its inputs `panel_m` (sheets with seams and screws), `fold` with `folds_per_m` (foil, cloth, heaps) and `settled` (dust on top faces and the lowest metre) are 0 until you set them |
 | `WovenTire` | Wire mesh of an airless tire that you see through, using [the woven shader](../shaders/woven_tire.wesl) |
 
 ## Bind a finish

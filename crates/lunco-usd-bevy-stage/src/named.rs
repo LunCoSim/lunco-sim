@@ -26,11 +26,12 @@ impl<V> Named<V> {
 }
 
 impl<V> FromIterator<(Arc<str>, V)> for Named<V> {
-    /// The names must be distinct, as the property names of a prim are.
+    /// A stage lists a property of a malformed schema name twice, with the same
+    /// value: the first is kept.
     fn from_iter<I: IntoIterator<Item = (Arc<str>, V)>>(entries: I) -> Self {
         let mut entries: Vec<_> = entries.into_iter().collect();
-        entries.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
-        debug_assert!(entries.windows(2).all(|pair| pair[0].0 != pair[1].0));
+        entries.sort_by(|(left, _), (right, _)| left.cmp(right));
+        entries.dedup_by(|(later, _), (kept, _)| later == kept);
         Self(entries.into_boxed_slice())
     }
 }
@@ -73,6 +74,10 @@ mod tests {
                 .eq(["extent", "points", "purpose", "visibility"])
         );
         assert!(Named::<usize>::from_iter([]).get("points").is_none());
+        let twice: Named<usize> = [("b".into(), 1), ("a".into(), 2), ("b".into(), 3)]
+            .into_iter()
+            .collect();
+        assert!(twice.names().eq(["a", "b"]) && twice.get("b") == Some(&1));
     }
 
     #[test]

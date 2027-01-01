@@ -1384,7 +1384,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `PauseSimulationObject`
 
- Suspend a complete coupled system at a completed communication boundary.
+ Suspend a complete coupled system. A participant's step in flight ends at its
+ own communication point and is that participant's last.
  Membership follows active dynamic joints, physical ownership and all live
  simulation connections. Shared port connections therefore share suspension.
  Supervisors outside that graph remain live to explain or restart the scene.
@@ -3415,7 +3416,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `source` | `Entity` |  The producer releasing its control relationship. |
+| `source` | `Option < Entity >` |  The producer releasing its control relationship. `None` resolves to the  local embodiment on the application that sent the command. |
 
 ### `lunco-core-runtime` <a id="lunco-core-runtime"></a>
 
@@ -4450,7 +4451,7 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `twin_id` | `u64` |  Workspace identity of the Twin that declared the source root. |
 | `source_index` | `u32` |  Index in the selected Twin's ordered Modelica root list. |
-| `path` | `String` |  Twin-relative directory, or an external path that the manifest declares: an absolute one, or `twin://<dependency>/<directory>` of a used Twin. |
+| `path` | `String` |  Twin-relative directory, or an external path that the manifest declares:  an absolute one, or `twin://<dependency>/<directory>` of a used Twin. |
 
 ### `lunco-modelica-ui-core` <a id="lunco-modelica-ui-core"></a>
 
@@ -4855,11 +4856,18 @@ actually call, with the fields the deserializer actually accepts. See the
  Apply one live scene transition. All destinations and their owners are
  validated before publishing any pose, physics, radio or presentation changes.
 
+ This is also the way to put a rigid body anywhere. Bodies that leave are
+ taken out first, then the poses are written, then bodies that return are let
+ in. A body that is out of physics has no distance limit and comes back at
+ rest: take it out with `active: false`, and give the pose in the same command
+ or in the one that says `active: true`. A body that stays in physics keeps
+ the 500 m limit of `MoveEntity`.
+
 - *defined in:* `crates/lunco-scene-command-contracts/src/lib.rs`
 
 | Field | Type | Description |
 |---|---|---|
-| `poses` | `Vec < RuntimePose >` |  Complete live poses. Targets must not be ancestors of one another. |
+| `poses` | `Vec < RuntimePose >` |  Complete live poses, in any order. A target below another target is placed on the new pose of that one. A rigid body below a moved rigid body is refused. |
 | `bodies` | `Vec < BodyParticipation >` |  Bodies with all their attached contact shapes. Bodies that joints tie together are named together, and their joints follow. |
 | `colliders` | `Vec < ParticipationSwitch >` |  Individual admitted shapes outside the requested bodies. |
 | `occluders` | `Vec < ParticipationSwitch >` |  Admitted sight-line blockers, independent of contact shapes. |
@@ -5119,16 +5127,19 @@ actually call, with the fields the deserializer actually accepts. See the
 
  Step vocabulary (see prelude `timeline_step`): `{move_to,speed,radius}`,
  `{move_to_entity,speed,radius}`, `{possess}`, `{brake,secs}`,
- `{cmd,params}`, `{emit,value}`, `{wait}`, `{wait_event}`. Each step must
- contain exactly one operation field; the operation word is the timeline
- discriminator and common fields are validated separately below.
+ `{cmd,params}`, `{emit,value}`, `{wait}`, `{wait_event}`, `{set_ports,ports}`,
+ `{wait_ports,or_ports,hold}`, `{release}`. Each step must contain exactly one operation
+ field; the operation word is the timeline discriminator. Every step may also
+ carry `name`, which is sent as `TIMELINE_STEP` when the step starts, and
+ `timeout` in simulated seconds, after which `TIMELINE_TIMEOUT` names the step
+ and the timeline ends as failed.
 
 - *defined in:* `crates/lunco-scripting-rhai-runtime/src/commands.rs`
 
 | Field | Type | Description |
 |---|---|---|
 | `target` | `Entity` |   |
-| `timeline` | `ScenarioParameters` |  Structured timeline object with required `steps` and optional `name`. |
+| `timeline` | `ScenarioParameters` |  Structured timeline object with required `steps`, optional `name`, and  optional `step_port` (`/Prim/Path.port`), an input that receives the number  of the running named step, counted from 1. |
 
 ### `lunco-scripting-rhai-world` <a id="lunco-scripting-rhai-world"></a>
 
@@ -6739,7 +6750,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `SaveTwinData`
 
- Replace the Twin's local data document `name` with `json`.
+ Replace the Twin's local data document `name` with `json`. Refused when a
+ list in it holds `null`, which a script writes for `()`.
 
 - *defined in:* `crates/lunco-workspace/src/twin_data.rs`
 

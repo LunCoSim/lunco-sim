@@ -75,6 +75,7 @@ lunco-wasm-thread = { version = "0.1.0-dev", path = "../lunco-wasm-thread" }
 mimalloc = { version = "3.7.3", features = ["no_thp"] }
 lunco-assets = { path = "../lunco-assets", optional = true }
 lunco-rhai-repl = { path = "../lunco-rhai-repl" }
+lunco-rhai-run = { path = "../lunco-rhai-run" }
 lunco-celestial-ephemeris = { path = "../lunco-celestial-ephemeris" }
 lunco-time = { path = "../lunco-time" }
 # The authored scene-test command is a production runner, but its readiness

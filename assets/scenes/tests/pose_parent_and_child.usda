@@ -1,0 +1,57 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+def Xform "World" (
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    kind = "assembly"
+    doc = "A held hull with a lamp on its deck and a held wheel, and a plain group with a held body. Checks poses of a part and what carries it in one command."
+)
+{
+    def Xform "Hull" ( prepend apiSchemas = ["PhysicsRigidBodyAPI"] )
+    {
+        bool physics:kinematicEnabled = true
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Cube "Shape" ( prepend apiSchemas = ["PhysicsCollisionAPI"] )
+        {
+            double size = 1.0
+        }
+        def Xform "Deck"
+        {
+            double3 xformOp:translate = (0.0, 1.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            def Xform "Lamp"
+            {
+                double3 xformOp:translate = (1.0, 0.0, 0.0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+        def Cube "Wheel" ( prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI"] )
+        {
+            double size = 0.5
+            bool physics:kinematicEnabled = true
+            double3 xformOp:translate = (3.0, 0.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    def Xform "Rig"
+    {
+        double3 xformOp:translate = (-10.0, 3.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Cube "Probe" ( prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI"] )
+        {
+            double size = 0.5
+            bool physics:kinematicEnabled = true
+            double3 xformOp:translate = (0.0, 1.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    def Scope "Test" ( prepend apiSchemas = ["LunCoProgramAPI"] )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/pose_parent_and_child.rhai@
+    }
+}

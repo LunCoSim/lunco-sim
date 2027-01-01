@@ -324,6 +324,7 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-luncosim-ui`** | — | The GUI application: window, menus, editor composition, offscreen recording, desktop integration, Windows console. |
 | **`lunco-scene-runner`** | — | `luncosim test`: runs authored scenes at a fixed step and returns their verdict. |
 | **`lunco-rhai-repl`** | — | `luncosim rhai`: sends code to a running simulator. |
+| **`lunco-rhai-run`** | — | `luncosim run`: evaluates one Rhai tool without an app, with files below its Twin's folder and native USD meshes and numbers. |
 | **`lunco-updater`** | — | Velopack updates, behind the `updates` feature. |
 | **`gen-command-docs`** | `gen-command-docs` | In `tools/`. Generates [commands-reference.md](commands-reference.md) from a runtime schema. |
 

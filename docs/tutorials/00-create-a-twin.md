@@ -48,6 +48,10 @@ cases (one negative) that `luncosim test-twin --twin <folder>` runs
 `--case-timeout SECS` limits each case, `--logs DIR` keeps their logs). Its
 `README.md` explains how to replace the model and the inflow source.
 
+For a Twin whose scenes are built from measures or data, choose the starter
+`generated`. `sh build.sh` writes its scenes from a Rhai script without a
+simulation, and `sh test.sh` runs its cases.
+
 Before sharing, [choose a handoff format](#6-share-your-work). A scene that
 uses your checkout's library can open locally and still fail for its recipient.
 

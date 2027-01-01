@@ -124,7 +124,8 @@ pub struct ParticipationSwitch {
     pub enabled: bool,
 }
 
-/// An exact entity and its complete interactive pose in the active physics frame.
+/// An exact entity and its complete interactive pose, in the active physics
+/// frame or, with `local`, in the axes of its parent.
 #[derive(Clone, Debug, Reflect, serde::Serialize, serde::Deserialize)]
 #[serde(crate = "lunco_core::serde")]
 pub struct RuntimePose {
@@ -132,13 +133,24 @@ pub struct RuntimePose {
     pub target: Entity,
     pub translation: [f64; 3],
     pub rotation: [f64; 4],
+    /// The pose is relative to the parent, as it is after this command.
+    #[serde(default)]
+    #[reflect(default)]
+    pub local: bool,
 }
 
 /// Apply one live scene transition. All destinations and their owners are
 /// validated before publishing any pose, physics, radio or presentation changes.
+///
+/// This is also the way to put a rigid body anywhere. Bodies that leave are
+/// taken out first, then the poses are written, then bodies that return are let
+/// in. A body that is out of physics has no distance limit and comes back at
+/// rest: take it out with `active: false`, and give the pose in the same command
+/// or in the one that says `active: true`. A body that stays in physics keeps
+/// the 500 m limit of `MoveEntity`.
 #[Command(default, simulation)]
 pub struct SetSceneParticipation {
-    /// Complete live poses. Targets must not be ancestors of one another.
+    /// Complete live poses, in any order. A target below another target is placed on the new pose of that one. A rigid body below a moved rigid body is refused.
     #[serde(default)]
     #[reflect(default)]
     pub poses: Vec<RuntimePose>,

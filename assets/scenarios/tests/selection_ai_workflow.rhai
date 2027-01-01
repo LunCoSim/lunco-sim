@@ -14,7 +14,7 @@ fn has_operation(operations, name) {
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["ListOpenDocuments", "QueryUsdPrim", "InspectUsdDocument", "InspectUsdEditSession", "InspectUsdViewport", "ReadExposures", "InspectUsdSelection", "InspectUsdInspectionPresets", "ResolveUsdTarget"], required_inputs: [] }
+       query_reads: ["ListOpenDocuments", "QueryUsdPrim", "InspectUsdDocument", "InspectUsdEditSession", "InspectUsdViewport", "ReadExposures", "InspectUsdSelection", "InspectUsdInspectionPresets", "ResolveUsdTarget", "GetDiagnostics"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {

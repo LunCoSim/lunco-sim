@@ -662,6 +662,17 @@ pub struct ReplicationOwnerRetired {
     pub owner: ReplicationOwner,
 }
 
+/// The scene of the host is downloaded, verified and mounted on this client,
+/// and is about to load. Consumers prepare here what its first program needs.
+#[derive(Event, Clone, Debug)]
+pub struct ReplicatedSceneMounted {
+    pub scene: ReplicatedSceneOwner,
+    /// Folder of the host's Twin inside the mount: empty, or ending in `/`.
+    pub twin_prefix: String,
+    /// The files the host's manifest names, relative to the mount.
+    pub files: Vec<String>,
+}
+
 /// Exact ECS lifetime of the current client transport. Entity generations
 /// prevent a delayed disconnect from ending a replacement connection.
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]

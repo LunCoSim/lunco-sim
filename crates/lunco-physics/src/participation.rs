@@ -202,8 +202,21 @@ fn name_of(world: &World, entity: Entity) -> String {
         .map_or_else(|| format!("{entity:?}"), |name| name.as_str().to_owned())
 }
 
+/// Recompute the bounds of a shape that returns to contact detection. Avian
+/// leaves a disabled shape alone, so its stored bounds are those of the place
+/// where it was switched off.
+fn refresh_bounds(world: &mut World, collider: Entity) {
+    if let Some(mut position) = world.get_mut::<Position>(collider) {
+        position.set_changed();
+    }
+}
+
 impl PhysicsParticipation {
-    pub fn apply(self, world: &mut World) {
+    /// Take out what leaves, run `place`, and let in what returns.
+    ///
+    /// A pose written by `place` therefore belongs to a body that is in no
+    /// island and touches nothing, for every body the transition names.
+    pub fn apply(self, world: &mut World, place: impl FnOnce(&mut World)) {
         use super::readiness::RuntimeColliderDisabled;
         // A joint leaves the solver before the bodies it ties and returns after
         // them, so Avian's islands never hold a joint without its bodies.
@@ -212,27 +225,35 @@ impl PhysicsParticipation {
                 .entity_mut(*joint)
                 .insert((InactiveBodyJoint, JointDisabled));
         }
-        for (body, active, colliders) in self.bodies {
-            if active {
-                world
-                    .entity_mut(body)
-                    .remove::<(InactiveBody, RigidBodyDisabled)>();
-            }
-            for collider in colliders {
-                if !active && world.get::<ColliderDisabled>(collider).is_none() {
+        for (body, _, colliders) in self.bodies.iter().filter(|(_, active, _)| !active) {
+            for &collider in colliders {
+                if world.get::<ColliderDisabled>(collider).is_none() {
                     world
                         .entity_mut(collider)
                         .insert((InactiveBodyCollider, ColliderDisabled));
-                } else if active && world.get::<InactiveBodyCollider>(collider).is_some() {
+                }
+            }
+            world
+                .entity_mut(*body)
+                .insert((InactiveBody, RigidBodyDisabled));
+        }
+        for (shape, _) in self.colliders.iter().filter(|(_, enabled)| !enabled) {
+            world
+                .entity_mut(*shape)
+                .insert((RuntimeColliderDisabled, ColliderDisabled));
+        }
+        place(world);
+        for (body, _, colliders) in self.bodies.iter().filter(|(_, active, _)| *active) {
+            world
+                .entity_mut(*body)
+                .remove::<(InactiveBody, RigidBodyDisabled)>();
+            for &collider in colliders {
+                if world.get::<InactiveBodyCollider>(collider).is_some() {
                     world
                         .entity_mut(collider)
                         .remove::<(InactiveBodyCollider, ColliderDisabled)>();
+                    refresh_bounds(world, collider);
                 }
-            }
-            if !active {
-                world
-                    .entity_mut(body)
-                    .insert((InactiveBody, RigidBodyDisabled));
             }
         }
         for (joint, _) in self.joints.iter().filter(|(_, active)| *active) {
@@ -240,16 +261,11 @@ impl PhysicsParticipation {
                 .entity_mut(*joint)
                 .remove::<(InactiveBodyJoint, JointDisabled)>();
         }
-        for (shape, enabled) in self.colliders {
-            if enabled {
-                world
-                    .entity_mut(shape)
-                    .remove::<(RuntimeColliderDisabled, ColliderDisabled)>();
-            } else {
-                world
-                    .entity_mut(shape)
-                    .insert((RuntimeColliderDisabled, ColliderDisabled));
-            }
+        for (shape, _) in self.colliders.iter().filter(|(_, enabled)| *enabled) {
+            world
+                .entity_mut(*shape)
+                .remove::<(RuntimeColliderDisabled, ColliderDisabled)>();
+            refresh_bounds(world, *shape);
         }
     }
 }
@@ -297,7 +313,7 @@ mod tests {
         for active in [false, true] {
             prepare(&mut world, &[(lower, active), (upper, active)], &[])
                 .unwrap()
-                .apply(&mut world);
+                .apply(&mut world, |_| {});
             for entity in [lower, upper, foot, hinge] {
                 assert_eq!(is_out(&world, entity), !active, "{entity:?}");
             }
@@ -336,5 +352,40 @@ mod tests {
             .entity_mut(hinge)
             .insert((JointDisabled, crate::JointBroken));
         assert!(prepare(&mut world, &[(lower, false)], &[]).is_ok());
+    }
+
+    #[test]
+    fn a_pose_is_written_while_the_body_is_out() {
+        let mut world = World::new();
+        let hull = body(&mut world, "Hull", RigidBody::Dynamic);
+        for active in [false, true] {
+            let plan = prepare(&mut world, &[(hull, active)], &[]).unwrap();
+            let mut placed_out = false;
+            plan.apply(&mut world, |world| placed_out = is_out(world, hull));
+            assert!(placed_out, "active={active}");
+            assert_eq!(is_out(&world, hull), !active);
+        }
+    }
+
+    /// Avian recomputes the bounds of a static shape only when its `Position`
+    /// changed since the last step, and it skips disabled shapes.
+    #[test]
+    fn a_returning_shape_gets_new_bounds() {
+        let mut world = World::new();
+        let shape = world
+            .spawn((Collider::sphere(1.0), Position::default()))
+            .id();
+        let changed = |world: &World| {
+            let entity = world.entity(shape);
+            entity.get_ref::<Position>().unwrap().last_changed()
+        };
+        let before = changed(&world);
+        for enabled in [false, true] {
+            world.increment_change_tick();
+            prepare(&mut world, &[], &[(shape, enabled)])
+                .unwrap()
+                .apply(&mut world, |_| {});
+            assert_eq!(changed(&world) != before, enabled);
+        }
     }
 }

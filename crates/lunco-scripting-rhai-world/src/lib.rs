@@ -10,6 +10,7 @@ mod celestial;
 #[cfg(not(target_arch = "wasm32"))]
 mod datasets;
 pub mod http;
+mod library_clash;
 pub mod mission_progress;
 #[cfg(feature = "native-plugins")]
 pub mod native_plugins;
