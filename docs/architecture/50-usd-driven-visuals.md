@@ -705,8 +705,8 @@ A shader is WESL. A part of it can come from a Modelica model, which Rumoca turn
 `Inputs`, a struct `Outputs` and `fn evaluate(inputs: Inputs) -> Outputs`.
 
 The model holds equations between Real scalars: no state, event, clock, table or implicit equation. It is refused by
-name otherwise. The generated function works out every branch and is as fast as the same formula written
-by hand; the speed comes from where it is called, which is why `smoke.wesl` calls it for its grid.
+name otherwise. The generated function works out every branch. It has not been timed against the same
+formula written by hand; what keeps it cheap is where it is called, which is why `smoke.wesl` calls it for its grid.
 `LunCo.Effects.latticeNoise` is a noise whose random values are whole numbers below 2^24, so each graphics card
 finds the same ones in single precision.
 
