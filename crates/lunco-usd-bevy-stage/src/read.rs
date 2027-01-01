@@ -1875,6 +1875,9 @@ impl UsdRead for StageView<'_> {
             .map(|relationships| {
                 relationships
                     .iter()
+                    // A schema instance with an invalid name declares properties
+                    // that have no path. Their handles have an empty name.
+                    .filter(|rel| !rel.name().is_empty())
                     .map(|rel| rel.name().to_owned())
                     .collect()
             })

@@ -1179,7 +1179,8 @@ pub fn pump_worker_respawns() {
 
 /// Drain `ModelicaChannels.rx_cmd` and ship each command to the JS worker.
 ///
-/// Bevy system. Runs every `Update`. Cheap when the queue is empty; when it
+/// Bevy system. Runs every `Update` and right after a fixed cycle queued its
+/// steps. Cheap when the queue is empty; when it
 /// isn't, each command is bincode-encoded and posted as a `Uint8Array`. The
 /// worker's `process_worker_command` runs off the UI thread and posts results
 /// back asynchronously via `onmessage` (see [`install_worker`]).

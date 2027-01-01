@@ -168,6 +168,107 @@ mod stage_view_tests {
         assert!(members.contains(&"/World/Group/Child".to_string()));
     }
 
+    /// The walk that skips the prims no member can be in lists what the
+    /// library's walk over the whole stage lists, in the same order.
+    #[test]
+    fn collection_members_match_the_whole_stage_walk() {
+        use openusd::usd::{CollectionAPI, PrimPredicate, included_paths};
+
+        let collection = |name: &str, expansion: &str, rules: &str| {
+            format!(
+                "def Scope \"{name}\" (prepend apiSchemas = [\"CollectionAPI:components\"])\n\
+                 {{\n\
+                     uniform token collection:components:expansionRule = \"{expansion}\"\n\
+                     {rules}\n\
+                 }}\n"
+            )
+        };
+        let cases = [
+            (
+                "Nested",
+                "expandPrims",
+                "rel collection:components:includes = [</World/B>, </World/A/Kept/Out/Back>, </World/A>]\n\
+                 rel collection:components:excludes = [</World/A/Kept/Out>]",
+                vec![
+                    "/World/A",
+                    "/World/A/Kept",
+                    "/World/A/Kept/Out/Back",
+                    "/World/B",
+                ],
+            ),
+            (
+                "Explicit",
+                "explicitOnly",
+                "rel collection:components:includes = [</World/B>, </World/A/Kept>, </World/Missing>]",
+                vec!["/World/A/Kept", "/World/B"],
+            ),
+            (
+                "Root",
+                "expandPrims",
+                "uniform bool collection:components:includeRoot = true\n\
+                 rel collection:components:excludes = [</World>]",
+                vec!["/Nested", "/Explicit", "/Root"],
+            ),
+        ];
+        let mut source = String::from(
+            "#usda 1.0\n\
+             def Scope \"World\" {\n\
+                 def Scope \"A\" {\n\
+                     def Scope \"Kept\" { def Scope \"Out\" { def Scope \"Back\" {} } }\n\
+                     def Scope \"Off\" (active = false) { def Scope \"Under\" {} }\n\
+                     over \"Undefined\" { def Scope \"Under\" {} }\n\
+                 }\n\
+                 def Scope \"B\" {}\n\
+                 def Scope \"C\" { def Scope \"Leaf\" {} }\n\
+             }\n",
+        );
+        for (name, expansion, rules, _) in &cases {
+            source.push_str(&collection(name, expansion, rules));
+        }
+        let recipe = StageRecipe::from_source("collections.usda", &source);
+        let stage = build_stage_from_closure(&recipe).expect("compose collection scene");
+        let view = StageView::new(&stage);
+        for (name, _, _, expected) in cases {
+            let path = SdfPath::new(&format!("/{name}")).unwrap();
+            let members = view.collection_members(&path, "components").unwrap();
+            let names: Vec<_> = members.iter().map(SdfPath::as_str).collect();
+            assert_eq!(names, expected, "{name}");
+            let query =
+                CollectionAPI::from_prim_unchecked(stage.prim(&path).unwrap(), "components")
+                    .membership_query()
+                    .unwrap();
+            assert_eq!(
+                members,
+                included_paths(&stage, &query, PrimPredicate::DEFAULT).unwrap(),
+                "{name}"
+            );
+        }
+    }
+
+    /// The stage stays readable, so the lint can name the invalid collection.
+    #[test]
+    fn a_collection_with_an_invalid_name_does_not_stop_the_stage() {
+        let recipe = StageRecipe::from_source(
+            "invalid.usda",
+            "#usda 1.0\n\
+             def Scope \"World\" (prepend apiSchemas = [\"CollectionAPI:bad-name\"])\n\
+             {\n\
+                 rel link = </World>\n\
+             }\n",
+        );
+        let stage = build_stage_from_closure(&recipe).expect("compose the scene");
+        let view = StageView::new(&stage);
+        let world = SdfPath::new("/World").unwrap();
+        let names = view.relationship_names(&world).unwrap();
+        assert!(names.contains(&"link".to_string()));
+        assert!(!names.contains(&String::new()), "{names:?}");
+        assert!(view.collection_members(&world, "bad-name").is_err());
+        let plan =
+            lunco_usd_bevy_stage::projection_plan::UsdStageProjectionPlan::from_stage(&stage)
+                .expect("prepare the scene");
+        assert_eq!(plan.relationship_names(&world).unwrap(), names);
+    }
+
     /// A local `over` must win over the prim it overrides through a `references` arc.
     ///
     /// This is the exact composition shape the video campaign's episode scenes use:
