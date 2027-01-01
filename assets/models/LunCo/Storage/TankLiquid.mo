@@ -16,10 +16,13 @@ model TankLiquid "Liquid that floats, settles and sloshes in a round upright tan
   parameter Real hold_bond = 10 "Bond number under which surface tension pulls the liquid off the end along the wall";
   parameter Real cover_m(unit = "m") = 0.3 "Liquid wanted over the outlet, so that no gas is drawn in";
   parameter Real rest(min = 0, max = 1) = 0.95 "Share that has to lie there: in a tank that is nearly full a little of the liquid covers the outlet long before the rest has come down";
+  parameter Real diffuser_m(unit = "m") = 1.5 "Radius of the plate over the opening in the lower end: it slows what comes in and keeps gas out of what leaves";
+  parameter Real shown_mps(unit = "m/s") = 3 "The picture's currents run no faster than this, for each second of the simulation: faster they would flicker";
   parameter Real lower_start(min = 0, max = 1) = 0 "Share at the lower end at the start";
   parameter Real upper_start(min = 0, max = 1) = 0 "Share at the upper end at the start";
   parameter Real stir_start_mps(unit = "m/s") = 0.01 "How fast the liquid moves about at the start";
   input Real mass_kg(unit = "kg") = 100000 "Of the liquid; its owner is the model that fills and drains the tank";
+  input Real flow_kgs(unit = "kg/s") = 0 "What comes in through the opening in the lower end; below 0 it leaves. Mass_kg has to follow it";
   input Real accel_x(unit = "m/s2") = 0 "Acceleration of the tank as an accelerometer on it reads: thrust and drag, without gravity";
   input Real accel_y(unit = "m/s2") = 0 "The same along the axis: a push to the upper end is above 0";
   input Real accel_z(unit = "m/s2") = 0;
@@ -40,6 +43,9 @@ model TankLiquid "Liquid that floats, settles and sloshes in a round upright tan
   output Real saddle_cos;
   output Real period_s(unit = "s") "Of the slowest sideways slosh";
   output Real bond "Weight of the liquid against its surface tension";
+  output Real swell_m(unit = "m") "How high the liquid wells up over the opening; below 0 the dip over it while it drains";
+  output Real current(start = 0, fixed = true) "Currents in the gathered liquid: 1 as strong as an inlet drives them at 0.05 m/s, below 0 towards an outlet";
+  output Real current_m(unit = "m", start = 0, fixed = true) "How far they have carried the liquid, for the picture";
   output Real covered_m(unit = "m") "Liquid over the outlet in the middle of the lower end, under the deepest trough";
   output Real covered "1 when that is enough, and the liquid has come down, to draw it without gas";
   output Real com_x_m(unit = "m") "Centre of mass, from the middle of the tank";
@@ -53,6 +59,7 @@ protected
   constant Real k1 = 1.8412 "Zeros of the slopes of the Bessel functions J1, J0 and J2: the modes of a round tank";
   constant Real k0 = 3.8317;
   constant Real k2 = 3.0542;
+  Real entry_mps "Mean speed under the edge of the plate", fresh;
   Real depth_m, gap_m, g, pull1, pull0, pull2, w1, w0, w2;
   Real to_lower, to_upper, off_lower, off_upper, need, creep, in_drops, volume, moving, drag;
   Real energy(start = 0.5*stir_start_mps^2, fixed = true) "Of the waves and of the drops that move about, for each kg";
@@ -93,7 +100,14 @@ equation
   w0 = sqrt(k0/radius_m*pull0*tanh(k0*depth_m/radius_m));
   w2 = sqrt(k2/radius_m*pull2*tanh(k2*depth_m/radius_m));
   period_s = 2*pi/w1;
-  der(energy) = pace*(splash*(to_lower + to_upper)*0.5*fall_mps^2 - 2*damping*w0*energy);
+  der(energy) = pace*(splash*(to_lower + to_upper)*0.5*fall_mps^2 - 2*damping*w0*energy) + pace*splash*max(0, flow_kgs)/max(1, mass_kg)*0.5*entry_mps^2;
+  // Through the opening: the plate spreads the flow, and its speed would lift the surface as high as a fountain.
+  entry_mps = noEvent(abs(flow_kgs))/(density*pi*diffuser_m^2);
+  fresh = lower*(if noEvent(flow_kgs >= 0) then 1 else -1)*min(1, entry_mps/0.05);
+  swell_m = (if noEvent(flow_kgs >= 0) then 1 else -1)*min(0.22*min(lower_m, radius_m), entry_mps^2/(2*max(1e-6, max(0, accel_y))));
+  // A current lasts until it has turned over the tank about once.
+  der(current) = pace*(fresh - current)*max(entry_mps, 0.01)/radius_m;
+  der(current_m) = noEvent(abs(current))*min(shown_mps, pace*max(entry_mps, 0.01));
   der(ring) = pace*w0;
   der(saddle) = pace*w2;
   // The part that moves sideways; the rest goes with the tank.
@@ -116,7 +130,7 @@ equation
   ring_cos = cos(ring);
   saddle_sin = sin(saddle);
   saddle_cos = cos(saddle);
-  covered_m = max(0, lower_m - wave_m);
+  covered_m = max(0, lower_m - wave_m + min(0, swell_m));
   covered = noEvent(if covered_m >= cover_m and lower >= rest then 1 else 0);
 
   // What the ship feels.

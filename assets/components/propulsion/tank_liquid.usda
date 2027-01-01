@@ -1,7 +1,7 @@
 #usda 1.0
 (
     defaultPrim = "TankLiquid"
-    doc = "Propellant in a round tank, afloat, settling, sloshing or at rest. Place it in the middle of the tank, axis on Y, outlet at the lower end. Connect inputs mass_kg and accel_x, accel_y, accel_z of Liquid: the liquid's mass and what an accelerometer on the tank reads. Take from it covered, before a valve opens, and force_x, force_y, force_z. Another size needs radius_m and height_m of Liquid and of the Shader, and the radius, height and extent of Bounds. cut 1 of the Shader draws the half with z < 0, for a tank that is shown open."
+    doc = "Propellant in a round tank, afloat, settling, sloshing or at rest. Place it in the middle of the tank, axis on Y, outlet at the lower end. Connect inputs mass_kg and accel_x, accel_y, accel_z of Liquid: the liquid's mass and what an accelerometer on the tank reads; flow_kgs, what comes in or, below 0, leaves through the lower end, shows it flowing. port_x of the Shader is where that opening is. Take from it covered, before a valve opens, and force_x, force_y, force_z. Another size needs radius_m and height_m of Liquid and of the Shader, and the radius, height and extent of Bounds. cut 1 of the Shader draws the half with z < 0, for a tank that is shown open."
     metersPerUnit = 1.0
     upAxis = "Y"
 )
@@ -19,6 +19,7 @@ def Xform "TankLiquid" (
         custom double parameters:radius_m = 4.4
         custom double parameters:height_m = 18.0
         custom double inputs:mass_kg = 100000.0
+        custom double inputs:flow_kgs = 0.0
         custom double inputs:accel_x = 0.0
         custom double inputs:accel_y = 0.0
         custom double inputs:accel_z = 0.0
@@ -39,6 +40,9 @@ def Xform "TankLiquid" (
         custom double outputs:saddle_cos = 0.0
         custom double outputs:period_s = 0.0
         custom double outputs:bond = 0.0
+        custom double outputs:swell_m = 0.0
+        custom double outputs:current = 0.0
+        custom double outputs:current_m = 0.0
         custom double outputs:covered_m = 0.0
         custom double outputs:covered = 0.0
         custom double outputs:com_x_m = 0.0
@@ -76,6 +80,10 @@ def Xform "TankLiquid" (
                 float inputs:ring_cos = 1.0
                 float inputs:saddle_sin = 0.0
                 float inputs:saddle_cos = 1.0
+                float inputs:port_x = 0.0
+                float inputs:swell_m = 0.0
+                float inputs:current = 0.0
+                float inputs:current_m = 0.0
                 token outputs:volume
             }
         }
@@ -116,5 +124,11 @@ def Xform "TankLiquid" (
         double inputs:saddle_sin.connect = </TankLiquid/Liquid.outputs:saddle_sin>
         custom double inputs:saddle_cos
         double inputs:saddle_cos.connect = </TankLiquid/Liquid.outputs:saddle_cos>
+        custom double inputs:swell_m
+        double inputs:swell_m.connect = </TankLiquid/Liquid.outputs:swell_m>
+        custom double inputs:current
+        double inputs:current.connect = </TankLiquid/Liquid.outputs:current>
+        custom double inputs:current_m
+        double inputs:current_m.connect = </TankLiquid/Liquid.outputs:current_m>
     }
 }
