@@ -31,6 +31,7 @@ pub mod link_beams;
 mod link_markers;
 mod local_light_shadow_relevance;
 pub mod look_cache;
+mod part_merge;
 mod planet_air;
 mod planet_shadow;
 mod procedural_sky;
@@ -243,6 +244,7 @@ impl Plugin for LuncoRenderPlugin {
             // updates have settled for the frame.
             app.add_systems(PostUpdate, apply_usd_prim_display_modes);
         }
+        part_merge::build(app);
         scene_camera::build(app);
         scene_view_shadows::build(app);
         backend::build(app);

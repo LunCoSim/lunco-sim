@@ -18,6 +18,7 @@ use bevy::picking::pointer::PointerInput;
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use bevy::time::Real;
+use lunco_render::MergedPiece;
 
 const STILL_POINTER_CASTS_PER_SECOND: f64 = 30.0;
 
@@ -37,6 +38,7 @@ fn emit_mesh_hits(
     ray_map: Res<RayMap>,
     cameras: Query<(&Camera, Option<&RenderLayers>)>,
     objects: Query<(Option<&Pickable>, Option<&RenderLayers>)>,
+    pieces: Query<&MergedPiece>,
     mut inputs: MessageReader<PointerInput>,
     mut ray_cast: MeshRayCast,
     mut output: MessageWriter<PointerHits>,
@@ -81,9 +83,15 @@ fn emit_mesh_hits(
                 .cast_ray(ray_map.map[ray], &settings)
                 .iter()
                 .map(|(entity, hit)| {
+                    // A merged piece stands for the part that owns the triangle.
+                    let part = pieces
+                        .get(*entity)
+                        .ok()
+                        .and_then(|piece| piece.part_at(hit.triangle_index?));
+                    let entity = part.unwrap_or(*entity);
                     let (point, normal) = (Some(hit.point), Some(hit.normal));
                     let hit = HitData::new(ray.camera, hit.distance, point, normal);
-                    (*entity, hit)
+                    (entity, hit)
                 })
                 .collect();
             if !picks.is_empty() {
@@ -173,6 +181,17 @@ mod tests {
         let world = app.world_mut();
         let map = &mut world.resource_mut::<RayMap>().map;
         map.insert(RayId::new(scene, PointerId::Mouse), ray);
+        assert_eq!(hit_entities(&mut app), [object]);
+
+        let part = app.world_mut().spawn_empty().id();
+        let piece = MergedPiece {
+            parts: vec![(0, part)],
+        };
+        app.world_mut().entity_mut(object).insert(piece);
+        pass(&mut app, 0.05);
+        assert_eq!(hit_entities(&mut app), [part], "a piece names its part");
+        app.world_mut().entity_mut(object).remove::<MergedPiece>();
+        pass(&mut app, 0.05);
         assert_eq!(hit_entities(&mut app), [object]);
 
         let away = GlobalTransform::from_xyz(9.0, 0.0, 0.0);

@@ -22,6 +22,7 @@ pub mod camera;
 pub mod camera_image;
 pub mod crater_pages;
 pub mod data_texture;
+pub mod part_merge;
 pub mod quality;
 mod quality_policy;
 pub mod shadow_maps;
@@ -41,6 +42,9 @@ pub use camera::{
     BloomLook, CameraLens, CameraRetiring, EditorPreviewCamera, GraphicsCameraDefaults, MsaaLevel,
     SceneCamera, ToneMap, WorldLabel, scene_camera_look_with_profile,
     usd_default_perspective_projection,
+};
+pub use part_merge::{
+    MergedInto, MergedPiece, PartMerge, PartMergeReport, PartMergeSettings,
 };
 pub use quality::{
     EditorPreviewLight, LightRangeAuthorship, LightStandsFor, RENDER_DEFAULT_QUALITY_PROFILE_HOOK,
