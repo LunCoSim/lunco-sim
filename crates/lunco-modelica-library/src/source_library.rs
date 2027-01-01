@@ -1276,8 +1276,7 @@ mod tests {
     #[test]
     fn parsed_bundle_preserves_source_and_ast_coordinates() {
         let source = "model Probe input Real u=7.0; output Real y; equation y=u; end Probe;";
-        let document = lunco_modelica_ast::rumoca_adapter::SourceFileParser::default()
-            .parse("Probe.mo", source)
+        let document = lunco_modelica_ast::rumoca_adapter::parse_source_file("Probe.mo", source)
             .expect("source parses");
         let definition = document.definition.clone();
         let bytes = bincode::serde::encode_to_vec(vec![document], bincode::config::standard())

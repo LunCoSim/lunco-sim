@@ -55,6 +55,7 @@ mod wasm {
     use std::cell::RefCell;
 
     use js_sys::Uint8Array;
+    use lunco_modelica_execution::observation_names::SentNames;
     use lunco_modelica_execution::worker_transport::{WireMessage, WireResult};
     use lunco_modelica_runtime::{ModelicaCommand, ModelicaResult, ModelicaWorkerResponse};
 
@@ -128,6 +129,9 @@ mod wasm {
         /// rebuild.
         static STATE: RefCell<WorkerStateSlot> =
             RefCell::new(WorkerStateSlot::Unconfigured);
+
+        /// Names of the observations already sent, by model.
+        static OBSERVATION_NAMES: RefCell<SentNames> = RefCell::default();
 
         /// Holds the `onmessage` closure for the lifetime of the worker; dropping
         /// it would un-register the JS-side handler.
@@ -257,7 +261,15 @@ mod wasm {
     }
 
     fn post_result(scope: &DedicatedWorkerGlobalScope, result: impl Into<ModelicaWorkerResponse>) {
-        post_wire(scope, &WireResult::Result(result.into()));
+        let mut response = result.into();
+        let observation = OBSERVATION_NAMES.with(|names| names.borrow_mut().pack(&mut response));
+        post_wire(
+            scope,
+            &WireResult::Result {
+                response,
+                observation,
+            },
+        );
     }
 
     fn post_log(scope: &DedicatedWorkerGlobalScope, line: impl Into<String>) {
@@ -576,6 +588,10 @@ mod wasm {
                 WireMessage::Command(cmd) => {
                     let scope = scope_for_cb.clone();
                     let label = command_label(&cmd);
+                    let despawned = match &cmd {
+                        ModelicaCommand::Despawn { entity } => Some(*entity),
+                        _ => None,
+                    };
                     // Capture the command's lifecycle identity before moving
                     // it into the dispatch closure. The shared panic result
                     // preserves Compile/Step/Reset/source-root semantics.
@@ -660,6 +676,11 @@ mod wasm {
                             });
                             post_log(&scope, "STATE reset after panic — caches cleared");
                         }
+                    }
+                    if let Some(entity) = despawned
+                        && OBSERVATION_NAMES.with(|names| names.borrow_mut().retire(entity))
+                    {
+                        post_wire(&scope, &WireResult::ObservationNamesRetired { entity });
                     }
                 }
                 WireMessage::ReplicateSourceRoot(cmd) => {
