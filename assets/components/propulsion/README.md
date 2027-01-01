@@ -84,10 +84,14 @@ opens, ask `covered`; to feel the liquid, apply `force_x`, `force_y`, `force_z` 
 - One model for each tank, with a dozen states: it runs in real time, many tanks at once.
 - `pace` runs it faster for a time-lapse, 0 holds it still. `cut` 1 of the Shader draws the
   half with z < 0, for a tank that is shown open.
+- `flow_kgs` is what comes in through the lower end, below 0 what leaves. It makes the liquid
+  well up over the inlet or dip over the outlet, and sets it in motion; `port_x` of the Shader
+  is where the opening is. `diffuser_m` is the plate that slows the flow: without one, a fast
+  jet would cross the whole tank. The shape of the currents is by eye, their strength is the model's.
 - Tune `damping` (baffles), `splash`, `settling` and `cover_m`; `density` and
   `surface_tension` choose the propellant. `damping`, `splash` and `rest` are assumptions.
-- Settling follows a free fall, sloshing the pendulum of NASA SP-106. Domes, boiling, the
-  jet of an inlet and rotation of the tank are left out. Where a single drop floats is by eye.
+- Settling follows a free fall, sloshing the pendulum of NASA SP-106. Domes, boiling
+  and rotation of the tank are left out. Where a single drop floats is by eye.
 
 Gate: `tank_liquid`.
 
