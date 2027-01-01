@@ -31,7 +31,7 @@ use bevy::camera::visibility::{
 use bevy::image::ImageSampler;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::math::Affine3A;
-use bevy::mesh::skinning::SkinnedMesh;
+use bevy::mesh::{morph::MeshMorphWeights, skinning::SkinnedMesh};
 use bevy::mesh::{Indices, MeshTag, PrimitiveTopology, VertexAttributeValues};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial, wireframe::Wireframe};
 use bevy::platform::collections::{HashMap, HashSet};
@@ -322,6 +322,7 @@ type HasLookOfItsOwn = Or<(
 
 type IsDrawnSpecially = Or<(
     With<SkinnedMesh>,
+    With<MeshMorphWeights>,
     With<VisibilityRange>,
     With<NoFrustumCulling>,
     With<MeshTag>,

@@ -478,10 +478,15 @@ pub struct UsdAnimated {
 pub struct UsdAnimatedTransform;
 
 /// Another owner supplies this prim's pose: in a presentation World, the
-/// simulation snapshot of its body. The animation sampler leaves its transform
+/// simulation snapshot of its body; for a part of a skeleton, its joints. The animation sampler leaves its transform
 /// to that owner and samples only its visibility and appearance.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct UsdPoseExternal;
+
+/// A `SkelRoot` prim: the skeletons and the prims they move are below it. The
+/// projection inserts it again each time it projects the prim.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct UsdSkelRoot;
 
 /// Root of a live, scene-owned USD mount.
 #[derive(Component, Debug, Clone, Copy)]

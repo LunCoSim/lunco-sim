@@ -1,0 +1,180 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    timeCodesPerSecond = 2.0
+    doc = "A figure in standard UsdSkel: a hand that follows its joint as a whole, a sleeve that bends, a blend shape, and a skeleton with wrong data."
+)
+
+def Xform "World" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2451545.0
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 14.5
+    }
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+        double3 xformOp:rotateXYZ = (-50, 30, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def Cube "Floor"
+    {
+        double size = 1
+        color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)]
+        double3 xformOp:translate = (1, -0.05, 0)
+        double3 xformOp:scale = (8, 0.1, 8)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+    def Camera "View" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        float focalLength = 24
+        float2 clippingRange = (0.01, 100)
+        double3 lunco:cameraLookAt = (1, 1, 0)
+        double3 xformOp:translate = (1.5, 4, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0: "View",
+        }
+    }
+    def SkelRoot "Arm" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+        doc = "The elbow turns a quarter about +Y from time code 0 to 4, which is 2 s."
+    )
+    {
+        rel skel:skeleton = </World/Arm/Bones>
+        double3 xformOp:translate = (0, 1, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Skeleton "Bones" (
+            prepend apiSchemas = ["SkelBindingAPI"]
+        )
+        {
+            uniform token[] joints = ["Upper", "Upper/Fore"]
+            uniform matrix4d[] bindTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)), ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (1, 0, 0, 1))]
+            uniform matrix4d[] restTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)), ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (1, 0, 0, 1))]
+            rel skel:animationSource = </World/Arm/Bones/Bend>
+            def SkelAnimation "Bend"
+            {
+                uniform token[] joints = ["Upper/Fore"]
+                float3[] translations = [(1, 0, 0)]
+                quatf[] rotations.timeSamples = {
+                    0: [(1, 0, 0, 0)],
+                    4: [(0.70710677, 0, 0.70710677, 0)],
+                }
+                half3[] scales = [(1, 1, 1)]
+                uniform token[] blendShapes = ["Bulge"]
+                float[] blendShapeWeights.timeSamples = {
+                    0: [0],
+                    4: [1],
+                }
+            }
+        }
+        def Mesh "Sleeve" (
+            prepend apiSchemas = ["SkelBindingAPI"]
+        )
+        {
+            uniform token subdivisionScheme = "none"
+            color3f[] primvars:displayColor = [(0.8, 0.45, 0.15)]
+            point3f[] points = [(0.0000, -0.15, -0.15), (0.0000, 0.15, -0.15), (0.0000, 0.15, 0.15), (0.0000, -0.15, 0.15), (0.1667, -0.15, -0.15), (0.1667, 0.15, -0.15), (0.1667, 0.15, 0.15), (0.1667, -0.15, 0.15), (0.3333, -0.15, -0.15), (0.3333, 0.15, -0.15), (0.3333, 0.15, 0.15), (0.3333, -0.15, 0.15), (0.5000, -0.15, -0.15), (0.5000, 0.15, -0.15), (0.5000, 0.15, 0.15), (0.5000, -0.15, 0.15), (0.6667, -0.15, -0.15), (0.6667, 0.15, -0.15), (0.6667, 0.15, 0.15), (0.6667, -0.15, 0.15), (0.8333, -0.15, -0.15), (0.8333, 0.15, -0.15), (0.8333, 0.15, 0.15), (0.8333, -0.15, 0.15), (1.0000, -0.15, -0.15), (1.0000, 0.15, -0.15), (1.0000, 0.15, 0.15), (1.0000, -0.15, 0.15), (1.1667, -0.15, -0.15), (1.1667, 0.15, -0.15), (1.1667, 0.15, 0.15), (1.1667, -0.15, 0.15), (1.3333, -0.15, -0.15), (1.3333, 0.15, -0.15), (1.3333, 0.15, 0.15), (1.3333, -0.15, 0.15), (1.5000, -0.15, -0.15), (1.5000, 0.15, -0.15), (1.5000, 0.15, 0.15), (1.5000, -0.15, 0.15), (1.6667, -0.15, -0.15), (1.6667, 0.15, -0.15), (1.6667, 0.15, 0.15), (1.6667, -0.15, 0.15), (1.8333, -0.15, -0.15), (1.8333, 0.15, -0.15), (1.8333, 0.15, 0.15), (1.8333, -0.15, 0.15), (2.0000, -0.15, -0.15), (2.0000, 0.15, -0.15), (2.0000, 0.15, 0.15), (2.0000, -0.15, 0.15)]
+            int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 5, 4, 1, 2, 6, 5, 2, 3, 7, 6, 3, 0, 4, 7, 4, 5, 9, 8, 5, 6, 10, 9, 6, 7, 11, 10, 7, 4, 8, 11, 8, 9, 13, 12, 9, 10, 14, 13, 10, 11, 15, 14, 11, 8, 12, 15, 12, 13, 17, 16, 13, 14, 18, 17, 14, 15, 19, 18, 15, 12, 16, 19, 16, 17, 21, 20, 17, 18, 22, 21, 18, 19, 23, 22, 19, 16, 20, 23, 20, 21, 25, 24, 21, 22, 26, 25, 22, 23, 27, 26, 23, 20, 24, 27, 24, 25, 29, 28, 25, 26, 30, 29, 26, 27, 31, 30, 27, 24, 28, 31, 28, 29, 33, 32, 29, 30, 34, 33, 30, 31, 35, 34, 31, 28, 32, 35, 32, 33, 37, 36, 33, 34, 38, 37, 34, 35, 39, 38, 35, 32, 36, 39, 36, 37, 41, 40, 37, 38, 42, 41, 38, 39, 43, 42, 39, 36, 40, 43, 40, 41, 45, 44, 41, 42, 46, 45, 42, 43, 47, 46, 43, 40, 44, 47, 44, 45, 49, 48, 45, 46, 50, 49, 46, 47, 51, 50, 47, 44, 48, 51, 3, 2, 1, 0, 48, 49, 50, 51]
+            int[] primvars:skel:jointIndices = [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1] (
+                elementSize = 2
+                interpolation = "vertex"
+            )
+            float[] primvars:skel:jointWeights = [1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 0.87380, 0.12620, 0.87380, 0.12620, 0.87380, 0.12620, 0.87380, 0.12620, 0.50000, 0.50000, 0.50000, 0.50000, 0.50000, 0.50000, 0.50000, 0.50000, 0.12620, 0.87380, 0.12620, 0.87380, 0.12620, 0.87380, 0.12620, 0.87380, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, 1.00000] (
+                elementSize = 2
+                interpolation = "vertex"
+            )
+            uniform token[] skel:blendShapes = ["Bulge"]
+            rel skel:blendShapeTargets = </World/Arm/Sleeve/Bulge>
+            def BlendShape "Bulge"
+            {
+                uniform vector3f[] offsets = [(0, 0.25, 0), (0, 0.25, 0)]
+                uniform int[] pointIndices = [9, 10]
+            }
+        }
+        def Sphere "Hand" (
+            prepend apiSchemas = ["SkelBindingAPI"]
+        )
+        {
+            double radius = 0.25
+            color3f[] primvars:displayColor = [(0.2, 0.5, 0.9)]
+            int[] primvars:skel:jointIndices = [1] (
+                elementSize = 1
+                interpolation = "constant"
+            )
+            float[] primvars:skel:jointWeights = [1] (
+                elementSize = 1
+                interpolation = "constant"
+            )
+            matrix4d primvars:skel:geomBindTransform = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (2.2, 0, 0, 1))
+            def Xform "Tip"
+            {
+                double3 xformOp:translate = (0.25, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+    def SkelRoot "Broken" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+        doc = "The animation gives no translation for its joint. The part stays where it is authored."
+    )
+    {
+        rel skel:skeleton = </World/Broken/Bones>
+        double3 xformOp:translate = (0, 3, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Skeleton "Bones" (
+            prepend apiSchemas = ["SkelBindingAPI"]
+        )
+        {
+            uniform token[] joints = ["Upper", "Upper/Fore"]
+            uniform matrix4d[] bindTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)), ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (1, 0, 0, 1))]
+            uniform matrix4d[] restTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)), ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (1, 0, 0, 1))]
+            rel skel:animationSource = </World/Broken/Bones/Bend>
+            def SkelAnimation "Bend"
+            {
+                uniform token[] joints = ["Upper/Fore"]
+                float3[] translations = []
+                quatf[] rotations = [(0.70710677, 0, 0.70710677, 0)]
+                half3[] scales = [(1, 1, 1)]
+            }
+        }
+        def Sphere "Hand" (
+            prepend apiSchemas = ["SkelBindingAPI"]
+        )
+        {
+            double radius = 0.25
+            double3 xformOp:translate = (1.5, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            int[] primvars:skel:jointIndices = [1] (
+                elementSize = 1
+                interpolation = "constant"
+            )
+            float[] primvars:skel:jointWeights = [1] (
+                elementSize = 1
+                interpolation = "constant"
+            )
+        }
+    }
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/skeletal_animation.rhai@
+    }
+}

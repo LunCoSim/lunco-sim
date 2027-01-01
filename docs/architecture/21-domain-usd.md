@@ -455,7 +455,7 @@ Authoring these looks meaningful but does less than the schema says.
 | A shape under a shape (`UsdGeomGprim` as a leaf) | drawn and collided: **deviation for a wheel prim only** | A physical wheel's collider is read from the prim that applies `PhysxVehicleWheelAPI` (`authored_wheel_collider`), so that prim is a `Cylinder`; its render root and strut parts are its children, because children of the wheel move with the hub. A physical wheel authored as an `Xform` has no collider and is refused. Every other new part puts its shapes side by side under one `Xform`. The open work is in the [backlog, section 5](engineering-backlog-and-standards.md#5-usd). |
 | `proxyPrim` relationship | not read | `purpose` covers the case we have (a proxy SIBLING). The rel names a specific proxy for a specific render prim, which nothing authors. |
 | `extentsHint` | not read | model-level bounds cache. `extent` itself IS read (it is what `lunco:occluder` sizes from). |
-| `UsdSkel` | not read | no skinned geometry in the fleet. |
+| `UsdSkel` | read: see [Skeletons](#skeletons) | Not supported, and reported: `dualQuaternion` on a mesh with weights per point, joint influences with time samples, weights per point or blend shapes on a prim that is not a `Mesh`, and a collider bound to a skeleton. |
 
 When an asset authors something the engine ignores, add it here or delete the
 authoring.
@@ -657,6 +657,26 @@ An animated rigid body becomes kinematic, so the solver does not fight the sampl
 prim with `UsdPoseExternal` keeps its owner's pose. A prim without a `TimeBinding`
 follows the simulation; the editor's animation preview is another domain, driven by
 `ControlAnimation`.
+
+#### Skeletons
+
+`lunco-usd-bevy-skel` plays `UsdSkel`: `SkelRoot`, `Skeleton`, `SkelAnimation`,
+`SkelBindingAPI` and `BlendShape`. The queries of OpenUSD resolve bindings, joint orders
+and poses, and the pose follows the same clock as `timeSamples`. Without an animation, or
+for a joint the animation leaves out, the rest pose applies.
+
+| Authored | Becomes |
+|---|---|
+| Joint influences with `constant` interpolation, on any drawable prim | The transform of that prim. It is drawn as any other prim. |
+| Joint influences with `vertex` interpolation, on a `Mesh` | A skinned mesh over joint entities (`UsdSkelJoint`) below the `Skeleton`. The four strongest influences of a point count. |
+| `skel:blendShapes` with inbetweens, on a `Mesh` | Morph targets of the mesh, at most 256 |
+
+Prefer `constant` influences for a figure made of stiff parts, such as a space suit or a
+robot: they need no skinning.
+
+A skeleton moves pictures, not bodies. A hinge or slide of a machine is a joint with a
+controller ([50](50-usd-driven-visuals.md)). Wrong data is reported as
+`usd-skel-rejected` with the path of the prim, and that prim stays at rest.
 
 #### Stages of a scene: timed visibility or a variant
 

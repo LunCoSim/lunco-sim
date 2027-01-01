@@ -12,6 +12,7 @@ document records what exists and the decisions that the editor must keep. [Camer
 | Playhead with range, rate and loop | `Playback`, `ControlAnimation` in `lunco-time` |
 | Preview clock for selected entities | `AnimationPreview`, `TimeBinding`, `ResolvedDomains` |
 | Sampling of authored keys | `lunco-usd-bevy-animation`; key times from `UsdRead::time_sample_times` |
+| Skeletons and blend shapes | `lunco-usd-bevy-skel`, from `UsdSkel` ([21](21-domain-usd.md#skeletons)) |
 | Reversible key edits | `UsdOp::SetTimeSample`, `UsdOp::RemoveTimeSample` through `ApplyUsdOp`, with undo |
 | Camera track | `lunco:activeCamera.timeSamples`, sampled by `lunco-usd-bevy-camera` |
 | Camera shots of a mission | [`lib/shot_list.rhai`](../../assets/scripting/lib/shot_list.rhai): VIEWS say how a shot is framed, CUTS when it is on. Cuts read the mission step and never drive it |

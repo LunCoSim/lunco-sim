@@ -1865,6 +1865,7 @@ fn build_split_window_app(
     app.add_plugins((
         lunco_usd_bevy_runtime::UsdVisualPlugin,
         lunco_usd_bevy_runtime::UsdAnimationPlugin,
+        lunco_usd_bevy_runtime::UsdSkelPlugin,
     ));
     // Wheel meshes mount on their geometry-basis child once their prims are
     // projected here, after a projected body takes its simulated pose again;

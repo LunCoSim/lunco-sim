@@ -111,7 +111,7 @@ documented unsafe policy; a missing or malformed setting stays safe.
 - A celestial root owns its finite body target exclusively. Withdraw a static ray
   that was seeded before classification.
 - Ordinary moving objects use USD `timeSamples` through
-  `lunco-usd-bevy-animation`. Do not add a mission trajectory component or clock.
+  `lunco-usd-bevy-animation`, and figures `UsdSkel` through `lunco-usd-bevy-skel`. Do not add a mission trajectory component or clock.
 - Read `UsdLuxShadowAPI.inputs:shadow:enable` from the composed stage for every
   light. Possession, settings or budgets never overwrite it; report an unmet budget
   through the Rhai render policy.

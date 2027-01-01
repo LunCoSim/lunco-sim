@@ -292,7 +292,7 @@ check this in the linked files (`scripts/check_wasm_exports.py`).
 | `engine-health`, `camera-status` exposures | headless and scene-test hosts | windowed hosts (`PresentationExposuresPlugin`) |
 | Runtime faults | `RuntimeFaults` | `PresentationFaults`, reported to the simulation with its scene generation |
 | User settings | receives input bindings | one shared document (`Settings::shared`), which only the window writes to disk |
-| Prims without a body that carry `timeSamples` | — | samples them (`UsdAnimationPlugin`) |
+| Prims without a body that carry `timeSamples` | — | samples them (`UsdAnimationPlugin`, `UsdSkelPlugin`) |
 
 `PresentationFaults` holds the first render, camera-path, terrain-visual or
 runtime-UI fault. It fails recordings and appears as `/api/ready`

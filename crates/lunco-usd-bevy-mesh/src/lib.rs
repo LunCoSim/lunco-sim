@@ -1441,6 +1441,8 @@ struct SharedVertices {
     normals: Vec<[f32; 3]>,
     /// `None` for a mesh without texture coordinates.
     uvs: Option<Vec<[f32; 2]>>,
+    /// The point of each vertex, for a mesh whose points move.
+    sources: Option<Vec<u32>>,
     indices: Vec<u32>,
     newest: Vec<u32>,
     older: Vec<u32>,
@@ -1452,11 +1454,12 @@ impl SharedVertices {
     /// cone has one normal per triangle; its search must not grow with them.
     const COMPARED: usize = 32;
 
-    fn new(points: usize, corners: usize, with_uvs: bool) -> Self {
+    fn new(points: usize, corners: usize, with_uvs: bool, with_sources: bool) -> Self {
         Self {
             positions: Vec::with_capacity(points),
             normals: Vec::with_capacity(points),
             uvs: with_uvs.then(|| Vec::with_capacity(points)),
+            sources: with_sources.then(|| Vec::with_capacity(points)),
             indices: Vec::with_capacity(corners),
             newest: vec![Self::NONE; points],
             older: Vec::with_capacity(points),
@@ -1483,13 +1486,17 @@ impl SharedVertices {
         if let Some(uvs) = &mut self.uvs {
             uvs.push(uv);
         }
+        if let Some(sources) = &mut self.sources {
+            sources.push(point as u32);
+        }
         self.older
             .push(std::mem::replace(&mut self.newest[point], vertex));
         self.indices.push(vertex);
     }
 
+    /// The mesh and, where asked for, the point of each of its vertices.
     /// `None` without a triangle.
-    fn into_mesh(mut self) -> Option<Mesh> {
+    fn into_mesh(mut self) -> Option<(Mesh, Option<Vec<u32>>)> {
         // `bevy_mesh`, NOT `bevy::render::render_resource` — the latter is a
         // re-export through `bevy_render` (wgpu + naga). `bevy_mesh` depends only
         // on `wgpu-types`, so naming the topology here costs no GPU stack.
@@ -1525,6 +1532,9 @@ impl SharedVertices {
             if let Some(uvs) = &mut self.uvs {
                 per_corner(uvs, &self.indices);
             }
+            if let Some(sources) = &mut self.sources {
+                per_corner(sources, &self.indices);
+            }
         }
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
@@ -1543,7 +1553,7 @@ impl SharedVertices {
                 Indices::U32(self.indices)
             });
         }
-        Some(mesh)
+        Some((mesh, self.sources))
     }
 }
 
@@ -1567,6 +1577,24 @@ impl SharedVertices {
 /// native-mesh **colliders** are still the glTF side-channel's job
 /// (see `resolver.rs` `TODO(glb-composability)`).
 pub fn build_usd_mesh(reader: &impl UsdRead, path: &SdfPath) -> Option<Mesh> {
+    build_mesh(reader, path, false).map(|(mesh, _)| mesh)
+}
+
+/// [`build_usd_mesh`] with the index in `points` of each vertex. Joint weights
+/// and blend shapes are authored per point; a vertex takes them from its point.
+pub fn build_usd_mesh_with_points(
+    reader: &impl UsdRead,
+    path: &SdfPath,
+) -> Option<(Mesh, Vec<u32>)> {
+    let (mesh, sources) = build_mesh(reader, path, true)?;
+    sources.map(|sources| (mesh, sources))
+}
+
+fn build_mesh(
+    reader: &impl UsdRead,
+    path: &SdfPath,
+    with_sources: bool,
+) -> Option<(Mesh, Option<Vec<u32>>)> {
     // Canonical-frame points/normals (Y-up, metres); identity for our stages.
     // Topology is decoded by the render-free scene contract so physics and
     // visual projection consume the same authored mesh facts.
@@ -1606,8 +1634,12 @@ pub fn build_usd_mesh(reader: &impl UsdRead, path: &SdfPath) -> Option<Mesh> {
 
     let left_handed = reader.text(path, "orientation").as_deref() == Some("leftHanded");
 
-    let mut vertices =
-        SharedVertices::new(points.len(), n_corners, uvs_per_vertex || uvs_per_corner);
+    let mut vertices = SharedVertices::new(
+        points.len(),
+        n_corners,
+        uvs_per_vertex || uvs_per_corner,
+        with_sources,
+    );
 
     // Walk faces; `base` is the running offset of the face's first corner into
     // the flat `indices` (and per-corner attribute) arrays.

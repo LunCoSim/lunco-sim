@@ -913,6 +913,15 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
 
         // Get prim type (Cube, Cylinder, Sphere, etc.)
         let prim_type = reader.type_name(&sdf_path);
+        if prim_type.as_deref() == Some("SkelRoot") {
+            commands
+                .entity(entity)
+                .try_insert(lunco_usd_bevy_scene::UsdSkelRoot);
+        } else {
+            commands
+                .entity(entity)
+                .try_remove::<lunco_usd_bevy_scene::UsdSkelRoot>();
+        }
 
         // `UsdGeomPointInstancer` is an aggregate, not a Gprim. Its required
         // arrays and prototype relationship are decoded by the shared USD

@@ -11637,6 +11637,7 @@ dependencies = [
  "lunco-usd-bevy-diagnostics",
  "lunco-usd-bevy-runtime-core",
  "lunco-usd-bevy-scene-ports",
+ "lunco-usd-bevy-skel",
  "lunco-usd-commands",
  "lunco-usd-queries",
  "lunco-usd-sim",
@@ -11744,6 +11745,25 @@ dependencies = [
  "lunco-engineering-values",
  "lunco-port-core",
  "lunco-time",
+ "workspace-hack",
+]
+
+[[package]]
+name = "lunco-usd-bevy-skel"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_mesh",
+ "lunco-core",
+ "lunco-render",
+ "lunco-spatial",
+ "lunco-time",
+ "lunco-usd-bevy-mesh",
+ "lunco-usd-bevy-scene",
+ "lunco-usd-bevy-stage",
+ "lunco-usd-compose",
+ "openusd",
+ "openusd-schemas",
  "workspace-hack",
 ]
 
@@ -13887,6 +13907,7 @@ name = "openusd-schemas"
 version = "0.8.0"
 source = "git+https://github.com/LunCoSim/openusd?rev=38fd797eadfdb5e8759cb060b7733b7fc962747e#38fd797eadfdb5e8759cb060b7733b7fc962747e"
 dependencies = [
+ "bitflags 2.13.0",
  "derive_more",
  "openusd",
  "openusd-build",

@@ -90,6 +90,7 @@ members = [
     "crates/lunco-usd-bevy-mesh",
     "crates/lunco-usd-queries",
     "crates/lunco-usd-bevy-animation",
+    "crates/lunco-usd-bevy-skel",
     "crates/lunco-usd-bevy-runtime",
     "crates/lunco-usd-bevy-light",
     "crates/lunco-usd-bevy-camera",
@@ -356,7 +357,7 @@ tiff = "0.11"
 # Native Rust USD composition and generated standard-schema views.
 # Exact versions keep the pre-1.0 core and schema APIs aligned.
 openusd = "=0.8.0"
-openusd-schemas = { version = "=0.8.0", features = ["physics", "geom", "shade", "lux"] }
+openusd-schemas = { version = "=0.8.0", features = ["physics", "geom", "shade", "lux", "skel"] }
 truck-geometry = "0.5.0"
 # The version and the feature set SHARED by both wire targets. `lunco-networking`
 # builds lightyear twice — a native client+server block and a wasm client-only one
