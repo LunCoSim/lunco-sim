@@ -10,7 +10,8 @@ fn simulation_dependencies(me, ctx) {
       query_reads: ["ListPorts"], required_inputs: []}
 }
 
-fn on_start(me, ctx) { this.paused = false; subscribe("drivetrain_overload"); }
+// Another vehicle's overload is not declared here and would stop this program.
+fn on_start(me, ctx) { this.paused = false; subscribe_from("drivetrain_overload", parent(me)); }
 
 fn on_event(me, evt, ctx) {
     let vehicle = parent(me);
