@@ -1,5 +1,6 @@
 //! Contact-derived, bounded motion history. DEM tracks use the terrain's own
-//! fragments; ordinary static supports use solved contact-plane ribbons.
+//! fragments; ordinary static supports use solved contact-plane ribbons, and
+//! one shared rectangle from the last recorded point to each rolling wheel.
 //! The simulation publishes per-tick wheel support contacts
 //! ([`WheelSupportContacts`]); trails record those, never chassis intent,
 //! render transforms or raw physics state.
@@ -8,13 +9,12 @@ use bevy::math::DVec3;
 use bevy::prelude::*;
 use lunco_core::MobilityRoot;
 use lunco_mobility::support_contacts::WheelSupportContacts;
-use lunco_render::{PbrLook, SurfaceAlpha};
+use lunco_render::{PbrLook, SharedMeshAsset, SurfaceAlpha};
 use lunco_spatial::ActivePhysicsFrame;
 use lunco_spatial::coords::GridPos;
 use lunco_terrain_surface::annotations::SurfaceCurveAnnotation;
 use lunco_usd_geometry::ribbon::{RibbonPoint, build_ribbon_mesh};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use std::hash::{Hash, Hasher};
 
 /// Fixed history spacing; a separate moving endpoint renders sub-spacing motion.
 const TRAIL_SAMPLE_SPACING_M: f64 = 0.5;
@@ -42,9 +42,9 @@ impl Default for VehicleTrailSettings {
     }
 }
 const TRAIL_SURFACE_CLEARANCE_M: f32 = 0.02;
-/// Contact points per ribbon mesh chunk. A chunk whose points are all
-/// recorded is never rebuilt, so per-update ribbon work is bounded by one
-/// chunk regardless of how much history is retained.
+/// Recorded contact points per ribbon mesh chunk. A chunk is rebuilt when a
+/// point is recorded in it, not while the wheel rolls on to the next one, so
+/// ribbon work is bounded by one chunk per recorded point of a wheel.
 const TRAIL_CHUNK_POINTS: u64 = 256;
 
 #[derive(Component, Clone, Debug, Default)]
@@ -222,13 +222,99 @@ struct TrailChunkKey {
     chunk: u64,
 }
 
-/// Static-support runs of one chunk and the identity of the points they
-/// were built from.
+/// The recorded points a chunk was built from. Point ids within a lane are
+/// contiguous and a recorded point never changes, so they identify its content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TrailChunkSource {
+    width_bits: u64,
+    first: u64,
+    last: u64,
+}
+
+/// Static-support runs of one chunk.
 #[derive(Clone, Debug)]
 struct TrailChunk {
-    signature: u64,
+    source: TrailChunkSource,
     runs: Vec<TrailLane>,
 }
+
+/// The stretch of a lane from its last recorded point to the rolling wheel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TrailEnd {
+    stroke: u64,
+    width: f64,
+    from: DVec3,
+    to: DVec3,
+    normal: DVec3,
+}
+
+impl TrailEnd {
+    /// None when the newest point starts a stroke or lies on terrain, whose
+    /// annotation draws it.
+    fn of(lane: &WheelTrailHistory) -> Option<Self> {
+        let mut newest = lane.points.iter().rev();
+        let (to, from) = (newest.next()?, newest.next()?);
+        (to.stroke == from.stroke && to.terrain.is_none() && from.terrain.is_none()).then_some(
+            Self {
+                stroke: to.stroke,
+                width: lane.width,
+                from: from.point,
+                to: to.point,
+                normal: from.normal + to.normal,
+            },
+        )
+    }
+
+    /// Where [`trail_end_mesh`] covers this stretch. The translation is left
+    /// to the caller, which knows the grid. None for a stretch without extent.
+    fn placement(&self) -> Option<(DVec3, Quat, Vec3)> {
+        let along = self.to - self.from;
+        let length = along.length();
+        let forward = along.try_normalize()?;
+        let right = self.normal.cross(forward).try_normalize()?;
+        let up = forward.cross(right);
+        // Explicit rendering boundary: a rectangle of at most a few metres.
+        let size = Vec3::new(self.width as f32, 1.0, length as f32);
+        (size.is_finite() && size.x > 0.0).then(|| {
+            (
+                self.from + up * f64::from(TRAIL_SURFACE_CLEARANCE_M),
+                Quat::from_mat3(&Mat3::from_cols(
+                    right.as_vec3(),
+                    up.as_vec3(),
+                    forward.as_vec3(),
+                )),
+                size,
+            )
+        })
+    }
+}
+
+/// A rectangle of one by one metre from the origin along +Z, facing +Y.
+fn trail_end_mesh() -> Mesh {
+    Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(
+        Mesh::ATTRIBUTE_POSITION,
+        vec![
+            [-0.5, 0.0, 0.0],
+            [0.5, 0.0, 0.0],
+            [-0.5, 0.0, 1.0],
+            [0.5, 0.0, 1.0],
+        ],
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 4])
+    .with_inserted_attribute(
+        Mesh::ATTRIBUTE_UV_0,
+        vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]],
+    )
+    .with_inserted_indices(bevy::mesh::Indices::U16(vec![0, 2, 1, 1, 2, 3]))
+}
+
+/// The drawn [`TrailEnd`] of the lane its [`VehicleTrailVisual`] names.
+#[derive(Component)]
+pub(crate) struct TrailEndVisual;
 
 #[derive(Resource, Default)]
 pub(crate) struct TrailVisualProjection {
@@ -237,6 +323,8 @@ pub(crate) struct TrailVisualProjection {
     chunks: HashMap<TrailChunkKey, TrailChunk>,
     /// Chunks added, changed or removed since visuals were last synchronized.
     dirty: BTreeSet<TrailChunkKey>,
+    /// The moving end of each lane, by vehicle and wheel.
+    ends: BTreeMap<(Entity, Entity), TrailEnd>,
 }
 
 #[derive(Clone, Debug)]
@@ -271,7 +359,9 @@ impl Plugin for VehicleTrailPlugin {
                     sync_ground_trail_annotations,
                     arm_trail_projection_rebuild,
                     rebuild_vehicle_trail_projection.run_if(trail_projection_rebuild_is_pending),
-                    sync_vehicle_trail_visuals.run_if(resource_changed::<TrailVisualProjection>),
+                    (sync_vehicle_trail_visuals, sync_trail_ends)
+                        .chain()
+                        .run_if(resource_changed::<TrailVisualProjection>),
                 )
                     .chain()
                     .in_set(lunco_core::RuntimeCycleSet::Visualization)
@@ -297,7 +387,7 @@ pub(crate) fn record_vehicle_trails(
     settings: Res<VehicleTrailSettings>,
     mut contacts: ResMut<WheelSupportContacts>,
     presented: Res<lunco_core_runtime::SimTick>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     mut histories: Query<&mut VehicleTrailHistory, With<MobilityRoot>>,
     mut request: ResMut<TrailProjectionRebuildRequested>,
 ) {
@@ -388,13 +478,10 @@ pub(crate) fn trail_projection_rebuild_is_pending(
     request.pending
 }
 
-/// Update the ribbon chunks whose points changed.
+/// Update the ribbon chunks whose recorded points changed, and the lane ends.
 ///
-/// Point ids within a lane are contiguous and identify one recorded contact,
-/// and only the newest point (the moving endpoint) is rewritten in place. A
-/// chunk is therefore identified by its width, its first and last point ids,
-/// and the newest point when it holds it, so recorded chunks are compared in
-/// constant time and never rebuilt.
+/// Only the newest point of a lane (the moving endpoint) is rewritten in
+/// place. It belongs to no chunk; the lane's [`TrailEnd`] covers it.
 pub(crate) fn rebuild_vehicle_trail_projection(
     active_frame: Res<ActivePhysicsFrame>,
     surface: lunco_terrain_surface::GridSurfaceQuery,
@@ -411,6 +498,7 @@ pub(crate) fn rebuild_vehicle_trail_projection(
         data.surface = surface.surface_key();
     }
     let mut live = HashSet::new();
+    let mut ends = BTreeMap::new();
     for (vehicle, history) in &histories {
         if history.frame != Some(active_frame.0) {
             continue;
@@ -422,7 +510,13 @@ pub(crate) fn rebuild_vehicle_trail_projection(
             let (Some(front), Some(back)) = (lane.points.front(), lane.points.back()) else {
                 continue;
             };
-            let (first, last) = (front.id, back.id);
+            if let Some(end) = TrailEnd::of(lane) {
+                ends.insert((vehicle, wheel), end);
+            }
+            if back.id == front.id {
+                continue;
+            }
+            let (first, last) = (front.id, back.id - 1);
             for chunk in first / TRAIL_CHUNK_POINTS..=last / TRAIL_CHUNK_POINTS {
                 // Each chunk starts at the previous chunk's last point so
                 // consecutive chunks join without a gap.
@@ -437,12 +531,15 @@ pub(crate) fn rebuild_vehicle_trail_projection(
                     chunk,
                 };
                 live.insert(key);
-                let signature =
-                    chunk_signature(lane.width, start, end, (end == last).then_some(back));
+                let source = TrailChunkSource {
+                    width_bits: lane.width.to_bits(),
+                    first: start,
+                    last: end,
+                };
                 if data
                     .chunks
                     .get(&key)
-                    .is_some_and(|existing| existing.signature == signature)
+                    .is_some_and(|existing| existing.source == source)
                 {
                     continue;
                 }
@@ -450,7 +547,7 @@ pub(crate) fn rebuild_vehicle_trail_projection(
                     .points
                     .range((start - first) as usize..=(end - first) as usize);
                 let runs = static_support_runs(lane.width, window);
-                data.chunks.insert(key, TrailChunk { signature, runs });
+                data.chunks.insert(key, TrailChunk { source, runs });
                 data.dirty.insert(key);
             }
         }
@@ -465,27 +562,11 @@ pub(crate) fn rebuild_vehicle_trail_projection(
         data.chunks.remove(&key);
         data.dirty.insert(key);
     }
-    if !data.dirty.is_empty() {
+    let moved = data.ends != ends;
+    data.ends = ends;
+    if moved || !data.dirty.is_empty() {
         projection.set_changed();
     }
-}
-
-fn chunk_signature(width: f64, start: u64, end: u64, newest: Option<&TrailContact>) -> u64 {
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    width.to_bits().hash(&mut hash);
-    start.hash(&mut hash);
-    end.hash(&mut hash);
-    if let Some(newest) = newest {
-        for value in newest
-            .point
-            .to_array()
-            .into_iter()
-            .chain(newest.normal.to_array())
-        {
-            value.to_bits().hash(&mut hash);
-        }
-    }
-    hash.finish()
 }
 
 /// Consecutive static-support points of one stroke, as ribbon runs of at
@@ -672,7 +753,10 @@ fn sync_ground_trail_annotations(
 pub(crate) fn sync_vehicle_trail_visuals(
     mut projection: ResMut<TrailVisualProjection>,
     settings: Res<VehicleTrailSettings>,
-    existing_query: Query<(Entity, &VehicleTrailVisual, &ChildOf, Option<&Mesh3d>)>,
+    existing_query: Query<
+        (Entity, &VehicleTrailVisual, &ChildOf, Option<&Mesh3d>),
+        Without<TrailEndVisual>,
+    >,
     grids: Query<&big_space::prelude::Grid>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut commands: Commands,
@@ -777,6 +861,81 @@ pub(crate) fn sync_vehicle_trail_visuals(
     }
 }
 
+/// Place the shared rectangle under every rolling wheel. A moving wheel
+/// changes a pose here and no mesh.
+pub(crate) fn sync_trail_ends(
+    projection: Res<TrailVisualProjection>,
+    settings: Res<VehicleTrailSettings>,
+    grids: Query<&big_space::prelude::Grid>,
+    mut shown: Query<
+        (
+            Entity,
+            &mut VehicleTrailVisual,
+            &ChildOf,
+            &mut big_space::prelude::CellCoord,
+            &mut Transform,
+        ),
+        With<TrailEndVisual>,
+    >,
+    mut shared: Local<Option<Handle<Mesh>>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut commands: Commands,
+) {
+    let grid = projection
+        .frame
+        .and_then(|frame| Some((frame, grids.get(frame).ok()?)));
+    let mut wanted = BTreeMap::new();
+    if let Some((_, grid)) = grid {
+        for (lane, end) in &projection.ends {
+            let Some((origin, rotation, scale)) = end.placement() else {
+                continue;
+            };
+            let (cell, translation) = grid.translation_to_grid(origin);
+            let transform = Transform {
+                translation,
+                rotation,
+                scale,
+            };
+            wanted.insert(*lane, (end.stroke, cell, transform));
+        }
+    }
+    for (entity, mut visual, parent, mut cell, mut transform) in &mut shown {
+        let lane = (visual.vehicle, visual.wheel);
+        let in_frame = grid.is_some_and(|(frame, _)| frame == parent.parent());
+        let Some((stroke, new_cell, pose)) = in_frame.then(|| wanted.remove(&lane)).flatten()
+        else {
+            commands.entity(entity).try_despawn();
+            continue;
+        };
+        visual.stroke = stroke;
+        cell.set_if_neq(new_cell);
+        transform.set_if_neq(pose);
+    }
+    let Some((frame, _)) = grid else {
+        return;
+    };
+    for ((vehicle, wheel), (stroke, cell, transform)) in wanted {
+        let mesh = shared.get_or_insert_with(|| meshes.add(trail_end_mesh()));
+        commands.spawn((
+            TrailEndVisual,
+            VehicleTrailVisual {
+                vehicle,
+                wheel,
+                stroke,
+                terrain: None,
+                chunk: 0,
+            },
+            Mesh3d(mesh.clone()),
+            SharedMeshAsset,
+            trail_look(&settings),
+            cell,
+            transform,
+            GlobalTransform::default(),
+            ChildOf(frame),
+        ));
+    }
+}
+
 pub(crate) fn clear_vehicle_trails(
     mut projection: ResMut<TrailVisualProjection>,
     mut request: ResMut<TrailProjectionRebuildRequested>,
@@ -859,6 +1018,28 @@ mod tests {
         history.clear();
         history.record(frame, wheel, 0.4, contact(0.0), 16);
         assert!(history.lanes[&wheel].points[0].id > newest);
+    }
+    #[test]
+    fn the_end_rectangle_reaches_from_the_last_recorded_point_to_the_wheel() {
+        let mut history = VehicleTrailHistory::default();
+        let wheel = Entity::from_bits(7);
+        for x in [0.0, 0.6, 1.3, 1.5] {
+            history.record(Entity::PLACEHOLDER, wheel, 0.3, contact(x), 32768);
+        }
+        let end = TrailEnd::of(&history.lanes[&wheel]).unwrap();
+        assert_eq!((end.from.x, end.to.x), (1.3, 1.5));
+        let (origin, rotation, scale) = end.placement().unwrap();
+        let corner =
+            |x: f32, z: f32| origin + (rotation * (Vec3::new(x, 0.0, z) * scale)).as_dvec3();
+        let clearance = f64::from(TRAIL_SURFACE_CLEARANCE_M);
+        assert!(corner(0.0, 0.0).abs_diff_eq(DVec3::new(1.3, clearance, 0.0), 1e-6));
+        assert!(corner(0.0, 1.0).abs_diff_eq(DVec3::new(1.5, clearance, 0.0), 1e-6));
+        assert!((corner(0.5, 0.0).distance(corner(-0.5, 0.0)) - 0.3).abs() < 1e-6);
+        assert!((rotation * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-6));
+        // A new stroke has no stretch to draw until its second point.
+        history.lanes.get_mut(&wheel).unwrap().connected = false;
+        history.record(Entity::PLACEHOLDER, wheel, 0.3, contact(5.0), 32768);
+        assert_eq!(TrailEnd::of(&history.lanes[&wheel]), None);
     }
     #[test]
     fn static_runs_split_at_strokes_and_terrain_contacts() {
@@ -951,7 +1132,7 @@ impl lunco_api::queries::ApiQueryProvider for InspectVehicleTrailProvider {
             )
         })?;
         let registry = world
-            .get_resource::<lunco_api::registry::ApiEntityRegistry>()
+            .get_resource::<lunco_core::GlobalEntityIndex>()
             .ok_or_else(|| {
                 ApiQueryError::new(ApiErrorCode::InternalError, "Entity registry unavailable")
             })?;
@@ -967,6 +1148,14 @@ impl lunco_api::queries::ApiQueryProvider for InspectVehicleTrailProvider {
             )
         })?;
         let mut lanes = Vec::new();
+        let mut trail_visuals = world
+            .try_query::<(Entity, &VehicleTrailVisual)>()
+            .ok_or_else(|| {
+                ApiQueryError::new(
+                    ApiErrorCode::InternalError,
+                    "vehicle trail visuals are not installed",
+                )
+            })?;
         let mut ordered: Vec<_> = history.lanes.iter().collect();
         ordered.sort_by_key(|(wheel, _)| **wheel);
         for (&wheel, lane) in ordered {
@@ -983,8 +1172,7 @@ impl lunco_api::queries::ApiQueryProvider for InspectVehicleTrailProvider {
             }
             let publication = lane.points.back().and_then(|p| p.terrain).and_then(|terrain| world.get_resource::<lunco_terrain_surface::annotations::SurfaceAnnotationImages>().and_then(|images| images.published.get(&terrain)));
             let published_revision = publication.and_then(|published| {
-                world.iter_entities().find_map(|entity| {
-                    let marker = entity.get::<VehicleTrailVisual>()?;
+                trail_visuals.iter(world).find_map(|(entity, marker)| {
                     if marker.vehicle != vehicle
                         || marker.wheel != wheel
                         || marker.terrain.is_none()
@@ -994,27 +1182,28 @@ impl lunco_api::queries::ApiQueryProvider for InspectVehicleTrailProvider {
                     published
                         .sources
                         .iter()
-                        .find(|(source, _)| *source == entity.id())
+                        .find(|(source, _)| *source == entity)
                         .map(|(_, revision)| *revision)
                 })
             });
-            let render_width = world.iter_entities().find_map(|entity| {
-                let marker = entity.get::<VehicleTrailVisual>()?;
+            let render_width = trail_visuals.iter(world).find_map(|(entity, marker)| {
                 if marker.vehicle != vehicle || marker.wheel != wheel {
                     return None;
                 }
-                entity
-                    .get::<SurfaceCurveAnnotation>()
+                world
+                    .get::<SurfaceCurveAnnotation>(entity)
                     .map(|source| source.width_m)
                     .or_else(|| {
-                        world
-                            .get_resource::<TrailVisualProjection>()
-                            .and_then(|p| {
-                                p.chunks.get(&TrailChunkKey {
-                                    vehicle,
-                                    wheel,
-                                    chunk: marker.chunk,
-                                })
+                        let projection = world.get_resource::<TrailVisualProjection>()?;
+                        if world.get::<TrailEndVisual>(entity).is_some() {
+                            return projection.ends.get(&(vehicle, wheel)).map(|end| end.width);
+                        }
+                        projection
+                            .chunks
+                            .get(&TrailChunkKey {
+                                vehicle,
+                                wheel,
+                                chunk: marker.chunk,
                             })
                             .and_then(|chunk| {
                                 chunk.runs.iter().find(|run| run.stroke == marker.stroke)
@@ -1022,7 +1211,7 @@ impl lunco_api::queries::ApiQueryProvider for InspectVehicleTrailProvider {
                             .map(|run| run.width)
                     })
             });
-            lanes.push(api_value!({"wheel_id": registry.api_id_for(wheel).map(|id| id.get()), "width_m": lane.width, "render_width_m": render_width, "contacting": lane.connected, "sample_count": lane.points.len(), "strokes": strokes, "projection": if lane.points.back().is_some_and(|p| p.terrain.is_some()) { "terrain" } else { "contact_mesh" }, "published_revision": published_revision, "error": lane.ground_errors.values().next().cloned().or_else(||publication.and_then(|p| p.error.clone()))}));
+            lanes.push(api_value!({"wheel_id": registry.id_of(wheel).map(|id| id.get()), "width_m": lane.width, "render_width_m": render_width, "contacting": lane.connected, "sample_count": lane.points.len(), "strokes": strokes, "projection": if lane.points.back().is_some_and(|p| p.terrain.is_some()) { "terrain" } else { "contact_mesh" }, "published_revision": published_revision, "error": lane.ground_errors.values().next().cloned().or_else(||publication.and_then(|p| p.error.clone()))}));
         }
         Ok(Some(
             api_value!({"lanes": lanes, "annotation_edits": history.annotation_edits}),

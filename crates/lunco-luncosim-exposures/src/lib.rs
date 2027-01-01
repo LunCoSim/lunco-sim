@@ -34,7 +34,7 @@ use lunco_mobility::WheelRaycast;
 use lunco_port_core::{InputPorts, ScalarPortMap};
 use lunco_scene_selection::SelectedEntities;
 use lunco_signal::{SignalRef, SignalRegistry, SignalType};
-use lunco_usd_bevy_scene::prim_index::{UsdPrimIndex, UsdPrimIndexPlugin};
+use lunco_usd_bevy_scene::prim_index::UsdPrimIndex;
 use lunco_usd_bevy_scene::scene_root_ancestor;
 use lunco_usd_bevy_stage::read::UsdReadObject;
 use lunco_usd_bevy_stage::{UsdStageAsset, canonical::CanonicalStages};
@@ -71,9 +71,7 @@ impl Plugin for RuntimeExposuresPlugin {
         if !app.is_plugin_added::<lunco_embodiment_core::roles::EmbodimentCorePlugin>() {
             app.add_plugins(lunco_embodiment_core::roles::EmbodimentCorePlugin);
         }
-        if !app.is_plugin_added::<UsdPrimIndexPlugin>() {
-            app.add_plugins(UsdPrimIndexPlugin);
-        }
+        app.init_resource::<UsdPrimIndex>();
         if !app.is_plugin_added::<ExposurePreparationPlugin>() {
             app.add_plugins(ExposurePreparationPlugin);
         }
@@ -468,7 +466,7 @@ fn runtime_ui_facts(
     q_rotation: &Query<&Rotation>,
     q_grids: &Query<&Grid>,
     q_spatial: &Query<(Option<&CellCoord>, &Transform)>,
-    q_paths: &Query<(Entity, &lunco_usd_bevy_scene::UsdPrimPath)>,
+    q_paths: &Query<&lunco_usd_bevy_scene::UsdPrimPath>,
     stages: &Assets<UsdStageAsset>,
     canonical: &CanonicalStages,
     telemetry: &[PublicTelemetryValue],
@@ -488,7 +486,7 @@ fn runtime_ui_facts(
 
     let root_path = root
         .and_then(|root| q_paths.get(root).ok())
-        .map(|(_, path)| path.path.clone());
+        .map(|path| path.path.clone());
     let programs = runtime_program_facts(authored_programs, q_sim);
     // A generic subject may expose command inputs through the map-backed
     // `InputPorts` surface, a simulation participant's `SimComponent`, or
@@ -577,7 +575,7 @@ fn runtime_ui_facts(
         }
         let path = q_paths
             .get(entity)
-            .map(|(_, path)| path.path.clone())
+            .map(|path| path.path.clone())
             .unwrap_or_default();
         let public_names = cached_public_output_names(public_output_names, entity, || {
             authored_output_names(entity, q_paths, stages, canonical)
@@ -831,6 +829,7 @@ fn simulation_progress_facts(
             .blockers()
             .map(|blocker| {
                 let owner = match blocker.key.owner {
+                    lunco_core_runtime::SimulationProgressOwner::StartScene => "StartScene",
                     lunco_core_runtime::SimulationProgressOwner::FmiExecution => "FmiExecution",
                     lunco_core_runtime::SimulationProgressOwner::SceneLifecycle => "SceneLifecycle",
                     lunco_core_runtime::SimulationProgressOwner::PhysicsIntegration => {
@@ -1113,7 +1112,7 @@ fn resolve_link(
     q_name: &Query<&Name>,
     q_callsign: &Query<&lunco_core::markers::Callsign>,
     q_catalog_id: &Query<&lunco_core::CatalogEntryId>,
-    q_ids: &Query<(Entity, &GlobalEntityId)>,
+    identities: &lunco_core::GlobalEntityIndex,
 ) -> Option<LinkInfo> {
     // Depth cap: a radio hangs a hop or two under its vessel. This also makes the
     // walk terminate on a malformed hierarchy instead of spinning.
@@ -1168,10 +1167,7 @@ fn resolve_link(
     //
     // Resolve both candidates through the shared entity label contract. The
     // source `Name` remains a full USD path, but it is never shown as the label.
-    let peer_ent = q_ids
-        .iter()
-        .find(|(_, g)| g.get() == pick.peer)
-        .map(|(e, _)| e);
+    let peer_ent = identities.resolve(&GlobalEntityId::from_raw(pick.peer));
     let peer_label = match peer_ent {
         Some(e) => {
             let own = q_name.get(e).ok().map(|n| {
@@ -1313,7 +1309,7 @@ fn resolve_driven(
     q_grids: &Query<&Grid>,
     q_spatial: &Query<(Option<&CellCoord>, &Transform)>,
     q_links: &Query<(Entity, &LinkState)>,
-    q_ids: &Query<(Entity, &GlobalEntityId)>,
+    identities: &lunco_core::GlobalEntityIndex,
     q_wheels: &Query<(Entity, &WheelRaycast, &Transform)>,
     q_com: &Query<&ComputedCenterOfMass>,
     surface_pose: &lunco_celestial_spatial_core::SurfacePoseQuery,
@@ -1433,7 +1429,7 @@ fn resolve_driven(
             q_name,
             q_callsign,
             q_catalog_id,
-            q_ids,
+            identities,
         ),
         caution_deg,
         danger_deg,
@@ -2067,7 +2063,7 @@ pub(crate) struct ExposureQueries<'w, 's> {
     grids: Query<'w, 's, &'static Grid>,
     spatial: Query<'w, 's, (Option<&'static CellCoord>, &'static Transform)>,
     links: Query<'w, 's, (Entity, &'static LinkState)>,
-    ids: Query<'w, 's, (Entity, &'static GlobalEntityId)>,
+    identities: Res<'w, lunco_core::GlobalEntityIndex>,
     wheels: Query<'w, 's, (Entity, &'static WheelRaycast, &'static Transform)>,
     com: Query<'w, 's, &'static ComputedCenterOfMass>,
     sim: Query<'w, 's, (Entity, Ref<'static, SimComponent>)>,
@@ -2082,7 +2078,7 @@ pub(crate) struct ExposureQueries<'w, 's> {
             Option<&'static lunco_core::markers::Callsign>,
         ),
     >,
-    usd_paths: Query<'w, 's, (Entity, &'static lunco_usd_bevy_scene::UsdPrimPath)>,
+    usd_paths: Query<'w, 's, &'static lunco_usd_bevy_scene::UsdPrimPath>,
     entities: lunco_usd_bevy_scene::SceneMembers<'w, 's>,
     /// Preview descendants also carry `UsdPrimPath`, but are render-only
     /// projections and must never populate live operator exposures.
@@ -2212,7 +2208,7 @@ pub(crate) fn publish_exposure(
                 &queries.grids,
                 &queries.spatial,
                 &queries.links,
-                &queries.ids,
+                &queries.identities,
                 &queries.wheels,
                 &queries.com,
                 &geo.surface_pose,
@@ -2528,7 +2524,7 @@ fn project_lunar_map(
 fn publish_lunica_schema_exposure(
     exposures: &mut EngineExposures,
     selected: &SelectedEntities,
-    q_paths: &Query<(Entity, &lunco_usd_bevy_scene::UsdPrimPath)>,
+    q_paths: &Query<&lunco_usd_bevy_scene::UsdPrimPath>,
     stages: &Assets<UsdStageAsset>,
     canonical: &CanonicalStages,
 ) -> bool {
@@ -2553,7 +2549,7 @@ fn publish_lunica_schema_exposure(
     let Some(root) = selected.primary() else {
         return false;
     };
-    let Ok((_, root_path)) = q_paths.get(root) else {
+    let Ok(root_path) = q_paths.get(root) else {
         return false;
     };
     let Some(stage_asset) = stages.get(&root_path.stage_handle) else {
@@ -2739,7 +2735,7 @@ impl RuntimeSurfaceRootCache {
         revision: Option<u64>,
         scene_mount: &SceneMountState,
         prim_index: &UsdPrimIndex,
-        q_paths: &Query<(Entity, &lunco_usd_bevy_scene::UsdPrimPath)>,
+        q_paths: &Query<&lunco_usd_bevy_scene::UsdPrimPath>,
         q_parents: &Query<&ChildOf>,
         q_scene_roots: &Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
         q_entities: &lunco_usd_bevy_scene::SceneMembers,
@@ -2807,7 +2803,7 @@ fn queue_runtime_surfaces(
     q_angvel: &Query<&AngularVelocity>,
     q_rotation: &Query<&Rotation>,
     q_spatial: &Query<(Option<&CellCoord>, &Transform)>,
-    q_paths: &Query<(Entity, &lunco_usd_bevy_scene::UsdPrimPath)>,
+    q_paths: &Query<&lunco_usd_bevy_scene::UsdPrimPath>,
     stages: &Assets<UsdStageAsset>,
     canonical: &CanonicalStages,
     roots: &[AuthoredRuntimeSurface],
@@ -2863,7 +2859,7 @@ fn queue_runtime_surfaces(
             ids.sort_by_key(|&entity| {
                 q_paths
                     .get(entity)
-                    .map(|(_, path)| path.path.clone())
+                    .map(|path| path.path.clone())
                     .unwrap_or_default()
             });
             ids
@@ -2932,7 +2928,7 @@ fn queue_runtime_surface(
     q_angvel: &Query<&AngularVelocity>,
     q_rotation: &Query<&Rotation>,
     q_spatial: &Query<(Option<&CellCoord>, &Transform)>,
-    q_paths: &Query<(Entity, &lunco_usd_bevy_scene::UsdPrimPath)>,
+    q_paths: &Query<&lunco_usd_bevy_scene::UsdPrimPath>,
     stages: &Assets<UsdStageAsset>,
     canonical: &CanonicalStages,
     surface_pose: &lunco_celestial_spatial_core::SurfacePoseQuery,
@@ -2999,7 +2995,7 @@ fn authored_runtime_surfaces(
     index: &mut SurfaceIdIndex,
     scene_mount: &SceneMountState,
     prim_index: &UsdPrimIndex,
-    q_paths: &Query<(Entity, &lunco_usd_bevy_scene::UsdPrimPath)>,
+    q_paths: &Query<&lunco_usd_bevy_scene::UsdPrimPath>,
     q_parents: &Query<&ChildOf>,
     q_scene_roots: &Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
     q_entities: &lunco_usd_bevy_scene::SceneMembers,
@@ -3009,14 +3005,25 @@ fn authored_runtime_surfaces(
     let mut roots = Vec::new();
     let mut seen_paths = HashSet::new();
     let mut seen_surface_ids = HashSet::new();
-    for (entity, prim_path) in q_paths.iter() {
+    let active_stage = scene_mount
+        .active_root()
+        .and_then(|root| q_paths.get(root).ok())
+        .map(|root| root.stage_handle.id());
+    let members = active_stage
+        .into_iter()
+        .flat_map(|stage| prim_index.stage_prims(stage));
+    for (_, entity) in members {
+        let Ok(prim_path) = q_paths.get(entity) else {
+            continue;
+        };
         let stage = prim_path.stage_handle.id();
         let Some(stage_asset) = stages.get(&prim_path.stage_handle) else {
             continue;
         };
         let (reader, generation) = canonical.reader_for(stage, stage_asset);
         let reader: &dyn UsdReadObject = &reader;
-        let surface_id = index.fact(entity, stage, generation, &prim_path.path, || {
+        let plan = &stage_asset.projection_plan;
+        let surface_id = index.fact(entity, stage, generation, plan, &prim_path.path, || {
             SdfPath::new(&prim_path.path).ok().and_then(|path| {
                 reader
                     .text(&path, "lunco:ui:surfaceId")
@@ -3103,11 +3110,11 @@ fn accept_runtime_surface_identity(
 
 fn authored_output_names(
     entity: Entity,
-    q_paths: &Query<(Entity, &lunco_usd_bevy_scene::UsdPrimPath)>,
+    q_paths: &Query<&lunco_usd_bevy_scene::UsdPrimPath>,
     stages: &Assets<UsdStageAsset>,
     canonical: &CanonicalStages,
 ) -> Option<std::collections::HashSet<String>> {
-    let (_, prim_path) = q_paths.get(entity).ok()?;
+    let prim_path = q_paths.get(entity).ok()?;
     let stage_asset = stages.get(&prim_path.stage_handle)?;
     let (reader, _generation) = canonical.reader_for(prim_path.stage_handle.id(), stage_asset);
     let reader: &dyn UsdReadObject = &reader;

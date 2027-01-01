@@ -31,6 +31,7 @@ use std::hash::{Hash, Hasher};
 
 use crate::ports::{AvianGroup, AvianPort, AvianPortContract};
 use lunco_cosim_core::{ForceActuator, TorqueActuator};
+use lunco_physics::PhysicsWheelContact;
 use lunco_physics::joint::{JointTorqueActuator, revolute_hinge_axis_world};
 use lunco_physics::kinematics::SolvedBodyAcceleration;
 use lunco_port_core::ports::{PortDirection, PortTopologyRevision, PortTopologyState};
@@ -826,6 +827,54 @@ pub const COLLIDER_MASS_GROUP: AvianGroup = AvianGroup {
         );
     },
 };
+
+/// A wheel that stands on its suspension: how far its spring is pressed and the
+/// load it carries, of the last completed step. Both are 0 in the air.
+pub const WHEEL_GROUP: AvianGroup = AvianGroup {
+    source: "Wheel suspension",
+    present: |world, entity| world.get::<PhysicsWheelContact>(entity).is_some(),
+    entities: |world, out| {
+        out.extend(
+            world
+                .query_filtered::<Entity, With<PhysicsWheelContact>>()
+                .iter(world),
+        );
+    },
+    topology_key: |world, entity| u64::from(world.get::<PhysicsWheelContact>(entity).is_some()),
+    ports: &[
+        AvianPort {
+            name: "suspension_compression",
+            contract: AvianPortContract::LENGTH,
+            dir: PortDirection::Out,
+            read: Some(|world, entity| {
+                wheel_sample(world, entity).map(|wheel| wheel.suspension_compression_m)
+            }),
+            write: None,
+        },
+        AvianPort {
+            name: "wheel_load",
+            contract: AvianPortContract::FORCE,
+            dir: PortDirection::Out,
+            read: Some(|world, entity| {
+                wheel_sample(world, entity).map(|wheel| wheel.normal_force_n)
+            }),
+            write: None,
+        },
+    ],
+    install_topology: |app| {
+        app.add_observer(lunco_port_core::ports::bump_port_topology_on_add::<PhysicsWheelContact>)
+            .add_observer(
+                lunco_port_core::ports::bump_port_topology_on_remove::<PhysicsWheelContact>,
+            );
+    },
+};
+
+/// The wheel's latest sample, once a step has published one.
+fn wheel_sample(world: &World, entity: Entity) -> Option<&PhysicsWheelContact> {
+    world
+        .get::<PhysicsWheelContact>(entity)
+        .filter(|wheel| wheel.sample_tick > 0)
+}
 
 fn is_collider_part(world: &World, entity: Entity) -> bool {
     world.get::<RigidBody>(entity).is_none()

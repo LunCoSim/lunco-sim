@@ -59,7 +59,7 @@ use lunco_usd_bevy_core::point_instancer::read_point_instancer;
 use lunco_usd_bevy_lathe as lathe;
 use lunco_usd_bevy_light::light;
 use lunco_usd_bevy_mesh::{
-    EmptyMeshes, PrimitiveMeshAssets, PrimitiveMeshRequest, PrimitiveMeshResult, UsdCurveMesh,
+    EmptyMeshes, PrimitiveMeshRequest, PrimitiveMeshResult, UsdCurveMesh, UsdMeshAssets,
     UsdPrimitiveMesh, authors_mesh_topology, build_usd_curve_mesh, build_usd_mesh,
     build_usd_nurbs_patch_mesh, has_authored_nurbs_trim, read_nurbs_patch_surface,
     refresh_curve_meshes_on_stage_or_quality_change, report_empty_meshes,
@@ -180,7 +180,7 @@ impl Plugin for UsdProjectionPlugin {
                 None,
                 refresh_visibility,
             ));
-        app.init_resource::<PrimitiveMeshAssets>()
+        app.init_resource::<UsdMeshAssets>()
             .register_type::<SharedMeshAsset>()
             .add_message::<AssetEvent<Mesh>>();
         app.add_plugins((
@@ -683,7 +683,7 @@ fn instantiate_usd_prim(
     asset_server: &AssetServer,
     twin_roots: Option<&lunco_assets_core::TwinRoots>,
     meshes: &mut Assets<Mesh>,
-    primitives: &mut PrimitiveMeshAssets,
+    primitives: &mut UsdMeshAssets,
     quality: lunco_render::RenderQualityProfile,
     presents_scene_assets: bool,
     presents_geometry: bool,
@@ -743,7 +743,7 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
     asset_server: &AssetServer,
     twin_roots: Option<&lunco_assets_core::TwinRoots>,
     meshes: &mut Assets<Mesh>,
-    primitives: &mut PrimitiveMeshAssets,
+    primitives: &mut UsdMeshAssets,
     quality: lunco_render::RenderQualityProfile,
     // Whether this app presents glTF scenes. A headless runtime is data-only:
     // it has no `WorldAsset` store, and a scene-mode asset is presentation
@@ -813,6 +813,7 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
             }
         };
         project_usd_prim_kind(reader, &sdf_path, entity, commands);
+        project_part_merge(reader, &sdf_path, entity, commands);
         project_spawnable_selectable(reader, &sdf_path, entity, commands);
 
         // M1 identity (Ph1). Three projection scopes:
@@ -1174,6 +1175,7 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
             None
         };
         let mut mesh_pending = false;
+        let mut mesh_is_shared = false;
         let mesh_handle: Option<Handle<Mesh>> = if procedural_skybox {
             None
         } else if !presents_geometry {
@@ -1205,7 +1207,8 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
                     sdf_path.as_str()
                 );
             }
-            mesh.map(|m| meshes.add(m))
+            mesh_is_shared = mesh.is_some();
+            mesh.map(|m| primitives.share(m, meshes))
         } else if prim_type.as_deref() == Some("NurbsPatch") {
             // Tensor-product rational surface — how USD spells a lathe, and the
             // only way to express a PARTIAL revolution (the gprims are complete
@@ -1350,7 +1353,11 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
             && (primitive_shape.is_some()
                 || matches!(prim_type.as_deref(), Some("Mesh") | Some("NurbsPatch")));
         let material_result = if let Some(ref m) = mesh_handle {
-            commands.entity(entity).try_remove::<SharedMeshAsset>();
+            if mesh_is_shared {
+                commands.entity(entity).try_insert(SharedMeshAsset);
+            } else {
+                commands.entity(entity).try_remove::<SharedMeshAsset>();
+            }
             apply_standard_material(
                 reader,
                 &sdf_path,
@@ -1595,7 +1602,7 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
                 authored: if invisible {
                     Visibility::Hidden
                 } else {
-                    Visibility::Inherited
+                    Visibility::Visible
                 },
                 animated: attr_has_time_samples(reader, &sdf_path, "visibility"),
                 failure: None,
@@ -2037,6 +2044,48 @@ fn project_usd_prim_kind<R: UsdRead>(
     }
 }
 
+/// Project the author's choice whether the parts below a prim are drawn
+/// together. The linter reports another value; here it is an error of the scene
+/// and the default applies.
+fn project_part_merge(
+    reader: &impl UsdRead,
+    path: &SdfPath,
+    entity: Entity,
+    commands: &mut Commands,
+) {
+    use lunco_render::PartMerge;
+    let choice = match reader.attr_value(path, PartMerge::PROPERTY) {
+        None => None,
+        Some(openusd::sdf::Value::Token(token)) => {
+            let choice = PartMerge::from_token(token.as_str());
+            if choice.is_none() {
+                let message = format!(
+                    "{path}: `{}` must be auto, never or together, not `{}`",
+                    PartMerge::PROPERTY,
+                    token.as_str()
+                );
+                warn!("[usd-bevy] {message}");
+                lunco_core::trigger_runtime_error(commands, "usd-part-merge-invalid", message);
+            }
+            choice
+        }
+        Some(_) => {
+            let message = format!("{path}: `{}` must be a token", PartMerge::PROPERTY);
+            warn!("[usd-bevy] {message}");
+            lunco_core::trigger_runtime_error(commands, "usd-part-merge-invalid", message);
+            None
+        }
+    };
+    match choice {
+        Some(choice) => {
+            commands.entity(entity).try_insert(choice);
+        }
+        None => {
+            commands.entity(entity).try_remove::<PartMerge>();
+        }
+    }
+}
+
 /// Project the authored spawnable marker onto the prim's selectable root.
 ///
 /// `lunco:spawnable` is the authored identity boundary for selectable asset
@@ -2391,7 +2440,7 @@ fn process_queued_usd_visuals(
     canonical: NonSend<CanonicalStages>,
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut primitives: ResMut<PrimitiveMeshAssets>,
+    mut primitives: ResMut<UsdMeshAssets>,
     quality: Res<lunco_render::RenderingQualitySettings>,
     presentation: (
         Option<Res<Assets<WorldAsset>>>,
@@ -2864,7 +2913,7 @@ fn refresh_primitive_dimensions(
     index: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
     prims: Query<(&UsdPrimitiveMesh, Option<&UsdVisualMeshTarget>), With<UsdSceneProjected>>,
     quality: Res<lunco_render::RenderingQualitySettings>,
-    mut primitives: ResMut<PrimitiveMeshAssets>,
+    mut primitives: ResMut<UsdMeshAssets>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut commands: Commands,
 ) {
@@ -2935,7 +2984,7 @@ fn refresh_primitive_dimensions(
 fn poll_pending_usd_meshes(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut primitives: ResMut<PrimitiveMeshAssets>,
+    mut primitives: ResMut<UsdMeshAssets>,
     stages: Res<Assets<UsdStageAsset>>,
     canonical: NonSend<CanonicalStages>,
     quality: Res<lunco_render::RenderingQualitySettings>,
@@ -2976,19 +3025,19 @@ fn poll_pending_usd_meshes(
             continue;
         }
 
-        let (result, shared) = match &mut pending.build {
+        let result = match &mut pending.build {
             PendingUsdMeshBuild::Primitive(request) => {
                 match primitives.poll(request, &mut meshes) {
                     PrimitiveMeshResult::Pending => continue,
-                    PrimitiveMeshResult::Ready(handle) => (Some(handle), true),
-                    PrimitiveMeshResult::Rejected => (None, true),
+                    PrimitiveMeshResult::Ready(handle) => Some(handle),
+                    PrimitiveMeshResult::Rejected => None,
                 }
             }
             PendingUsdMeshBuild::Nurbs(task) => {
                 let Some(result) = block_on(future::poll_once(task)) else {
                     continue;
                 };
-                (result.map(|mesh| meshes.add(mesh)), false)
+                result.map(|mesh| primitives.share(mesh, &mut meshes))
             }
         };
         let Some(mesh_handle) = result else {
@@ -3010,14 +3059,7 @@ fn poll_pending_usd_meshes(
         let render_entity = visual_target.map_or(entity, |target| target.0);
         commands
             .entity(render_entity)
-            .try_insert(Mesh3d(mesh_handle.clone()));
-        if shared {
-            commands.entity(render_entity).try_insert(SharedMeshAsset);
-        } else {
-            commands
-                .entity(render_entity)
-                .try_remove::<SharedMeshAsset>();
-        }
+            .try_insert((Mesh3d(mesh_handle.clone()), SharedMeshAsset));
         commands
             .entity(entity)
             .try_remove::<(PendingUsdMesh, UsdSceneGeometryPending)>();
@@ -3027,7 +3069,7 @@ fn poll_pending_usd_meshes(
 fn prune_primitive_mesh_requests(
     mut removed: RemovedComponents<PendingUsdMesh>,
     mut assets: MessageReader<AssetEvent<Mesh>>,
-    mut primitives: ResMut<PrimitiveMeshAssets>,
+    mut primitives: ResMut<UsdMeshAssets>,
 ) {
     let retired_readers = removed.read().count() > 0;
     let retired_assets = assets
@@ -3834,7 +3876,7 @@ fn refresh_visibility(
                     {
                         Visibility::Hidden
                     } else {
-                        Visibility::Inherited
+                        Visibility::Visible
                     };
                     let Some(mut state) = target.get_mut::<UsdVisualVisibility>() else {
                         continue;
@@ -3940,8 +3982,8 @@ fn refresh_standard_surface_material_intents(
     canonical: NonSend<CanonicalStages>,
     asset_server: Res<AssetServer>,
     twin_roots: Option<Res<lunco_assets_core::TwinRoots>>,
+    index: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
     prims: Query<(
-        Entity,
         &UsdPrimPath,
         Option<&UsdVisualMeshTarget>,
         Option<&UsdSurfaceDependencies>,
@@ -4036,7 +4078,20 @@ fn refresh_standard_surface_material_intents(
     // A producer value edit refreshes only actual bound consumers, including
     // texture nodes outside the material's namespace. The dependency set is
     // recorded by the same reader that resolved the material.
-    for (entity, prim_path, visual_target, dependencies, was_failed) in &prims {
+    let edited_stages: std::collections::BTreeSet<_> = edited_prims
+        .keys()
+        .chain(edited_producers.keys())
+        .chain(changed_bindings.keys())
+        .chain(resynced.keys())
+        .copied()
+        .collect();
+    let members = edited_stages
+        .iter()
+        .flat_map(|stage| index.stage_prims(*stage));
+    for (_, entity) in members {
+        let Ok((prim_path, visual_target, dependencies, was_failed)) = prims.get(entity) else {
+            continue;
+        };
         let stage_id = prim_path.stage_handle.id();
         let Some(stage_asset) = stages.get(stage_id) else {
             continue;

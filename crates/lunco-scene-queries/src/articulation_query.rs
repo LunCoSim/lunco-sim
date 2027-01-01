@@ -5,10 +5,10 @@ use bevy::prelude::*;
 use lunco_api::queries::{
     ApiQueryProvider, ApiQueryRegistry, SimulationQueryReadScope, api_param_array,
 };
-use lunco_api::registry::ApiEntityRegistry;
 use lunco_api::{ApiQueryError, ApiQueryResult, api_param_u64};
 use lunco_api_core::{ApiErrorCode, ApiQueryParameterSchema, ApiQuerySchema, ApiValue, api_value};
 use lunco_core::GlobalEntityId;
+use lunco_core::GlobalEntityIndex;
 use lunco_physics::articulation::{Articulation, ArticulationError, JointMotion};
 use lunco_usd_bevy_scene::UsdPrimPath;
 
@@ -34,7 +34,7 @@ fn body(world: &World, params: &ApiValue, name: &str) -> Result<Entity, ApiQuery
     let raw = api_param_u64(params, name)
         .ok_or_else(|| invalid(&format!("`{name}` must be an entity id")))?;
     world
-        .get_resource::<ApiEntityRegistry>()
+        .get_resource::<GlobalEntityIndex>()
         .and_then(|registry| registry.resolve(&GlobalEntityId::from_raw(raw)))
         .filter(|entity| world.get_entity(*entity).is_ok())
         .ok_or_else(|| {
@@ -138,10 +138,10 @@ impl ApiQueryProvider for QueryArticulationProvider {
             .gravity_effort(world)
             .map_err(|error| refused(world, error))?;
 
-        let registry = world.get_resource::<ApiEntityRegistry>();
+        let registry = world.get_resource::<GlobalEntityIndex>();
         let id = |entity| {
             registry
-                .and_then(|registry| registry.api_id_for(entity))
+                .and_then(|registry| registry.id_of(entity))
                 .map(|id| id.get())
         };
         let joints = arm

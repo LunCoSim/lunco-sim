@@ -22,6 +22,8 @@ use std::thread;
 
 #[cfg(any(target_arch = "wasm32", test))]
 mod model_homes;
+#[cfg(any(target_arch = "wasm32", test))]
+pub mod observation_names;
 #[cfg(target_arch = "wasm32")]
 pub mod worker_transport;
 
@@ -182,6 +184,8 @@ impl Plugin for ModelicaExecutionPlugin {
 
         app.init_resource::<lunco_modelica_runtime::ModelicaWorkerFailure>();
         app.add_message::<ModelicaSessionStarted>();
+        app.add_message::<lunco_modelica_runtime::ModelicaTakeOverFinished>()
+            .init_scene_resource::<Messages<lunco_modelica_runtime::ModelicaTakeOverFinished>>();
         app.init_resource::<lunco_modelica_runtime::ModelicaStepDiagnostics>();
         app.init_scene_resource::<health::ModelicaHealthWindow>()
             .init_scene_resource::<lunco_core_runtime::ModelicaHealthSnapshot>()
@@ -260,6 +264,14 @@ impl Plugin for ModelicaExecutionPlugin {
                     worker_transport::start_pool_for_scene,
                     worker_transport::pump_commands_to_worker,
                 ),
+            );
+            // The steps of a cycle leave before the cycle integrates, so the
+            // models run beside it, also in a cycle outside an update.
+            app.add_systems(
+                FixedPostUpdate,
+                worker_transport::pump_commands_to_worker
+                    .in_set(ModelicaSet::SpawnRequests)
+                    .after(lunco_modelica_worker::worker::spawn_modelica_requests),
             );
             app.add_systems(Update, |_world: &mut World| {
                 worker_transport::pump_worker_respawns();

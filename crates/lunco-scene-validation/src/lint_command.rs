@@ -34,7 +34,7 @@ use lunco_doc::{
 };
 use lunco_doc_bevy::{DocumentChanged, DocumentRegistry};
 use lunco_hooks::HookValue as H;
-use lunco_usd_bevy_scene::UsdPrimPath;
+use lunco_usd_bevy_scene::{UsdPrimPath, prim_index::UsdPrimIndex};
 use lunco_usd_bevy_stage::{StageView, UsdRead, UsdStageAsset, canonical::CanonicalStages};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -274,16 +274,10 @@ fn live_runtime_port_collision_facts(
 
     // A composed prim has one projected entity per stage/path. Keep the first
     // path deterministically if a transient projection view duplicates it.
+    let index = world.resource::<UsdPrimIndex>();
     let mut entities = BTreeMap::new();
-    for entity in world.iter_entities() {
-        let Some(prim) = entity.get::<UsdPrimPath>() else {
-            continue;
-        };
-        if prim.stage_handle.id() == stage_id {
-            entities
-                .entry(prim.path.clone())
-                .or_insert_with(|| entity.id());
-        }
+    for (path, entity) in index.stage_prims(stage_id) {
+        entities.entry(path.to_owned()).or_insert(entity);
     }
 
     let mut facts = Vec::new();
@@ -334,16 +328,10 @@ fn live_runtime_connection_facts(
     let Some(registry) = world.get_resource::<lunco_port_core::ports::PortRegistry>() else {
         return Vec::new();
     };
+    let index = world.resource::<UsdPrimIndex>();
     let mut entities = BTreeMap::new();
-    for entity in world.iter_entities() {
-        let Some(prim) = entity.get::<UsdPrimPath>() else {
-            continue;
-        };
-        if prim.stage_handle.id() == stage_id {
-            entities
-                .entry(prim.path.clone())
-                .or_insert_with(|| entity.id());
-        }
+    for (path, entity) in index.stage_prims(stage_id) {
+        entities.entry(path.to_owned()).or_insert(entity);
     }
 
     let mut facts = Vec::new();
@@ -413,13 +401,14 @@ fn live_connection_contract_facts(
         return Vec::new();
     };
     let mut facts = Vec::new();
-    for edge in world.iter_entities() {
-        let Some(spec) = edge.get::<lunco_cosim_core::SimConnection>() else {
-            continue;
-        };
-        if edge.get::<lunco_cosim_core::ConnectionBinding>()
-            == Some(&lunco_cosim_core::ConnectionBinding::Pending)
-        {
+    let Some(mut edges) = QueryState::<(
+        &lunco_cosim_core::SimConnection,
+        Option<&lunco_cosim_core::ConnectionBinding>,
+    )>::try_new(world) else {
+        return facts;
+    };
+    for (spec, binding) in edges.iter(world) {
+        if binding == Some(&lunco_cosim_core::ConnectionBinding::Pending) {
             continue;
         }
         let source = world.get::<UsdPrimPath>(spec.start_element);
@@ -488,28 +477,28 @@ fn live_shader_interface_facts(
     world: &World,
     stage_id: bevy::asset::AssetId<UsdStageAsset>,
 ) -> Vec<H> {
-    let continuation_sources: BTreeSet<_> = world
-        .iter_entities()
-        .filter_map(|entity| {
-            entity
-                .get::<lunco_terrain_surface::TerrainVisualContinuation>()
-                .and_then(|continuation| continuation.authored_look_source)
-        })
-        .collect();
+    let continuation_sources: BTreeSet<_> =
+        QueryState::<&lunco_terrain_surface::TerrainVisualContinuation>::try_new(world)
+            .into_iter()
+            .flat_map(|mut continuations| {
+                continuations
+                    .iter(world)
+                    .filter_map(|continuation| continuation.authored_look_source)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
 
     world
-        .iter_entities()
-        .filter_map(|entity| {
-            let prim = entity.get::<UsdPrimPath>()?;
-            if prim.stage_handle.id() != stage_id {
-                return None;
-            }
+        .resource::<UsdPrimIndex>()
+        .stage_prims(stage_id)
+        .filter_map(|(path, entity)| {
+            let entity = world.entity(entity);
             let look = entity.get::<lunco_materials::ShaderLook>()?;
             let reflection = entity.get::<lunco_materials::ShaderLookSourceInterface>();
             let reflected = reflection.is_some_and(|source| source.shader == look.shader);
             let continuation_required = continuation_sources.contains(&entity.id());
             Some(H::map([
-                ("subject", H::str(prim.path.clone())),
+                ("subject", H::str(path)),
                 ("shader_path", H::str(look.shader.clone())),
                 (
                     "declared_interface",
@@ -1010,10 +999,7 @@ pub fn on_run_lint(
                 {
                     return Err("Scene revision changed before Twin lint admission".to_owned());
                 }
-                if let Some(route) = context
-                    .route
-                    .filter(|route| route.scope == lunco_core::RuntimeScope::Twin)
-                {
+                if let Some(route) = context.route.filter(|route| route.scope.owns_scene()) {
                     let generation = world
                         .get_resource::<lunco_core::SceneTransitionCoordinator>()
                         .and_then(|owner| owner.completed_generation());

@@ -733,21 +733,19 @@ fn commit_engine_manifest_scan(
     });
 }
 
-/// Request every missing `auto` dataset of a scope as soon as it is discovered,
-/// and every installed one that is due for a refresh.
+/// Request every installed dataset of a scope that is due for a refresh.
 /// The installed artifact then reaches its consumers through the usual reload.
-fn request_auto_datasets(
+fn refresh_stale_datasets(
     ready: On<crate::DatasetScopeReady>,
     registry: Res<DatasetRegistry>,
     mut commands: Commands,
 ) {
     for entry in registry.entries() {
         if entry.scope.same_storage(&ready.event().scope)
-            && ((matches!(entry.state, crate::DatasetState::Missing)
-                && entry.spec.fetches_itself())
-                || (matches!(entry.state, crate::DatasetState::Installed) && entry.is_stale()))
+            && matches!(entry.state, crate::DatasetState::Installed)
+            && entry.is_stale()
         {
-            info!("[datasets] fetching '{}' on demand", entry.id);
+            info!("[datasets] refreshing '{}'", entry.id);
             commands.trigger(crate::RequestDataset {
                 id: entry.id.clone(),
             });
@@ -775,7 +773,7 @@ impl Plugin for DatasetRegistryPlugin {
                     .after(bevy::asset::AssetTrackingSystems)
                     .run_if(|pending: Res<PendingDatasetRefreshes>| !pending.0.is_empty()),
             );
-        app.add_observer(request_auto_datasets);
+        app.add_observer(refresh_stale_datasets);
         app.add_observer(on_twin_closed);
         app.add_observer(retire_registry_scope);
         app.add_systems(Update, drain_registry_failures);

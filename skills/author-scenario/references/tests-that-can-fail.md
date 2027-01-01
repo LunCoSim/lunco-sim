@@ -22,6 +22,8 @@ report_verdict(f, "LANDING LEGS", "LANDING_LEGS");
 - Arithmetic on `()` throws, and the run ends without a verdict. Format logged numbers
   through a helper that accepts `()`.
 - Stop a broken setup at once with `fail_fast`.
+- A program that must fail is declared with `expect_script_fault(text)`, where `text` is a
+  part of its message.
 - For a scene that must fail to load, call `expect_scene_load_failure(path, detail)`
   before `load_scene(path)`, with its stable `twin://` or `lunco://` address.
 - Keep `on_tick` short, one helper per phase: Rhai limits expression complexity.

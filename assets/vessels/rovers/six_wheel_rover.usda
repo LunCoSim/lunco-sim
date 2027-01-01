@@ -803,6 +803,7 @@ def Xform "SixWheelRover" (
         prepend references = @lunco://components/power/battery.usda@</Battery>
     )
     {
+        custom bool parameters:delayed_drop = true
     }
     def Xform "Comms" (
         prepend references = @lunco://components/comms/antenna.usda@</CommsAntenna>

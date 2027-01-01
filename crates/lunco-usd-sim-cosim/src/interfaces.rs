@@ -8,7 +8,7 @@ use lunco_modelica_runtime::{
 };
 
 #[derive(Clone, Debug, PartialEq)]
-struct SourceLease {
+pub(super) struct SourceLease {
     generation: u64,
     handle: Option<Handle<ModelicaSource>>,
     source_address: String,
@@ -18,6 +18,8 @@ struct SourceLease {
     session: u64,
     roots: Vec<String>,
     authored: std::collections::BTreeMap<String, u64>,
+    /// Authored values that this class need not declare.
+    optional_values: BTreeSet<String>,
     /// Authored `parameters:*` of a standalone program, compiled into the
     /// instance. Empty for generated network sources, whose parameters are
     /// already modifications in the generated text.
@@ -34,12 +36,49 @@ impl SourceLease {
                 .iter()
                 .map(|(name, bits)| (name.clone(), f64::from_bits(*bits)))
                 .collect(),
-            external_inputs: self.native_inputs.clone(),
+            external_inputs: self
+                .native_inputs
+                .union(&self.optional_values)
+                .cloned()
+                .collect(),
         }
     }
 
     fn parameter_overrides(&self) -> Result<Vec<(String, f64)>, String> {
         self.parameters.bindings()
+    }
+
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub(super) fn roots(&self) -> &[String] {
+        &self.roots
+    }
+
+    /// Accept authored values that this class does not declare: the scene
+    /// authors them for another model of the same program.
+    pub(super) fn with_optional_values(mut self) -> Self {
+        self.optional_values = self.authored.keys().cloned().collect();
+        self
+    }
+
+    pub(super) fn prepare_command(
+        &self,
+        request: ModelicaPreparationId,
+        entity: Entity,
+    ) -> Result<ModelicaCommand, String> {
+        Ok(ModelicaCommand::PrepareInterface {
+            request_id: request,
+            entity,
+            session_id: self.session,
+            model_name: self.class.clone(),
+            source: self.source.clone(),
+            doc_uri: self.doc_uri.clone(),
+            extra_sources: Vec::new(),
+            parameter_overrides: self.parameter_overrides()?,
+            authored_bindings: self.authored_bindings(),
+        })
     }
 }
 
@@ -91,6 +130,41 @@ impl ResolvedUsdModelicaInterface {
     pub(super) fn parameter_overrides(&self) -> Result<Vec<(String, f64)>, String> {
         self.lease.parameter_overrides()
     }
+
+    /// The same checked model, installed under another session.
+    pub(super) fn for_session(&self, session: u64) -> Self {
+        let mut surface = self.clone();
+        surface.lease.session = session;
+        surface
+    }
+
+    /// Start this checked model from the state and clock of the running one.
+    pub(super) fn take_over_command(
+        &self,
+        entity: Entity,
+        session_id: u64,
+        live_solver: lunco_modelica_runtime::ModelicaLiveSolverRequest,
+        initial_inputs: Vec<(String, f64)>,
+        state: Vec<(String, f64)>,
+        time: f64,
+    ) -> Result<ModelicaCommand, String> {
+        Ok(ModelicaCommand::Compile {
+            entity,
+            session_id,
+            execution_domain: lunco_modelica_runtime::ModelicaExecutionDomain::Scene,
+            model_name: self.outcome.interface.model_name.clone(),
+            source: self.lease.source.clone(),
+            live_solver,
+            doc_uri: self.outcome.doc_uri.clone(),
+            extra_sources: Vec::new(),
+            expected_library_revision: Some(self.outcome.library_revision),
+            parameter_overrides: self.parameter_overrides()?,
+            authored_bindings: self.lease.authored_bindings(),
+            initial_inputs,
+            initial_state_values: Some(state),
+            take_over_at: Some(time),
+        })
+    }
 }
 
 fn authored_snapshot(
@@ -103,6 +177,77 @@ fn authored_snapshot(
         .collect()
 }
 
+/// The lease of a Modelica file selected by a USD program. `None` until the
+/// file is loaded.
+pub(super) fn asset_lease(
+    world: &World,
+    entity: Entity,
+    handle: &Handle<ModelicaSource>,
+    asset_path: &str,
+    selected: Option<&String>,
+    session: u64,
+) -> Result<Option<SourceLease>, String> {
+    let Some(generation) = world
+        .get_resource::<lunco_core::SceneTransitionCoordinator>()
+        .and_then(lunco_core::SceneTransitionCoordinator::lifecycle_generation)
+    else {
+        return Ok(None);
+    };
+    if world
+        .resource::<AssetServer>()
+        .load_state(handle)
+        .is_failed()
+    {
+        return Err(format!("failed to load Modelica source `{asset_path}`"));
+    }
+    let Some(source) = world.resource::<Assets<ModelicaSource>>().get(handle) else {
+        return Ok(None);
+    };
+    let class = match selected {
+        Some(qualified) => qualified.clone(),
+        None => {
+            let name = source.interface.model_name.as_ref().ok_or_else(|| {
+                format!("Modelica source `{asset_path}` contains no runnable class")
+            })?;
+            lunco_modelica_ast::ast_extract::qualify(
+                source.interface.within.as_deref().unwrap_or(""),
+                name,
+            )
+        }
+    };
+    // Keep the exact mount address for the lease. Compiler diagnostics and
+    // content-addressed artifacts use the Twin's stable source identity.
+    let doc_uri = lunco_assets_core::asset_path::source_uri_for_address(
+        asset_path,
+        world.get_resource::<lunco_assets_core::TwinRoots>(),
+    )
+    .map_err(|error| format!("Modelica source `{asset_path}`: {error}"))?;
+    let (native_inputs, native_outputs) = native_ports(world, entity)?;
+    Ok(Some(SourceLease {
+        generation,
+        handle: Some(handle.clone()),
+        source_address: asset_path.to_owned(),
+        doc_uri,
+        source: source.text.clone(),
+        class,
+        session,
+        roots: source
+            .interface
+            .required_source_roots
+            .iter()
+            .cloned()
+            .collect(),
+        authored: authored_snapshot(world.get::<UsdInputDefaults>(entity)),
+        optional_values: BTreeSet::new(),
+        parameters: world
+            .get::<UsdProgramParameters>(entity)
+            .cloned()
+            .unwrap_or_default(),
+        native_inputs,
+        native_outputs,
+    }))
+}
+
 fn source_lease(world: &World, entity: Entity) -> Result<Option<SourceLease>, String> {
     let Some(generation) = world
         .get_resource::<lunco_core::SceneTransitionCoordinator>()
@@ -110,71 +255,16 @@ fn source_lease(world: &World, entity: Entity) -> Result<Option<SourceLease>, St
     else {
         return Ok(None);
     };
-    let authored = authored_snapshot(world.get::<UsdInputDefaults>(entity));
-    let parameters = world
-        .get::<UsdProgramParameters>(entity)
-        .cloned()
-        .unwrap_or_default();
-    let (native_inputs, native_outputs) = native_ports(world, entity)?;
     if let Some(pending) = world.get::<PendingModelicaSource>(entity) {
         let selected = pending.class.as_ref().map_err(Clone::clone)?;
-        if world
-            .resource::<AssetServer>()
-            .load_state(&pending.handle)
-            .is_failed()
-        {
-            return Err(format!(
-                "failed to load Modelica source `{}`",
-                pending.asset_path
-            ));
-        }
-        let Some(source) = world
-            .resource::<Assets<ModelicaSource>>()
-            .get(&pending.handle)
-        else {
-            return Ok(None);
-        };
-        let class = match selected {
-            Some(qualified) => qualified.clone(),
-            None => {
-                let name = source.interface.model_name.as_ref().ok_or_else(|| {
-                    format!(
-                        "Modelica source `{}` contains no runnable class",
-                        pending.asset_path
-                    )
-                })?;
-                lunco_modelica_ast::ast_extract::qualify(
-                    source.interface.within.as_deref().unwrap_or(""),
-                    name,
-                )
-            }
-        };
-        // Keep the exact mount address for the lease. Compiler diagnostics and
-        // content-addressed artifacts use the Twin's stable source identity.
-        let doc_uri = lunco_assets_core::asset_path::source_uri_for_address(
+        return asset_lease(
+            world,
+            entity,
+            &pending.handle,
             &pending.asset_path,
-            world.get_resource::<lunco_assets_core::TwinRoots>(),
-        )
-        .map_err(|error| format!("Modelica source `{}`: {error}", pending.asset_path))?;
-        return Ok(Some(SourceLease {
-            generation,
-            handle: Some(pending.handle.clone()),
-            source_address: pending.asset_path.clone(),
-            doc_uri,
-            source: source.text.clone(),
-            class,
-            session: pending.session_id,
-            roots: source
-                .interface
-                .required_source_roots
-                .iter()
-                .cloned()
-                .collect(),
-            authored,
-            parameters,
-            native_inputs,
-            native_outputs,
-        }));
+            selected.as_ref(),
+            pending.session_id,
+        );
     }
     let Some(source) = world.get::<GeneratedModelicaSource>(entity) else {
         return Ok(None);
@@ -200,6 +290,12 @@ fn source_lease(world: &World, entity: Entity) -> Result<Option<SourceLease>, St
         return Ok(None);
     }
     let doc_uri = document.origin().session_uri();
+    let authored = authored_snapshot(world.get::<UsdInputDefaults>(entity));
+    let parameters = world
+        .get::<UsdProgramParameters>(entity)
+        .cloned()
+        .unwrap_or_default();
+    let (native_inputs, native_outputs) = native_ports(world, entity)?;
     Ok(Some(SourceLease {
         generation,
         handle: None,
@@ -210,6 +306,7 @@ fn source_lease(world: &World, entity: Entity) -> Result<Option<SourceLease>, St
         session: model.session_id,
         roots: source.source_roots.clone(),
         authored,
+        optional_values: BTreeSet::new(),
         parameters,
         native_inputs,
         native_outputs,
@@ -243,8 +340,9 @@ fn native_ports(
     Ok((inputs, outputs))
 }
 
-fn resolved_surface(
-    world: &World,
+/// The ports and parameters of a checked interface, before the scene's port
+/// contract is applied.
+pub(super) fn checked_surface(
     entity: Entity,
     lease: SourceLease,
     outcome: ModelicaInterfaceOutcome,
@@ -278,6 +376,36 @@ fn resolved_surface(
             outputs.insert(name.clone());
         }
     }
+    // The worker classified and validated every supplied numeric binding before
+    // deriving this exact instance interface. Native-only values stayed with
+    // their registered owner and never became Modelica modifications.
+    Ok(ResolvedUsdModelicaInterface {
+        lease,
+        outcome: std::sync::Arc::new(outcome),
+        inputs,
+        outputs,
+        parameters,
+        native_inputs,
+        native_outputs,
+    })
+}
+
+fn resolved_surface(
+    world: &World,
+    entity: Entity,
+    lease: SourceLease,
+    outcome: ModelicaInterfaceOutcome,
+) -> Result<ResolvedUsdModelicaInterface, String> {
+    let surface = checked_surface(entity, lease, outcome)?;
+    let ResolvedUsdModelicaInterface {
+        outcome,
+        inputs,
+        outputs,
+        parameters,
+        native_inputs,
+        native_outputs,
+        ..
+    } = &surface;
     if let Some(contract) = world.get::<UsdModelicaPortContract>(entity) {
         for name in &contract.inputs {
             let actual_input = outcome
@@ -305,18 +433,7 @@ fn resolved_surface(
             }
         }
     }
-    // The worker classified and validated every supplied numeric binding before
-    // deriving this exact instance interface. Native-only values stayed with
-    // their registered owner and never became Modelica modifications.
-    Ok(ResolvedUsdModelicaInterface {
-        lease,
-        outcome: std::sync::Arc::new(outcome),
-        inputs,
-        outputs,
-        parameters,
-        native_inputs,
-        native_outputs,
-    })
+    Ok(surface)
 }
 
 fn reject(world: &mut World, entity: Entity, error: String) {
@@ -372,7 +489,7 @@ fn reject(world: &mut World, entity: Entity, error: String) {
     });
 }
 
-fn publish(
+pub(super) fn publish(
     world: &mut World,
     entity: Entity,
     surface: ResolvedUsdModelicaInterface,
@@ -445,6 +562,11 @@ fn publish(
             surface,
         ))
         .remove::<(PendingInterface, lunco_port_core::PortSurfacePending)>();
+    // Another tick may follow in this frame, before the structural check at its
+    // end: consumers must resolve these ports again before they use them.
+    world
+        .resource_mut::<lunco_port_core::ports::PortTopologyRevision>()
+        .bump();
     Ok(())
 }
 
@@ -468,11 +590,17 @@ fn source_discovery_pending(world: &mut World) -> bool {
 /// Admission is one source-root batch. No request sees a partially committed
 /// cohort merely because an asset or source-root worker completed first.
 fn admit_interface_roots(world: &mut World, entities: &[(Entity, String)]) -> Result<bool, String> {
-    let roots: BTreeSet<_> = entities
+    let roots: Vec<_> = entities
         .iter()
         .filter_map(|(entity, _)| world.get::<QueuedInterface>(*entity))
         .flat_map(|queued| queued.0.roots.iter().cloned())
         .collect();
+    admit_roots(world, &roots)
+}
+
+/// Load the source roots a preparation needs. `false` while one is loading.
+pub(super) fn admit_roots(world: &mut World, roots: &[String]) -> Result<bool, String> {
+    let roots: BTreeSet<_> = roots.iter().cloned().collect();
     if !world.contains_resource::<ModelicaChannels>() {
         return Err("Modelica preparation channels are unavailable".into());
     }
@@ -621,13 +749,6 @@ pub(super) fn submit_interfaces(
                 continue;
             }
         }
-        let parameter_overrides = match lease.parameter_overrides() {
-            Ok(values) => values,
-            Err(error) => {
-                reject(world, entity, error);
-                continue;
-            }
-        };
         let request = match world
             .resource_mut::<ModelicaPreparations>()
             .allocate(lease.generation)
@@ -638,16 +759,15 @@ pub(super) fn submit_interfaces(
                 continue;
             }
         };
-        let command = ModelicaCommand::PrepareInterface {
-            request_id: request,
-            entity,
-            session_id: lease.session,
-            model_name: lease.class.clone(),
-            source: lease.source.clone(),
-            doc_uri: lease.doc_uri.clone(),
-            extra_sources: Vec::new(),
-            parameter_overrides,
-            authored_bindings: lease.authored_bindings(),
+        let command = match lease.prepare_command(request, entity) {
+            Ok(command) => command,
+            Err(error) => {
+                world
+                    .resource_mut::<ModelicaPreparations>()
+                    .cancel(request, None);
+                reject(world, entity, error);
+                continue;
+            }
         };
         if world
             .resource::<ModelicaChannels>()

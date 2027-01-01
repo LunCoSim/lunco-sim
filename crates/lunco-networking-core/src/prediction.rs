@@ -494,7 +494,7 @@ pub fn ingest_snapshots(
 /// L1: free a despawned proxy's interpolation buffer. `ingest_snapshots` inserts a
 /// `VecDeque` per gid on first sight (`entry(gid).or_default()`), but the client
 /// Despawn arm (`lunco_networking_sync::sync`) only despawns the entity + cleans the
-/// `ApiEntityRegistry` — it never touches `InterpBuffers`, which lives in this
+/// `GlobalEntityIndex` — it never touches `InterpBuffers`, which lives in this
 /// crate. Without this the map leaks one ring per ever-seen gid; worse, once
 /// interest-management churns proxies in/out, a gid that leaves then re-enters
 /// replays its STALE pre-exit samples — the H3 monotonic gate only blocks ticks
@@ -537,7 +537,7 @@ pub fn prune_interp_buffers_on_despawn(
 /// (The body this client possesses, and free predicted props, are excluded via
 /// `q_local_sim` — they're locally simulated + reconciled, not interpolated.)
 pub fn interpolate_proxies(
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     buffers: Res<InterpBuffers>,
     // Shared playback clock, advanced in FixedUpdate by `drive_kinematic_proxies`.
     // Read-only here — this is the render projection of the same instant.
@@ -659,7 +659,7 @@ pub fn drive_kinematic_proxies(
     // disconnected cosim ball launched to ~-195 km). Stop driving when not
     // connected; `force_kinematic_proxies` freezes them (kinematic + zero vel).
     status: Res<lunco_core_session::NetStatus>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     buffers: Res<InterpBuffers>,
     mut clock: ResMut<ProxyPlaybackClock>,
     timeline: Res<lunco_core_runtime::SimulationTimeline>,
@@ -783,7 +783,7 @@ pub fn drive_kinematic_proxies(
 /// poses: its initialization samples them, and a proxy that moved under it
 /// would supersede every solve.
 fn settle_proxies_while_stopped(
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     buffers: Res<InterpBuffers>,
     progress: Res<lunco_core_runtime::SimulationProgress>,
     mut clock: ResMut<ProxyPlaybackClock>,
@@ -1114,7 +1114,7 @@ pub fn bind_structural_judgement(
 pub fn mirror_host_pauses(
     role: Res<lunco_core_session::NetworkRole>,
     paused: Res<crate::session::HostPausedSystems>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     q_running: Query<Has<RigidBody>, Without<lunco_core::SimulationObjectPaused>>,
     q_joints: Query<(Entity, &lunco_physics::PhysicsJointLink)>,
     q_colliders: Query<
@@ -1169,7 +1169,7 @@ pub fn mirror_host_pauses(
 pub fn mirror_host_broken_joints(
     role: Res<lunco_core_session::NetworkRole>,
     broken: Res<crate::session::HostBrokenJoints>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     q_whole: Query<
         (),
         (
@@ -1203,7 +1203,7 @@ pub fn mirror_host_broken_joints(
 pub fn mirror_host_inputs(
     role: Res<lunco_core_session::NetworkRole>,
     host: Res<crate::session::HostVesselInputs>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     holds: Res<lunco_cosim_core::PortHolds>,
     mut q_inputs: Query<&mut lunco_port_core::InputPorts>,
 ) {
@@ -1884,7 +1884,7 @@ fn commit_producer_tick(
 ) -> Result<(), String> {
     for frame in frames {
         let target = world
-            .resource::<lunco_api::registry::ApiEntityRegistry>()
+            .resource::<lunco_core::GlobalEntityIndex>()
             .resolve(&lunco_core::GlobalEntityId::from_raw(gid))
             .ok_or_else(|| format!("network input target {gid} no longer exists"))?;
         lunco_cosim::apply_network_control_frame(world, target, frame)?;
@@ -1907,7 +1907,7 @@ fn end_rejected_stream(world: &mut World, gid: u64, detail: String) {
         .resource_mut::<lunco_core_session::BufferedClientInputs>()
         .end_stream(gid);
     let target = world
-        .resource::<lunco_api::registry::ApiEntityRegistry>()
+        .resource::<lunco_core::GlobalEntityIndex>()
         .resolve(&lunco_core::GlobalEntityId::from_raw(gid));
     if let Some(target) = target {
         world.trigger(lunco_cosim_core::commands::ReleaseControlInputs { target });
@@ -2247,7 +2247,7 @@ pub fn record_predicted_state(
 /// (no `OwnedLocally`, empty buffers).
 pub fn reconcile_owned_prediction(
     buffers: Res<InterpBuffers>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     timeline: Res<lunco_core_runtime::SimulationTimeline>,
     mut input_lead: ResMut<InputLead>,
     mut step_clock: ResMut<PredictionStepClock>,
@@ -3100,6 +3100,7 @@ pub struct PredictionStateLifecycle<'w> {
     wheel_spins: Option<ResMut<'w, crate::wheel_spin::WheelSpinBuffers>>,
     broken_joints: Option<ResMut<'w, crate::session::HostBrokenJoints>>,
     vessel_inputs: Option<ResMut<'w, crate::session::HostVesselInputs>>,
+    program_models: Option<ResMut<'w, lunco_cosim_core::HostProgramModels>>,
     host_pace: Option<ResMut<'w, crate::host_pace::HostPace>>,
     paced_rate: Option<ResMut<'w, lunco_time::HostPacedRate>>,
     fixed: Option<Res<'w, Time<Fixed>>>,
@@ -3152,12 +3153,24 @@ impl PredictionStateLifecycle<'_> {
         }
     }
 
+    /// Take the host's list of running program models, which the owner of the
+    /// models follows.
+    pub fn adopt_host_program_models(
+        &mut self,
+        models: std::collections::BTreeMap<u64, lunco_cosim_core::RunningProgramModel>,
+    ) {
+        if let Some(value) = self.program_models.as_mut() {
+            value.0 = models;
+        }
+    }
+
     /// Drop what the host said for good about its scene, because this client
     /// leaves that scene. [`Self::reset`] keeps it: the host does not repeat it
     /// when the client reloads the same scene.
     pub fn forget_host_verdicts(&mut self) {
         self.adopt_host_pauses(Vec::new());
         self.adopt_host_broken_joints(Vec::new());
+        self.adopt_host_program_models(Default::default());
         if let Some(value) = self.vessel_inputs.as_mut() {
             value.0.clear();
         }
@@ -3476,7 +3489,7 @@ mod tests {
             .init_resource::<BufferedClientInputs>()
             .init_resource::<lunco_core_session::AppliedInputSeq>()
             .init_resource::<lunco_core_session::SessionRegistry>()
-            .init_resource::<lunco_api::registry::ApiEntityRegistry>()
+            .init_resource::<lunco_core::GlobalEntityIndex>()
             .init_resource::<lunco_port_core::ports::PortRegistry>()
             .init_resource::<lunco_port_core::ports::PortTopologyRevision>()
             .init_resource::<lunco_cosim_core::PortHolds>()
@@ -3537,8 +3550,8 @@ mod tests {
             .spawn(lunco_core::GlobalEntityId::from_raw(gid))
             .id();
         app.world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
-            .assign(entity, lunco_core::GlobalEntityId::from_raw(gid));
+            .entity_mut(entity)
+            .insert(lunco_core::GlobalEntityId::from_raw(gid));
         app.world_mut()
             .resource_mut::<lunco_core_session::SessionRegistry>()
             .claim(PRODUCER, gid)
@@ -3872,9 +3885,10 @@ mod pose_write_tests {
     use bevy::ecs::system::RunSystemOnce;
 
     fn registry_with(world: &mut World, e: Entity, gid: u64) {
-        let mut reg = lunco_api::registry::ApiEntityRegistry::default();
-        reg.assign(e, lunco_core::GlobalEntityId::from_raw(gid));
-        world.insert_resource(reg);
+        world
+            .entity_mut(e)
+            .insert(lunco_core::GlobalEntityId::from_raw(gid));
+        world.init_resource::<lunco_core::GlobalEntityIndex>();
     }
 
     /// Reconcile (owned rover): a Correct-class divergence must NOT pop the pose —

@@ -25,6 +25,7 @@
 //! normal + slope in one call, and is avian-free. The terrain grid is a pure
 //! function of position, so the answer is deterministic across peers.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use bevy::ecs::query::QueryState;
@@ -34,8 +35,8 @@ use lunco_api::queries::{
     ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQueryResult, api_param_array,
     api_param_f64, api_param_str, api_param_u64,
 };
-use lunco_api::registry::ApiEntityRegistry;
 use lunco_api_core::{ApiErrorCode, ApiValue, api_value};
+use lunco_core::GlobalEntityIndex;
 use lunco_spatial::coords::GridPos;
 use lunco_terrain_core::{
     AspectField, ElevationField, HeightSource, SlopeField, Square, SurfaceField, field_map,
@@ -149,8 +150,8 @@ impl TerrainHeightSample {
     /// The terrain's public API id, or `None` when it is not registered.
     pub fn api_id(&self, world: &World) -> Option<u64> {
         world
-            .get_resource::<ApiEntityRegistry>()
-            .and_then(|registry| registry.api_id_for(self.terrain))
+            .get_resource::<GlobalEntityIndex>()
+            .and_then(|registry| registry.id_of(self.terrain))
             .map(|global_id| global_id.get())
     }
 
@@ -591,8 +592,8 @@ impl ApiQueryProvider for TerrainRaycastProvider {
         match best {
             Some((dist, p, entity)) => {
                 let api_entity = world
-                    .get_resource::<ApiEntityRegistry>()
-                    .and_then(|reg| reg.api_id_for(entity))
+                    .get_resource::<GlobalEntityIndex>()
+                    .and_then(|reg| reg.id_of(entity))
                     .map(|g| g.get());
                 Ok(Some(api_value!({
                     "hit": true,
@@ -615,18 +616,22 @@ impl ApiQueryProvider for TerrainRaycastProvider {
 ///
 /// The vertex arrays that a geometry query reads.
 struct GeometryArrays<'a> {
-    positions: Option<&'a [[f32; 3]]>,
-    morph: Option<&'a [[f32; 3]]>,
-    uvs: Option<&'a [[f32; 2]]>,
+    positions: Option<Cow<'a, [[f32; 3]]>>,
+    morph: Option<Cow<'a, [[f32; 3]]>>,
+    uvs: Option<Cow<'a, [[f32; 2]]>>,
     indices: Option<Vec<usize>>,
 }
 
 impl<'a> GeometryArrays<'a> {
-    fn of_tile(surface: &'a crate::stream_viz::TileSurface) -> Self {
+    fn of_tile(surface: &crate::tile_surface::TileSurface) -> Self {
+        let points = (0..surface.len()).filter_map(|index| surface.point(index));
+        let (positions, morph): (Vec<_>, Vec<_>) =
+            points.map(|[position, target]| (position, target)).unzip();
+        let uvs = (0..surface.len()).filter_map(|index| surface.uv(index));
         Self {
-            positions: Some(&surface.positions),
-            morph: Some(&surface.morph_targets),
-            uvs: Some(&surface.uvs),
+            positions: Some(positions.into()),
+            morph: Some(morph.into()),
+            uvs: Some(uvs.collect()),
             indices: Some(
                 (surface.topology.indices.iter())
                     .map(|&index| index as usize)
@@ -640,12 +645,15 @@ impl<'a> GeometryArrays<'a> {
             mesh.try_attribute(attribute)
                 .ok()
                 .and_then(|values| values.as_float3())
+                .map(Cow::Borrowed)
         };
         Self {
             positions: vectors(Mesh::ATTRIBUTE_POSITION),
             morph: vectors(lunco_materials::ATTRIBUTE_MORPH_TARGET),
             uvs: match mesh.try_attribute(Mesh::ATTRIBUTE_UV_0) {
-                Ok(bevy::mesh::VertexAttributeValues::Float32x2(values)) => Some(values),
+                Ok(bevy::mesh::VertexAttributeValues::Float32x2(values)) => {
+                    Some(values.as_slice().into())
+                }
                 _ => None,
             },
             indices: mesh.try_indices().ok().map(|i| i.iter().collect()),
@@ -822,13 +830,13 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
                 uvs,
                 indices,
             } = arrays;
-            let selected = positions.map(|positions| {
+            let selected = positions.as_ref().map(|positions| {
                 (0..positions.len())
                     .filter(|&i| {
                         if !boundary_only {
                             return true;
                         }
-                        uvs.and_then(|uvs| uvs.get(i)).is_some_and(|uv| {
+                        uvs.as_ref().and_then(|uvs| uvs.get(i)).is_some_and(|uv| {
                             let on_edge = |v: f32| v.abs() < 1e-6 || (v - 1.0).abs() < 1e-6;
                             (on_edge(uv[0]) && (0.0..=1.0).contains(&uv[1]))
                                 || (on_edge(uv[1]) && (0.0..=1.0).contains(&uv[0]))
@@ -853,9 +861,9 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
                 "vertex_count": selected.as_ref().map(|p| p.len()),
                 "vertex_indices": page.clone(),
                 "vertex_offset": vertex_offset,
-                "positions": positions.zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| p[i]).collect::<Vec<_>>()),
-                "physical_positions": positions.zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| physical(p[i])).collect::<Vec<_>>()),
-                "physical_morph_positions": morph.zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| p.get(i).copied().and_then(physical)).collect::<Vec<_>>()),
+                "positions": positions.as_ref().zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| p[i]).collect::<Vec<_>>()),
+                "physical_positions": positions.as_ref().zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| physical(p[i])).collect::<Vec<_>>()),
+                "physical_morph_positions": morph.as_ref().zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| p.get(i).copied().and_then(physical)).collect::<Vec<_>>()),
                 "index_offset": index_offset,
                 "index_count": indices.as_ref().map(|i| i.len()),
                 "indices": indices.map(|i| i.into_iter().skip(index_offset).take(index_limit).collect::<Vec<_>>()),
@@ -881,7 +889,7 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
                         let pose = poses.pose(entity).map(|(p,r)| (p.0,r.0));
                         api_value!({"entity": entity.to_bits(), "source": owner.0.to_bits(),
                             "camera": world.get::<lunco_render::camera::SceneViewGeometry>(entity).map(|view| view.camera.to_bits()),
-                            "vertex_count": surface.positions.len(), "boundary_inspectable": true,
+                            "vertex_count": surface.len(), "boundary_inspectable": true,
                             "geometry": mesh_entity.map(|_| geometry_page(GeometryArrays::of_tile(surface), pose))})
                     }).collect::<Vec<_>>()
             })

@@ -33,7 +33,7 @@ use bevy::camera::{Exposure, RenderTarget, Viewport, primitives::Aabb};
 use bevy::math::{DAffine3, DVec3};
 use bevy::prelude::*;
 use big_space::prelude::{CellCoord, Grid};
-use lunco_camera_core::{DEFAULT_PRESENTATION_HOOK, SCENE_AVATAR_HOOK};
+use lunco_camera_core::{ArrivingCameraPoses, DEFAULT_PRESENTATION_HOOK, SCENE_AVATAR_HOOK};
 use lunco_control_core::ControlBinding;
 use lunco_core::{Command, on_command};
 use lunco_embodiment_core::roles::{Embodiment, LocalEmbodiment, TheLocalEmbodiment};
@@ -589,7 +589,7 @@ pub enum CameraActivationSource {
     Generated,
 }
 
-#[derive(Event)]
+#[derive(Event, Clone, Copy)]
 pub struct ActivateCamera {
     pub target: Entity,
     pub source: CameraActivationSource,
@@ -830,6 +830,8 @@ pub fn on_set_active_camera(
     trigger: On<SetActiveCamera>,
     q_cams: Query<(Entity, &Name), With<SceneCamera>>,
     selection: Res<ViewportCameraSelection>,
+    arriving: Option<Res<ArrivingCameraPoses>>,
+    mut waiting: ResMut<WaitingCameraActivation>,
     mut status: ResMut<CameraSelectionStatus>,
     mut commands: Commands,
 ) {
@@ -841,9 +843,54 @@ pub fn on_set_active_camera(
     }
     let want = trigger.event().name.trim();
     match resolve_named_camera(want, &q_cams) {
-        Ok(target) => commands.trigger(ActivateCamera::director(target)),
+        Ok(target) => waiting.activate(
+            ActivateCamera::director(target),
+            arriving.as_deref(),
+            &mut commands,
+        ),
         Err(message) => {
             record_camera_error(&mut status, message, "camera-selection", &mut commands);
+        }
+    }
+}
+
+/// A selected camera whose pose is received and not shown yet, with the tick of
+/// that pose. Any other activation replaces it.
+#[derive(Resource, Default)]
+pub struct WaitingCameraActivation(Option<(ActivateCamera, u64)>);
+
+impl WaitingCameraActivation {
+    fn activate(
+        &mut self,
+        activation: ActivateCamera,
+        arriving: Option<&ArrivingCameraPoses>,
+        commands: &mut Commands,
+    ) {
+        self.0 = arriving
+            .and_then(|poses| poses.awaited(activation.target))
+            .map(|tick| (activation, tick));
+        if self.0.is_none() {
+            commands.trigger(activation);
+        }
+    }
+}
+
+/// Activate the waiting camera in the frame that shows its pose. A camera that is
+/// gone keeps the shown one.
+pub fn activate_posed_camera(
+    arriving: Option<Res<ArrivingCameraPoses>>,
+    cameras: Query<(), With<SceneCamera>>,
+    mut waiting: ResMut<WaitingCameraActivation>,
+    mut commands: Commands,
+) {
+    let Some((activation, tick)) = waiting.0 else {
+        return;
+    };
+    let gone = !cameras.contains(activation.target);
+    if gone || arriving.is_none_or(|poses| poses.shows(activation.target, tick)) {
+        waiting.0 = None;
+        if !gone {
+            commands.trigger(activation);
         }
     }
 }
@@ -852,12 +899,18 @@ pub fn on_set_active_camera(
 pub fn on_set_user_camera(
     trigger: On<SetUserCamera>,
     q_cams: Query<(Entity, &Name), With<SceneCamera>>,
+    arriving: Option<Res<ArrivingCameraPoses>>,
+    mut waiting: ResMut<WaitingCameraActivation>,
     mut status: ResMut<CameraSelectionStatus>,
     mut commands: Commands,
 ) {
     let want = trigger.event().name.trim();
     match resolve_named_camera(want, &q_cams) {
-        Ok(target) => commands.trigger(ActivateCamera::user(target)),
+        Ok(target) => waiting.activate(
+            ActivateCamera::user(target),
+            arriving.as_deref(),
+            &mut commands,
+        ),
         Err(message) => {
             record_camera_error(&mut status, message, "camera-selection", &mut commands);
         }
@@ -1007,10 +1060,12 @@ pub fn on_activate_camera(
         With<SceneCamera>,
     >,
     q_identity: Query<(Option<&Name>, Option<&UsdPrimPath>, Has<SceneCamera>)>,
+    mut waiting: ResMut<WaitingCameraActivation>,
     mut selection: ResMut<ViewportCameraSelection>,
     mut status: ResMut<CameraSelectionStatus>,
     mut commands: Commands,
 ) {
+    waiting.0 = None;
     let event = trigger.event();
     let target = event.target;
     match q_cams.get(target) {
@@ -2681,6 +2736,7 @@ fn request_authored_local_avatar_view(
 /// Scene teardown is the ownership boundary for camera selection. A stale
 /// authored key must not select a camera from the next scene.
 pub fn reset_camera_selection(
+    mut waiting: ResMut<WaitingCameraActivation>,
     mut selection: ResMut<ViewportCameraSelection>,
     mut viewport: ResMut<SceneViewport>,
     mut status: ResMut<CameraSelectionStatus>,
@@ -2699,6 +2755,7 @@ pub fn reset_camera_selection(
         &mut viewport,
         &mut commands,
     );
+    waiting.0 = None;
     *selection = ViewportCameraSelection::default();
     viewport.active_camera = None;
     let enabled = presentation.enabled;
@@ -2949,6 +3006,7 @@ mod tests {
             .init_resource::<TheLocalEmbodiment>()
             .init_resource::<ViewportCameraSelection>()
             .init_resource::<CameraSelectionStatus>()
+            .init_resource::<WaitingCameraActivation>()
             .init_resource::<StandalonePresentationState>()
             .init_resource::<StandalonePresentationSettings>()
             .add_observer(on_activate_camera)
@@ -3360,6 +3418,7 @@ mod tests {
             .init_resource::<StandalonePresentationState>()
             .init_resource::<ViewportCameraSelection>()
             .init_resource::<CameraSelectionStatus>()
+            .init_resource::<WaitingCameraActivation>()
             .init_resource::<TheLocalEmbodiment>()
             .add_systems(Update, validate_authored_camera_contract);
 
@@ -3630,6 +3689,7 @@ mod tests {
             .init_resource::<SceneViewport>()
             .init_resource::<ViewportCameraSelection>()
             .init_resource::<CameraSelectionStatus>()
+            .init_resource::<WaitingCameraActivation>()
             .add_observer(on_activate_camera)
             .add_systems(Update, reconcile_scene_viewport);
         let image = bevy::camera::ImageRenderTarget {
@@ -3701,6 +3761,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<CameraSelectionStatus>()
+            .init_resource::<WaitingCameraActivation>()
             .add_observer(on_request_local_avatar_view);
         let avatar = app
             .world_mut()
@@ -3848,6 +3909,57 @@ mod tests {
         assert_eq!(active_set(&mut app), vec![replacement]);
     }
 
+    /// A script places a camera and selects it at once. The old camera stays until
+    /// the new one is at its place, whatever poses follow, and a later choice wins.
+    #[test]
+    fn a_selected_camera_waits_until_its_pose_is_shown() {
+        let mut app = App::new();
+        app.init_resource::<ViewportCameraSelection>()
+            .init_resource::<CameraSelectionStatus>()
+            .init_resource::<WaitingCameraActivation>()
+            .init_resource::<ArrivingCameraPoses>()
+            .add_observer(on_activate_camera)
+            .add_observer(on_set_user_camera)
+            .add_systems(Update, activate_posed_camera);
+        let [wide, close] = ["/Scene/Wide", "/Scene/Close"].map(|name| {
+            app.world_mut()
+                .spawn((SceneCamera::default(), Name::new(name)))
+                .id()
+        });
+        let choose = |app: &mut App, name: &str| {
+            app.world_mut().trigger(SetUserCamera { name: name.into() });
+            app.update();
+        };
+        let shown = |app: &App| match app.world().resource::<ViewportCameraSelection>().requested {
+            Some(RequestedCamera::Entity(camera)) => Some(camera),
+            _ => None,
+        };
+        let poses = |app: &mut App, change: fn(&mut ArrivingCameraPoses, Entity, u64), tick| {
+            change(
+                &mut app.world_mut().resource_mut::<ArrivingCameraPoses>(),
+                close,
+                tick,
+            );
+        };
+
+        choose(&mut app, "Wide");
+        assert_eq!(shown(&app), Some(wide), "nothing is on its way");
+        poses(&mut app, ArrivingCameraPoses::receive, 5);
+        choose(&mut app, "Close");
+        assert_eq!(shown(&app), Some(wide));
+        poses(&mut app, ArrivingCameraPoses::receive, 6);
+        poses(&mut app, ArrivingCameraPoses::show, 5);
+        app.update();
+        assert_eq!(shown(&app), Some(close));
+
+        choose(&mut app, "Wide");
+        choose(&mut app, "Close");
+        choose(&mut app, "Wide");
+        poses(&mut app, ArrivingCameraPoses::show, 6);
+        app.update();
+        assert_eq!(shown(&app), Some(wide), "the later choice stays");
+    }
+
     /// Selection is valid before the render host binds a target. This is the
     /// normal representation of authored cameras in a headless simulation;
     /// the render reconciler will consume the stable USD key if a window host
@@ -3857,6 +3969,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<ViewportCameraSelection>()
             .init_resource::<CameraSelectionStatus>()
+            .init_resource::<WaitingCameraActivation>()
             .add_observer(on_activate_camera);
         let stage = Handle::<UsdStageAsset>::default();
         let camera = app
@@ -3915,6 +4028,7 @@ mod tests {
             .init_resource::<TheLocalEmbodiment>()
             .init_resource::<ViewportCameraSelection>()
             .init_resource::<CameraSelectionStatus>()
+            .init_resource::<WaitingCameraActivation>()
             .add_systems(Update, reconcile_scene_viewport);
 
         app.world_mut()
@@ -3937,6 +4051,7 @@ mod tests {
             .init_resource::<TheLocalEmbodiment>()
             .init_resource::<ViewportCameraSelection>()
             .init_resource::<CameraSelectionStatus>()
+            .init_resource::<WaitingCameraActivation>()
             .add_observer(on_activate_camera)
             .add_observer(on_request_local_avatar_view);
 
@@ -3973,6 +4088,7 @@ mod tests {
             .init_resource::<StandalonePresentationState>()
             .init_resource::<ViewportCameraSelection>()
             .init_resource::<CameraSelectionStatus>()
+            .init_resource::<WaitingCameraActivation>()
             .init_resource::<TheLocalEmbodiment>()
             .add_observer(on_activate_camera)
             .add_systems(Update, validate_authored_camera_contract);

@@ -9,8 +9,8 @@
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use big_space::prelude::*;
-use lunco_api::registry::ApiEntityRegistry;
 use lunco_celestial::CelestialBody;
+use lunco_core::GlobalEntityIndex;
 use lunco_scripting_bridge_core::{ValueBuilder, resolve_entity, vec3_value, with_world};
 use lunco_spatial::{
     NavigationCommand, SteeringGeometry,
@@ -215,7 +215,12 @@ pub fn viewport_position(gid: u64) -> Option<Vec2> {
 
 fn read_viewport_position(
     In(entity): In<Entity>,
-    q_transforms: Query<(&GlobalTransform, &ViewVisibility)>,
+    q_transforms: Query<(
+        &GlobalTransform,
+        Option<&ViewVisibility>,
+        Option<&lunco_render::MergedInto>,
+    )>,
+    q_drawn: Query<&ViewVisibility>,
     q_cameras: Query<
         (&Camera, &GlobalTransform),
         (With<Camera3d>, With<lunco_render::SceneCamera>),
@@ -227,7 +232,8 @@ fn read_viewport_position(
     if !camera.is_active {
         return None;
     }
-    let (transform, view_visibility) = q_transforms.get(entity).ok()?;
+    let (transform, view_visibility, piece) = q_transforms.get(entity).ok()?;
+    let view_visibility = view_visibility.or_else(|| q_drawn.get(piece?.0).ok())?;
     if !view_visibility.get() {
         return None;
     }
@@ -352,7 +358,7 @@ struct EntitySpatialRow {
 }
 
 fn read_entity_rows(
-    registry: Res<ApiEntityRegistry>,
+    registry: Res<GlobalEntityIndex>,
     poses: lunco_physics::SimulationPoseQuery,
     metadata: Query<(
         Option<&Name>,
@@ -427,11 +433,11 @@ mod tests {
     #[test]
     fn script_pose_reads_are_empty_before_a_simulation_frame_exists() {
         let mut world = World::new();
-        world.init_resource::<ApiEntityRegistry>();
+        world.init_resource::<GlobalEntityIndex>();
         let entity = world.spawn_empty().id();
         world
-            .resource_mut::<ApiEntityRegistry>()
-            .assign(entity, GlobalEntityId::from_raw(42));
+            .entity_mut(entity)
+            .insert(GlobalEntityId::from_raw(42));
 
         let _scope = lunco_scripting_bridge_core::WorldScope::enter(
             &mut world,
@@ -447,7 +453,7 @@ mod tests {
         let mut world = World::new();
         let world_grid = lunco_spatial::ensure_world_root(&mut world);
         world.insert_resource(lunco_spatial::ActivePhysicsFrame(world_grid));
-        world.init_resource::<ApiEntityRegistry>();
+        world.init_resource::<GlobalEntityIndex>();
         let root = world.resource::<lunco_spatial::ActivePhysicsFrame>().0;
         let body = world
             .spawn((
@@ -476,8 +482,8 @@ mod tests {
             ))
             .id();
         world
-            .resource_mut::<ApiEntityRegistry>()
-            .assign(entity, GlobalEntityId::from_raw(42));
+            .entity_mut(entity)
+            .insert(GlobalEntityId::from_raw(42));
 
         let _scope = lunco_scripting_bridge_core::WorldScope::enter(
             &mut world,

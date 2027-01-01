@@ -17,7 +17,8 @@ use lunco_core_runtime::SimTick;
 use lunco_core_session::{NetStatus, SessionProfiles, SessionRegistry};
 use lunco_doc_bevy::JournalResource;
 use lunco_networking_core::session::{
-    BrokenJoints, CommandedVessels, VesselInputs, broken_joint_ids, vessel_inputs,
+    BrokenJoints, CommandedVessels, ProgramsWithModels, VesselInputs, broken_joint_ids,
+    vessel_inputs,
 };
 use lunco_networking_scenario::{
     ScenarioAsset, ScenarioJournalHead, ScenarioManifestMsg, cid_for_content, scenario_revision,
@@ -26,8 +27,8 @@ use lunco_networking_sync::scenario_sync::ScenarioManifestResource;
 use lunco_networking_sync::sync::{
     BrokenJointsMsg, HandshakeMsg, HostPaceMsg, MAX_SNAPSHOT_ENTRIES, MAX_WHEEL_SPIN_ENTRIES,
     NetworkConfig, NetworkTimingSettings, OwnershipMsg, PausedSystemsMsg, PeerInterest,
-    ProfilesMsg, ReplicationState, SessionValuesMsg, SnapshotMsg, SyncEnvelope, SyncInbox,
-    SyncOutbox, TimeTransportMsg, VesselInputsMsg, ViewCenters, WheelSpinMsg,
+    ProfilesMsg, ProgramModelsMsg, ReplicationState, SessionValuesMsg, SnapshotMsg, SyncEnvelope,
+    SyncInbox, SyncOutbox, TimeTransportMsg, VesselInputsMsg, ViewCenters, WheelSpinMsg,
     paused_system_entries,
 };
 use lunco_workspace::twin_findings::{TwinFinding, TwinFindings};
@@ -540,7 +541,7 @@ pub(crate) fn setup_host(app: &mut App, prepared: PreparedHost) {
                 drive_scenario_manifest,
                 broadcast_ownership,
                 broadcast_paused_systems,
-                broadcast_broken_joints,
+                (broadcast_broken_joints, broadcast_program_models).chain(),
                 broadcast_vessel_inputs,
                 broadcast_session_values
                     .run_if(resource_exists_and_changed::<lunco_core_session::SessionValues>),
@@ -649,6 +650,30 @@ fn broadcast_broken_joints(
     outbox
         .0
         .push((SyncChannel::CommandBus, SyncEnvelope::BrokenJoints(report)));
+}
+
+/// Broadcast which model each program runs whenever one changes. Reliable
+/// channel. Host-only (registered in `setup_host`).
+fn broadcast_program_models(
+    programs: ProgramsWithModels,
+    facts: lunco_networking_sync::scope::SceneScopeFacts,
+    mut outbox: ResMut<SyncOutbox>,
+    mut last: Local<Option<ProgramModelsMsg>>,
+) {
+    if programs.is_empty() && last.as_ref().is_none_or(|sent| sent.programs.is_empty()) {
+        return;
+    }
+    let Some(scope) = facts.host_scene_scope() else {
+        return;
+    };
+    let report = ProgramModelsMsg::of(lunco_networking_sync::scope::wire_scope(scope), &programs);
+    if last.as_ref() == Some(&report) {
+        return;
+    }
+    *last = Some(report.clone());
+    outbox
+        .0
+        .push((SyncChannel::CommandBus, SyncEnvelope::ProgramModels(report)));
 }
 
 /// Broadcast the values the host's programs published whenever one changes.
@@ -868,7 +893,7 @@ fn on_server_connected(
     facts: lunco_networking_sync::scope::SceneScopeFacts,
     application: Res<lunco_networking_sync::scope::ApplicationJournalBinding>,
     // Bundled: an observer takes at most 16 parameters.
-    (registry, values, paused, broken, vessels): (
+    (registry, values, paused, broken, vessels, programs): (
         Res<SessionRegistry>,
         Res<lunco_core_session::SessionValues>,
         Query<(
@@ -877,6 +902,7 @@ fn on_server_connected(
         )>,
         BrokenJoints,
         CommandedVessels,
+        ProgramsWithModels,
     ),
     profiles: Res<SessionProfiles>,
     scenario: Option<Res<ScenarioManifestResource>>,
@@ -970,6 +996,16 @@ fn on_server_connected(
                 scope: lunco_networking_sync::scope::wire_scope(scope),
                 joints: broken_joint_ids(&broken),
             }),
+        );
+        server_send(
+            &mut sender,
+            server,
+            &target,
+            SyncChannel::CommandBus,
+            &SyncEnvelope::ProgramModels(ProgramModelsMsg::of(
+                lunco_networking_sync::scope::wire_scope(scope),
+                &programs,
+            )),
         );
         server_send(
             &mut sender,

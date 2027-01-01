@@ -189,7 +189,6 @@ struct SourceLibraryIndexer {
     parsed_bundle: Vec<lunco_modelica_ast::resource_uri::SourceFileSnapshot>,
     /// Where each file of `parsed_bundle` declares its classes.
     scopes: Vec<SourceScope>,
-    source_parser: lunco_modelica_ast::rumoca_adapter::SourceFileParser,
     source_errors: Vec<String>,
 }
 
@@ -246,7 +245,6 @@ impl SourceLibraryIndexer {
             last_progress_print: None,
             parsed_bundle: Vec::with_capacity(2700),
             scopes: Vec::with_capacity(2700),
-            source_parser: lunco_modelica_ast::rumoca_adapter::SourceFileParser::default(),
             source_errors: Vec::new(),
         }
     }
@@ -301,7 +299,7 @@ impl SourceLibraryIndexer {
                     };
                     self.scan_dir(&path, &new_prefix);
                 } else if path.extension().is_some_and(|ext| ext == "mo") {
-                    if let Ok(source) = fs::read_to_string(&path) {
+                    if let Ok(source) = lunco_storage::read_text_file_sync(&path) {
                         self.files_scanned += 1;
                         self.bytes_scanned += source.len();
                         // Verbose: one line per file as it's parsed.
@@ -362,7 +360,10 @@ impl SourceLibraryIndexer {
                 .push(format!("{}: not a UTF-8 library path", path.display()));
             return;
         };
-        let parsed = match self.source_parser.parse(source_uri, source.to_owned()) {
+        let parsed = match lunco_modelica_ast::rumoca_adapter::parse_source_file(
+            source_uri,
+            source.to_owned(),
+        ) {
             Ok(document) => document,
             Err(error) => {
                 self.source_errors
@@ -771,7 +772,7 @@ pub(crate) fn prepare_sources(
     }
     for file in &companion_files {
         check_cancelled(cancel)?;
-        if let Ok(source) = fs::read_to_string(file) {
+        if let Ok(source) = lunco_storage::read_text_file_sync(file) {
             indexer.files_scanned += 1;
             indexer.bytes_scanned += source.len();
             indexer.ingest_root_file(file, &source);
@@ -1098,7 +1099,7 @@ fn warm_compile_pass(opts: &Options) {
 /// `qualified` follows MLS scoping: a top-level `model Foo` produces
 /// `Foo`; a `package Foo { model Bar }` produces `Foo.Bar`.
 fn push_file_units(path: &std::path::Path, units: &mut Vec<(String, WarmKind)>) {
-    let Ok(source) = std::fs::read_to_string(path) else {
+    let Ok(source) = lunco_storage::read_text_file_sync(path) else {
         eprintln!("[warm] read failed: {}", path.display());
         return;
     };
@@ -1399,8 +1400,7 @@ end Facts;
     fn parsed_bundle_roundtrips_in_memory() {
         let source = "function External input Real x; output Real y; external \"C\" y = external_call(x); end External; model M Real x; equation der(x) = -x; end M;";
         let docs = vec![
-            lunco_modelica_ast::rumoca_adapter::SourceFileParser::default()
-                .parse("M.mo", source)
+            lunco_modelica_ast::rumoca_adapter::parse_source_file("M.mo", source)
                 .expect("parse sample model"),
         ];
 

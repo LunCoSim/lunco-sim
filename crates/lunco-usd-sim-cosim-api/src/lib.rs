@@ -26,6 +26,7 @@ use lunco_usd_sim_core::PendingDifferential;
 use lunco_usd_sim_cosim::{BindingEpochWait, modelica_models_terminal};
 
 mod broken_connections;
+mod program_models;
 mod shadow_inputs;
 
 fn api_ok(value: ApiValue) -> ApiQueryResult {
@@ -111,6 +112,7 @@ fn causal_origin_value(
                             RuntimeScope::Core => "core",
                             RuntimeScope::Application => "application",
                             RuntimeScope::Twin => "twin",
+                            RuntimeScope::Scene => "scene",
                         }
                         .to_owned(),
                     ),
@@ -172,6 +174,7 @@ impl Plugin for UsdSimCosimApiPlugin {
                 if let Some(mut registry) = registry {
                     registry.register(ListPortsProvider);
                     registry.register(GetPortProvider);
+                    registry.register(program_models::ProgramModelsProvider);
                     registry.register(CausalTraceProvider);
                     registry.register(CosimStatusProvider);
                     registry.register(BindingStatusProvider);
@@ -192,7 +195,7 @@ impl Plugin for UsdSimCosimApiPlugin {
 // `CosimStatus` (which stays as richer per-entity cosim introspection).
 
 /// Resolve the optional `api_id` / `entity` field of a params object to an ECS
-/// `Entity` via the `ApiEntityRegistry`. Returns `None` when absent (the
+/// `Entity` via the `GlobalEntityIndex`. Returns `None` when absent (the
 /// caller lists all) or when the id doesn't resolve.
 fn resolve_param_entity(world: &World, params: &ApiValue) -> Result<Option<Entity>, ApiQueryError> {
     let raw = match params.get("api_id").or_else(|| params.get("entity")) {
@@ -208,7 +211,7 @@ fn resolve_param_entity(world: &World, params: &ApiValue) -> Result<Option<Entit
         )
     })?;
     let reg = world
-        .get_resource::<lunco_api::ApiEntityRegistry>()
+        .get_resource::<lunco_core::GlobalEntityIndex>()
         .ok_or_else(|| {
             ApiQueryError::new(
                 ApiErrorCode::InternalError,
@@ -279,7 +282,7 @@ impl lunco_api::ApiQueryProvider for ListPortsProvider {
         // All-entities form: snapshot the registry list first (owned), then
         // read each owner's declarations, metadata, and live samples.
         let reg = world
-            .get_resource::<lunco_api::ApiEntityRegistry>()
+            .get_resource::<lunco_core::GlobalEntityIndex>()
             .ok_or_else(|| {
                 ApiQueryError::new(
                     ApiErrorCode::InternalError,
@@ -1087,7 +1090,6 @@ impl lunco_api::ApiQueryProvider for BindingStatusProvider {
             .flatten()
             .collect::<std::collections::BTreeSet<_>>();
         let Some(mut bodies_query) = QueryState::<(
-            Entity,
             &UsdPrimPath,
             Option<&avian3d::prelude::RigidBody>,
             Option<&avian3d::prelude::Position>,
@@ -1102,20 +1104,15 @@ impl lunco_api::ApiQueryProvider for BindingStatusProvider {
                 "BindingStatus: body query is unavailable",
             );
         };
-        let bodies = bodies_query
-            .iter(world)
-            .filter(|(_, path, _, _, _, _, _, _, _)| pending_body_paths.contains(&path.path))
+        let index = world.resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
+        let bodies = pending_body_paths
+            .iter()
+            .flat_map(|path| index.at_path(path))
+            .filter_map(|entity| Some((entity, bodies_query.get(world, entity).ok()?)))
             .map(
                 |(
                     entity,
-                    path,
-                    body,
-                    position,
-                    disabled,
-                    shadow,
-                    provenance,
-                    gid,
-                    is_instance_root,
+                    (path, body, position, disabled, shadow, provenance, gid, is_instance_root),
                 )| {
                     api_value!({
                         "entity": entity.to_bits(),
@@ -1372,7 +1369,7 @@ impl lunco_api::ApiQueryProvider for BindingStatusProvider {
 
 /// Read-only camera/avatar inventory for diagnosing scene lifecycle failures.
 ///
-/// [`lunco_api::ApiEntityRegistry`] is intentionally keyed by stable USD identity,
+/// [`lunco_core::GlobalEntityIndex`] is intentionally keyed by stable USD identity,
 /// so two accidental ECS projections of the same prim collapse to one row in
 /// `ListEntities`. This query instead enumerates the live ECS candidates by their
 /// transient entity id and reports the roles that can make a duplicate visible.

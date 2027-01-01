@@ -120,7 +120,8 @@ pub fn editor_prim_tree_changed(
 /// View-model producer: rebuild [`UsdPrimTreeView`] from the composed stage when
 /// the prim-path set changes.
 pub fn produce_usd_prim_tree(
-    q: Query<(Entity, &UsdPrimPath, Has<SceneCamera>)>,
+    prims: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
+    cameras: Query<(), With<SceneCamera>>,
     q_parents: Query<&ChildOf>,
     q_callsign: Query<&lunco_core::markers::Callsign>,
     q_catalog_id: Query<&lunco_core::CatalogEntryId>,
@@ -199,12 +200,12 @@ pub fn produce_usd_prim_tree(
         let mut entity_of: HashMap<NodeKey, Entity> = HashMap::new();
         let mut camera_names = Vec::new();
         let mut camera_entities = Vec::new();
-        for (e, p, is_camera) in q.iter() {
-            if p.stage_handle.id() == stage_id && is_preview_entity(e, preview_root, &q_parents) {
-                entity_of.insert(p.path.clone(), e);
-                if is_camera {
-                    camera_names.push(p.path.clone());
-                    camera_entities.push((e, p.path.clone()));
+        for (path, entity) in prims.stage_prims(stage_id) {
+            if is_preview_entity(entity, preview_root, &q_parents) {
+                entity_of.insert(path.to_owned(), entity);
+                if cameras.contains(entity) {
+                    camera_names.push(path.to_owned());
+                    camera_entities.push((entity, path.to_owned()));
                 }
             }
         }

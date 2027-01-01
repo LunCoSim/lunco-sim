@@ -508,7 +508,7 @@ pub fn read_asset_file_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
 /// Read authored UTF-8 text through the asset boundary.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_asset_file_string(path: &Path) -> std::io::Result<String> {
-    String::from_utf8(read_asset_file_bytes(path)?)
+    lunco_storage::decode_text(read_asset_file_bytes(path)?)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 

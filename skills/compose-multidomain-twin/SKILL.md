@@ -39,7 +39,9 @@ except rigid bodies, also when it updates once an hour; see
    tutorial is not a production contract. Classify each gap as engine substrate,
    reusable asset, mission assembly, external dependency or missing evidence. Only an
    engine gap justifies Rust.
-2. **Twin.** Create the folder and `twin.toml`.
+2. **Twin.** Create the folder and `twin.toml`, or start from a working Twin with
+   `CreateTwin { path, starter }`: `tank` has a model and a dashboard, `generated` writes
+   its scenes with a Rhai tool.
 3. **Vehicles.** Reference authored assets. Reuse the exemplar's shape and override
    geometry, parameters and initial conditions; do not copy the files. Use a part of
    another Twin through
@@ -172,6 +174,35 @@ assembly_edit::attach_program(doc, #{
 - A connection joins equal scalar types. Between `double` and `float` insert
   `lunco://components/interfaces/single_precision.usda` or `double_precision.usda`. The
   boundary stops the simulation when a value leaves the range. Do not redeclare a port type.
+
+### Several models of one program
+
+A program can carry a detailed and a simple model and change between them while the scene
+runs, for example a simple one on autopilot and the detailed one when a person drives.
+Rules and events: [doc 14](../../docs/architecture/14-simulation-layers.md#several-clocks-and-fidelities).
+
+```usda
+def Scope "Battery" (prepend apiSchemas = ["LunCoProgramAPI", "LunCoProgramModelsAPI"])
+{
+    uniform asset info:sourceAsset = @lunco://models/LunCo/Electrical/BatteryUnit.mo@
+    uniform token lunco:programModels:ownName = "Detailed"
+    uniform token[] lunco:programModels:sharedState = ["soc", "temperature_k"]
+
+    def Scope "Simple" (prepend apiSchemas = ["LunCoProgramModelAPI"])
+    {
+        uniform asset lunco:programModel:sourceAsset = @lunco://models/LunCo/Electrical/BatteryUnitCharge.mo@
+    }
+}
+```
+
+- Give both models the same inputs, the same scene outputs and the shared states, with
+  `start` values that are not `fixed = true`.
+- Policy in Rhai: `cmd("SelectProgramModel", #{ target: battery, model: "Simple", pin: false })`.
+  Choose from simulation state (who drives, distance), never from frame rate or camera.
+- A person's choice passes `pin: true`; `UnpinProgramModel` gives it back to policy.
+- An accepted command is a request. Listen for `PROGRAM_MODEL_CHANGED` and
+  `PROGRAM_MODEL_REFUSED`, or read `query("ProgramModels", #{ api_id: battery })`.
+- Working example: `assets/scenes/tests/program_models.usda`.
 
 ## Physical networks
 

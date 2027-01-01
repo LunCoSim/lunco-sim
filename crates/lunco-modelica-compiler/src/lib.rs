@@ -394,11 +394,13 @@ impl PreparedSourceRoot {
         } else {
             Vec::new()
         };
-        let mut parser = lunco_modelica_ast::rumoca_adapter::SourceFileParser::default();
         let parsed = snapshots
             .into_iter()
             .filter_map(|snapshot| {
-                match parser.parse_with_document(snapshot.source_uri, snapshot.source) {
+                match lunco_modelica_ast::rumoca_adapter::parse_source_file_with_document(
+                    snapshot.source_uri,
+                    snapshot.source,
+                ) {
                     Ok(document) => Some(document),
                     Err(error) => {
                         diagnostics.push(format!("source root `{id}`: {error}"));
@@ -438,10 +440,12 @@ impl PreparedSourceRoot {
             diagnostics.push(format!("source root `{id}` contains no Modelica files"));
         }
 
-        let mut parser = lunco_modelica_ast::rumoca_adapter::SourceFileParser::default();
         let mut parsed = Vec::with_capacity(files.len());
         for (uri, text) in &files {
-            match parser.parse_with_document(uri.clone(), text.clone()) {
+            match lunco_modelica_ast::rumoca_adapter::parse_source_file_with_document(
+                uri.clone(),
+                text.clone(),
+            ) {
                 Ok(document) => parsed.push(document),
                 Err(error) => diagnostics.push(format!("source root `{id}`: {error}")),
             }
@@ -1177,7 +1181,6 @@ impl ModelicaCompiler {
         {
             return Ok(selected.clone());
         }
-        let mut parser = lunco_modelica_ast::rumoca_adapter::SourceFileParser::default();
         let mut documents = Vec::new();
         let mut seen = std::collections::HashMap::new();
         let selected = if source.is_empty() {
@@ -1189,7 +1192,9 @@ impl ModelicaCompiler {
                 .collect();
             model_name.to_owned()
         } else {
-            let primary = parser.parse_with_document(filename, source)?;
+            let primary = lunco_modelica_ast::rumoca_adapter::parse_source_file_with_document(
+                filename, source,
+            )?;
             let selected = primary
                 .snapshot
                 .definition
@@ -1218,7 +1223,10 @@ impl ModelicaCompiler {
                 }
                 continue;
             }
-            let document = parser.parse_with_document(uri.clone(), text.clone())?;
+            let document = lunco_modelica_ast::rumoca_adapter::parse_source_file_with_document(
+                uri.clone(),
+                text.clone(),
+            )?;
             self.requested_source_roots.extend(
                 lunco_modelica_ast::source_dependencies::required_source_roots(
                     &document.snapshot.definition,
@@ -1228,7 +1236,12 @@ impl ModelicaCompiler {
             documents.push((document, content));
         }
         self.prepare_requested_source_roots(source_roots_admitted)?;
-        if source.is_empty() && self.session.class_lookup_query(&selected).is_none() {
+        if source.is_empty()
+            && self
+                .session
+                .class_declaration_uri_query(&selected)
+                .is_none()
+        {
             return Err(format!(
                 "library class `{selected}` is not loaded from its source root"
             ));
@@ -1294,7 +1307,11 @@ impl ModelicaCompiler {
                         .is_some_and(|suffix| suffix.starts_with('.'))
             })
             .max_by_key(|root| root.len());
-        root.is_some() && self.session.class_lookup_query(qualified).is_some()
+        root.is_some()
+            && self
+                .session
+                .class_declaration_uri_query(qualified)
+                .is_some()
     }
 
     /// Compile a source-library class that is already loaded into the session
@@ -1746,7 +1763,7 @@ impl ModelicaCompiler {
                 source_content_field(&mut bytes, &(column as u64).to_le_bytes());
             }
             source_content_field(&mut bytes, &(table.data.len() as u64).to_le_bytes());
-            for row in &table.data {
+            for row in table.data.iter() {
                 source_content_field(&mut bytes, &(row.len() as u64).to_le_bytes());
                 for &value in row {
                     source_content_field(&mut bytes, &value.to_bits().to_le_bytes());
@@ -2483,6 +2500,43 @@ end Controls;"
     }
 
     #[test]
+    fn a_library_class_with_the_same_short_name_leaves_a_root_model_owned() {
+        let mut compiler = ModelicaCompiler::new();
+        let source =
+            "model Probe parameter Real k = 1; output Real x; equation x = 2*k; end Probe;";
+        for (id, text) in [
+            (
+                "library",
+                "package Library model Probe output Real y; equation y = 3; end Probe; end Library;",
+            ),
+            ("twin:probe", source),
+        ] {
+            let report = compiler.load_source_root_in_memory(
+                id,
+                id,
+                vec![(format!("{id}.mo"), text.into())],
+            );
+            assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+        }
+        let compiled = compiler
+            .compile_str_multi_after_source_root_admission(
+                "Probe",
+                source,
+                "program.mo",
+                &[],
+                &[("k".into(), 4.0)],
+            )
+            .expect("the root's own model compiles");
+        assert!(compiler.seated_user_uris.is_empty());
+        assert!(
+            compiled.dae.inspect(|view| view
+                .variables()
+                .any(|(_, variable)| variable.scalar_names().any(|name| name == "x"))),
+            "the top-level model was selected, not the library's"
+        );
+    }
+
+    #[test]
     fn flat_source_root_reuses_exact_content_and_rejects_conflicting_definition() {
         let mut compiler = ModelicaCompiler::new();
         let source = "model Probe output Real x; equation x = 2; end Probe;";
@@ -2843,6 +2897,27 @@ end Controls;"
 #[cfg(test)]
 mod compile_diagnostic_receipts {
     use super::*;
+
+    #[test]
+    fn a_class_name_with_a_quoted_dot_compiles() {
+        let mut compiler = ModelicaCompiler::new();
+        let source = "package Q model 'a.b' Real x=1; end 'a.b'; \
+            model User 'a.b' part; end User; end Q;";
+        for class in ["Q.'a.b'", "Q.User"] {
+            compiler.compile_str(class, source, "q.mo").unwrap();
+        }
+    }
+
+    #[test]
+    fn a_file_with_a_byte_order_mark_compiles() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("Marked.mo");
+        std::fs::write(&path, "\u{feff}model Marked Real x=1; end Marked;").unwrap();
+        let source = lunco_storage::read_text_file_sync(&path).unwrap();
+        ModelicaCompiler::new()
+            .compile_str("Marked", &source, "Marked.mo")
+            .unwrap();
+    }
 
     #[test]
     fn failed_compile_retains_original_locations_without_seated_sources() {

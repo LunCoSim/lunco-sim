@@ -44,6 +44,7 @@
 //!                connected_attributes[], connections[], reals, epoch_jd } ],
 //!   stand_in_lights: [ #{ path, targets: [ #{ path, exists, volume } ] } ],
 //!   volume_lights: [ #{ path, volume, authored_inputs[] } ],
+//!   draw_choices: [ #{ path, merge, schema } ],
 //!   atmospheres: [ #{ path, enabled, body_id, body_has_air } ],
 //!   flat_domes: [ path ],
 //!   site_gravity_anchors: [ #{ path, body_id, body_valid } ],
@@ -1137,6 +1138,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
     let mut connector_programs: Vec<H> = Vec::new();
     let mut stand_in_lights: Vec<H> = Vec::new();
     let mut volume_lights: Vec<H> = Vec::new();
+    let mut draw_choices: Vec<H> = Vec::new();
     let mut atmospheres: Vec<H> = Vec::new();
     let mut flat_domes: Vec<H> = Vec::new();
     let is_volume = |prim: &SdfPath| {
@@ -1158,6 +1160,16 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
                 ("path", H::str(p.to_string())),
                 ("volume", H::Bool(is_volume(p))),
                 ("authored_inputs", H::Array(authored_inputs)),
+            ]));
+        }
+        if reader.has_authored_attribute(p, "lunco:draw:merge") {
+            draw_choices.push(H::map([
+                ("path", H::str(p.to_string())),
+                (
+                    "merge",
+                    H::str(reader.text(p, "lunco:draw:merge").unwrap_or_default()),
+                ),
+                ("schema", H::Bool(reader.has_api_schema(p, "LunCoDrawAPI"))),
             ]));
         }
         if reader.has_api_schema(p, "LunCoAtmosphereAPI") {
@@ -1269,6 +1281,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
     // rhai. Bounded by schema'd prims (hundreds), not by prim count (thousands).
     let mut prims: Vec<H> = Vec::new();
     let mut collections: Vec<H> = Vec::new();
+    let mut expansions: Vec<(openusd::usd::MembershipQuery, Option<String>)> = Vec::new();
     let mut network_roots: Vec<H> = Vec::new();
     for p in &paths {
         if lunco_usd_bevy_core::program::is_domain_network_root(reader, p) {
@@ -1491,11 +1504,13 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
                 ]));
             }
         }
-        let has_connections = attributes
+        let connected: Vec<(&String, Vec<String>)> = attributes
             .iter()
-            .any(|name| !reader.connections(p, name).is_empty());
+            .map(|name| (name, reader.connections(p, name)))
+            .filter(|(_, sources)| !sources.is_empty())
+            .collect();
         let sight_line = reader.prim_type_name(p).as_deref() == Some("LunCoSightLine");
-        if schemas.is_empty() && !has_connections && !sight_line {
+        if schemas.is_empty() && connected.is_empty() && !sight_line {
             continue;
         }
         if schemas.iter().any(|schema| schema == "LunCoProgramAPI") {
@@ -1532,17 +1547,19 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
             let Some(name) = schema.strip_prefix("CollectionAPI:") else {
                 continue;
             };
-            let (members, collection_error) = match reader.collection_members(p, name) {
-                Ok(members) => (
-                    H::Array(
-                        members
-                            .into_iter()
-                            .map(|member| H::str(member.to_string()))
-                            .collect(),
-                    ),
-                    H::Unit,
-                ),
-                Err(error) => (H::Unit, H::str(error)),
+            // Every light carries two built-in collections of the whole stage.
+            // Equal queries list the same members, so one expansion answers for
+            // all of them.
+            let error = match reader.collection_membership_query(p, name) {
+                Err(error) => Some(error),
+                Ok(query) => match expansions.iter().find(|(done, _)| *done == query) {
+                    Some((_, error)) => error.clone(),
+                    None => {
+                        let error = reader.expand_collection_membership(&query).err();
+                        expansions.push((query, error.clone()));
+                        error
+                    }
+                },
             };
             collections.push(H::map([
                 ("path", H::str(p.to_string())),
@@ -1555,25 +1572,20 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
                     ),
                 ),
                 ("name", H::str(name)),
-                ("members", members),
-                ("error", collection_error),
+                ("error", error.map_or(H::Unit, H::str)),
             ]));
         }
         let parent = p.parent().map(|x| x.to_string()).unwrap_or_default();
-        let connected_attributes = attributes
+        let connected_attributes = connected
             .iter()
-            .filter(|name| !reader.connections(p, name).is_empty())
-            .cloned();
+            .map(|(name, _)| H::str(name.as_str()))
+            .collect();
         // Connection provenance is a composed-stage fact.  Rhai policy can
         // report the exact sink/source and type problem without holding an
         // OpenUSD stage or rebuilding connection semantics itself.
-        let connections = attributes
-            .iter()
-            .filter_map(|name| {
-                let sources = reader.connections(p, name);
-                if sources.is_empty() {
-                    return None;
-                }
+        let connections = connected
+            .into_iter()
+            .map(|(name, sources)| {
                 let target_type = reader.attr_type_name(p, name).unwrap_or_default();
                 let source_facts = sources
                     .into_iter()
@@ -1621,11 +1633,11 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
                         ])
                     })
                     .collect();
-                Some(H::map([
+                H::map([
                     ("name", H::str(name.clone())),
                     ("target_type", H::str(target_type)),
                     ("sources", H::Array(source_facts)),
-                ]))
+                ])
             })
             .collect::<Vec<_>>();
         // Authored real scalars by attribute name, so a rule can compare
@@ -1677,10 +1689,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
                 "attributes",
                 H::Array(attributes.iter().cloned().map(H::str).collect()),
             ),
-            (
-                "connected_attributes",
-                H::Array(connected_attributes.map(H::str).collect()),
-            ),
+            ("connected_attributes", H::Array(connected_attributes)),
             ("connections", H::Array(connections)),
             ("reals", H::Map(reals)),
             ("epoch_jd", epoch_jd),
@@ -1772,6 +1781,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
         ("prims", H::Array(prims)),
         ("stand_in_lights", H::Array(stand_in_lights)),
         ("volume_lights", H::Array(volume_lights)),
+        ("draw_choices", H::Array(draw_choices)),
         ("atmospheres", H::Array(atmospheres)),
         ("flat_domes", H::Array(flat_domes)),
         ("site_gravity_anchors", H::Array(site_gravity_anchors)),

@@ -17,6 +17,11 @@ fn on_start(me, ctx) {
     this.done = false;
     subscribe("TASK_FAILED");
     subscribe("TASK_COMPLETE");
+    // One text for each of the four failing trees: each must fail.
+    expect_script_fault("action boundary rejected");
+    expect_script_fault("predicate boundary rejected");
+    expect_script_fault("selector boundary rejected");
+    expect_script_fault("retry boundary rejected");
     this.task = once(|m| { this.calls += 1; throw("action boundary rejected"); });
 }
 

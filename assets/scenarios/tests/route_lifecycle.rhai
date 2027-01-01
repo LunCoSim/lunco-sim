@@ -17,7 +17,8 @@ const PAUSED_REBUILD_EVENT = "PAUSED_WINDOW_REBUILD";
 fn simulation_dependencies(me, ctx) {
     let subject = find_path(SUBJECT_PATH);
     #{ modelica_entities: [subject], entity_reads: [subject], entity_writes: [],
-       query_reads: ["QueryUsdPrim", "QueryUsdPrims", "QueryPhysicsState", "ResolveUsdTarget", "InspectSelection", "InspectUsdSelection", "ScriptInspect", "ScriptStatus", "ReadExposures", "InspectUsdCurveView"],
+       query_reads: ["QueryUsdPrim", "QueryUsdPrims", "QueryPhysicsState", "ResolveUsdTarget", "InspectSelection", "InspectUsdSelection", "ScriptInspect", "ScriptStatus", "ReadExposures", "InspectUsdCurveView",
+                     "InspectUsdDocument", "TerrainHeights"],
        required_inputs: [] }
 }
 

@@ -19,7 +19,6 @@ use lunco_ui::{
     RuntimeUiChartDefinition, RuntimeUiChartFeeds, RuntimeUiChartSeriesDefinition,
     RuntimeUiChartSignalEdit, RuntimeUiChartUnit,
 };
-use lunco_usd_bevy_scene::UsdPrimPath;
 use lunco_viz_core::VizId;
 
 use crate::VisualizationRegistry;
@@ -89,18 +88,14 @@ pub(crate) fn source_name(entity: Entity) -> String {
 
 /// The entity a chart's source name stands for: [`source_name`], or the path of
 /// a prim.
-pub(crate) fn source_entity(world: &mut World, name: &str) -> Option<Entity> {
+pub(crate) fn source_entity(world: &World, name: &str) -> Option<Entity> {
     if name.starts_with(ENTITY) {
         return source_entity_of(name);
     }
-    let mut prims = world.query::<(Entity, &UsdPrimPath)>();
-    let mut found = prims
-        .iter(world)
-        .filter(|(_, prim)| prim.path == name)
-        .map(|(entity, _)| entity);
-    let entity = found.next()?;
     // Two loaded stages may hold the same path; then the name says too little.
-    found.next().is_none().then_some(entity)
+    world
+        .resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
+        .only_at_path(name, |_| true)
 }
 
 /// The entity of a [`source_name`].
@@ -472,10 +467,11 @@ mod tests {
     #[test]
     fn the_name_of_a_source_leads_back_to_its_entity() {
         let mut world = World::new();
+        world.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         let entity = world.spawn_empty().id();
         let name = source_name(entity);
-        assert_eq!(source_entity(&mut world, &name), Some(entity));
-        assert_eq!(source_entity(&mut world, "/Rover/Wheel"), None);
+        assert_eq!(source_entity(&world, &name), Some(entity));
+        assert_eq!(source_entity(&world, "/Rover/Wheel"), None);
     }
 
     #[test]

@@ -103,10 +103,10 @@ impl ApiQueryProvider for ReadPortsBatchProvider {
                 )
             })?
             .0;
-        let entities = world.get_resource::<ApiEntityRegistry>().ok_or_else(|| {
+        let entities = world.get_resource::<GlobalEntityIndex>().ok_or_else(|| {
             ApiQueryError::new(
                 ApiErrorCode::InternalError,
-                "ReadPortsBatch: ApiEntityRegistry resource is not present",
+                "ReadPortsBatch: GlobalEntityIndex resource is not present",
             )
         })?;
         let registry = world
@@ -254,7 +254,7 @@ impl ApiQueryProvider for ReadActuatorStatusProvider {
 
         let gid = lunco_core::GlobalEntityId::from_raw(api_id);
         let entity = world
-            .get_resource::<ApiEntityRegistry>()
+            .get_resource::<GlobalEntityIndex>()
             .and_then(|registry| registry.resolve(&gid))
             .ok_or_else(|| {
                 ApiQueryError::new(
@@ -589,8 +589,8 @@ mod tests {
             })
             .id();
         world
-            .resource_mut::<ApiEntityRegistry>()
-            .assign(entity, lunco_core::GlobalEntityId::from_raw(api_id));
+            .entity_mut(entity)
+            .insert(lunco_core::GlobalEntityId::from_raw(api_id));
         entity
     }
 
@@ -603,7 +603,7 @@ mod tests {
     #[test]
     fn read_ports_batch_keeps_requested_identity_order_and_one_tick() {
         let mut world = World::new();
-        world.insert_resource(ApiEntityRegistry::default());
+        world.init_resource::<GlobalEntityIndex>();
         world.insert_resource(lunco_core_runtime::SimTick(23));
         install_port_registry(&mut world);
         install_actuator(&mut world, 22);
@@ -668,7 +668,7 @@ mod tests {
     #[test]
     fn read_ports_returns_only_requested_names_and_rejects_missing_names() {
         let mut world = World::new();
-        world.insert_resource(ApiEntityRegistry::default());
+        world.init_resource::<GlobalEntityIndex>();
         install_port_registry(&mut world);
         install_actuator(&mut world, 42);
 
@@ -733,7 +733,7 @@ mod tests {
     #[test]
     fn a_name_on_both_sides_is_read_by_direction() {
         let mut world = World::new();
-        world.insert_resource(ApiEntityRegistry::default());
+        world.init_resource::<GlobalEntityIndex>();
         let mut registry = PortRegistry::default();
         registry.register(TWO_SIDED_BACKEND);
         world.insert_resource(registry);
@@ -767,7 +767,7 @@ mod tests {
     #[test]
     fn actuator_status_converts_units_and_requires_both_error_and_rate_tolerances() {
         let mut world = World::new();
-        world.insert_resource(ApiEntityRegistry::default());
+        world.init_resource::<GlobalEntityIndex>();
         world.insert_resource(lunco_core_runtime::SimTick(31));
         install_port_registry(&mut world);
         install_actuator(&mut world, 42);

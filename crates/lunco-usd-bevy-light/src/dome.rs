@@ -62,7 +62,7 @@ use bevy::tasks::{AsyncComputeTaskPool, Task};
 use lunco_core::AppSceneExt;
 use lunco_render::camera::CameraFeedCamera;
 use lunco_render::{RenderQualityProfile, RenderingQualitySettings, SceneCamera};
-use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneChangeBatch};
+use lunco_usd_bevy_scene::UsdSceneChangeBatch;
 use lunco_usd_bevy_stage::canonical::CanonicalStages;
 use lunco_usd_bevy_stage::{UsdRead, UsdStageAsset};
 use openusd::sdf::Path as SdfPath;
@@ -302,13 +302,12 @@ fn refresh_domes_live(world: &mut World, id: AssetId<UsdStageAsset>, paths: &[St
     };
 
     for (path, env, ambient) in domes {
-        let Some(entity) = ({
-            let mut query = world.query::<(Entity, &UsdPrimPath)>();
-            query
-                .iter(world)
-                .find(|(_, prim)| prim.stage_handle.id() == id && prim.path == path)
-                .map(|(entity, _)| entity)
-        }) else {
+        let entity = world
+            .resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
+            .in_stage(id, &path)
+            .first()
+            .copied();
+        let Some(entity) = entity else {
             continue;
         };
         refresh_dome_entity(world, entity, env, ambient);

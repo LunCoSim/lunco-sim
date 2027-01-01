@@ -1,0 +1,103 @@
+#usda 1.0
+(
+    defaultPrim = "RocketWavesTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "RocketWavesTest" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+    doc = "Bang and boom of a stage that comes in faster than sound and lights its engines, at a camera beside the landing site, and stages without one or the other: one slower than sound, one that climbs away, one whose engines never light, and one whose camera is put in its place after the start."
+    kind = "assembly"
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def Scope "Fast" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/LandingBoom.mo@
+        custom double outputs:noise_pa = 0.0
+        custom double outputs:wave_pa = 0.0
+        custom double outputs:pitch = 0.0
+        custom double outputs:thrust_share = 0.0
+    }
+    def Scope "Silent" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/LandingBoom.mo@
+        custom double parameters:light_s = 1000.0
+        custom double outputs:noise_pa = 0.0
+        custom double outputs:wave_pa = 0.0
+        custom double outputs:pitch = 0.0
+        custom double outputs:thrust_share = 0.0
+    }
+    def Scope "Slow" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/LandingBoom.mo@
+        custom double parameters:fall_mps = 250.0
+        custom double outputs:noise_pa = 0.0
+        custom double outputs:wave_pa = 0.0
+        custom double outputs:pitch = 0.0
+        custom double outputs:thrust_share = 0.0
+    }
+    def Scope "Moved" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/LandingBoom.mo@
+        custom double parameters:fall_mps = 250.0
+        custom double parameters:late_m = 5000.0
+        custom double outputs:noise_pa = 0.0
+        custom double outputs:wave_pa = 0.0
+        custom double outputs:pitch = 0.0
+        custom double outputs:thrust_share = 0.0
+    }
+    def Scope "Beside" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/LandingBoom.mo@
+        custom double parameters:fall_mps = 250.0
+        custom double parameters:follow = 1.0
+        custom double outputs:noise_pa = 0.0
+        custom double outputs:wave_pa = 0.0
+        custom double outputs:pitch = 0.0
+        custom double outputs:thrust_share = 0.0
+    }
+    def Scope "Climbing" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Acoustics/Examples/LandingBoom.mo@
+        custom double parameters:fall_mps = -390.0
+        custom double parameters:brake_mps2 = 0.0
+        custom double parameters:height_m = 500.0
+        custom double outputs:noise_pa = 0.0
+        custom double outputs:wave_pa = 0.0
+        custom double outputs:pitch = 0.0
+        custom double outputs:thrust_share = 0.0
+    }
+    def DistantLight "Sun" (
+        references = @lunco://lighting/sun.usda@
+    )
+    {
+        double3 xformOp:rotateXYZ = (-40.0, 50.0, 0.0)
+    }
+    def Scope "Verification" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/rocket_waves.rhai@
+    }
+}

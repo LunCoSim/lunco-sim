@@ -59,6 +59,7 @@ mod datasets;
 mod initialization;
 mod interfaces;
 mod preparations;
+pub mod program_models;
 mod raster_asset;
 pub use initialization::{
     CoupledInitialization, CoupledInitializationPhase, CoupledInitializationReceipt,
@@ -115,7 +116,6 @@ struct UsdTelemetryProjectionIndex {
         ),
         (Entity, String),
     >,
-    entities_by_path: HashMap<(bevy::asset::AssetId<UsdStageAsset>, String), Entity>,
     generated_entities_by_path: HashMap<(bevy::asset::AssetId<UsdStageAsset>, String), Entity>,
     diagnostics: HashMap<(bevy::asset::AssetId<UsdStageAsset>, String), RuntimeDiagnostic>,
     processed_entities: HashSet<Entity>,
@@ -132,7 +132,6 @@ impl Default for UsdTelemetryProjectionIndex {
     fn default() -> Self {
         Self {
             generated_outputs: HashMap::new(),
-            entities_by_path: HashMap::new(),
             generated_entities_by_path: HashMap::new(),
             diagnostics: HashMap::new(),
             processed_entities: HashSet::new(),
@@ -155,18 +154,27 @@ fn collect_telemetry_prim_changes(
     }
 }
 
+/// Only a projected prim can declare telemetry or be measured by it. Other
+/// owners come and go while the scene runs: the collision tiles of a terrain are
+/// bodies with ports too, and they follow every moving vehicle.
 fn invalidate_usd_telemetry_projection_index_on_insert<T: Component>(
-    _: On<Insert<T>>,
+    inserted: On<Insert<T>>,
+    prims: Query<(), With<UsdPrimPath>>,
     mut index: ResMut<UsdTelemetryProjectionIndex>,
 ) {
-    index.invalidation_pending = true;
+    if prims.contains(inserted.entity) {
+        index.invalidation_pending = true;
+    }
 }
 
 fn invalidate_usd_telemetry_projection_index_on_remove<T: Component>(
-    _: On<Remove<T>>,
+    removed: On<Remove<T>>,
+    prims: Query<(), With<UsdPrimPath>>,
     mut index: ResMut<UsdTelemetryProjectionIndex>,
 ) {
-    index.invalidation_pending = true;
+    if prims.contains(removed.entity) {
+        index.invalidation_pending = true;
+    }
 }
 
 fn mark_usd_telemetry_projection_index_dirty(
@@ -232,7 +240,6 @@ fn telemetry_projection_needed(
 
 fn reset_usd_telemetry_projection_index(mut index: ResMut<UsdTelemetryProjectionIndex>) {
     index.generated_outputs.clear();
-    index.entities_by_path.clear();
     index.generated_entities_by_path.clear();
     index.diagnostics.clear();
     index.processed_entities.clear();
@@ -794,6 +801,10 @@ fn reset_standalone_modelica_projection(
                 SimComponent,
                 UsdInputDefaults,
                 UsdProgramParameters,
+                (
+                    program_models::ProgramModels,
+                    lunco_cosim_core::RunningProgramModel,
+                ),
                 DeclaredOutputPorts,
                 UsdModelicaSchedule,
                 ModelicaSignalLayout,
@@ -1251,7 +1262,7 @@ fn read_authored_telemetry_real(
 /// the signal registry.
 fn project_usd_telemetry(
     mut commands: Commands,
-    entity_query: Query<(Entity, &UsdPrimPath, Option<&GeneratedModelicaSource>)>,
+    prims: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
     generated_query: Query<(
         Entity,
         &UsdPrimPath,
@@ -1296,16 +1307,12 @@ fn project_usd_telemetry(
     if index.dirty {
         index.diagnostics.clear();
         index.generated_outputs.clear();
-        index.entities_by_path.clear();
         index.generated_entities_by_path.clear();
-        for (entity, prim_path, generated) in &entity_query {
-            let key = (prim_path.stage_handle.id(), prim_path.path.clone());
-            index.entities_by_path.entry(key.clone()).or_insert(entity);
-            if generated.is_some() {
-                index.generated_entities_by_path.insert(key, entity);
-            }
-        }
         for (wrapper, prim_path, generated, layout, provenance, gid, is_root) in &generated_query {
+            index.generated_entities_by_path.insert(
+                (prim_path.stage_handle.id(), prim_path.path.clone()),
+                wrapper,
+            );
             let Some(layout) = layout else {
                 continue;
             };
@@ -1361,11 +1368,14 @@ fn project_usd_telemetry(
             index.processed_entities.insert(entity);
             continue;
         };
-        let declared = index
-            .declares
-            .fact(entity, id, generation, &prim_path.path, || {
-                read_authored_bool_strict(&reader, &path, "lunco:telemetry").map_err(|_| ())
-            });
+        let declared = index.declares.fact(
+            entity,
+            id,
+            generation,
+            &stage_asset.projection_plan,
+            &prim_path.path,
+            || read_authored_bool_strict(&reader, &path, "lunco:telemetry").map_err(|_| ()),
+        );
         let authored = match declared {
             Ok(Some(value)) => value,
             Ok(None) => false,
@@ -1454,7 +1464,7 @@ fn project_usd_telemetry(
                 .generated_entities_by_path
                 .get(&target_key)
                 .copied()
-                .or_else(|| index.entities_by_path.get(&target_key).copied())
+                .or_else(|| prims.in_stage(id, &target_path).first().copied())
             else {
                 index.diagnostics.insert(
                     (id, path.as_str().to_owned()),
@@ -2064,12 +2074,47 @@ fn process_usd_cosim_prim_read(
         commands
             .entity(entity)
             .try_insert(UsdProgramParameters(program_parameters));
+        let handle: Handle<ModelicaSource> = asset_server.load(source_load_path.clone());
+        let asset_path = lunco_assets_core::asset_path::anchor_of(&source_load_path);
+        let class = lunco_usd_bevy_core::program::modelica_source_ref(reader, sdf_path)
+            .map(|reference| reference.sub_identifier)
+            .map_err(|issue| format!("{}: {}", issue.property, issue.message));
+        let models = program_models::read(
+            reader,
+            sdf_path,
+            (
+                handle.clone(),
+                asset_path.clone(),
+                class.clone().ok().flatten(),
+            ),
+            |source| {
+                let path = lunco_usd_bevy_stage::asset::resolve_stage_asset_path(
+                    asset_server,
+                    prim_path.stage_handle.id(),
+                    source,
+                    roots,
+                    prepared,
+                )
+                .map_err(|error| format!("invalid model source: {error}"))?;
+                Ok((
+                    asset_server.load(path.clone()),
+                    lunco_assets_core::asset_path::anchor_of(&path),
+                ))
+            },
+        );
+        let class = match models {
+            Ok(models) => {
+                if let Some(models) = models {
+                    commands.entity(entity).try_insert(models);
+                }
+                class
+            }
+            Err(error) => class.and(Err(error)),
+        };
         commands.entity(entity).try_insert(PendingModelicaSource {
-            handle: asset_server.load(source_load_path.clone()),
-            asset_path: lunco_assets_core::asset_path::anchor_of(&source_load_path),
-            class: lunco_usd_bevy_core::program::modelica_source_ref(reader, sdf_path)
-                .map(|reference| reference.sub_identifier)
-                .map_err(|issue| format!("{}: {}", issue.property, issue.message)),
+            handle,
+            asset_path,
+            class,
             session_id: 0,
             resume_after_compile: true,
         });
@@ -2188,7 +2233,8 @@ fn validate_usd_modelica_port_contracts(
     mut notices: MessageWriter<lunco_modelica_runtime::ModelicaNotice>,
 ) {
     for (entity, contract, mut model, variables, validated, resolved) in &mut q {
-        if model.is_compiling || !model.is_compiled {
+        // `program_models` checks a model before it takes over.
+        if model.is_compiling || !model.is_compiled || model.take_over.is_some() {
             continue;
         }
         if validated.is_some_and(|state| state.session_id == model.session_id) {
@@ -2458,6 +2504,7 @@ fn dispatch_admitted_modelica_sources(
                         authored_bindings,
                         initial_inputs,
                         initial_state_values,
+                        take_over_at: None,
                         live_solver,
                     })
                     .err()
@@ -2841,6 +2888,7 @@ pub(crate) fn request_modelica_parameter_recompile(
             &mut ModelicaModel,
             &mut ModelicaVariables,
             &mut SimComponent,
+            Option<&mut program_models::ProgramModels>,
         ),
         (
             Changed<lunco_core::ModelStateRevision>,
@@ -2850,7 +2898,9 @@ pub(crate) fn request_modelica_parameter_recompile(
         ),
     >,
 ) {
-    for (entity, defaults, program_parameters, mut model, mut variables, mut component) in &mut q {
+    for (entity, defaults, program_parameters, mut model, mut variables, mut component, models) in
+        &mut q
+    {
         let parameter_changed = defaults
             .into_iter()
             .flat_map(|d| &d.0)
@@ -2868,7 +2918,14 @@ pub(crate) fn request_modelica_parameter_recompile(
 
         let session_id = model.session_id.checked_add(1).unwrap_or(1);
         let resume_after_compile = !model.paused;
-        let asset_path = model.source_uri.clone();
+        // A rebuild starts the program from its beginning, on its own model.
+        let (asset_path, class) = match models {
+            Some(mut models) => {
+                model.take_over = None;
+                models.restart()
+            }
+            None => (model.source_uri.clone(), Some(model.model_name.clone())),
+        };
         let load_path =
             match lunco_assets_core::asset_path::load_asset_path(&asset_path, None, None, None) {
                 Ok(path) => path,
@@ -2909,7 +2966,7 @@ pub(crate) fn request_modelica_parameter_recompile(
         commands.entity(entity).try_insert(PendingModelicaSource {
             handle: asset_server.load(load_path),
             asset_path,
-            class: Ok(Some(model.model_name.clone())),
+            class: Ok(class),
             session_id,
             resume_after_compile,
         });
@@ -3136,6 +3193,7 @@ impl Plugin for UsdSimCosimPlugin {
         app.init_scene_resource::<preparations::ModelicaPreparations>();
         #[cfg(not(target_arch = "wasm32"))]
         app.init_scene_resource::<SceneModelicaSourceLoads>();
+        program_models::register(app);
         app.add_observer(interfaces::cancel_removed_interface);
         app.add_observer(interfaces::cancel_removed_source::<PendingModelicaSource>);
         app.add_observer(interfaces::cancel_removed_source::<GeneratedModelicaSource>);
@@ -3468,6 +3526,9 @@ impl Plugin for UsdSimCosimPlugin {
                 lunco_core_runtime::SimulationCompletions,
                 (
                     preparations::pump.run_if(preparations::pump_needed),
+                    program_models::follow_host,
+                    program_models::exchange.run_if(program_models::exchange_needed),
+                    program_models::report_running,
                     validate_usd_modelica_port_contracts,
                     sync::sync_modelica_outputs,
                     interfaces::receive_interfaces
@@ -3521,6 +3582,7 @@ impl Plugin for UsdSimCosimPlugin {
                 interfaces::invalidate_changed_source_assets
                     .run_if(bevy::ecs::schedule::common_conditions::on_message::<AssetEvent<ModelicaSource>>),
                 interfaces::submit_interfaces.run_if(interfaces::interface_submission_needed),
+                program_models::prepare.run_if(program_models::preparation_needed),
                 initialization::dispatch
                     .run_if(initialization::dispatch_needed)
                     .run_if(not(resource_exists::<SceneLoadInFlight>)),
@@ -4067,6 +4129,16 @@ def Scope \"Script\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{\n\
             .init_resource::<TelemetryProjectionRuns>()
             .add_observer(invalidate_usd_telemetry_projection_index_on_insert::<UsdPrimPath>)
             .add_observer(invalidate_usd_telemetry_projection_index_on_remove::<UsdPrimPath>)
+            .add_observer(
+                invalidate_usd_telemetry_projection_index_on_insert::<
+                    lunco_port_core::PortSurfaceReady,
+                >,
+            )
+            .add_observer(
+                invalidate_usd_telemetry_projection_index_on_remove::<
+                    lunco_port_core::PortSurfaceReady,
+                >,
+            )
             .add_systems(
                 Update,
                 (
@@ -4106,6 +4178,38 @@ def Scope \"Script\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{\n\
         app.world_mut().entity_mut(entity).remove::<UsdPrimPath>();
         app.update();
         assert_eq!(app.world().resource::<TelemetryProjectionRuns>().0, 3);
+        app.world_mut()
+            .resource_mut::<UsdTelemetryProjectionIndex>()
+            .dirty = false;
+
+        // A body that no prim authored, such as a terrain collision tile.
+        let tile = app
+            .world_mut()
+            .spawn(lunco_port_core::PortSurfaceReady)
+            .id();
+        app.update();
+        app.world_mut().despawn(tile);
+        app.update();
+        assert_eq!(app.world().resource::<TelemetryProjectionRuns>().0, 3);
+
+        // The surface of a prim admits its declaration.
+        app.world_mut()
+            .spawn((UsdPrimPath::default(), lunco_port_core::PortSurfaceReady));
+        app.update();
+        assert_eq!(app.world().resource::<TelemetryProjectionRuns>().0, 4);
+        app.world_mut()
+            .resource_mut::<UsdTelemetryProjectionIndex>()
+            .dirty = false;
+        let measured = app
+            .world_mut()
+            .query_filtered::<Entity, With<lunco_port_core::PortSurfaceReady>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut()
+            .entity_mut(measured)
+            .remove::<lunco_port_core::PortSurfaceReady>();
+        app.update();
+        assert_eq!(app.world().resource::<TelemetryProjectionRuns>().0, 5);
     }
 
     #[test]

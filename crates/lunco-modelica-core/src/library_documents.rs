@@ -37,7 +37,7 @@ pub async fn load_library_class(
                 path: path.to_path_buf(),
                 runtime: lunco_workspace::DocumentRuntimeOwner::Application,
             },
-            String::from_utf8(bytes).map_err(|e| format!("non-UTF-8 source: {e}"))?,
+            lunco_storage::decode_text(bytes).map_err(|e| format!("non-UTF-8 source: {e}"))?,
         )
     } else {
         lunco_modelica_runtime::source_asset::read_admitted_file(path, admission).await?
@@ -62,15 +62,16 @@ pub async fn load_library_class(
     }
 
     #[cfg(target_arch = "wasm32")]
-    let ast: StoredDefinition = bundled_ast.ok_or_else(|| {
+    let ast: std::sync::Arc<StoredDefinition> = bundled_ast.ok_or_else(|| {
         format!(
             "parsed source library AST unavailable for `{key}`; wait for the Web Worker source library load and retry"
         )
     })?;
     #[cfg(not(target_arch = "wasm32"))]
-    let ast: StoredDefinition = match bundled_ast {
+    let ast: std::sync::Arc<StoredDefinition> = match bundled_ast {
         Some(ast) => ast,
         None => rumoca_phase_parse::parse_to_ast(&full_source, &key)
+            .map(Into::into)
             .map_err(|e| format!("parse failed `{}`: {e}", path.display()))?,
     };
 

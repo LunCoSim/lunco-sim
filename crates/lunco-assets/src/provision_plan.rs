@@ -1,6 +1,8 @@
 //! Typed boundary between application-authored provisioning policy and native execution.
 use bevy::prelude::*;
-use lunco_assets_datasets::{DatasetEntry, DatasetRegistry, SceneDatasetRequirements};
+use lunco_assets_datasets::{
+    DatasetEntry, DatasetRegistry, DatasetScope, DatasetState, SceneDatasetRequirements,
+};
 use lunco_core_runtime::AsyncWorkPriority;
 use lunco_hooks::{HookValue, RegisteredHook};
 use std::{
@@ -21,12 +23,26 @@ lunco_hooks::declare_hook! {
     installable: true,
 }
 
+/// Application-owned choice of the datasets whose work starts without a user request.
+pub const DATASET_START_HOOK: &str = "assets.provision.start";
+lunco_hooks::declare_hook! {
+    id: DATASET_START_HOOK,
+    owner: "lunco-assets",
+    description: "Select the idle datasets that download or prepare without a user request.",
+    signature: [datasets: ArrayOfMap],
+    output: ArrayOfString,
+    deterministic: false,
+    required: false,
+    installable: true,
+}
+
 /// Exact application policy selected at the host boundary. An active Twin
 /// cannot substitute its policy for unrelated application or other Twin jobs.
 #[derive(Resource, Default)]
 pub struct DatasetPlanPolicy {
     plan: Option<Arc<RegisteredHook>>,
     transfer: Option<Arc<RegisteredHook>>,
+    start: Option<Arc<RegisteredHook>>,
 }
 impl DatasetPlanPolicy {
     /// Replace the captured application policy when its registration changes.
@@ -34,9 +50,11 @@ impl DatasetPlanPolicy {
         &mut self,
         plan: Option<Arc<RegisteredHook>>,
         transfer: Option<Arc<RegisteredHook>>,
+        start: Option<Arc<RegisteredHook>>,
     ) {
         self.plan = plan;
         self.transfer = transfer;
+        self.start = start;
     }
     pub(crate) fn identity(&self) -> (Option<usize>, Option<usize>) {
         (
@@ -46,6 +64,110 @@ impl DatasetPlanPolicy {
     }
     pub(crate) fn transfer(&self) -> Option<Arc<RegisteredHook>> {
         self.transfer.clone()
+    }
+}
+
+/// An idle dataset that a policy may start.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Startable {
+    id: String,
+    group: String,
+    engine: bool,
+    auto: bool,
+    required: bool,
+    /// Every input is on this computer; only the preparation is left.
+    prepares: bool,
+    /// Files that must be downloaded can be verified.
+    may_start: bool,
+}
+
+/// The datasets that nothing has worked on yet. A failed or cancelled one waits
+/// for the user, so work that cannot succeed does not repeat.
+pub(crate) fn startable(
+    registry: &DatasetRegistry,
+    requirements: Option<&SceneDatasetRequirements>,
+) -> Vec<Startable> {
+    registry
+        .entries()
+        .iter()
+        .filter(|entry| matches!(entry.state, DatasetState::Missing) && !entry.available())
+        .map(|entry| Startable {
+            id: entry.id.clone(),
+            group: entry.group.clone(),
+            engine: matches!(entry.scope, DatasetScope::Engine),
+            auto: entry.spec.auto,
+            required: requirements.is_some_and(|r| r.requires(&entry.id)),
+            prepares: entry.spec.process.is_some() && entry.inputs_ready(),
+            may_start: entry.may_start_unasked(),
+        })
+        .collect()
+}
+
+/// Ask the policy which of `idle` start now. Files that nobody asked for must be
+/// verifiable, whatever the policy says.
+pub(crate) fn select_starting(
+    policy: &DatasetPlanPolicy,
+    idle: &[Startable],
+) -> Result<Vec<String>, String> {
+    let Some(policy) = policy.start.as_ref().filter(|_| !idle.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let facts = HookValue::Array(
+        idle.iter()
+            .map(|dataset| {
+                HookValue::map([
+                    ("id", HookValue::str(&dataset.id)),
+                    (
+                        "scope",
+                        HookValue::str(if dataset.engine { "engine" } else { "twin" }),
+                    ),
+                    ("group", HookValue::str(&dataset.group)),
+                    ("auto", HookValue::Bool(dataset.auto)),
+                    ("required_for_scene", HookValue::Bool(dataset.required)),
+                    ("downloaded", HookValue::Bool(dataset.prepares)),
+                    ("verifiable", HookValue::Bool(dataset.may_start)),
+                ])
+            })
+            .collect(),
+    );
+    let result = policy
+        .invoke(&lunco_hooks::HookInvocation::with_context(
+            &[facts],
+            lifecycle_context(lunco_core::RuntimePhase::Start),
+        ))
+        .map_err(|error| format!("{DATASET_START_HOOK}: {error}"))?;
+    let HookValue::Array(ids) = result else {
+        return Err(format!("{DATASET_START_HOOK} must return dataset ids"));
+    };
+    let mut selected = Vec::new();
+    for id in &ids {
+        let id = id
+            .as_str()
+            .ok_or_else(|| format!("{DATASET_START_HOOK} must return dataset ids"))?;
+        let dataset = idle
+            .iter()
+            .find(|dataset| dataset.id == id)
+            .ok_or_else(|| format!("{DATASET_START_HOOK} selected '{id}', which is not idle"))?;
+        if !dataset.may_start {
+            return Err(format!(
+                "{DATASET_START_HOOK} selected '{id}', whose download has no checksum; it starts only by hand"
+            ));
+        }
+        if selected.iter().any(|other| other == id) {
+            return Err(format!("{DATASET_START_HOOK} repeated '{id}'"));
+        }
+        selected.push(id.to_owned());
+    }
+    Ok(selected)
+}
+
+fn lifecycle_context(phase: lunco_core::RuntimePhase) -> lunco_core::RuntimeExecutionContext {
+    lunco_core::RuntimeExecutionContext {
+        route: Some(lunco_core::RuntimeRoute::application(
+            lunco_core::RuntimeCycle::Lifecycle,
+        )),
+        phase,
+        ..lunco_core::RuntimeExecutionContext::unclassified()
     }
 }
 
@@ -167,17 +289,10 @@ pub(crate) fn plan_requests(
                 .collect(),
         ),
     )]);
-    let context = lunco_core::RuntimeExecutionContext {
-        route: Some(lunco_core::RuntimeRoute::application(
-            lunco_core::RuntimeCycle::Lifecycle,
-        )),
-        phase: lunco_core::RuntimePhase::Preparation,
-        ..lunco_core::RuntimeExecutionContext::unclassified()
-    };
     let result = policy
         .invoke(&lunco_hooks::HookInvocation::with_context(
             &[facts],
-            context,
+            lifecycle_context(lunco_core::RuntimePhase::Preparation),
         ))
         .map_err(|e| format!("{DATASET_PLAN_HOOK}: {e}"))?;
     let HookValue::Array(items) = result else {
@@ -331,4 +446,114 @@ fn validate_steps(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lunco_hooks::{HookInvocation, HookResult, ScriptHook};
+
+    /// Selects the ids it was made with, whatever the facts are.
+    struct Select(Vec<String>);
+    impl ScriptHook for Select {
+        fn invoke(&self, _: &HookInvocation<'_>) -> HookResult {
+            Ok(HookValue::Array(
+                self.0.iter().map(HookValue::str).collect(),
+            ))
+        }
+    }
+
+    fn selecting(id: &str) -> DatasetPlanPolicy {
+        let mut policy = DatasetPlanPolicy::default();
+        policy.set(
+            None,
+            None,
+            Some(Arc::new(RegisteredHook {
+                id: DATASET_START_HOOK.into(),
+                backend: "rust".into(),
+                deterministic: false,
+                hook: Arc::new(Select(vec![id.to_owned()])),
+            })),
+        );
+        policy
+    }
+
+    #[test]
+    fn a_policy_cannot_start_a_download_that_has_no_checksum() {
+        let twin = tempfile::tempdir().unwrap();
+        let scope = DatasetScope::Twin {
+            source_identity: "site".into(),
+            authority: None,
+            display_name: "Site".into(),
+            root: twin.path().to_path_buf(),
+        };
+        let cache = scope.local_cache_root();
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("here.dem"), b"heights").unwrap();
+        let pin = "a".repeat(64);
+        let catalog = toml::from_str(&format!(
+            r#"
+[loose]
+name = "Loose"
+url = "https://example.invalid/loose"
+dest = "loose"
+[pinned]
+name = "Pinned"
+url = "https://example.invalid/pinned"
+dest = "pinned"
+sha256 = "{pin}"
+[loose_part]
+name = "Pinned file with a loose part"
+url = "https://example.invalid/whole"
+dest = "whole"
+sha256 = "{pin}"
+[loose_part.process]
+kind = "pipeline"
+output = "whole.v1"
+[loose_part.process.pipeline]
+steps = []
+artifacts = [{{ from = "source", path = "a.bin", kind = "file" }}]
+[loose_part.process.pipeline.sources.label]
+name = "Label"
+url = "https://example.invalid/label"
+dest = "label"
+[here]
+name = "Downloaded"
+url = "https://example.invalid/here"
+dest = "here.dem"
+[here.process]
+kind = "dem"
+output = "here.tif"
+"#
+        ))
+        .unwrap();
+        let mut registry = DatasetRegistry::default();
+        assert_eq!(registry.register_scoped(catalog, "site", scope), 4);
+        let id = |key: &str| {
+            registry
+                .entries()
+                .iter()
+                .find(|entry| entry.key == key)
+                .unwrap()
+                .id
+                .clone()
+        };
+        let idle = startable(&registry, None);
+        let starts = |key: &str| select_starting(&selecting(&id(key)), &idle);
+
+        assert_eq!(starts("pinned"), Ok(vec![id("pinned")]));
+        assert_eq!(starts("here"), Ok(vec![id("here")]));
+        for key in ["loose", "loose_part"] {
+            assert!(starts(key).unwrap_err().contains("no checksum"), "{key}");
+        }
+
+        // Failed work waits for the user, so it is not offered again.
+        let pinned = id("pinned");
+        registry.set_state(&pinned, DatasetState::Failed("unreachable".into()));
+        assert!(
+            startable(&registry, None)
+                .iter()
+                .all(|idle| idle.id != pinned)
+        );
+    }
 }

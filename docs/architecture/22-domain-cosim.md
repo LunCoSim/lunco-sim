@@ -81,6 +81,7 @@ scene faults, only a restart clears it. `GetBrokenConnections` lists rejected wi
 | **Rigid body** | out: `position_{x,y,z}`, `velocity_{x,y,z}`, `quat_{w,x,y,z}`, `yaw`/`pitch`/`roll`, `angvel_{x,y,z}`; in: `force_{x,y,z}`, `force_local_{x,y,z}`, `torque_{x,y,z}`, `mass`, `inertia_{xx,yy,zz}`, `com_{x,y,z}` |
 | **Revolute joint** | `angle` (out = measured, in = drives `AngularMotor`); out: `angular_velocity`, `torque`, `gravity_torque` |
 | **Prismatic joint** | `displacement` (out = slider offset, in = drives `LinearMotor`); out: `velocity`, `force`, `gravity_force` |
+| **Wheel suspension** | out, on each raycast wheel: `wheel_load` (N), `suspension_compression` (m); both 0 in the air |
 | **Avian observations** | Native rigid-body/contact ports plus generic ray ray_distance, ray_hit_valid, hit point/normal, and sample time |
 | **Modelica sensor conversions** | IMU, altimeter, attitude estimator, and touchdown models with authored inputs/outputs wires |
 | **Modelica / hardware** | model `input`/`output` vars; `value` / `raw` |

@@ -26,11 +26,21 @@ Rules that follow:
   physical states. Animation and physical easing consume that sample. It advances
   monotonically across pause and coupling waits, and a retained backlog never
   becomes an extrapolation fraction.
+- The window draws everything in the physics frame at one moment: rigid bodies and
+  the poses that scripts set are both placed after the frame's fixed steps. A
+  camera placed at the start of the frame trails the body it films by one frame
+  time, which changes from frame to frame, and the body jumps about in the picture.
+  Poses outside that frame keep the clock tree's moment, with the orbits.
+  A camera selected together with a new pose is shown when that pose is
+  (`ArrivingCameraPoses`), so a cut never shows its old place.
 - Missing resident terrain collision holds shared simulation admission as well as
   physics, so guidance and engine state cannot run ahead of a waiting body. The
   terrain owner evaluates residency after every physics step, so a burst stops at
-  the first tick whose footprint reaches a tile that is not live. Gate:
-  `collider_ring_burst_support.usda`.
+  the first tick whose footprint reaches a tile that is not live. Tiles are
+  baked and placed before that, so the hold is the exception. An assembly that
+  provably cannot reach the surface needs no tiles and does not hold; the decision
+  uses only its pose, velocity, ray sensors and the surface. Gates:
+  `collider_ring_burst_support.usda` and `collider_ring_out_of_reach.rhai`.
 - Fixed admission refreshes the physics hold after asynchronous coupling
   completion, so force delivery and integration use the same clock state.
 - Avian's native XPBD passes and island sleeping order by ascending live entity
@@ -97,7 +107,9 @@ that with `CosimStatus` and Tracy. Worker spans overlap, so their sum is not ela
 step time.
 
 A host without a window (`HostAwaitsReceipts`) awaits receipts within the ordinary
-deadline instead of restarting an update for each one. Offline recording and scene
+deadline instead of restarting an update for each one. A browser thread cannot wait,
+so its runner does the same between two updates: it takes receipts from the event loop
+and runs the cycles that are still due until the same deadline. Offline recording and scene
 tests use an unpaced driver that advances the same ticks on demand.
 
 ### Execution context
@@ -105,8 +117,9 @@ tests use an unpaced driver that advances the same ticks on demand.
 Each Rust cycle boundary supplies an immutable `RuntimeExecutionContext`
 (`lunco-runtime-context`) to its systems, hooks and scripts:
 
-- owner scope (`Core`, `Application`, `Twin`) and generation, plus an exact
-  `target_twin_id` when it acts on a mounted Twin;
+- owner scope (`Core`, `Application`, `Twin`, or `Scene` for a loaded scene that no
+  open Twin owns) and generation, plus an exact `target_twin_id` when it acts on a
+  mounted Twin;
 - cycle and phase;
 - the clock identity and its `{ time, delta }` sample;
 - a logical sequence: `SimTick` for simulation, an owner sequence for application
@@ -121,6 +134,11 @@ Rules:
 - The hook registry rejects a clock that does not match the cycle, a clocked
   context without a finite sample, a discrete context with elapsed time, and a
   Core/Application route with a generation other than zero.
+- A script of a scene reads and drives that scene in the same way with and without an
+  owning Twin. A library scene in a web page and the scene of a joined client have none.
+  The scene of a joined client brings the `tools/*.rhai` libraries of the host's Twin in
+  a scope of its own (`ToolScope::Scene`). No program compiles while a library that it
+  names is still loading, and the scope ends with the scene.
 - An owner with no classified cycle uses `invoke_unclassified`. Its `scope`, `cycle`
   and `generation` are Rhai unit; no route is invented.
 - `sim_tick()`, `dt()` and `elapsed_seconds()` are Rhai errors outside simulation
@@ -214,6 +232,7 @@ stale completion cannot release a newer hold.
 
 | Hold | From | Until |
 |---|---|---|
+| `StartScene` | program start with a chosen scene; every web page | the first transition starts, or the page sends `RunWithoutStartScene` |
 | Scene lifecycle | transition start, by `SceneTransitionId` | authoritative assets and structural projection settle |
 | `UsdDocumentProjection` | a persistent edit to the mounted primary document, or a reference batch | the ECS projection reaches that document generation |
 | `UsdSimulationTopology` | mounting a root | its first topology index commits; later generations keep the last index |
@@ -251,6 +270,8 @@ stale completion cannot release a newer hold.
 - A task callback exception ends that task and emits one `TASK_FAILED`. Selectors and
   retry cannot consume it. The scenario keeps its hooks and may assign a new
   `this.task`.
+- Every error of a program, also of its compilation, is announced once as
+  `ScenarioFaulted` with program, line and message.
 - An overflow of the simulation event inbox is a scene-scoped error that holds event
   delivery until teardown.
 
@@ -398,7 +419,8 @@ World-bound REPL requests use a FIFO of 64, one request per `Update`, and at mos
   writes, targeted commands and event delivery against the calling scenario's own plan.
   Wiring or another scenario's plan does not grant it.
 - An entity-targeted query is checked per id. A broad query needs its public name in
-  `query_reads`; an unknown provider counts as broad.
+  `query_reads`; an unknown provider counts as broad. A refused read is an error in the
+  program, never an answer: as `()` it would look like missing data.
 - Participants in one dependency layer may calculate concurrently from one snapshot. A
   dependent layer starts after its inputs commit for the same point. Outputs publish in
   stable participant order.
@@ -525,6 +547,10 @@ separate records. Inside the application evidence stays a `TelemetryValue`.
 and turns into the exit code. A startup fault is terminal: it cannot become a readiness
 timeout or stand beside a pass. A test that expects a failed load declares
 `expect_scene_load_failure(path, detail_contains)`; unrelated faults still fail it.
+
+A PASS also needs every program of the scene alive: the runner collects each
+`ScenarioFaulted` and fails the run on one that no `expect_script_fault(text)` names, and
+on a declared one that never came.
 
 ### Interaction lifetime and simulation admission
 

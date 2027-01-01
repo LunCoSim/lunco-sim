@@ -44,7 +44,7 @@ responsibility or adds, renames or removes a crate.
 
 | Crate | Responsibility |
 | :--- | :--- |
-| **`lunco-core`** | Stable ECS contracts: identity and provenance, markers, `RuntimeCycleSet` labels, `BuildIdentity`, runtime faults, `ComponentChanges` (one change signal for all readers of an immutable component), and scene teardown (`AppSceneExt::init_scene_resource`, `SceneResource`, `SceneOwned`, `run_scene_teardown_with_entities`). No BigSpace, celestial, port or pacing semantics. |
+| **`lunco-core`** | Stable ECS contracts: identity and provenance, `GlobalEntityIndex` (which entity holds each `GlobalEntityId`), markers, `RuntimeCycleSet` labels, `BuildIdentity`, runtime faults, `ComponentChanges` (one change signal for all readers of an immutable component), and scene teardown (`AppSceneExt::init_scene_resource`, `SceneResource`, `SceneOwned`, `run_scene_teardown_with_entities`). No BigSpace, celestial, port or pacing semantics. |
 | **`lunco-core-runtime`** | The Bevy mechanisms behind those contracts: `SimTick`, `TickClock`, `SimulationCompletions`, `PresentationSettle`, the `work_signal` wake-up, `AsyncWorkAdmission`, pacing and barriers, subsystem toggles, and `EngineHealthPlugin`. |
 | **`lunco-runtime-context`** | Owner, cycle, route, clock and phase values shared by the ECS cycle labels and the hook ABI. No Bevy ECS. |
 | **`lunco-command-contracts`** | Pure mutation, session, `Ack` and rejection envelopes. `Ack.data` is a `HookValue`. No ECS. |
@@ -91,7 +91,7 @@ responsibility or adds, renames or removes a crate.
 
 | Crate | Responsibility |
 | :--- | :--- |
-| **`lunco-physics`** | Physics admission and configuration: `PhysicsHolds`, `avian_backend` number and shape checks, the eight-substep contract, `body_mass`, joint reactions, contact facts, `contact_reduction` for contacts with meshes and terrain, force admission, raycast observations, the rocker differential, the finite-world escape guard, and `SimSnapshot`, the completed-tick state that presentation reads. A DEM or collider still loading suspends integration. |
+| **`lunco-physics`** | Physics admission and configuration: `PhysicsHolds`, `avian_backend` number and shape checks, the eight-substep contract, `MovableBody` (the marker of every dynamic or kinematic body: a system that runs in each step filters by it, so that it does not visit the static ones), `body_mass`, joint reactions, contact facts, `contact_reduction` for contacts with meshes and terrain, force admission, raycast observations, the rocker differential, the finite-world escape guard, and `SimSnapshot`, the completed-tick state that presentation reads. A DEM or collider still loading suspends integration. |
 | **`lunco-cosim-core`** | Backend-neutral co-simulation contracts: `SimComponent`, `SimStatus`, `SimConnection`, bindings, control holds, force and torque actuators, `SetPorts`/`ReleasePort`/`ReleaseControl`, and the `CosimSet` schedule anchors. |
 | **`lunco-cosim`** | The orchestrator: binds and propagates connections each fixed step, owns the Avian port backends (bodies, joints, sensors), applies forces, and commits sequenced control actions with receipts. It never invents a safe actuator value. |
 | **`lunco-fmi`** | FMI 3 Co-Simulation import: `LoadFmu`, worker-owned instances, Float64 ports, exact communication points. No Event Mode, early return or implicit iteration. |
@@ -151,12 +151,12 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-usd-geometry`** | Curve and NURBS evaluation, trimmed tessellation, curve sweeps. No stage reader. |
 | **`lunco-usd-bevy-stage`** | Composed-stage reading: `UsdRead`, `StageView`, `UsdStageAsset`, canonical stages, projection plans, materials, transforms, units. No systems. |
 | **`lunco-usd-bevy-core`** | Runtime projection mechanisms: authored animation, live edits, mounts, point instancers, executable programs. |
-| **`lunco-usd-bevy-scene`** | The ECS contract between projections: `UsdPrimPath`, `UsdPrimIndex`, `UsdSceneProjected`, change batches, `RuntimeVisibilityOverride`, `FailedSceneLoad`, primitive and mesh readers, `collision` envelopes. |
+| **`lunco-usd-bevy-scene`** | The ECS contract between projections: `UsdPrimPath`, `UsdPrimIndex` (which entities project each prim path), `UsdSceneProjected`, change batches, `RuntimeVisibilityOverride`, `FailedSceneLoad`, primitive and mesh readers, `collision` envelopes. |
 | **`lunco-usd-bevy-twin`** | Which document backs which `twin://` stage: `DocBackedTwinScenes`, source leases, `TwinProjectionWake`. |
 | **`lunco-usd-bevy-runtime-core`** | Scene admission, loading and live projection: `ResetSceneRuntime`, `RestartScene`, `OpenTwinScene` start values, `UsdStageReplayPlugin` for a World without the document. |
 | **`lunco-usd-bevy-runtime-persistence`** | Opt-in save and restore of a Twin's runtime layer. |
 | **`lunco-usd-bevy-authored-runtime`** | Attaches authored control surfaces and `LunCoProgramAPI` children. Does nothing in a World without its plugin, such as the window World. |
-| **`lunco-usd-bevy-scene-ports`** | Lights and transforms as input ports. |
+| **`lunco-usd-bevy-scene-ports`** | Lights and transforms as input ports, and their drawing in a presentation World (`ScenePropertyPresentationPlugin`). |
 | **`lunco-usd-bevy-runtime`** | The plugin bundle of a full application. Features `simulation` (default) and `cosim`. |
 | **`lunco-usd-bevy`** | Projects hierarchy, transforms and material intent (`UsdProjectionPlugin`); `UsdVisualPlugin` adds meshes. |
 | **`lunco-usd-bevy-mesh`** | Meshes for USD primitives, `UsdGeomMesh`, curves and NURBS patches. Meshes without vertices are reported once by prim path and kept from the renderer. |
@@ -177,7 +177,7 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-usd-sim-authoring`** | Readers for PhysX wheel and gear-drive attributes, shared with validation. |
 | **`lunco-usd-sim`** | `UsdSimPlugin`: PhysX vehicle schemas to LunCo mobility. `AuthoredSunPlugin` publishes the Sun of a scene without a celestial source. |
 | **`lunco-usd-sim-cosim`** | `UsdSimCosimPlugin`: authored programs, connections, readiness, `LunCoDatasetAPI`, and [coupled initial admission](architecture/20-domain-modelica.md#coupled-initial-admission). |
-| **`lunco-usd-sim-cosim-api`** | Port, status, causal-trace, binding, camera-audit and broken-connection queries. |
+| **`lunco-usd-sim-cosim-api`** | Port, status, program-model, causal-trace, binding, camera-audit and broken-connection queries. |
 | **`lunco-usd-sim-domain`** | Component networks in USD to generated Modelica (`network`, `synthesis`), chosen by Rhai synthesizers. |
 | **`lunco-usd-sim-domain-api`** | Queries for the generated Modelica source. |
 | **`lunco-usd-sim-celestial`** | Anchors, orbits, link nodes, occluders. `SceneTimeSelectionPlugin` runs `scene.time.select` in the simulation World only. |
@@ -251,8 +251,8 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-luncosim-edit-gizmo-ui`** | The transform gizmo. Drags become body-drag commands or USD ops; `scene.gizmo.commit` decides whether a move is kept. |
 | **`lunco-luncosim-edit-inspector-core`** | The Inspector's readouts and change gate. |
 | **`lunco-luncosim-edit-inspector-ui`** | The Inspector and Environment panels and authored USD editing. |
-| **`lunco-render`** | Appearance as data: `PbrLook`, `SceneCamera`, `WorldLabel`, `ProceduralSkybox`, `RenderingQualitySettings`, texture updates. Names `Mesh3d`, never `MeshMaterial3d`. |
-| **`lunco-render-bevy`** | Binds looks to Bevy materials and cameras: `ShaderMaterial`, `shader_compile`, `traced_functions`, terrain shadows, volumes, shadow and light culling. |
+| **`lunco-render`** | Appearance as data: `PbrLook`, `SceneCamera`, `WorldLabel`, `PartMerge`, `ProceduralSkybox`, `RenderingQualitySettings`, texture updates. Names `Mesh3d`, never `MeshMaterial3d`. |
+| **`lunco-render-bevy`** | Binds looks to Bevy materials and cameras: `ShaderMaterial`, `shader_compile`, `pipeline_store`, `part_merge`, `traced_functions`, terrain shadows, volumes, shadow and light culling. |
 | **`lunco-render-api`** | `RenderInventory` and `ReadSky`. |
 | **`lunco-render-recovery`** | Handles GPU errors: lowers shadow resolution after an allocation failure, stops presentation when errors persist. |
 | **`lunco-web`** | The browser loading and error screen, `WebReadyPlugin`, adaptive picture resolution, `mountRhaiTool`. |
@@ -270,7 +270,7 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-modelica-library`** | Installed source libraries: root setting, parsed bundles, browser fetch, the worker bridge. |
 | **`lunco-modelica-source-roots`** | Twin and workspace source roots, loaded on demand (`LoadSourceRoot`). |
 | **`lunco-modelica-compiler`** | `ModelicaCompiler`: the Rumoca session, source admission, reachable-DAE compile, diagnostics. No Bevy. |
-| **`lunco-modelica-solver`** | Solver registration, options and live sessions. |
+| **`lunco-modelica-solver`** | Solver registration, options and live sessions; `shader_function` makes a WESL module of a Modelica model. |
 | **`lunco-modelica-worker`** | The worker engine: compile actor, live sessions, DAE cache, `ModelicaWorkerLimits`, and the Bevy co-simulation bridge. |
 | **`lunco-modelica-execution`** | Assembles workers for native and web. Binaries `lunica_worker`, `modelica_run`, `modelica_tester`. |
 | **`lunco-modelica-runner`** | `ModelicaRunner`: the `ExperimentRunner` for Modelica. |
@@ -324,6 +324,7 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-luncosim-ui`** | — | The GUI application: window, menus, editor composition, offscreen recording, desktop integration, Windows console. |
 | **`lunco-scene-runner`** | — | `luncosim test`: runs authored scenes at a fixed step and returns their verdict. |
 | **`lunco-rhai-repl`** | — | `luncosim rhai`: sends code to a running simulator. |
+| **`lunco-rhai-run`** | — | `luncosim run`: evaluates one Rhai tool without an app, with files below its Twin's folder and native USD meshes and numbers. |
 | **`lunco-updater`** | — | Velopack updates, behind the `updates` feature. |
 | **`gen-command-docs`** | `gen-command-docs` | In `tools/`. Generates [commands-reference.md](commands-reference.md) from a runtime schema. |
 

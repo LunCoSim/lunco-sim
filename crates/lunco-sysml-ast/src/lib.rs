@@ -2056,18 +2056,18 @@ impl SysmlAnalysis {
 fn standard_library_workspace() -> Workspace {
     STANDARD_LIBRARY.with(|cache| {
         let mut cached = cache.borrow_mut();
-        if cached.is_none() {
-            let mut workspace = Workspace::new();
-            for (name, text) in sysml_stdlib::FILES {
-                workspace.add_file(*name, text);
-            }
-            workspace.resolve_all();
-            *cached = Some(workspace);
+        if let Some(library) = cached.as_ref() {
+            return library.clone();
         }
-        cached
-            .as_ref()
-            .expect("standard library cache initialized")
-            .clone()
+        let mut workspace = Workspace::new();
+        for (name, text) in sysml_stdlib::FILES {
+            workspace.add_file(*name, text);
+        }
+        workspace.resolve_all();
+        // A copy has no room to grow, so the thread keeps the copy and this
+        // analysis uses the original.
+        *cached = Some(workspace.clone());
+        workspace
     })
 }
 

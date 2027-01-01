@@ -230,6 +230,25 @@ material window applied before rendering. The visible/current status includes
 upload acknowledgement; capture readiness waits for the required shading.
 Source and output retirement withdraw their work and GPU upload identity.
 
+The `fine_craters` layer is drawn from a crater page: an array texture of eight
+layers around each perspective camera, with texels of 0.02 m in the first layer
+and twice the size in each next one. `lunco-terrain-surface::crater_pages` owns
+one page per terrain and view, binds it to the tiles of that view, and publishes
+the camera of the frame in `lunco_render::crater_pages::CraterPageViews`. The
+renderer (`lunco-render-bevy::crater_pages`) fills it on the GPU before the
+cameras draw, with the function that the terrain shader uses, so a page adds no
+second description of the craters. A layer has 16 × 16 blocks whose addresses
+repeat over the ground: a moving camera adds blocks at the edge. A frame fills at
+most 512 × 1024 texels, the smallest that a camera sees first. A block that shows
+other ground, or craters that were edited, is emptied in the same frame; a Sun
+that moved by a tenth of a degree replaces blocks one after the other. The
+terrain shader works out the craters itself for pixels over empty blocks, finer
+than the first layer, or beyond the page, and always on WebGL.
+
+The side of a page follows the derived raster quality. All pages together take at
+most 256 MiB, one page of 2048 texels: more views get smaller pages, and none
+below 1024 texels.
+
 The shader samples world-aligned UVs with unwrapped derivatives and blends by
 pixel footprint and smooth window-edge overlap, not by the active mesh tile's
 level. It replaces unresolved landform normals without changing geometric
@@ -825,6 +844,9 @@ explicit query reads retained CPU collar geometry and performs no per-frame
 readback. A local terrain tile gives its drawn mesh to the renderer on upload
 and keeps, in `TerrainTileGeometry`, only the arrays that camera collision,
 publication admission and this query read. `mesh_cpu_bytes` reports them.
+A regular tile keeps the position of each grid line once and two heights per
+point, and gives back every position and morph target bit for bit; a tile that
+is no such grid keeps its full arrays.
 The triangles and edge masks of a regular tile follow from its resolution, so
 all such tiles share one `TileTopology`; only a tile stitched to the DEM
 boundary has its own. In the drawn mesh an edge mask takes four bytes, and an

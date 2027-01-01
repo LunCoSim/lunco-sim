@@ -1022,8 +1022,10 @@ mod library_versions {
             .map(|package| {
                 let version = lunco_assets_runtime::models::package_declaration(&package)
                     .and_then(|source| {
-                        lunco_modelica_ast::rumoca_adapter::SourceFileParser::default()
-                            .parse(format!("{package}/package.mo"), source)
+                        lunco_modelica_ast::rumoca_adapter::parse_source_file(
+                            format!("{package}/package.mo"),
+                            source,
+                        )
                     })
                     .map(|snapshot| {
                         snapshot

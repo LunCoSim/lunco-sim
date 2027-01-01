@@ -262,19 +262,30 @@ fn default_plugins(headless: bool) -> bevy::app::PluginGroupBuilder {
         // Windowed: merged-titlebar chrome (native) / `#bevy` canvas (wasm).
         // Route the OS X-button through the in-app save-prompt flow
         // (`close_when_requested: false`) so dirty-doc dialogs aren't skipped.
-        DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                #[cfg(target_arch = "wasm32")]
-                canvas: Some("#bevy".to_string()),
-                #[cfg(target_arch = "wasm32")]
-                fit_canvas_to_parent: true,
-                #[cfg(target_arch = "wasm32")]
-                prevent_default_event_handling: true,
-                ..lunco_workbench_window::restored_window(window_title)
-            }),
-            close_when_requested: false,
-            ..default()
-        })
+        DefaultPlugins
+            .set(bevy::render::RenderPlugin {
+                // An interface needs little graphics memory: reserve it in
+                // small blocks.
+                render_creation: bevy::render::settings::WgpuSettings {
+                    memory_hints: bevy::render::settings::MemoryHints::MemoryUsage,
+                    ..default()
+                }
+                .into(),
+                ..default()
+            })
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    #[cfg(target_arch = "wasm32")]
+                    canvas: Some("#bevy".to_string()),
+                    #[cfg(target_arch = "wasm32")]
+                    fit_canvas_to_parent: true,
+                    #[cfg(target_arch = "wasm32")]
+                    prevent_default_event_handling: true,
+                    ..lunco_workbench_window::restored_window(window_title)
+                }),
+                close_when_requested: false,
+                ..default()
+            })
     };
 
     // A `--no-default-features` build has neither render nor winit, so plain

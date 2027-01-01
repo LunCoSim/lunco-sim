@@ -475,8 +475,8 @@ impl ModelicaEngineHandle {
         Some(engine.uri_for(doc_id))
     }
 
-    /// Prepare the session's owned AST before taking its lock, then install
-    /// it and queue the matching syntax in one atomic completion boundary.
+    /// Install the syntax in the session, which shares its tree, and queue it
+    /// for the document in one atomic completion boundary.
     /// Native callers run this on the admitted parse worker; WASM callers
     /// receive an owned AST from the worker transport.
     pub fn install_worker_parse_results(
@@ -484,12 +484,8 @@ impl ModelicaEngineHandle {
         doc_id: DocumentId,
         syntax: lunco_modelica_document::SyntaxCache,
     ) {
-        let ast = {
-            let _span = bevy::log::debug_span!("modelica_engine_syntax_prepare").entered();
-            (*syntax.ast).clone()
-        };
         let mut engine = self.lock();
-        engine.install_parsed_ast(doc_id, ast);
+        engine.install_parsed_ast(doc_id, syntax.ast.clone());
         engine.finish_parse(doc_id, syntax);
         self.wake_sync();
     }
@@ -912,7 +908,7 @@ pub fn drive_engine_sync(
             return;
         };
         for (doc_id, r#gen, ast) in sync_only {
-            engine.upsert_document_with_ast(doc_id, (*ast).clone());
+            engine.upsert_document_with_ast(doc_id, ast);
             bevy::log::info!(
                 "[EngineSync] upsert(parsed) doc={} gen={}",
                 doc_id.raw(),
@@ -1048,7 +1044,7 @@ pub fn drive_engine_sync(
                 //
                 // Identification: the doc's `DocumentOrigin::File`
                 // path is the same key the source library bundle uses.
-                let cached_ast: Option<rumoca_compile::parsing::ast::StoredDefinition> = {
+                let cached_ast: Option<Arc<rumoca_compile::parsing::ast::StoredDefinition>> = {
                     let host = registry.host(doc_id);
                     let origin_path =
                         host.map(|h| h.document().origin().clone())
@@ -1073,7 +1069,7 @@ pub fn drive_engine_sync(
                         doc_id,
                         lunco_modelica_document::SyntaxCache {
                             generation: r#gen,
-                            ast: std::sync::Arc::new(ast),
+                            ast,
                             errors: Vec::new(),
                         },
                     );
@@ -1338,8 +1334,7 @@ mod tests {
             .reserve_source_root_operation("twin:7:models", 7)
             .unwrap();
         let update = SourceRootMirrorUpdate::Install(std::sync::Arc::new(vec![
-            lunco_modelica_ast::rumoca_adapter::SourceFileParser::default()
-                .parse("One.mo", "model One end One;")
+            lunco_modelica_ast::rumoca_adapter::parse_source_file("One.mo", "model One end One;")
                 .unwrap(),
         ]));
         assert_eq!(

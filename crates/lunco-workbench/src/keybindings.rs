@@ -68,7 +68,7 @@ fn apply_change(
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct CommandChecks<'w> {
     types: Res<'w, AppTypeRegistry>,
-    entities: Res<'w, lunco_api::ApiEntityRegistry>,
+    entities: Res<'w, lunco_core::GlobalEntityIndex>,
 }
 
 /// Save a command shortcut once its command accepts the parameters.

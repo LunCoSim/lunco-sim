@@ -22,6 +22,7 @@ use lunco_usd_bevy_runtime_core::scene::LoadScene;
 use lunco_usd_bevy_scene::UsdPrimPath;
 use lunco_usd_bevy_stage::UsdStageAsset;
 
+mod start_scene;
 mod twin_asset;
 pub use twin_asset::OpenTwinAsset;
 
@@ -50,6 +51,7 @@ impl Default for LunCoSimServicesPlugin {
 impl Plugin for LunCoSimServicesPlugin {
     fn build(&self, app: &mut App) {
         twin_asset::register_all_commands(app);
+        start_scene::register_all_commands(app);
         app.insert_resource(ScenePath(self.startup_scene.clone()))
             .add_systems(Startup, load_startup_scene_on_boot)
             .add_observer(startup_twin_scan_failguard)
@@ -126,6 +128,17 @@ impl Plugin for LunCoSimServicesPlugin {
             );
         }
     }
+}
+
+/// The folder of the host's Twin inside the mount. A manifest whose scene uses
+/// files outside the Twin is rooted above it, so its entry scene is longer than
+/// the same scene's path inside the Twin.
+#[cfg(feature = "networking")]
+fn twin_prefix<'a>(mounted_scene: &'a str, twin_scene: Option<&str>) -> &'a str {
+    twin_scene
+        .and_then(|twin_scene| mounted_scene.strip_suffix(twin_scene))
+        .filter(|prefix| prefix.is_empty() || prefix.ends_with('/'))
+        .unwrap_or_default()
 }
 
 #[cfg(feature = "networking")]
@@ -220,6 +233,13 @@ fn load_ready_scenario(
                 },
             ),
             root: owner.root.clone(),
+        });
+    }
+    if let Some(owner) = replica.0.as_ref() {
+        commands.trigger(lunco_core_session::ReplicatedSceneMounted {
+            scene: owner.clone(),
+            twin_prefix: twin_prefix(scene, m.twin_scene.as_deref()).to_owned(),
+            files: m.assets.iter().map(|asset| asset.path.clone()).collect(),
         });
     }
     info!("[net] scenario fully cached; loading entry scene (read-only): {scene}");
@@ -926,36 +946,39 @@ fn apply_run_status(
 pub struct ScenePath(pub Option<String>);
 
 /// Load the explicitly requested startup scene.
+///
+/// The simulation clock stays at zero until the load of the first scene begins,
+/// so a scene starts at the same step however long it takes to find it.
+#[cfg(not(target_arch = "wasm32"))]
 fn load_startup_scene_on_boot(world: &mut World) {
-    let scene_path = world.resource::<ScenePath>().0.clone();
+    let Some(scene_path) = world.resource::<ScenePath>().0.clone() else {
+        return;
+    };
+    hold_for_start_scene(world, format!("Finding the scene `{scene_path}`"));
+    load_startup_scene(world, scene_path);
+}
 
-    // WEB: do NOT load a startup scene here. The generated page's autoload hook
-    // (index.html → a `LoadScene` command) loads the deployment's default twin
-    // (moonbase) directly. A second built-in `sandbox_scene` load here raced that
-    // autoload: the twin reload's cleanup despawned the sandbox_scene entity while
-    // `sync_usd_visuals` still had a deferred `insert::<UsdPrimPath>` queued for it
-    // → "Entity despawned" panic → aborted wasm → dark viewport. The filesystem
-    // twin-resolve below is meaningless in the browser anyway (no `twin.toml` FS).
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Some(scene_path) = scene_path {
-        load_startup_scene(world, scene_path);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (world, scene_path);
-        info!(
-            "[luncosim] web startup: no built-in scene load — the page autoload hook loads the default twin directly"
+/// The page chooses its first scene: it loads one, or it says with
+/// [`RunWithoutStartScene`] that it has none.
+#[cfg(target_arch = "wasm32")]
+fn load_startup_scene_on_boot(world: &mut World) {
+    hold_for_start_scene(world, "Waiting for the page to choose its scene");
+}
+
+fn hold_for_start_scene(world: &mut World, reason: impl Into<String>) {
+    world
+        .resource_mut::<lunco_core_runtime::SimulationProgress>()
+        .acquire(
+            lunco_core_runtime::SimulationProgressKey::start_scene(),
+            reason,
         );
-    }
 }
 
 /// Native/headless startup-scene load: resolve the enclosing Twin folder for
 /// `scene_path` (walk up to a `twin.toml`) and enqueue its workspace scan. The
 /// scan and indexing stay off the UI thread; its completion registers the Twin
 /// and mounts the selected scene through the normal doc-first path. Invalid or
-/// orphaned roots report an error and do not load a base-only scene. Web skips
-/// this — its autoload hook loads the deployment twin directly (see
-/// [`setup_luncosim`]).
+/// orphaned roots report an error and do not load a base-only scene.
 #[cfg(not(target_arch = "wasm32"))]
 fn load_startup_scene(world: &mut World, scene_path: String) {
     // Resolve the absolute path to find the enclosing Twin folder. This is
@@ -1102,9 +1125,11 @@ struct StartupSceneGuard {
 fn retire_startup_scene_guard(
     trigger: On<lunco_workspace::TwinClosed>,
     guard: Option<Res<StartupSceneGuard>>,
+    mut progress: ResMut<lunco_core_runtime::SimulationProgress>,
     mut commands: Commands,
 ) {
     if guard.is_some_and(|guard| guard.root == trigger.event().root) {
+        progress.release(lunco_core_runtime::SimulationProgressKey::start_scene());
         commands.remove_resource::<StartupSceneGuard>();
     }
 }
@@ -1180,6 +1205,22 @@ fn startup_scene_failguard(
     }
 }
 
+#[cfg(all(test, feature = "networking"))]
+mod twin_prefix_tests {
+    use super::twin_prefix;
+
+    #[test]
+    fn the_twin_folder_of_a_mount_is_what_precedes_its_scene() {
+        assert_eq!(twin_prefix("scene.usda", Some("scene.usda")), "");
+        assert_eq!(
+            twin_prefix("twins/base/sim/scene.usda", Some("sim/scene.usda")),
+            "twins/base/"
+        );
+        assert_eq!(twin_prefix("otherscene.usda", Some("scene.usda")), "");
+        assert_eq!(twin_prefix("scene.usda", None), "");
+    }
+}
+
 #[cfg(test)]
 mod startup_guard_tests {
     use super::*;
@@ -1197,6 +1238,7 @@ mod startup_guard_tests {
         let foreign = roots.register_authority("other", other.path()).unwrap();
         let mut app = App::new();
         app.insert_resource(roots)
+            .init_resource::<lunco_core_runtime::SimulationProgress>()
             .add_message::<AppExit>()
             .add_message::<AssetLoadFailedEvent<UsdStageAsset>>()
             .add_observer(retire_startup_scene_guard)

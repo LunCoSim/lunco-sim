@@ -80,9 +80,7 @@ fn smooth(x) { let c = if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }; c 
 fn body_pose(path) {
     let id = find_path(path);
     if id == () || id <= 0 { return (); }
-    let record = read_ports(id, ["position_x", "position_y", "position_z", "quat_x", "quat_y", "quat_z", "quat_w"]);
-    let v = #{};
-    if record.ports != () { for p in record.ports { v[p.name] = p.value; } }
+    let v = port_map(id, ["position_x", "position_y", "position_z", "quat_x", "quat_y", "quat_z", "quat_w"]);
     if v.quat_w == () || v.position_x == () { return (); }
     #{ at: [v.position_x, v.position_y, v.position_z], turn: [v.quat_x, v.quat_y, v.quat_z, v.quat_w] }
 }
@@ -149,11 +147,14 @@ fn shaken_as(eye, look, v, turn) {
 fn tremble(now, a, b) { 0.45 * sin(71.0 * now + a) + 0.35 * sin(47.3 * now + b) + 0.3 * sin(29.1 * now + a + b) }
 
 /// Point a camera prim, and keep it `above` metres off the ground. Gives the command's reply.
-fn aim(camera, eye, look, above) {
+/// With `cut` the picture changes to the new place at once; say so on the first picture of a shot,
+/// or the camera is seen flying there.
+fn aim(camera, eye, look, above) { aim(camera, eye, look, above, false) }
+fn aim(camera, eye, look, above, cut) {
     let floor = terrain_height(eye[0], eye[2]);
     if floor != () && eye[1] < floor + above { eye[1] = floor + above; }
     let dx = look[0] - eye[0]; let dy = look[1] - eye[1]; let dz = look[2] - eye[2];
     let yaw = atan(-dx, -dz) / 2.0; let pitch = atan(dy, sqrt(dx*dx + dz*dz)) / 2.0;
     cmd("TransformEntity", #{ entity_id: find_path(camera), translation: eye,
-        rotation: [cos(yaw) * sin(pitch), sin(yaw) * cos(pitch), -sin(yaw) * sin(pitch), cos(yaw) * cos(pitch)] })
+        rotation: [cos(yaw) * sin(pitch), sin(yaw) * cos(pitch), -sin(yaw) * sin(pitch), cos(yaw) * cos(pitch)], cut: cut })
 }

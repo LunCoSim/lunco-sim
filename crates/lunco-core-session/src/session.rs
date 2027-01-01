@@ -662,6 +662,17 @@ pub struct ReplicationOwnerRetired {
     pub owner: ReplicationOwner,
 }
 
+/// The scene of the host is downloaded, verified and mounted on this client,
+/// and is about to load. Consumers prepare here what its first program needs.
+#[derive(Event, Clone, Debug)]
+pub struct ReplicatedSceneMounted {
+    pub scene: ReplicatedSceneOwner,
+    /// Folder of the host's Twin inside the mount: empty, or ending in `/`.
+    pub twin_prefix: String,
+    /// The files the host's manifest names, relative to the mount.
+    pub files: Vec<String>,
+}
+
 /// Exact ECS lifetime of the current client transport. Entity generations
 /// prevent a delayed disconnect from ending a replacement connection.
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -935,7 +946,7 @@ impl SessionInputProducer {
                 let route = context.route.ok_or_else(|| {
                     format!("{verb} from Rhai requires a classified runtime route")
                 })?;
-                if route.scope == lunco_core::RuntimeScope::Twin && actor.is_none() {
+                if route.scope.owns_scene() && actor.is_none() {
                     return Err(format!(
                         "{verb} from a Twin script requires a stable actor identity"
                     ));
@@ -1423,7 +1434,7 @@ fn validate_session_input(
             route: Some(route),
             actor: None,
             ..
-        } if route.scope == lunco_core::RuntimeScope::Twin => {
+        } if route.scope.owns_scene() => {
             return Err("Twin Rhai session input requires a stable actor identity".to_owned());
         }
         SessionInputProducer::Rhai {
@@ -1835,15 +1846,6 @@ pub fn commit_due_session_inputs(world: &mut World) {
         return;
     }
 
-    let mut entities_by_gid = HashMap::<lunco_core::GlobalEntityId, Option<Entity>>::new();
-    let mut query = world.query::<(Entity, &lunco_core::GlobalEntityId)>();
-    for (entity, gid) in query.iter(world) {
-        entities_by_gid
-            .entry(*gid)
-            .and_modify(|existing| *existing = None)
-            .or_insert(Some(entity));
-    }
-
     for input in due {
         let record = input.record().clone();
         if record.effective_tick != tick {
@@ -1866,21 +1868,24 @@ pub fn commit_due_session_inputs(world: &mut World) {
             );
             continue;
         }
-        let Some(target) = entities_by_gid.get(&record.target) else {
+        let resolved = world
+            .resource::<lunco_core::GlobalEntityIndex>()
+            .resolve_unique(&record.target);
+        let Ok(target) = resolved else {
             report_session_input_error(
                 world,
                 format!(
-                    "session input target {} no longer resolves to its admitted GlobalEntityId",
+                    "session input target {} resolves to multiple entities",
                     record.target
                 ),
             );
             continue;
         };
-        let Some(target) = *target else {
+        let Some(target) = target else {
             report_session_input_error(
                 world,
                 format!(
-                    "session input target {} resolves to multiple entities",
+                    "session input target {} no longer resolves to its admitted GlobalEntityId",
                     record.target
                 ),
             );
@@ -1896,7 +1901,10 @@ pub fn commit_due_session_inputs(world: &mut World) {
         let mut targets = Vec::with_capacity(target_ids.len());
         let mut targets_resolved = true;
         for target_id in &target_ids {
-            let Some(Some(entity)) = entities_by_gid.get(target_id) else {
+            let resolved = world
+                .resource::<lunco_core::GlobalEntityIndex>()
+                .resolve_unique(target_id);
+            let Ok(Some(entity)) = resolved else {
                 report_session_input_error(
                     world,
                     format!(
@@ -1906,18 +1914,21 @@ pub fn commit_due_session_inputs(world: &mut World) {
                 targets_resolved = false;
                 break;
             };
-            targets.push(*entity);
+            targets.push(entity);
         }
         if !targets_resolved || targets.first().copied() != Some(target) {
             continue;
         }
 
         if let SessionInputPayload::RuntimeSpawn { active_frame, .. } = &record.payload {
-            let Some(frame) = entities_by_gid.get(active_frame) else {
+            let resolved = world
+                .resource::<lunco_core::GlobalEntityIndex>()
+                .resolve_unique(active_frame);
+            let Ok(frame) = resolved else {
                 report_session_input_error(
                     world,
                     format!(
-                        "runtime spawn active frame {} no longer resolves to its admitted GlobalEntityId",
+                        "runtime spawn active frame {} resolves to multiple entities",
                         active_frame
                     ),
                 );
@@ -1927,7 +1938,7 @@ pub fn commit_due_session_inputs(world: &mut World) {
                 report_session_input_error(
                     world,
                     format!(
-                        "runtime spawn active frame {} resolves to multiple entities",
+                        "runtime spawn active frame {} no longer resolves to its admitted GlobalEntityId",
                         active_frame
                     ),
                 );

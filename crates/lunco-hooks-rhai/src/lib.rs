@@ -14,6 +14,8 @@
 /// Shared bounded-resource policy for every Rhai engine in the workspace.
 /// Used by the world-bound `lunco-scripting-rhai-runtime` plane.
 pub mod rhai_limits;
+/// The wider limits of a tool that runs in its own process (`luncosim run`).
+pub mod tool_limits;
 
 use lunco_hooks::{
     HookError, HookInvocation, HookResult, HookValue, RegisteredHook, RuntimeExecutionContext,

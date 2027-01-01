@@ -38,9 +38,7 @@ pub struct UsdScenePlugin;
 
 impl Plugin for UsdScenePlugin {
     fn build(&self, app: &mut App) {
-        if !app.is_plugin_added::<prim_index::UsdPrimIndexPlugin>() {
-            app.add_plugins(prim_index::UsdPrimIndexPlugin);
-        }
+        app.init_resource::<prim_index::UsdPrimIndex>();
         app.register_type::<UsdSceneProjectionFailed>();
         app.add_message::<visibility::VisibilityProjectionChanged>()
             .add_observer(visibility::queue_visibility_projection)
@@ -87,7 +85,11 @@ fn retire_billboard_view_text(
 /// that needs to associate an ECS entity with composed USD reads uses this
 /// component and the stage asset handle it carries.
 #[derive(Component, Reflect, Debug, Clone)]
-#[component(immutable)]
+#[component(
+    immutable,
+    on_insert = prim_index::index_prim,
+    on_discard = prim_index::unindex_prim
+)]
 #[reflect(Component, Clone, ReplaceOnWrite)]
 pub struct UsdPrimPath {
     /// Handle to the loaded composed USD stage asset.
@@ -321,7 +323,9 @@ pub struct UsdPoseGeometryBasis(pub Quat);
 /// publishing script (or the local application).
 #[derive(Component, Debug, Clone)]
 pub struct UsdVisualVisibility {
-    /// Current effective authored visibility, including ancestor opinions.
+    /// Current effective authored visibility, including ancestor opinions:
+    /// `Hidden` or `Visible`, never `Inherited`. The purpose of a prim hides the
+    /// prim alone, so the drawn child of a hidden collision proxy is shown.
     pub authored: Visibility,
     /// Whether the authored animation sampler owns the visibility channel.
     pub animated: bool,
@@ -496,6 +500,10 @@ pub fn is_preview_only(
     child_of: &Query<&ChildOf>,
     preview_roots: &Query<(), With<UsdPreviewOnly>>,
 ) -> bool {
+    // Passes over a whole scene ask this for every prim, mostly with no preview open.
+    if preview_roots.is_empty() {
+        return false;
+    }
     let mut current = entity;
     for _ in 0..MAX_SCENE_HIERARCHY_DEPTH {
         if preview_roots.contains(current) {

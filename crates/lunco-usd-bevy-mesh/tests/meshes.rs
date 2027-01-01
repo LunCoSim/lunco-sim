@@ -350,7 +350,7 @@ mod mesh_tests {
         .expect("build canonical stage")
     }
 
-    /// A single quad fan-triangulates to 2 tris (6 unindexed verts); per-vertex
+    /// A single quad fan-triangulates to 2 tris that share 2 of its 4 vertices; per-vertex
     /// `primvars:st` carries through and missing normals are computed.
     #[test]
     fn quad_triangulates_with_uvs_and_computed_normals() {
@@ -364,7 +364,11 @@ mod mesh_tests {
         );
         let reader = __cs.view();
         let mesh = build_usd_mesh(&reader, &SdfPath::new("/Quad").unwrap()).expect("mesh built");
-        assert_eq!(mesh.count_vertices(), 6, "one quad → two triangles");
+        assert_eq!(mesh.count_vertices(), 4);
+        assert_eq!(
+            mesh.indices(),
+            Some(&bevy::mesh::Indices::U16(vec![0, 1, 2, 0, 2, 3]))
+        );
         assert!(
             mesh.attribute(Mesh::ATTRIBUTE_UV_0).is_some(),
             "st preserved"
@@ -394,23 +398,14 @@ mod mesh_tests {
         else {
             panic!("a UV set");
         };
-        // Corners 0, 1, 2 and 0, 2, 3: lower left, lower right, upper right, upper left.
-        assert_eq!(
-            uvs,
-            &[
-                [0.0, 1.0],
-                [1.0, 1.0],
-                [1.0, 0.0],
-                [0.0, 1.0],
-                [1.0, 0.0],
-                [0.0, 0.0]
-            ]
-        );
+        // Lower left, lower right, upper right, upper left.
+        assert_eq!(uvs, &[[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]]);
     }
 
-    /// Two triangles, no optional attrs → 6 verts, a zeroed UV set, flat normals.
+    /// Two triangles in one plane, no optional attrs → 4 verts, flat normals and no
+    /// memory for texture coordinates.
     #[test]
-    fn bare_triangles_get_default_uvs() {
+    fn bare_triangles_get_no_uvs() {
         let __cs = parse(
             "#usda 1.0\n\
              def Mesh \"Tris\"\n{\n\
@@ -420,10 +415,66 @@ mod mesh_tests {
         );
         let reader = __cs.view();
         let mesh = build_usd_mesh(&reader, &SdfPath::new("/Tris").unwrap()).expect("mesh built");
-        assert_eq!(mesh.count_vertices(), 6);
+        assert_eq!(mesh.count_vertices(), 4);
         assert!(
-            mesh.attribute(Mesh::ATTRIBUTE_UV_0).is_some(),
-            "zeroed UVs inserted"
+            mesh.attribute(Mesh::ATTRIBUTE_UV_0).is_none(),
+            "no UVs were authored"
+        );
+    }
+
+    /// Two faces that meet at an angle keep their own normals along the edge, and
+    /// a mesh without a shared vertex has no index list.
+    #[test]
+    fn a_hard_edge_keeps_its_vertices_apart() {
+        let __cs = parse(
+            "#usda 1.0\n\
+             def Mesh \"Fold\"\n{\n\
+             point3f[] points = [(0,0,0),(1,0,0),(0,1,0),(0,0,1)]\n\
+             int[] faceVertexCounts = [3,3]\n\
+             int[] faceVertexIndices = [0,1,2,1,0,3]\n}\n",
+        );
+        let reader = __cs.view();
+        let mesh = build_usd_mesh(&reader, &SdfPath::new("/Fold").unwrap()).expect("mesh built");
+        assert_eq!(mesh.count_vertices(), 6);
+        assert!(mesh.indices().is_none());
+        let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap();
+        assert_eq!(normals.as_float3().unwrap()[0], [0.0, 0.0, 1.0]);
+        assert_eq!(normals.as_float3().unwrap()[3], [0.0, 1.0, 0.0]);
+    }
+
+    /// Forty loose triangles and one flat quad share 2 of 126 corners: the index
+    /// list would be larger than the two vertices, so every corner is stored.
+    #[test]
+    fn vertices_are_shared_only_where_it_saves_memory() {
+        let mut points = String::from("(0,0,0),(1,0,0),(1,1,0),(0,1,0)");
+        let mut counts = String::from("4");
+        let mut indices = String::from("0,1,2,3");
+        for triangle in 0..40 {
+            let (z, first) = (triangle + 1, 4 + triangle * 3);
+            points += &format!(",(0,0,{z}),(1,0,{z}),(0,1,{z})");
+            counts += ",3";
+            indices += &format!(",{first},{},{}", first + 1, first + 2);
+        }
+        let __cs = parse(&format!(
+            "#usda 1.0\n(\n    metersPerUnit = 1\n)\ndef Mesh \"Loose\"\n{{\n\
+             point3f[] points = [{points}]\n\
+             int[] faceVertexCounts = [{counts}]\n\
+             int[] faceVertexIndices = [{indices}]\n}}\n"
+        ));
+        let mesh = build_usd_mesh(&__cs.view(), &SdfPath::new("/Loose").unwrap()).unwrap();
+        assert!(mesh.indices().is_none());
+        assert_eq!(mesh.count_vertices(), 126);
+        let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+        assert_eq!(
+            positions.as_float3().unwrap()[..6],
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0]
+            ]
         );
     }
 

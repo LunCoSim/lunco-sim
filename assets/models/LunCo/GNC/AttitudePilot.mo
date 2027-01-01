@@ -8,8 +8,8 @@ model AttitudePilot "Autopilot that turns a hull with four flaps in the air and 
   // that push points sideways. Folding both forward flaps raises less in front, so the nose drops into the stream;
   // folding one side lets that side fall; folding one forward and the opposite aft flap turns the nose sideways.
   //
-  // Where the air is too thin, small nozzles blow cold gas in pulses: nothing else turns a ship there. A pulse starts
-  // when the ship is off by more than a dead band and ends when it turns back; between pulses it drifts. All nozzles
+  // Where the air is too thin, small nozzles blow cold gas in pulses: nothing else turns a ship there. The further the
+  // ship is off, the longer each pulse; inside a dead band it drifts. All nozzles
   // sit on the back and the sides, away from the heat shield. While the main engines burn they steer, by swivelling.
   // A behaviour tree or another program says which of the three is in charge.
   //
@@ -43,6 +43,10 @@ model AttitudePilot "Autopilot that turns a hull with four flaps in the air and 
   parameter Real jet_aft_m = 17 "Aft nozzles behind it (m)";
   parameter Real dead_deg = 0.6 "Error at which a pulse starts (deg)";
   parameter Real lead_s = 4 "Rate counts as this many seconds of error";
+  parameter Real full_deg = 2 "Error from which pulses are as long as they get (deg)";
+  parameter Real period_steps = 30 "Steps from one pulse to the next: 0.5 s; assumed";
+  parameter Real least_pulse = 0.2 "Shortest pulse as a share of that: 0.1 s; assumed";
+  parameter Real most_pulse = 0.7 "Longest pulse as a share of it, so that the feed line fills again; assumed";
   parameter Real step_s(unit = "s") = 1/60 "Step of the autopilot";
   parameter Real least_pa = 50 "Air load from which the flaps steer (Pa)";
   input Real mass_kg = 145000 "(kg)";
@@ -91,6 +95,8 @@ protected
   Real e[3](each start = 0, each fixed = true) "Hull off its attitude about x, y, z (rad)";
   Real w[3](each start = 0, each fixed = true) "Its rate (rad/s)";
   discrete Real i[3](each start = 0, each fixed = true) "What the autopilot has learnt (rad/s2)";
+  discrete Real count(start = -1, fixed = true) "Steps into the period of the jets";
+  discrete Real share[3](each start = 0, each fixed = true) "Of the period for which the jets blow, with the sign of the turn";
   discrete Real blow[3](each start = 0, each fixed = true) "Turn that the jets make now: -1, 0 or 1 about each axis";
   discrete Real ask[3](each start = 0, each fixed = true) "Turning asked for (rad/s2)";
   discrete Real demand[3](each start = 0, each fixed = true) "The same as a fold (deg)";
@@ -108,12 +114,11 @@ algorithm
       // What a fold of 30 deg does now gives the fold that makes the turning asked for.
       demand[k] := max(-30, min(30, 30*ask[k]/room[k]));
     end for;
+    count := if pre(count) >= period_steps - 1 then 0 else pre(count) + 1;
     for k in 1:3 loop
-      // A pulse goes on until the ship turns back by itself.
-      blow[k] := if jets_on < 0.5 or live > 0.5 then 0
-        elseif e[k] + lead_s*w[k] > dead_deg/deg then -1
-        elseif e[k] + lead_s*w[k] < -dead_deg/deg then 1
-        elseif pre(blow[k])*(e[k] + lead_s*w[k]) < -0.1*dead_deg/deg then pre(blow[k]) else 0;
+      // Once a period the autopilot decides how long the next pulse is.
+      share[k] := if count < 0.5 then LunCo.GNC.pulseShare(e[k] + lead_s*w[k], dead_deg/deg, full_deg/deg, least_pulse, most_pulse) else pre(share[k]);
+      blow[k] := if jets_on < 0.5 or live > 0.5 then 0 elseif share[k]*period_steps > count + 0.5 then 1 elseif -share[k]*period_steps > count + 0.5 then -1 else 0;
     end for;
     for k in 1:4 loop
       want[k] := if live > 0 then max(fold_min_deg, min(fold_max_deg, spread_deg - rx[k]*demand[1] + ry[k]*demand[2] - rz[k]*demand[3])) else parked_deg;

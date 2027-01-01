@@ -4242,12 +4242,11 @@ fn refresh_scene_visuals_prepared(world: &mut World, scene_id: AssetId<UsdStageA
     // document refresh does not pass through that lifecycle command.
     let root_set: std::collections::HashSet<_> = roots.iter().copied().collect();
     let stale: Vec<Entity> = {
-        let mut q = world.query::<(Entity, &UsdPrimPath)>();
-        q.iter(world)
-            .filter(|(entity, prim)| {
-                prim.stage_handle.id() == scene_id && !root_set.contains(entity)
-            })
-            .map(|(entity, _)| entity)
+        world
+            .resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
+            .stage_prims(scene_id)
+            .map(|(_, entity)| entity)
+            .filter(|entity| !root_set.contains(entity))
             .collect()
     };
     for entity in stale {
@@ -5179,6 +5178,7 @@ mod tests {
     #[test]
     fn full_refresh_does_not_reinstantiate_detached_stage_camera() {
         let mut world = World::new();
+        world.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         world.init_resource::<Messages<UsdSceneProjectionReset>>();
         let stage = Handle::<UsdStageAsset>::default();
         let root = world

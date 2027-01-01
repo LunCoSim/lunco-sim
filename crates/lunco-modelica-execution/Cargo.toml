@@ -41,6 +41,7 @@ lunco-modelica-solver = { path = "../lunco-modelica-solver" }
 lunco-settings = { path = "../lunco-settings" }
 lunco-time = { path = "../lunco-time" }
 rumoca-compile.workspace = true
+rumoca-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 web-time.workspace = true

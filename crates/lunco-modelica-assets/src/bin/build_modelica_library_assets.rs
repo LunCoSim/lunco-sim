@@ -285,7 +285,7 @@ mod native {
             rayon::current_num_threads()
         );
 
-        // Parse in parallel using one Rumoca session per Rayon worker.
+        // Parse in parallel.
         // `.map(...).collect::<Vec<_>>()` over an *indexed* parallel
         // iterator preserves input order exactly, including the first
         // diagnostic when any source fails admission.
@@ -293,21 +293,17 @@ mod native {
         let parsed: Vec<Result<lunco_modelica_ast::resource_uri::SourceFileSnapshot, String>> =
             mo_entries
                 .par_iter()
-                .map_init(
-                    lunco_modelica_ast::rumoca_adapter::SourceFileParser::default,
-                    |parser, (root, path)| {
-                        let uri = rel_key(root, path);
-                        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                        if n.is_multiple_of(500) || n == total {
-                            eprintln!("  parsed {n} / {total}");
-                        }
-                        let source = fs::read_to_string(path)
-                            .map_err(|error| format!("{uri}: source read failed: {error}"))?;
-                        parser
-                            .parse(uri.clone(), source)
-                            .map_err(|error| format!("{uri}: parse failed: {error}"))
-                    },
-                )
+                .map(|(root, path)| {
+                    let uri = rel_key(root, path);
+                    let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                    if n.is_multiple_of(500) || n == total {
+                        eprintln!("  parsed {n} / {total}");
+                    }
+                    let source = lunco_storage::read_text_file_sync(path)
+                        .map_err(|error| format!("{uri}: source read failed: {error}"))?;
+                    lunco_modelica_ast::rumoca_adapter::parse_source_file(uri.clone(), source)
+                        .map_err(|error| format!("{uri}: parse failed: {error}"))
+                })
                 .collect();
         parsed.into_iter().collect()
     }

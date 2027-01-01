@@ -57,7 +57,7 @@ use lunco_usd_avian_filters::filtered_pairs::SharedTireContact;
 use lunco_usd_bevy_core::live_edit::{UsdLiveEditOwner, UsdLiveEditRegistry};
 use lunco_usd_bevy_scene::{
     UsdPreviewOnly, UsdPrimPath, UsdSceneChangeBatch, UsdSceneGeometryPending, UsdSceneRoot,
-    instance_key, is_preview_only,
+    instance_key, is_preview_only, prim_index::UsdPrimIndex,
 };
 use lunco_usd_bevy_stage::read::{read_authored_bool_strict, read_vec3_f64};
 use lunco_usd_bevy_stage::{
@@ -145,10 +145,10 @@ struct StageJointTopology {
     /// wheel projector uses this composed relationship instead of assuming a
     /// wheel's immediate parent is the vehicle body.
     physical_wheel_bodies: HashMap<String, String>,
-    /// Supported authored joints and their body endpoints. This is a
+    /// Supported authored joints of each body they connect. This is a
     /// composition fact, not an ECS observation: the body entities can be
     /// promoted before the joint observer's deferred command has landed.
-    authored_joints: HashMap<String, (String, String)>,
+    joints_by_body: HashMap<String, Vec<String>>,
     /// The root body of every joint tree that carries a declared vehicle
     /// wheel: the body that no joint of the tree mounts on another body.
     articulation_roots: HashSet<String>,
@@ -332,39 +332,45 @@ impl Default for UsdSimulationProjectionSettings {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct StableUsdSimWork<T> {
-    stage_source: String,
-    prim_path: String,
+struct StableUsdSimWork<'a, T> {
+    stage_source: Arc<str>,
+    prim_path: &'a str,
     item: T,
 }
 
 fn compare_stable_usd_sim_work<T>(
-    left: &StableUsdSimWork<T>,
-    right: &StableUsdSimWork<T>,
+    left: &StableUsdSimWork<'_, T>,
+    right: &StableUsdSimWork<'_, T>,
 ) -> std::cmp::Ordering {
     left.stage_source
         .cmp(&right.stage_source)
-        .then_with(|| left.prim_path.cmp(&right.prim_path))
+        .then_with(|| left.prim_path.cmp(right.prim_path))
 }
 
-fn duplicate_nonpreview_usd_sim_work_keys<T>(
-    candidates: &[StableUsdSimWork<T>],
+/// Runs over every waiting prim on every update while a scene loads, so a key is
+/// only compared; entities are gathered for the keys that repeat.
+fn duplicate_nonpreview_usd_sim_work_keys<'a, T>(
+    candidates: &[StableUsdSimWork<'a, T>],
     mut entity_of: impl FnMut(&T) -> Entity,
     mut is_preview: impl FnMut(Entity) -> bool,
     preview_cache: &mut HashMap<Entity, bool>,
-) -> HashSet<(String, String)> {
-    let mut entities_by_key = HashMap::<(String, String), Vec<Entity>>::new();
+) -> HashSet<(Arc<str>, &'a str)> {
+    let mut first_by_key = bevy::platform::collections::HashMap::with_capacity(candidates.len());
+    let mut entities_by_key = HashMap::<(Arc<str>, &'a str), Vec<Entity>>::new();
     for candidate in candidates {
-        entities_by_key
-            .entry((candidate.stage_source.clone(), candidate.prim_path.clone()))
-            .or_default()
-            .push(entity_of(&candidate.item));
+        let entity = entity_of(&candidate.item);
+        let key = (&*candidate.stage_source, candidate.prim_path);
+        if let Some(first) = first_by_key.get(&key) {
+            entities_by_key
+                .entry((candidate.stage_source.clone(), candidate.prim_path))
+                .or_insert_with(|| vec![*first])
+                .push(entity);
+        } else {
+            first_by_key.insert(key, entity);
+        }
     }
     let mut duplicates = HashSet::new();
     for (key, entities) in entities_by_key {
-        if entities.len() < 2 {
-            continue;
-        }
         let mut nonpreview_count = 0;
         for entity in entities {
             let preview = is_preview(entity);
@@ -384,14 +390,15 @@ fn stable_stage_source(
     stage_id: bevy::asset::AssetId<UsdStageAsset>,
     asset: &UsdStageAsset,
     asset_server: Option<&AssetServer>,
-) -> Result<String, String> {
+) -> Result<Arc<str>, String> {
     let source = match asset.recipe.as_deref() {
-        Some(recipe) if !recipe.root_id.is_empty() => recipe.root_id.clone(),
+        Some(recipe) if !recipe.root_id.is_empty() => Arc::from(recipe.root_id.as_str()),
         Some(_) => return Err("USD stage recipe has an empty root identifier".to_owned()),
         None => asset_server
             .and_then(|server| server.get_path(stage_id))
             .map(|path| path.to_string())
             .filter(|path| !path.is_empty())
+            .map(Arc::from)
             .ok_or_else(|| {
                 "USD stage has neither a recipe root identifier nor an AssetServer source path"
                     .to_owned()
@@ -1256,6 +1263,13 @@ fn any_pending_usd_sim(
     pending.0.has_work() || !topology.refresh_pending.is_empty()
 }
 
+/// The projected entities of a stage, by prim path.
+#[derive(bevy::ecs::system::SystemParam)]
+struct ProjectedPrims<'w, 's> {
+    index: Res<'w, UsdPrimIndex>,
+    transforms: Query<'w, 's, (&'static UsdPrimPath, Option<&'static Transform>)>,
+}
+
 fn process_usd_sim_prims(
     mut commands: Commands,
     // Appearance INTENT, not materials: the wheel split MOVES the `PbrLook` /
@@ -1282,7 +1296,7 @@ fn process_usd_sim_prims(
         ResMut<PendingUsdSimPrimWork>,
         Res<UsdSimulationProjectionSettings>,
     ),
-    all_prims: Query<(Entity, &UsdPrimPath, Option<&Transform>)>,
+    all_prims: ProjectedPrims,
     grid_components: Query<&Grid>,
     q_spatial: Query<(Option<&CellCoord>, &Transform)>,
     q_child_of: Query<&ChildOf>,
@@ -1345,6 +1359,7 @@ fn process_usd_sim_prims(
         entities.dedup();
         let mut candidates = Vec::new();
         let mut unidentified_prims = Vec::new();
+        let mut stage_sources = bevy::platform::collections::HashMap::new();
         for entity in entities {
             let Ok(item) = query.get(entity) else {
                 continue;
@@ -1354,16 +1369,18 @@ fn process_usd_sim_prims(
                 pending.0.queue(entity);
                 continue;
             };
-            let stage_source = stable_stage_source(stage_id, stage_asset, asset_server.as_deref());
+            let stage_source = stage_sources.entry(stage_id).or_insert_with(|| {
+                stable_stage_source(stage_id, stage_asset, asset_server.as_deref())
+            });
             match stage_source {
                 Ok(stage_source) => candidates.push(StableUsdSimWork {
-                    stage_source,
-                    prim_path: item.1.path.clone(),
+                    stage_source: stage_source.clone(),
+                    prim_path: &item.1.path,
                     item,
                 }),
                 Err(error) => {
                     pending.0.queue(entity);
-                    unidentified_prims.push((item.1.path.clone(), error));
+                    unidentified_prims.push((item.1.path.clone(), error.clone()));
                 }
             }
         }
@@ -1395,7 +1412,7 @@ fn process_usd_sim_prims(
         );
         if !duplicate_keys.is_empty() {
             for candidate in &candidates {
-                let key = (candidate.stage_source.clone(), candidate.prim_path.clone());
+                let key = (candidate.stage_source.clone(), candidate.prim_path);
                 if duplicate_keys.contains(&key)
                     && !preview_cache
                         .get(&candidate.item.0)
@@ -1428,7 +1445,7 @@ fn process_usd_sim_prims(
                 );
             }
             candidates.retain(|candidate| {
-                let key = (candidate.stage_source.clone(), candidate.prim_path.clone());
+                let key = (candidate.stage_source.clone(), candidate.prim_path);
                 !duplicate_keys.contains(&key)
                     || preview_cache
                         .get(&candidate.item.0)
@@ -1536,7 +1553,7 @@ fn process_usd_sim_prims(
                 runtime_faults.raise(
                     "usd-sim-duplicate-stage-identity",
                     None,
-                    source.clone(),
+                    source.to_string(),
                     message.clone(),
                 );
                 push_usd_sim_diagnostic(
@@ -2066,9 +2083,15 @@ fn collect_joint_scan_read(
             body0,
             body1
         );
-        topology
-            .authored_joints
-            .insert(path.as_str().to_string(), (body0.clone(), body1.clone()));
+        for body in [&body0, &body1] {
+            if !body.is_empty() {
+                topology
+                    .joints_by_body
+                    .entry(body.clone())
+                    .or_default()
+                    .push(path.as_str().to_owned());
+            }
+        }
         if is_physical_wheel_joint && !body0.is_empty() {
             topology.physical_wheel_bodies.insert(body1, body0);
         }
@@ -2243,7 +2266,7 @@ fn process_usd_sim_prim_read(
     shader_bound: bool,
     mounted_visual: Option<Entity>,
     topology: &StageJointTopology,
-    all_prims: &Query<(Entity, &UsdPrimPath, Option<&Transform>)>,
+    all_prims: &ProjectedPrims,
     q_child_of: &Query<&ChildOf>,
     q_preview_only: &Query<(), With<UsdPreviewOnly>>,
     stage_source: &str,
@@ -2988,12 +3011,10 @@ fn process_usd_sim_prim_read(
                 q_preview_only,
             ) else {
                 let count = all_prims
+                    .index
+                    .in_stage(prim_path.stage_handle.id(), path.as_str())
                     .iter()
-                    .filter(|(candidate, prim, _)| {
-                        prim.stage_handle.id() == prim_path.stage_handle.id()
-                            && prim.path == path.as_str()
-                            && !is_preview_only(*candidate, q_child_of, q_preview_only)
-                    })
+                    .filter(|candidate| !is_preview_only(**candidate, q_child_of, q_preview_only))
                     .count();
                 let detail = format!(
                     "expected one live wheel render root `{path}` in `{stage_source}`, found {count}; check the asset hierarchy for missing or duplicate prim projections"
@@ -3523,22 +3544,15 @@ fn net_override_markers(replicate: Option<bool>, authority: Option<&str>) -> (bo
 /// Entity identity is supplied by USD instantiation; ownership is never
 /// inferred from a prim name or from an incidental Bevy parent.
 fn usd_entity_for_path(
-    all_prims: &Query<(Entity, &UsdPrimPath, Option<&Transform>)>,
+    all_prims: &ProjectedPrims,
     stage: bevy::asset::AssetId<UsdStageAsset>,
     path: &str,
     q_child_of: &Query<&ChildOf>,
     q_preview_only: &Query<(), With<UsdPreviewOnly>>,
 ) -> Option<Entity> {
-    let mut matches = all_prims
-        .iter()
-        .filter(|(entity, prim, _)| {
-            prim.stage_handle.id() == stage
-                && prim.path == path
-                && !is_preview_only(*entity, q_child_of, q_preview_only)
-        })
-        .map(|(entity, _, _)| entity);
-    let entity = matches.next()?;
-    matches.next().is_none().then_some(entity)
+    all_prims.index.only_in_stage(stage, path, |entity| {
+        !is_preview_only(*entity, q_child_of, q_preview_only)
+    })
 }
 
 /// Resolve the nearest authored rigid body above a raycast wheel. The wheel
@@ -3566,7 +3580,7 @@ fn wheel_body_mount(
     wheel_path: &SdfPath,
     physical_body_path: Option<&str>,
     stage: bevy::asset::AssetId<UsdStageAsset>,
-    all_prims: &Query<(Entity, &UsdPrimPath, Option<&Transform>)>,
+    all_prims: &ProjectedPrims,
     q_child_of: &Query<&ChildOf>,
     q_preview_only: &Query<(), With<UsdPreviewOnly>>,
 ) -> Option<lunco_mobility::WheelBodyMount> {
@@ -3595,7 +3609,7 @@ fn raycast_mass_contribution_from_usd(
     prim: &SdfPath,
     stage_id: bevy::asset::AssetId<UsdStageAsset>,
     stage_source: &str,
-    all_prims: &Query<(Entity, &UsdPrimPath, Option<&Transform>)>,
+    all_prims: &ProjectedPrims,
     q_child_of: &Query<&ChildOf>,
     q_preview_only: &Query<(), With<UsdPreviewOnly>>,
 ) -> Result<Option<lunco_mobility::RaycastMassContribution>, String> {
@@ -4083,14 +4097,17 @@ fn physical_suspension_visuals(
     wheel_path: &UsdPrimPath,
     wheel_entity: Entity,
     wheel_tf: Transform,
-    all_prims: &Query<(Entity, &UsdPrimPath, Option<&Transform>)>,
+    all_prims: &ProjectedPrims,
     q_child_of: &Query<&ChildOf>,
 ) -> Vec<(Entity, Transform)> {
     let mut visuals = Vec::new();
-    for (child, child_path, maybe_child_tf) in all_prims.iter() {
-        if child == wheel_entity || child_path.stage_handle != wheel_path.stage_handle {
+    let below_wheel = all_prims
+        .index
+        .in_subtree(wheel_path.stage_handle.id(), &wheel_path.path);
+    for child in below_wheel {
+        let Ok((child_path, maybe_child_tf)) = all_prims.transforms.get(child) else {
             continue;
-        }
+        };
         let Ok(child_of) = q_child_of.get(child) else {
             continue;
         };
@@ -5028,13 +5045,13 @@ mod pending_sim_work_tests {
         let lower_entity = Entity::from_bits(2);
         let higher_entity = Entity::from_bits(900);
         let first_stage = StableUsdSimWork {
-            stage_source: "twin://a/scene.usda".to_owned(),
-            prim_path: "/World/Rover".to_owned(),
+            stage_source: "twin://a/scene.usda".into(),
+            prim_path: "/World/Rover",
             item: (higher_entity, "first"),
         };
         let second_stage = StableUsdSimWork {
-            stage_source: "twin://b/scene.usda".to_owned(),
-            prim_path: "/World/Rover".to_owned(),
+            stage_source: "twin://b/scene.usda".into(),
+            prim_path: "/World/Rover",
             item: (lower_entity, "second"),
         };
 
@@ -5060,8 +5077,8 @@ mod pending_sim_work_tests {
         let candidates = [1, 2]
             .into_iter()
             .map(|raw| StableUsdSimWork {
-                stage_source: "twin://mission/scene.usda".to_owned(),
-                prim_path: "/World/Rover".to_owned(),
+                stage_source: "twin://mission/scene.usda".into(),
+                prim_path: "/World/Rover",
                 item: Entity::from_bits(raw),
             })
             .collect::<Vec<_>>();
@@ -5073,10 +5090,7 @@ mod pending_sim_work_tests {
                 |_| false,
                 &mut HashMap::new(),
             ),
-            HashSet::from([(
-                "twin://mission/scene.usda".to_owned(),
-                "/World/Rover".to_owned(),
-            )])
+            HashSet::from([("twin://mission/scene.usda".into(), "/World/Rover",)])
         );
     }
 
@@ -5087,8 +5101,8 @@ mod pending_sim_work_tests {
         let candidates = [live, preview]
             .into_iter()
             .map(|entity| StableUsdSimWork {
-                stage_source: "twin://mission/scene.usda".to_owned(),
-                prim_path: "/World/Rover".to_owned(),
+                stage_source: "twin://mission/scene.usda".into(),
+                prim_path: "/World/Rover",
                 item: entity,
             })
             .collect::<Vec<_>>();
@@ -5112,13 +5126,13 @@ mod pending_sim_work_tests {
         let first_entity = Entity::from_bits(2);
         let second_entity = Entity::from_bits(900);
         let first_instance = StableUsdSimWork {
-            stage_source: "twin://mission/scene.usda".to_owned(),
-            prim_path: "/World/Instances/A/Rover".to_owned(),
+            stage_source: "twin://mission/scene.usda".into(),
+            prim_path: "/World/Instances/A/Rover",
             item: (first_entity, "first"),
         };
         let second_instance = StableUsdSimWork {
-            stage_source: "twin://mission/scene.usda".to_owned(),
-            prim_path: "/World/Instances/B/Rover".to_owned(),
+            stage_source: "twin://mission/scene.usda".into(),
+            prim_path: "/World/Instances/B/Rover",
             item: (second_entity, "second"),
         };
 
@@ -5143,8 +5157,8 @@ mod pending_sim_work_tests {
         ]
         .into_iter()
         .map(|(entity, prim_path)| StableUsdSimWork {
-            stage_source: "twin://mission/scene.usda".to_owned(),
-            prim_path: prim_path.to_owned(),
+            stage_source: "twin://mission/scene.usda".into(),
+            prim_path,
             item: entity,
         })
         .collect::<Vec<_>>();
@@ -5409,7 +5423,8 @@ mod pending_sim_work_tests {
 /// relationships are resolved in the same stage/instance scope as the bodies.
 fn resolve_differential_coupling(
     q_pending: Query<(Entity, &UsdPrimPath, &PendingDifferential)>,
-    q_bodies: Query<(Entity, &UsdPrimPath), Or<(With<Position>, With<RevoluteJoint>)>>,
+    prims: Res<UsdPrimIndex>,
+    q_bodies: Query<(), Or<(With<Position>, With<RevoluteJoint>)>>,
     q_provenance: Query<&lunco_core::Provenance>,
     q_gid: Query<&lunco_core::GlobalEntityId>,
     q_instance_root: Query<(), With<UsdInstanceRoot>>,
@@ -5418,14 +5433,15 @@ fn resolve_differential_coupling(
     for (joint, joint_path, pending) in q_pending.iter() {
         let joint_root = instance_key(joint, &q_provenance, &q_gid, &q_instance_root);
         let find = |target: &str| {
-            q_bodies
+            prims
+                .in_stage(joint_path.stage_handle.id(), target)
                 .iter()
-                .find(|(e, p)| {
-                    p.path == target
-                        && p.stage_handle == joint_path.stage_handle
-                        && instance_key(*e, &q_provenance, &q_gid, &q_instance_root) == joint_root
+                .copied()
+                .find(|entity| {
+                    q_bodies.contains(*entity)
+                        && instance_key(*entity, &q_provenance, &q_gid, &q_instance_root)
+                            == joint_root
                 })
-                .map(|(e, _)| e)
         };
         let (Some(chassis), Some(rocker_a), Some(rocker_b), Some(hinge_a), Some(hinge_b)) = (
             find(&pending.chassis),
@@ -5494,9 +5510,8 @@ fn activate_dynamic_bodies(
     >,
     q_pending_joints: Query<(Entity, &UsdPrimPath, &PendingUsdJoint), With<PendingUsdJoint>>,
     q_pending_admissions: Query<&PendingJointAdmission>,
+    prims: Res<UsdPrimIndex>,
     q_joint_states: Query<(
-        Entity,
-        &UsdPrimPath,
         Option<&PendingUsdJoint>,
         Option<&PendingJointAdmission>,
         Has<RevoluteJoint>,
@@ -5534,7 +5549,7 @@ fn activate_dynamic_bodies(
     let mut unidentified_bodies = Vec::new();
     let mut stage_ids_by_source = HashMap::new();
     let mut duplicate_stage_sources = Vec::new();
-    let mut admitted_identities = HashMap::<(String, String), Vec<Entity>>::new();
+    let mut admitted_identities = HashMap::<(Arc<str>, &str), Vec<Entity>>::new();
     for (entity, path) in q_admitted_bodies
         .iter()
         .filter(|(entity, ..)| !is_preview_only(*entity, &q_child_of, &q_preview_only))
@@ -5558,7 +5573,7 @@ fn activate_dynamic_bodies(
             duplicate_stage_sources.push(stage_source.clone());
         }
         admitted_identities
-            .entry((stage_source, path.path.clone()))
+            .entry((stage_source, path.path.as_str()))
             .or_default()
             .push(entity);
     }
@@ -5596,7 +5611,7 @@ fn activate_dynamic_bodies(
         }
         pending_bodies.push(StableUsdSimWork {
             stage_source,
-            prim_path: path.path.clone(),
+            prim_path: &path.path,
             item: (
                 entity,
                 body,
@@ -5627,7 +5642,7 @@ fn activate_dynamic_bodies(
         runtime_faults.raise(
             "usd-dynamic-admission-duplicate-stage",
             None,
-            stage_source.clone(),
+            stage_source.to_string(),
             format!(
                 "multiple loaded USD stages share stable root identifier `{stage_source}`; dynamic body admission requires unique stage sources"
             ),
@@ -5646,7 +5661,7 @@ fn activate_dynamic_bodies(
             .filter_map(|(identity, bodies)| (bodies.len() > 1).then_some(identity.clone())),
     );
     for candidate in &pending_bodies {
-        let identity = (candidate.stage_source.clone(), candidate.prim_path.clone());
+        let identity = (candidate.stage_source.clone(), candidate.prim_path);
         if admitted_identities.contains_key(&identity) {
             duplicate_paths.insert(identity);
         }
@@ -5672,6 +5687,24 @@ fn activate_dynamic_bodies(
     let body_admission_held = physics_holds
         .as_deref()
         .is_some_and(|holds| holds.holds(lunco_physics::PhysicsHolds::BODY_ADMISSION));
+    // What still waits for a constraint, gathered once for all waiting bodies.
+    let jointed_paths: HashSet<_> = q_pending_joints
+        .iter()
+        .filter(|(joint, ..)| !is_preview_only(*joint, &q_child_of, &q_preview_only))
+        .flat_map(|(_, joint, pending)| {
+            [&pending.body0_path, &pending.body1_path]
+                .map(|body| (joint.stage_handle.id(), body.as_str()))
+        })
+        .collect();
+    let admitting_bodies: HashSet<Entity> = q_pending_admissions
+        .iter()
+        .flat_map(|pending| [pending.body0, pending.body1])
+        .collect();
+    let differential_stages: HashSet<_> = q_pending_diffs
+        .iter()
+        .filter(|(entity, _)| !is_preview_only(*entity, &q_child_of, &q_preview_only))
+        .map(|(_, path)| path.stage_handle.id())
+        .collect();
     for candidate in pending_bodies {
         let (
             entity,
@@ -5683,26 +5716,16 @@ fn activate_dynamic_bodies(
             physics_state_pending,
         ) = candidate.item;
         let has_pending_joint =
-            q_pending_joints
-                .iter()
-                .any(|(joint_entity, joint_path, pending)| {
-                    !is_preview_only(joint_entity, &q_child_of, &q_preview_only)
-                        && joint_path.stage_handle == path.stage_handle
-                        && (pending.body0_path == path.path || pending.body1_path == path.path)
-                });
-        let has_pending_admission = q_pending_admissions
-            .iter()
-            .any(|pending| pending.body0 == entity || pending.body1 == entity);
+            jointed_paths.contains(&(path.stage_handle.id(), path.path.as_str()));
+        let has_pending_admission = admitting_bodies.contains(&entity);
         let has_unready_authored_joint = topology_index
             .get(path.stage_handle.id())
             .and_then(|topology| {
                 topology
-                    .authored_joints
+                    .joints_by_body
+                    .get(&path.path)?
                     .iter()
-                    .find_map(|(joint_path, (body0, body1))| {
-                        if body0 != &path.path && body1 != &path.path {
-                            return None;
-                        }
+                    .find_map(|joint_path| {
                         if q_detached
                             .get(entity)
                             .ok()
@@ -5715,19 +5738,15 @@ fn activate_dynamic_bodies(
                             // released body at Kinematic forever.
                             return None;
                         }
-                        let joint_ready = q_joint_states
+                        // Preview descendants can share a composed path with the live
+                        // stage, but their joints are not part of its physics graph.
+                        let joint_ready = prims
+                            .in_stage(path.stage_handle.id(), joint_path)
                             .iter()
-                            .find(|(joint_entity, joint, ..)| {
-                                // Preview descendants can share a composed path with the live
-                                // stage, but their joints are not part of its physics graph.
-                                !is_preview_only(*joint_entity, &q_child_of, &q_preview_only)
-                                    && joint.stage_handle == path.stage_handle
-                                    && joint.path == *joint_path
-                            })
+                            .find(|joint| !is_preview_only(**joint, &q_child_of, &q_preview_only))
+                            .and_then(|joint| q_joint_states.get(*joint).ok())
                             .is_some_and(
                                 |(
-                                    _,
-                                    _,
                                     pending_usd,
                                     pending_native,
                                     revolute,
@@ -5745,10 +5764,7 @@ fn activate_dynamic_bodies(
                     })
             })
             .is_some();
-        let has_pending_diff = q_pending_diffs.iter().any(|(entity, diff_path)| {
-            !is_preview_only(entity, &q_child_of, &q_preview_only)
-                && diff_path.stage_handle == path.stage_handle
-        });
+        let has_pending_diff = differential_stages.contains(&path.stage_handle.id());
         let constraints_pending = has_pending_joint
             || has_pending_admission
             || has_unready_authored_joint
@@ -5950,8 +5966,8 @@ def Xform "Invalid" (prepend apiSchemas = ["PhysxVehicleContextAPI", "LunCoProgr
 
     const WHEEL_STAGE: &str = r#"#usda 1.0
 def Xform "Rover" {
-    def Xform "Chassis" {}
-    def Xform "Wheel" (prepend apiSchemas = ["PhysxVehicleWheelAPI"]) {}
+    def Xform "Chassis" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {}
+    def Xform "Wheel" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysxVehicleWheelAPI"]) {}
     def PhysicsRevoluteJoint "WheelJoint" {
         rel physics:body0 = </Rover/Chassis>
         rel physics:body1 = </Rover/Wheel>
@@ -6048,10 +6064,13 @@ def Xform "Antenna" {
             Some(&7),
             "the standard index is read from the attachment, not copied onto the wheel"
         );
-        assert!(
-            topology.authored_joints.contains_key("/Rover/WheelJoint"),
-            "wheel hinges participate in the shared authored-joint admission contract"
-        );
+        for body in ["/Rover/Chassis", "/Rover/Wheel"] {
+            assert_eq!(
+                topology.joints_by_body.get(body),
+                Some(&vec!["/Rover/WheelJoint".to_string()]),
+                "a wheel hinge holds the admission of both bodies it connects"
+            );
+        }
         assert_eq!(topology.canonical_generation, Some(stage.generation()));
 
         // New ECS prims do not change composed topology. Keep the cached scan
@@ -6156,6 +6175,7 @@ mod dynamic_activation_tests {
         app.insert_resource(Assets::<UsdStageAsset>::default())
             .init_resource::<GroundColliderPending>()
             .init_resource::<JointTopologyIndex>()
+            .init_resource::<UsdPrimIndex>()
             .init_resource::<lunco_physics::PhysicsHolds>()
             .init_resource::<lunco_cosim_core::BindingEpochDirty>()
             .init_resource::<lunco_core::RuntimeFaults>()
@@ -6358,10 +6378,11 @@ mod dynamic_activation_tests {
             .id();
 
         let mut topology = StageJointTopology::default();
-        topology.authored_joints.insert(
-            "/Rover/Joint".into(),
-            ("/Rover/Chassis".into(), "/Rover/Link".into()),
-        );
+        for body in ["/Rover/Chassis", "/Rover/Link"] {
+            topology
+                .joints_by_body
+                .insert(body.into(), vec!["/Rover/Joint".into()]);
+        }
         app.world_mut()
             .resource_mut::<JointTopologyIndex>()
             .by_stage

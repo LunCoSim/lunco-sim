@@ -86,3 +86,26 @@ of surface operations. At high time rates, full dynamics cannot keep up.
 - **The choice must not depend on measured CPU load, camera or focus of one computer.**
   The simulation must have the same bits everywhere, so a choice that changes state is an
   ordered, recorded input.
+
+**Works now, for a Modelica program** ([`program_models.rs`](../../crates/lunco-usd-sim-cosim/src/program_models.rs)):
+
+- A program prim with `LunCoProgramModelsAPI` lists its other models as child prims with
+  `LunCoProgramModelAPI`, and names the shared state in `lunco:programModels:sharedState`.
+  The program's own source is the model that starts, and the one a rebuild returns to.
+- All models have the same inputs, every output the scene declares and the shared state.
+  An authored parameter reaches each model that has a parameter of that name.
+- Each model declares the shared state as continuous states with a `start` that is not
+  `fixed = true`: a fixed start is an equation and would win over the passed value.
+- The other models are compiled and checked while the program runs. One that does not fit
+  is refused when it is selected.
+- `SelectProgramModel` changes the model after the current tick. The shared clock stands
+  until the new model has started from the shared state at the same clock reading. The old
+  model stays until then and goes on after a refusal.
+- With `pin` the choice is a person's: it does not wait for the minimum time and holds until
+  `UnpinProgramModel`.
+- In a shared session the host decides. A client's command goes to the host, and each
+  client changes the model of its own copy when the host reports the change.
+- The events are `PROGRAM_MODEL_CHANGED` and `PROGRAM_MODEL_REFUSED`; the query
+  `ProgramModels` reads the names, the running model and the pin.
+
+`BatteryUnit` and `BatteryUnitCharge` in `LunCo.Electrical` are such a pair.

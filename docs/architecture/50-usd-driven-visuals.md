@@ -129,13 +129,24 @@ rejected with the missing bodies' names otherwise. The joints follow the bodies:
 they leave the solver when the bodies do and return with them. A static body that
 a joint is anchored to keeps its own state.
 
+`SetSceneParticipation` is also the way to put a rigid body anywhere. It takes out
+the bodies with `active: false`, writes the poses, and then lets in the bodies with
+`active: true`. A body that is out of physics has no contacts, joints or islands, so
+its pose has no distance limit, and it comes back at rest. Give the pose together with
+`active: false`, or later together with `active: true`. The world bounds still apply.
+A body that stays in physics moves at most 500 m in one command, like `MoveEntity`.
+A static body (`physics:rigidBodyEnabled = false`) can be posed too. It stays static:
+`active: true` does not make it a moving body.
+
 Opening a physical door is a runtime action.
 Read its authored initial state, limits, travel, or hinge configuration from
 USD; keep the current open/closed state in the scenario or actuator owner.
 Use joint input ports for continuously simulated hinges and sliders.
 For discrete placement of an already admitted object, `TransformEntity`
 with interactive intent uses the same active-frame pose and BigSpace/Avian
-bridge as the editor, without journaling a USD opinion. Both intents share
+bridge as the editor, without journaling a USD opinion. The window draws the
+movement between two poses, in step with the rigid bodies; `cut: true` makes a
+jump instead, for a camera cut or a teleport. Both intents share
 one validated f64 parent-local pose; a rejected pose never reaches the journal. The fixed bridge
 updates physical descendant poses from their changed hierarchy; it does not
 recreate their colliders. Use `SetColliderEnabled` only for an existing native
@@ -453,9 +464,11 @@ Invalid source ids reject rather than selecting another mount.
 
 Complete pose transitions use the same native validation and storage mechanism
 as interactive `TransformEntity`. A compound `SetSceneParticipation` can include
-independent pose targets, colliders, bodies, and views; duplicate or
-ancestor/descendant pose targets are rejected because their active-frame
-destinations would otherwise depend on application order. Validate all
+pose targets, colliders, bodies, and views. Poses are applied from the top of the
+hierarchy down, whatever their order in the list, so a part below another target
+lands on the new pose of that target. A pose with `local: true` is relative to the
+parent as it is after the command. Duplicate targets are rejected, and so is a rigid
+body below a moved rigid body: the upper one carries the lower one. Validate all
 destinations before any owner changes. For authored policy, `world_pose(id)`
 returns position and rotation from one authoritative active-frame sample.
 
@@ -526,12 +539,11 @@ wheel/terrain remains stable across landing. The terrain shader paints the
 footprint on its own fragments, so width edges and the centreline follow LOD,
 geomorph and elevation without height-fitting vertices or per-history terrain
 samples. Non-DEM static supports use solved contact-plane triangle strips,
-split into meshes of 256 contact points; each chunk begins at the previous
-chunk's last point. Point ids are contiguous per lane and never reused, and
-only the newest point moves in place, so a chunk is identified by its width,
-first and last ids and its newest point. Recorded chunks are compared in
-constant time and never rebuilt: per-update ribbon work is one chunk whatever
-the retained history. Terrain tracks never acquire an independent mesh. Neither product edits USD,
+split into meshes of 256 recorded contact points; each chunk begins at the
+previous chunk's last point. Point ids are contiguous per lane and a recorded
+point never changes, so a chunk is rebuilt only when a point is recorded in it.
+One rectangle mesh that all wheels share covers the stretch from the last
+recorded point to the wheel: a rolling wheel changes a pose and no mesh. Terrain tracks never acquire an independent mesh. Neither product edits USD,
 alters physics, or models terrain deformation.
 
 The annotation owner indexes exact retained segments in a fixed DEM-local grid.
@@ -678,6 +690,40 @@ Refused, with prim, file and remedy, as `render-shader-stage`: a shader on `outp
 `@fragment` or without `light_along`, a shader with `light_along` on `outputs:surface`, and a shader on
 `outputs:surface` that reads the scene's depth. The rule is `validate_shader_stage` in
 `lunco-materials`. Test: `volume_contract`.
+
+**A grid for the costly part.** A march asks for the medium at many points of every pixel. A volume
+shader whose medium takes long to work out lets the engine keep it: it declares a size and a function,
+
+```wgsl
+//!@grid 160 48 160
+fn grid_point(at: vec3<f32>, m: Material) -> vec4<f32>
+```
+
+and reads the result in `light_along` from `texture_3d<f32>` at binding 29 with the sampler at 11. `at`
+goes from 0 to 1 along each axis, and the shader alone decides which place of the medium it is. A
+compute pass (`volume_grid.rs`) fills the grid when the parameters of the material change, and only for a
+volume that a camera sees. So the cost follows the simulation steps and not the pixels. Each side has at most 256
+texels. A grid softens what is finer than two of its texels: keep the exact outline in `light_along`, as
+`smoke.wesl` does, and store only the pattern. `WEBGL2` has no compute shaders; there the shader calls
+its function at each point. An error in `grid_point` rejects the look like any other shader error.
+
+### Shader functions from Modelica
+
+A shader is WESL. A part of it can come from a Modelica model, which Rumoca turns into WGSL:
+`cargo run -p lunco-modelica-solver --example gen_shader_functions` writes the modules in
+`assets/shaders/modelica/`, and with `-- --check` it fails if one is not what its model gives.
+`-- <package folder> <class> <file.wesl>` writes one module, for a Twin for example. The module has a struct
+`Inputs`, a struct `Outputs` and `fn evaluate(inputs: Inputs) -> Outputs`.
+
+The model holds equations between Real scalars: no state, event, clock, table or implicit equation. It is refused by
+name otherwise. The generated function works out every branch. It has not been timed against the same
+formula written by hand; what keeps it cheap is where it is called, which is why `smoke.wesl` calls it for its grid.
+`LunCo.Effects.latticeNoise` is a noise whose random values are whole numbers below 2^24, so each graphics card
+finds the same ones in single precision.
+
+The cloud of `smoke.wesl` has its lumps from `smoke_field.wesl` or, with `inputs:modelica_lumps = 1`, from
+`LunCo.Effects.CloudLumps`. The input can change while the scene runs, with `SetObjectProperty` too; the property
+`shader` of that command changes the whole shader.
 
 ### See-through surfaces
 
@@ -1036,6 +1082,23 @@ casting, and `material:binding` is not the place to say so.
 > Reach for a vendor name before minting one. This repo consumes NVIDIA's
 > `PhysxRigidBodyAPI` and `PhysxPhysicsGearJoint`; rover motion remains an authored
 > program over generic joints and ports rather than a vendor vehicle mode.
+
+## Parts drawn together — `lunco:draw:merge`
+
+The renderer [draws parts together](render-decoupling.md#parts-that-are-drawn-together)
+when they do not move against each other. That needs no authoring. `LunCoDrawAPI`
+overrides it for a prim and everything below it; the nearest choice applies:
+
+| `lunco:draw:merge` | Effect |
+|---|---|
+| `auto` (default) | the parts join after they have been still for a while |
+| `together` | the parts join without waiting |
+| `never` | every part is drawn by itself |
+
+The choice changes the speed of drawing, never the picture or the simulation. It
+cannot join parts of different bodies or parts with see-through, textured or
+shader-driven looks. The linter reports another value (`draw-merge-unknown`) and a
+value without the schema (`draw-merge-without-schema`). Test: `draw_merge_lint`.
 
 ## Unlit is a USD-authored geometry intent
 

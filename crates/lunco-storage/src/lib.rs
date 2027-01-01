@@ -617,9 +617,19 @@ pub fn read_file_sync(path: &Path) -> StorageResult<Vec<u8>> {
     WebStorage::new().read_sync(&StorageHandle::File(path.to_path_buf()))
 }
 
+/// The text of a UTF-8 file. A leading byte-order mark only names the encoding,
+/// and parsers refuse it as content, so the text starts after it.
+pub fn decode_text(bytes: Vec<u8>) -> Result<String, std::string::FromUtf8Error> {
+    let mut text = String::from_utf8(bytes)?;
+    if text.starts_with('\u{feff}') {
+        text.drain(..'\u{feff}'.len_utf8());
+    }
+    Ok(text)
+}
+
 /// Read UTF-8 text from a file through the [`Storage`] API.
 pub fn read_text_file_sync(path: &Path) -> StorageResult<String> {
-    String::from_utf8(read_file_sync(path)?).map_err(|error| {
+    decode_text(read_file_sync(path)?).map_err(|error| {
         StorageError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, error))
     })
 }
@@ -1015,5 +1025,16 @@ pub(crate) fn system_time_nanos(time: std::time::SystemTime) -> i128 {
     match time.duration_since(std::time::UNIX_EPOCH) {
         Ok(duration) => duration.as_nanos() as i128,
         Err(error) => -(error.duration().as_nanos() as i128),
+    }
+}
+
+#[cfg(test)]
+mod text_tests {
+    #[test]
+    fn only_a_leading_byte_order_mark_is_dropped() {
+        let decode = |text: &str| super::decode_text(text.as_bytes().to_vec()).unwrap();
+        assert_eq!(decode("\u{feff}model M end M;"), "model M end M;");
+        assert_eq!(decode("model \u{feff} M"), "model \u{feff} M");
+        assert!(super::decode_text(vec![0xff, 0xfe]).is_err());
     }
 }

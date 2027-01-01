@@ -393,7 +393,17 @@ fn describe(cause: CrashCause) -> String {
     }
 }
 
-/// Hold crashed bodies at rest and arrest bodies whose contact crashes this step.
+/// Hold crashed bodies at rest.
+fn hold_crashed_bodies(
+    mut bodies: Query<(&mut LinearVelocity, &mut AngularVelocity), With<Crashed>>,
+) {
+    for (mut velocity, mut spin) in &mut bodies {
+        velocity.0 = Vec3::ZERO;
+        spin.0 = Vec3::ZERO;
+    }
+}
+
+/// Arrest bodies whose contact crashes this step.
 ///
 /// The contact graph is left as measured, so observers still read the impact;
 /// only the solver's copy of the arrested contacts changes.
@@ -411,12 +421,6 @@ fn arrest_crashes(
     mut bodies: Query<BodyItem>,
     mut commands: Commands,
 ) {
-    for (_, _, mut velocity, mut spin, _, _, _, _, crashed) in &mut bodies {
-        if crashed {
-            velocity.0 = Vec3::ZERO;
-            spin.0 = Vec3::ZERO;
-        }
-    }
     decided.arrested.clear();
     decided.internal.clear();
     // A reported internal pair is reported again only after it has separated.
@@ -467,6 +471,15 @@ fn arrest_crashes(
         }
         impacts.extend(deepest);
     }
+    // Every body at rest on the ground closes a little in each step. Leave out what would
+    // break no rule even with unlimited mass, before any mass or joint is looked at.
+    impacts.retain(|impact| {
+        let sides = [impact.pair.0, impact.pair.1];
+        sides.into_iter().flatten().any(|body| {
+            let limit = nearest(body, &limits, &parents);
+            judge_impact(impact.closing_speed, f32::INFINITY, limit, &settings).is_some()
+        })
+    });
     if impacts.is_empty() {
         return;
     }
@@ -825,7 +838,8 @@ impl Plugin for StructuralLimitsPlugin {
             .register_type::<Crashed>()
             .add_systems(
                 PhysicsSchedule,
-                arrest_crashes
+                (hold_crashed_bodies, arrest_crashes)
+                    .chain()
                     .run_if(resource_exists::<ContactGraph>)
                     .run_if(|judges: Res<JudgesStructure>| judges.0)
                     .in_set(avian3d::collision::narrow_phase::NarrowPhaseSystems::Last),

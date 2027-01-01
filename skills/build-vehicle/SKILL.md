@@ -191,7 +191,8 @@ their look in the tire part: a tire that grips differently should look different
 | Wheel refused | The named attributes; which of the three arcs is missing |
 | Tips at launch | Centre of mass height against grip. Fix mass, not the solver or the tilt limit |
 | Body and labels jitter together | A transform error, not physics; inspect composed transforms |
-| Raycast wheel rests on its own chassis | `wheel_contacts` in `QueryPhysicsState`: hit, owner, origin, distance |
+| One wheel's load or spring travel, in a wire or every tick | Its ports `wheel_load` and `suspension_compression`; they cost a fraction of the query below |
+| Raycast wheel rests on its own chassis | `wheel_contacts` in `QueryPhysicsState` (`fields: ["wheel_contacts"]` every tick): hit, owner, origin, distance |
 | Moves, but slower than expected | On the Moon grip limits speed well below the drivetrain's cap |
 | Raw `SetPorts` does nothing | It needs possession |
 | Component edit not visible | Document and preview generations. Do not restart or respawn as a refresh |

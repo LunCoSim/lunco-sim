@@ -626,8 +626,8 @@ pub fn build_headless_app() -> std::io::Result<App> {
 pub fn install_dataset_provisioning(app: &mut App) {
     use lunco_scripting_rhai_world::policy::ScriptedPolicyRegistry;
     app.add_plugins(lunco_assets::datasets::DatasetProvisioningPlugin::default());
-    // The application's scripted plan and download-prepare policies decide
-    // what a request fetches; bind them whenever the policy set changes.
+    // The application's scripted policies decide what starts by itself and what a
+    // request fetches; bind them whenever the policy set changes.
     #[cfg(not(target_arch = "wasm32"))]
     app.add_systems(
         Update,
@@ -647,6 +647,7 @@ fn bind_dataset_plan_policy(
     policy.set(
         policies.application_hook_handle(lunco_assets::datasets::DATASET_PLAN_HOOK),
         policies.application_hook_handle(lunco_assets::datasets::ASSET_DOWNLOAD_PREPARE_HOOK),
+        policies.application_hook_handle(lunco_assets::datasets::DATASET_START_HOOK),
     );
 }
 
@@ -1551,24 +1552,45 @@ fn replay_scenario_journal_script(
 fn replay_scenario_journal_tools(
     role: Res<lunco_core_session::NetworkRole>,
     remote: Res<lunco_networking_sync::scenario_sync::RemoteScenarioManifest>,
+    scene: Res<lunco_core_session::ReplicatedScene>,
     journal: Option<Res<lunco_doc_bevy::JournalResource>>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     scoped: Option<ResMut<lunco_scripting_rhai_world::tool_libs::TwinToolLibraries>>,
+    pending_files: Option<Res<lunco_scripting_rhai_world::tool_libs::PendingTwinTools>>,
     mut applied: Local<std::collections::HashSet<lunco_twin_journal::EntryId>>,
+    mut replayed_scene: Local<Option<lunco_core_session::ReplicatedSceneOwner>>,
 ) {
-    let Some(journal) = journal else {
+    use lunco_scripting_rhai_world::tool_libs::ToolLibraryOwner;
+    let (Some(journal), Some(mut scoped)) = (journal, scoped) else {
         return;
     };
-    let Some(workspace) = workspace.as_deref() else {
-        return;
+    let owner = if *role == lunco_core_session::NetworkRole::Client {
+        // The host's libraries belong to the scene it sent. Its files come
+        // first: an entry of the journal is newer than they are.
+        let Some(scene) = scene.0.as_ref() else {
+            return;
+        };
+        let owner = ToolLibraryOwner::Scene(scene.clone());
+        if !scoped.is_active(&owner)
+            || pending_files.is_none_or(|pending| pending.is_loading(&owner))
+        {
+            return;
+        }
+        if replayed_scene.as_ref() != Some(scene) {
+            *replayed_scene = Some(scene.clone());
+            applied.clear();
+        }
+        owner
+    } else {
+        let Some(active) = workspace
+            .as_deref()
+            .and_then(|workspace| workspace.active_twin)
+        else {
+            return;
+        };
+        scoped.ensure_active(active);
+        ToolLibraryOwner::Twin(active)
     };
-    let Some(active) = workspace.active_twin else {
-        return;
-    };
-    let Some(mut scoped) = scoped else {
-        return;
-    };
-    scoped.ensure_active(active);
     let base: Option<lunco_twin_journal::EntryId> = if role.is_host() {
         None
     } else {
@@ -1589,7 +1611,7 @@ fn replay_scenario_journal_tools(
         if let Some((name, source)) =
             lunco_scripting_rhai_runtime::registration_journal::replay_tool_library(&op)
         {
-            if let Err(error) = scoped.register(active, &name, &source) {
+            if let Err(error) = scoped.register(&owner, &name, &source) {
                 warn!("[tool_libs] ignored journal replay outside its active scope: {error}");
             }
         }

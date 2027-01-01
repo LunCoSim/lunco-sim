@@ -272,10 +272,7 @@ impl Plugin for CoSimPlugin {
         // explicit release — without it, a `SetPorts` write on a WIRED input
         // lives less than one tick.
         app.init_resource::<PortHolds>();
-        use lunco_core::AppSceneExt;
-        app.init_scene_resource::<control_frames::ControlTargetIdentities>();
-        app.add_observer(control_frames::invalidate_control_targets::<Insert<GlobalEntityId>>);
-        app.add_observer(control_frames::invalidate_control_targets::<Remove<GlobalEntityId>>);
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.add_systems(lunco_core::SceneTeardown, reset_scene_state);
         app.add_observer(binding::on_add_connection)
             .add_observer(binding::on_port_surface_change)
@@ -1354,7 +1351,7 @@ fn on_set_ports(
     let tick = cmd.tick;
     let command_id = active_id.get();
     let origin = active_id.origin();
-    let program_setpoint = authored_twin_program_setpoint(origin);
+    let program_setpoint = authored_scene_program_setpoint(origin);
     let correlation_id = pending_request
         .map(|request| request.correlation_id)
         .filter(|id| *id != 0);
@@ -1467,7 +1464,7 @@ fn on_set_ports_batch(
     let registry = registry.clone();
     let command_id = active_id.get();
     let origin = active_id.origin();
-    let program_setpoint = authored_twin_program_setpoint(origin);
+    let program_setpoint = authored_scene_program_setpoint(origin);
     let correlation_id = pending_request
         .map(|request| request.correlation_id)
         .filter(|id| *id != 0);
@@ -1539,11 +1536,11 @@ fn on_set_ports_batch(
     });
 }
 
-fn authored_twin_program_setpoint(origin: Option<CommandOrigin>) -> bool {
+fn authored_scene_program_setpoint(origin: Option<CommandOrigin>) -> bool {
     matches!(
         origin,
         Some(CommandOrigin::Rhai { context, .. })
-            if context.route.is_some_and(authored_twin_program_route)
+            if context.route.is_some_and(authored_scene_program_route)
                 && matches!(
                     (context.route.map(|route| route.cycle), context.clock),
                     (Some(lunco_core::RuntimeCycle::Lifecycle), RuntimeClock::None)
@@ -1552,19 +1549,19 @@ fn authored_twin_program_setpoint(origin: Option<CommandOrigin>) -> bool {
     )
 }
 
-fn authored_twin_program_route(route: lunco_core::RuntimeRoute) -> bool {
-    route.scope == lunco_core::RuntimeScope::Twin
+fn authored_scene_program_route(route: lunco_core::RuntimeRoute) -> bool {
+    route.scope.owns_scene()
         && matches!(
             route.cycle,
             lunco_core::RuntimeCycle::Lifecycle | lunco_core::RuntimeCycle::Simulation
         )
 }
 
-fn authored_twin_program_producer(producer: lunco_core_session::SessionInputProducer) -> bool {
+fn authored_scene_program_producer(producer: lunco_core_session::SessionInputProducer) -> bool {
     matches!(
         producer,
         lunco_core_session::SessionInputProducer::Rhai { route, .. }
-            if route.is_some_and(authored_twin_program_route)
+            if route.is_some_and(authored_scene_program_route)
     )
 }
 
@@ -1583,9 +1580,7 @@ fn should_admit_port_input(
         Some(CommandOrigin::LocalUser { .. }) => world.get::<GlobalEntityId>(target).is_some(),
         Some(CommandOrigin::Rhai { context, .. }) => {
             context.clock != RuntimeClock::Simulation
-                && (context
-                    .route
-                    .is_some_and(|route| route.scope == lunco_core::RuntimeScope::Twin)
+                && (context.route.is_some_and(|route| route.scope.owns_scene())
                     || world.get::<GlobalEntityId>(target).is_some())
         }
         None => producer_id.is_some(),
@@ -1607,13 +1602,10 @@ fn unique_target_global_id(
         .get::<GlobalEntityId>(target)
         .copied()
         .ok_or_else(|| format!("{operation} requires a stable target identity"))?;
-    let mut matches = world
-        .iter_entities()
-        .filter(|entity| entity.get::<GlobalEntityId>() == Some(&target_id));
-    let uniquely_resolved = matches
-        .next()
-        .is_some_and(|entity| entity.id() == target && matches.next().is_none());
-    if !uniquely_resolved {
+    if !world
+        .resource::<lunco_core::GlobalEntityIndex>()
+        .is_unique_holder(target, &target_id)
+    {
         return Err(format!(
             "{operation} target identity {target_id} does not resolve uniquely"
         ));
@@ -1687,14 +1679,9 @@ fn admit_port_inputs(
             lunco_api_core::ApiErrorCode::CommandRejected,
         ));
     }
+    let identities = world.resource::<lunco_core::GlobalEntityIndex>();
     for (target, target_gid) in targets.iter().zip(&target_gids) {
-        let mut matches = world
-            .iter_entities()
-            .filter(|entity| entity.get::<GlobalEntityId>() == Some(target_gid));
-        let uniquely_resolved = matches
-            .next()
-            .is_some_and(|entity| entity.id() == *target && matches.next().is_none());
-        if !uniquely_resolved {
+        if !identities.is_unique_holder(*target, target_gid) {
             return Err((
                 format!("live {input_name} target identity {target_gid} does not resolve uniquely"),
                 lunco_api_core::ApiErrorCode::CommandRejected,
@@ -1706,7 +1693,7 @@ fn admit_port_inputs(
     // program of the scene writes its own setpoints on every peer.
     if world.get_resource::<lunco_core_session::NetworkRole>()
         == Some(&lunco_core_session::NetworkRole::Client)
-        && !authored_twin_program_producer(producer)
+        && !authored_scene_program_producer(producer)
     {
         for (target, target_gid) in targets.iter().zip(&target_gids) {
             if !local_embodiment_port_input(world, *target) {
@@ -1866,14 +1853,9 @@ fn canonicalize_port_input_batches(
             lunco_api_core::ApiErrorCode::CommandRejected,
         ));
     }
+    let identities = world.resource::<lunco_core::GlobalEntityIndex>();
     for (target_gid, target, _) in &entries {
-        let mut matches = world
-            .iter_entities()
-            .filter(|entity| entity.get::<GlobalEntityId>() == Some(target_gid));
-        let uniquely_resolved = matches
-            .next()
-            .is_some_and(|entity| entity.id() == *target && matches.next().is_none());
-        if !uniquely_resolved {
+        if !identities.is_unique_holder(*target, target_gid) {
             return Err((
                 format!("SetPortsBatch target identity {target_gid} does not resolve uniquely"),
                 lunco_api_core::ApiErrorCode::CommandRejected,
@@ -1977,7 +1959,7 @@ fn write_layered_inputs(
         world,
         &registry,
         prepared,
-        authored_twin_program_setpoint(origin),
+        authored_scene_program_setpoint(origin),
     )
     .map_err(|(message, _)| message)
 }
@@ -2255,7 +2237,7 @@ fn on_commit_session_input_ports(
     let commit = trigger.event();
     let payload = commit.record().payload.clone();
     let targets = commit.targets().to_vec();
-    let program_setpoint = authored_twin_program_producer(commit.record().producer);
+    let program_setpoint = authored_scene_program_producer(commit.record().producer);
     let target_gid = commit.record().target;
     let registry = registry.clone();
     commands.queue(move |world: &mut World| {
@@ -2518,7 +2500,7 @@ fn on_release_control_inputs(trigger: On<ReleaseControlInputs>, mut commands: Co
 
 fn on_control_authority_changed(
     trigger: On<lunco_core_session::ControlAuthorityChanged>,
-    targets: Query<(Entity, &GlobalEntityId)>,
+    identities: Res<lunco_core::GlobalEntityIndex>,
     mut commands: Commands,
 ) {
     let mut released = trigger.event().released.clone();
@@ -2526,24 +2508,18 @@ fn on_control_authority_changed(
     released.dedup();
 
     for target_gid in released {
-        let mut matches = targets
-            .iter()
-            .filter(|(_, global_id)| global_id.get() == target_gid);
-        let Some((target, _)) = matches.next() else {
+        match identities.resolve_unique(&GlobalEntityId::from_raw(target_gid)) {
+            Ok(Some(target)) => commands.trigger(ReleaseControlInputs { target }),
             // Scene teardown clears its entity-scoped control state before the
             // prim disappears. A stale session identity cannot own live input.
-            continue;
-        };
-        if matches.next().is_some() {
-            commands.trigger(lunco_core::RuntimeError {
+            Ok(None) => {}
+            Err(lunco_core::SharedEntityId) => commands.trigger(lunco_core::RuntimeError {
                 name: "control-input-release".to_owned(),
                 message: format!(
                     "released control target identity {target_gid} resolves to multiple live entities"
                 ),
-            });
-            continue;
+            }),
         }
-        commands.trigger(ReleaseControlInputs { target });
     }
 }
 
@@ -2624,7 +2600,8 @@ mod authority_input_release_tests {
     #[test]
     fn authority_release_maps_stable_ids_to_one_ordered_lifecycle_event() {
         let mut app = App::new();
-        app.init_resource::<ReleasedTargets>()
+        app.init_resource::<lunco_core::GlobalEntityIndex>()
+            .init_resource::<ReleasedTargets>()
             .add_observer(on_control_authority_changed)
             .add_observer(record_release);
         let high = app.world_mut().spawn(GlobalEntityId::from_raw(22)).id();
@@ -2654,23 +2631,23 @@ mod authority_input_release_tests {
                 client_local: false,
             })
         };
-        assert!(authored_twin_program_setpoint(origin(
+        assert!(authored_scene_program_setpoint(origin(
             lunco_core::RuntimeCycle::Lifecycle,
             RuntimeClock::None,
         )));
-        assert!(authored_twin_program_setpoint(origin(
+        assert!(authored_scene_program_setpoint(origin(
             lunco_core::RuntimeCycle::Simulation,
             RuntimeClock::Simulation,
         )));
-        assert!(!authored_twin_program_setpoint(origin(
+        assert!(!authored_scene_program_setpoint(origin(
             lunco_core::RuntimeCycle::Lifecycle,
             RuntimeClock::Simulation,
         )));
-        assert!(!authored_twin_program_setpoint(origin(
+        assert!(!authored_scene_program_setpoint(origin(
             lunco_core::RuntimeCycle::Visualization,
             RuntimeClock::Presentation,
         )));
-        assert!(authored_twin_program_producer(
+        assert!(authored_scene_program_producer(
             lunco_core_session::SessionInputProducer::Rhai {
                 route: Some(lunco_core::RuntimeRoute::twin(
                     lunco_core::RuntimeCycle::Simulation,
@@ -2680,7 +2657,7 @@ mod authority_input_release_tests {
                 producer_id: None,
             }
         ));
-        assert!(authored_twin_program_producer(
+        assert!(authored_scene_program_producer(
             lunco_core_session::SessionInputProducer::Rhai {
                 route: Some(lunco_core::RuntimeRoute::twin(
                     lunco_core::RuntimeCycle::Lifecycle,
@@ -2690,7 +2667,7 @@ mod authority_input_release_tests {
                 producer_id: None,
             }
         ));
-        assert!(!authored_twin_program_producer(
+        assert!(!authored_scene_program_producer(
             lunco_core_session::SessionInputProducer::Rhai {
                 route: Some(lunco_core::RuntimeRoute::twin(
                     lunco_core::RuntimeCycle::Command,
@@ -2700,7 +2677,7 @@ mod authority_input_release_tests {
                 producer_id: None,
             }
         ));
-        assert!(!authored_twin_program_producer(
+        assert!(!authored_scene_program_producer(
             lunco_core_session::SessionInputProducer::ApiTransport { producer_id: 9 }
         ));
     }

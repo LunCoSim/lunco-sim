@@ -108,6 +108,8 @@ impl AssetLoader for RhaiSourceLoader {
     ) -> Result<Self::Asset, Self::Error> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
+        // The reader doubles its buffer as it fills, and the asset keeps the text.
+        bytes.shrink_to_fit();
         let text = String::from_utf8(bytes)?;
         let importer = canonical_asset_id(load_context.path());
         let dependencies = load_import_dependencies(&text, load_context).await?;
@@ -169,6 +171,50 @@ async fn load_import_dependencies(
         dependencies.push(load_context.load(path));
     }
     Ok(dependencies)
+}
+
+/// The imports of a loaded script and of the files it imports that name neither
+/// a file beside their script nor a registered library: pairs of the script's
+/// canonical id and the imported name.
+#[cfg(feature = "rhai")]
+pub fn missing_library_imports(
+    root: &Handle<RhaiSource>,
+    assets: &Assets<RhaiSource>,
+    server: &AssetServer,
+    tools: &lunco_tools::ToolRegistry,
+) -> BTreeSet<(String, String)> {
+    let mut missing = BTreeSet::new();
+    let mut visited = std::collections::HashSet::new();
+    let mut stack = vec![root];
+    while let Some(handle) = stack.pop() {
+        if !visited.insert(handle.id()) {
+            continue;
+        }
+        let (Some(source), Some(path)) = (assets.get(handle), server.get_path(handle.id())) else {
+            continue;
+        };
+        stack.extend(&source.dependencies);
+        // A text whose imports cannot be read does not load.
+        let Ok(imports) = import_dependency_paths(&source.text, &path) else {
+            continue;
+        };
+        let files: BTreeSet<String> = source
+            .dependencies
+            .iter()
+            .filter_map(|dependency| server.get_path(dependency.id()))
+            .map(|path| canonical_asset_id(&path))
+            .collect();
+        for (import, file) in imports {
+            let name = import.strip_suffix(".rhai").unwrap_or(&import);
+            if registry_import_name(&import)
+                && !files.contains(&canonical_asset_id(&file))
+                && tools.get(name).is_none()
+            {
+                missing.insert((canonical_asset_id(&path), import));
+            }
+        }
+    }
+    missing
 }
 
 /// Whether an import string can name a registered tool: no scheme, no folder.

@@ -34,7 +34,9 @@
 //! exact cell re-split from the previous representation, not by guessing from
 //! Bevy change flags; a real cross-cell teleport therefore cannot be mistaken
 //! for internal maintenance. A moved body also re-reads every descendant body,
-//! so teleporting a chassis carries its jointed wheels. Plain chain motion is
+//! so teleporting a chassis carries its jointed wheels. `hierarchy::PhysicsHierarchy`
+//! knows what hangs below each node, so a moved node without physics below it costs no
+//! visit to any body. Plain chain motion is
 //! probed via `Changed<Transform>`/`Changed<CellCoord>`, with exact previous
 //! representations retained on `CellCoord` nodes. Moving a group Xform
 //! re-reads the bodies beneath it too. A `Grid` can be either a paired BigSpace
@@ -79,6 +81,9 @@ use lunco_spatial::coords::{
     solved_body_local_pose,
 };
 use lunco_usd_bevy_scene::UsdPrimPath;
+
+mod hierarchy;
+use hierarchy::PhysicsHierarchy;
 
 /// Report an invalid Avian input at the owner that can stop further admission.
 /// The shared backend predicate lives in `lunco-physics`; this helper applies
@@ -332,6 +337,7 @@ impl Plugin for BigSpacePhysicsBridgePlugin {
             ..default()
         });
         app.init_resource::<lunco_core::RuntimeDiagnostics>();
+        lunco_physics::MovableBodyPlugin::require(app);
         app.init_resource::<lunco_physics::PhysicsHolds>();
         app.init_resource::<PhysicsFrameContractStatus>();
         install_physics_frame_contract_tracking(app);
@@ -440,6 +446,7 @@ impl Plugin for BigSpacePhysicsBridgePlugin {
         // Admission leaves that transition pending; the fixed-step readers
         // consume it once before solver state is used.
         app.init_resource::<PhysicsFrameTransportState>();
+        app.init_resource::<PhysicsHierarchy>();
         app.add_systems(
             PhysicsSchedule,
             pose_to_position_fixed_step
@@ -897,16 +904,35 @@ fn seeded_pose_in_active_frame(
 /// bounds are checked without calling the asserting `grow` helper first.
 #[allow(clippy::type_complexity)]
 fn validate_physics_backend_state(
-    q_bodies: Query<(Entity, Ref<Position>, Ref<Rotation>), With<RigidBody>>,
+    q_bodies: Query<(&Position, &Rotation), With<RigidBody>>,
+    q_moved_bodies: Query<
+        (Entity, &Position, &Rotation, Option<&RigidBodyColliders>),
+        (With<RigidBody>, Or<(Changed<Position>, Changed<Rotation>)>),
+    >,
+    q_changed_colliders: Query<
+        Entity,
+        (
+            With<Collider>,
+            Without<ColliderDisabled>,
+            Or<(
+                Changed<Position>,
+                Changed<Rotation>,
+                Changed<Collider>,
+                Changed<CollisionMargin>,
+                Changed<ColliderOf>,
+                Changed<ColliderTransform>,
+            )>,
+        ),
+    >,
     q_colliders: Query<
         (
             Entity,
-            Ref<Position>,
-            Ref<Rotation>,
-            Ref<Collider>,
-            Option<Ref<CollisionMargin>>,
-            Option<Ref<ColliderOf>>,
-            Option<Ref<ColliderTransform>>,
+            &Position,
+            &Rotation,
+            &Collider,
+            Option<&CollisionMargin>,
+            Option<&ColliderOf>,
+            Option<&ColliderTransform>,
             Option<&Name>,
             Option<&UsdPrimPath>,
         ),
@@ -916,16 +942,11 @@ fn validate_physics_backend_state(
     length_unit: Res<PhysicsLengthUnit>,
     mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
     mut holds: Option<ResMut<lunco_physics::PhysicsHolds>>,
-    mut changed_bodies: Local<EntityHashSet>,
+    mut changed: Local<Vec<Entity>>,
 ) {
-    changed_bodies.clear();
-    for (entity, position, rotation) in &q_bodies {
-        if position.is_changed() || rotation.is_changed() {
-            changed_bodies.insert(entity);
-        }
-        if !position.is_changed() && !rotation.is_changed() {
-            continue;
-        }
+    changed.clear();
+    for (entity, position, rotation, colliders) in &q_moved_bodies {
+        changed.extend(colliders.into_iter().flatten());
         if !lunco_physics::avian_backend_pose_is_valid(position.0, rotation.0.as_dquat()) {
             report_physics_runtime_fault(
                 faults.as_deref_mut(),
@@ -941,10 +962,17 @@ fn validate_physics_backend_state(
         }
     }
 
-    let config_changed = narrow_phase_config.is_changed() || length_unit.is_changed();
+    if narrow_phase_config.is_changed() || length_unit.is_changed() {
+        changed.extend(q_colliders.iter().map(|(entity, ..)| entity));
+    } else {
+        changed.extend(&q_changed_colliders);
+    }
+    changed.sort_unstable();
+    changed.dedup();
     let contact_tolerance = length_unit.0 * narrow_phase_config.contact_tolerance;
     let enlarged_aabb_margin = length_unit.0 * 0.05;
 
+    // A moved body also lists its disabled colliders, which the query leaves out.
     for (
         entity,
         position,
@@ -955,66 +983,43 @@ fn validate_physics_backend_state(
         collider_transform,
         name,
         prim_path,
-    ) in &q_colliders
+    ) in q_colliders.iter_many(&changed).flatten()
     {
-        let body_changed = collider_of
-            .as_ref()
-            .is_some_and(|collider_of| changed_bodies.contains(&collider_of.body));
-        let collider_changed = config_changed
-            || position.is_changed()
-            || rotation.is_changed()
-            || collider.is_changed()
-            || collision_margin
-                .as_ref()
-                .is_some_and(|margin| margin.is_changed())
-            || collider_of
-                .as_ref()
-                .is_some_and(|collider_of| collider_of.is_changed())
-            || collider_transform.is_some_and(|transform| transform.is_changed())
-            || body_changed;
-        if !collider_changed {
-            continue;
-        }
-
-        let (effective_position, effective_rotation, scale) =
-            if let Some(collider_of) = collider_of.as_ref() {
-                let Some((body_position, body_rotation)) = q_bodies
-                    .get(collider_of.body)
-                    .ok()
-                    .map(|(_, position, rotation)| (position, rotation))
-                else {
-                    report_physics_runtime_fault(
-                        faults.as_deref_mut(),
-                        holds.as_deref_mut(),
-                        entity,
-                        physics_subject(entity, name, prim_path),
-                        "avian-collider-topology-invalid",
-                        format!(
-                            "collider points to missing rigid body {:?}",
-                            collider_of.body
-                        ),
-                    );
-                    continue;
-                };
-                let Some(collider_transform) = collider_transform else {
-                    report_physics_runtime_fault(
-                        faults.as_deref_mut(),
-                        holds.as_deref_mut(),
-                        entity,
-                        physics_subject(entity, name, prim_path),
-                        "avian-collider-topology-invalid",
-                        "body-attached collider has no ColliderTransform".to_string(),
-                    );
-                    continue;
-                };
-                (
-                    body_position.0 + (body_rotation.0 * collider_transform.translation).as_dvec3(),
-                    body_rotation.0 * collider_transform.rotation,
-                    collider_transform.scale,
-                )
-            } else {
-                (position.0, rotation.0, collider.scale())
+        let (effective_position, effective_rotation, scale) = if let Some(collider_of) = collider_of
+        {
+            let Ok((body_position, body_rotation)) = q_bodies.get(collider_of.body) else {
+                report_physics_runtime_fault(
+                    faults.as_deref_mut(),
+                    holds.as_deref_mut(),
+                    entity,
+                    physics_subject(entity, name, prim_path),
+                    "avian-collider-topology-invalid",
+                    format!(
+                        "collider points to missing rigid body {:?}",
+                        collider_of.body
+                    ),
+                );
+                continue;
             };
+            let Some(collider_transform) = collider_transform else {
+                report_physics_runtime_fault(
+                    faults.as_deref_mut(),
+                    holds.as_deref_mut(),
+                    entity,
+                    physics_subject(entity, name, prim_path),
+                    "avian-collider-topology-invalid",
+                    "body-attached collider has no ColliderTransform".to_string(),
+                );
+                continue;
+            };
+            (
+                body_position.0 + (body_rotation.0 * collider_transform.translation).as_dvec3(),
+                body_rotation.0 * collider_transform.rotation,
+                collider_transform.scale,
+            )
+        } else {
+            (position.0, rotation.0, collider.scale())
+        };
 
         let tight_aabb = if !lunco_physics::avian_backend_pose_is_valid(
             effective_position,
@@ -1076,7 +1081,10 @@ struct PoseToPositionParams<'w, 's> {
     frame_state: ResMut<'w, PhysicsFrameTransportState>,
     q_sleeping: Query<'w, 's, (), (With<Sleeping>, With<RigidBody>)>,
     q_pose_seeded: Query<'w, 's, (), With<lunco_physics::PhysicsPoseSeeded>>,
+    hierarchy: ResMut<'w, PhysicsHierarchy>,
     moved: Local<'s, EntityHashSet>,
+    /// The moved entities that are bodies and the bodies below them.
+    affected: Local<'s, EntityHashSet>,
     body_entities: Local<'s, Vec<Entity>>,
     // Plain chain nodes have a representation shadow when they carry a
     // CellCoord. Transform-only nodes cannot be recentered and every change is
@@ -1174,7 +1182,9 @@ fn sync_pose_to_position(params: PoseToPositionParams, policy: PoseToPositionPol
         mut frame_state,
         q_sleeping,
         q_pose_seeded,
+        mut hierarchy,
         mut moved,
+        mut affected,
         mut body_entities,
         mut q_moved_plain,
         mut body_queries,
@@ -1304,25 +1314,23 @@ fn sync_pose_to_position(params: PoseToPositionParams, policy: PoseToPositionPol
         return;
     }
 
-    // Pass 2: re-read a body if it moved OR any physical ancestor moved. A
-    // changed render-only branch is not a reason to visit every body: filter
-    // the body query at the invalidation boundary and carry only affected
-    // entities into the pose path. First reads and frame handoffs still visit
-    // the complete body set because they transport lifecycle/frame state.
+    // Pass 2: re-read a body if it moved OR any ancestor inside the physics
+    // frame moved. Celestial ancestors above the active frame are left out:
+    // moving the reference frame must not become a local Avian displacement.
+    // First reads and frame handoffs visit the complete body set because they
+    // transport lifecycle/frame state.
+    affected.clear();
+    {
+        let q_bodies = body_queries.p1();
+        let below = hierarchy.bodies(active_frame, |entity| q_bodies.contains(entity), &q_parents);
+        affected.extend(moved.iter().flat_map(|node| below.of(*node)));
+    }
     body_entities.clear();
     if process_all_bodies {
         body_entities.extend(body_queries.p1().iter().map(|(entity, ..)| entity));
     } else {
-        body_entities.extend(body_queries.p1().iter().filter_map(
-            |(entity, _, _, _, _, _, _, shadow, _)| {
-                (!(defer_frame_handoff
-                    && shadow.is_seeded()
-                    && shadow.physics_frame != active_frame)
-                    && (!shadow.is_seeded()
-                        || body_needs_pose_refresh(entity, &moved, active_frame, &q_parents)))
-                .then_some(entity)
-            },
-        ));
+        body_entities.extend(affected.iter());
+        body_entities.sort_unstable();
     }
     let mut q_bodies = body_queries.p1();
     for e in body_entities.iter().copied() {
@@ -1339,6 +1347,9 @@ fn sync_pose_to_position(params: PoseToPositionParams, policy: PoseToPositionPol
             continue;
         }
         if pose_override.is_some() {
+            continue;
+        }
+        if defer_frame_handoff && shadow.is_seeded() && shadow.physics_frame != active_frame {
             continue;
         }
 
@@ -1389,10 +1400,7 @@ fn sync_pose_to_position(params: PoseToPositionParams, policy: PoseToPositionPol
             shadow.capture(cell, tf, active_frame);
             continue;
         }
-        if !hierarchy_reanchored
-            && process_all_bodies
-            && !body_needs_pose_refresh(e, &moved, active_frame, &q_parents)
-        {
+        if !hierarchy_reanchored && !affected.contains(&e) {
             continue;
         }
         // Typed until the component write: the cell chain composes a
@@ -1489,38 +1497,6 @@ fn requires_fixed_frame_handoff<'a>(
     })
 }
 
-/// Return whether `body` has a changed local pose or a changed ancestor whose
-/// motion belongs to the body's physics frame. Celestial ancestors above the
-/// active frame are intentionally excluded: moving the reference frame must
-/// not become a local Avian displacement.
-fn body_needs_pose_refresh(
-    body: Entity,
-    moved: &EntityHashSet,
-    active_frame: Entity,
-    q_parents: &Query<&ChildOf>,
-) -> bool {
-    if moved.contains(&body) {
-        return true;
-    }
-
-    let mut current = body;
-    for _ in 0..32 {
-        let Ok(child_of) = q_parents.get(current) else {
-            return false;
-        };
-        current = child_of.parent();
-        if current == active_frame {
-            // The active frame itself is a render representation boundary, not
-            // a local physics input.
-            return false;
-        }
-        if moved.contains(&current) {
-            return true;
-        }
-    }
-    false
-}
-
 /// Invalidate Avian's frame-dependent solver caches after an active-frame
 /// handoff.
 ///
@@ -1595,19 +1571,27 @@ fn position_to_pose(
     // Chain nodes that are not bodies or colliders (grids, plain group
     // nodes). Disjoint from `q_dyn`'s `&mut Transform` via the filters.
     q_plain: Query<(Option<&CellCoord>, &Transform), (Without<RigidBody>, Without<Collider>)>,
-    q_poses: Query<(Entity, Ref<Position>, Ref<Rotation>), With<RigidBody>>,
+    q_poses: Query<
+        (Entity, &Position, &Rotation),
+        (
+            With<RigidBody>,
+            Or<(Added<RigidBody>, Changed<Position>, Changed<Rotation>)>,
+        ),
+    >,
     mut removed_bodies: RemovedComponents<RigidBody>,
-    mut q_dyn: Query<(
-        Entity,
-        &Position,
-        &Rotation,
-        Option<&CellCoord>,
-        &mut Transform,
-        &mut BridgeShadow,
-        &RigidBody,
-        Has<RigidBodyDisabled>,
-        Option<&lunco_core::PhysicsPoseAuthoritative>,
-    )>,
+    mut q_dyn: Query<
+        (
+            Entity,
+            &Position,
+            &Rotation,
+            Option<&CellCoord>,
+            &mut Transform,
+            &mut BridgeShadow,
+            Has<RigidBodyDisabled>,
+            Option<&lunco_core::PhysicsPoseAuthoritative>,
+        ),
+        (With<RigidBody>, With<lunco_physics::MovableBody>),
+    >,
     q_metadata: Query<(Option<&Name>, Option<&UsdPrimPath>)>,
     mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
     mut holds: Option<ResMut<lunco_physics::PhysicsHolds>>,
@@ -1635,31 +1619,25 @@ fn position_to_pose(
     // each step and skips `Sleeping` ones, so "changed" IS avian's activity
     // state — sleeping bodies keep their retained entry (which a non-sleeping
     // jointed descendant may still demand as its anchor), and settled statics
-    // cost nothing. A body with no entry yet (first run, spawned mid-flight)
-    // is inserted unconditionally.
+    // cost nothing. A body that is new here counts as changed.
     for e in removed_bodies.read() {
         body_poses.remove(&e);
     }
     for (e, p, r) in &q_poses {
-        if (p.is_changed() || r.is_changed()) || !body_poses.contains_key(&e) {
-            body_poses.insert(e, (GridPos(p.0), GridRot(r.0.as_dquat())));
-        }
+        body_poses.insert(e, (GridPos(p.0), GridRot(r.0.as_dquat())));
     }
 
-    for (e, pos, rot, cell, mut tf, mut shadow, rb, body_disabled, pose_override) in &mut q_dyn {
+    for (e, pos, rot, cell, mut tf, mut shadow, body_disabled, pose_override) in &mut q_dyn {
         // Sync Position → Transform for every body avian moves via `Position`:
         // `Dynamic` (solver-integrated) AND `Kinematic` (externally seated — the
         // networked client pins replicated proxies `Kinematic` and drives their
         // `Position` in `drive_kinematic_proxies`; a host-side animated platform
-        // is the same shape). Only `Static` is skipped — it never moves via
+        // is the same shape). Only `Static` is left out of `q_dyn` — it never moves via
         // `Position`, so recomputing its Transform is pure churn. This replaces
         // avian's disabled `position_to_transform`, which likewise ran for all
         // non-static bodies; restricting to `Dynamic` froze every kinematic proxy
         // (Transform stuck at spawn) — visible only on a networked client, where
         // kinematic bodies exist.
-        if matches!(rb, RigidBody::Static) {
-            continue;
-        }
         if !lunco_physics::avian_backend_pose_is_valid(pos.0, rot.0.as_dquat()) {
             let (name, prim_path) = q_metadata.get(e).unwrap_or((None, None));
             report_physics_runtime_fault(
@@ -1737,11 +1715,11 @@ fn position_to_pose(
     }
 }
 
-#[derive(Clone, Copy, Default)]
+/// The transform that a node passes on to the colliders below it.
+#[derive(Clone, Copy, Debug, Default)]
 struct ColliderHierarchyPrefix {
     transform: ColliderTransform,
     depth: usize,
-    dirty: bool,
 }
 
 /// The scale of a parent along the axes of a child turned by `rotation`.
@@ -1776,11 +1754,9 @@ fn scale_in_child_axes(scale: Vec3, rotation: Quat) -> Vec3 {
 /// the canonical BigSpace root is. Cell offsets are irrelevant here: nodes
 /// between root and body only ever contribute SCALE, and cells do not scale.
 ///
-/// Validated ancestor prefixes are shared within each invocation. Their depth
-/// and dirty state apply to every descendant, so each relevant node is checked
-/// and composed once. Removing a `Transform`, `RigidBody`
-/// or `ChildOf` invalidates every collider once because the previous ancestor
-/// chain may no longer exist. Each removal stream is drained independently.
+/// Only the colliders that a changed node reaches are visited, which
+/// [`PhysicsHierarchy`] knows. A body passes on nothing but the scale, so one that only
+/// moved reaches none. Ancestor prefixes are shared within each invocation.
 ///
 /// The final write stays compare-gated too: values derive from `Transform`s
 /// deterministically, so an unchanged chain recomputes bit-identical and
@@ -1790,128 +1766,152 @@ fn propagate_collider_transforms_rootless(
     q_parents: Query<&ChildOf>,
     q_transforms: Query<&Transform>,
     q_rb: Query<(), With<RigidBody>>,
-    // Nodes whose contribution to some chain may have changed since this
-    // system's last run. `Changed<Transform>` covers motion (incl. the
-    // writeback pass, which runs earlier in the same tick), `Changed<ChildOf>`
-    // covers reparenting, `Added<RigidBody>` covers a node becoming a
-    // frame-resetting body.
-    q_dirty_nodes: Query<
+    q_moved_nodes: Query<
         Entity,
         (
-            Or<(
-                Changed<Transform>,
-                Changed<ChildOf>,
-                Added<RigidBody>,
-                Changed<ColliderOf>,
-            )>,
+            Changed<Transform>,
             Or<(With<Children>, With<ColliderTransform>)>,
         ),
     >,
-    mut removed_tf: RemovedComponents<Transform>,
-    mut removed_rb: RemovedComponents<RigidBody>,
-    mut removed_parent: RemovedComponents<ChildOf>,
-    mut q_colliders: Query<(
-        Entity,
-        &mut ColliderTransform,
-        Option<&Name>,
-        Option<&UsdPrimPath>,
-    )>,
+    mut q_colliders: Query<(&mut ColliderTransform, Option<&Name>, Option<&UsdPrimPath>)>,
+    mut hierarchy: ResMut<PhysicsHierarchy>,
     mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
     mut holds: Option<ResMut<lunco_physics::PhysicsHolds>>,
     mut path: Local<Vec<Entity>>,
-    mut dirty: Local<EntityHashSet>,
     mut prefixes: Local<EntityHashMap<ColliderHierarchyPrefix>>,
+    mut reached: Local<EntityHashSet>,
 ) {
-    // DRAIN, don't peek (see `escape.rs`): un-drained removal events re-fire
-    // for their whole retention window.
-    let removed_transforms = removed_tf.read().count() > 0;
-    let removed_bodies = removed_rb.read().count() > 0;
-    let removed_parents = removed_parent.read().count() > 0;
-    let all_dirty = removed_transforms || removed_bodies || removed_parents;
-    dirty.clear();
     prefixes.clear();
-    if !all_dirty {
-        dirty.extend(q_dirty_nodes.iter());
-    }
-
-    'collider: for (e, mut ct, name, prim_path) in &mut q_colliders {
-        // Build the collider-to-root path only when it can matter.
-        if !all_dirty && !ct.is_added() && dirty.is_empty() {
+    reached.clear();
+    for collider in hierarchy.take_changed_colliders() {
+        if !q_colliders.contains(collider) {
+            hierarchy.place_collider(collider, &[], &[]);
             continue;
         }
-        let mut prefix = match collider_prefix_path(e, &q_parents, &prefixes, &mut path) {
-            Ok(prefix) => prefix,
+        reached.insert(collider);
+        if collider_prefix_path(collider, &q_parents, &prefixes, &mut path).is_ok() {
+            let body = path.iter().position(|node| q_rb.contains(*node));
+            let (inside, outside) = path.split_at(body.unwrap_or(path.len()));
+            hierarchy.place_collider(collider, inside, outside);
+        } else {
+            hierarchy.retry_collider(collider);
+        }
+    }
+    for node in &q_moved_nodes {
+        reached.extend(hierarchy.attached.of(node));
+        if !hierarchy.scaled.carries(node) {
+            continue;
+        }
+        let prefix = collider_prefix(
+            node,
+            &q_parents,
+            &q_transforms,
+            &q_rb,
+            &mut prefixes,
+            &mut path,
+        );
+        // The colliders report an invalid prefix.
+        if prefix.map_or(true, |prefix| {
+            hierarchy.scale_changed(node, prefix.transform.scale)
+        }) {
+            reached.extend(hierarchy.scaled.of(node));
+        }
+    }
+
+    for collider in reached.iter().copied() {
+        let Ok((mut transform, name, prim_path)) = q_colliders.get_mut(collider) else {
+            continue;
+        };
+        match collider_prefix(
+            collider,
+            &q_parents,
+            &q_transforms,
+            &q_rb,
+            &mut prefixes,
+            &mut path,
+        ) {
+            Ok(prefix) => {
+                transform.set_if_neq(prefix.transform);
+            }
             Err(error) => {
+                let (kind, detail) = match error {
+                    ColliderPrefixError::Topology(error) => {
+                        ("avian-collider-topology-invalid", error.to_string())
+                    }
+                    ColliderPrefixError::Rotation { node, rotation } => (
+                        "avian-backend-pose-invalid",
+                        format!(
+                            "collider hierarchy has a non-unit rotation on {node:?}: {rotation:?}"
+                        ),
+                    ),
+                };
                 report_physics_runtime_fault(
                     faults.as_deref_mut(),
                     holds.as_deref_mut(),
-                    e,
-                    physics_subject(e, name, prim_path),
-                    "avian-collider-topology-invalid",
-                    error.to_string(),
+                    collider,
+                    physics_subject(collider, name, prim_path),
+                    kind,
+                    detail,
                 );
-                continue;
             }
-        };
-
-        let mut acc = prefix.transform;
-        for &n in path.iter().rev() {
-            let is_rb = q_rb.contains(n);
-            match q_transforms.get(n) {
-                Ok(tf) => {
-                    if !lunco_physics::avian_backend_rotation_is_valid(tf.rotation.as_dquat()) {
-                        report_physics_runtime_fault(
-                            faults.as_deref_mut(),
-                            holds.as_deref_mut(),
-                            e,
-                            physics_subject(e, name, prim_path),
-                            "avian-backend-pose-invalid",
-                            format!(
-                                "collider hierarchy has a non-unit rotation on {n:?}: {:?}",
-                                tf.rotation
-                            ),
-                        );
-                        continue 'collider;
-                    }
-                    let nt = ColliderTransform::from(*tf);
-                    acc = if is_rb {
-                        ColliderTransform {
-                            translation: Vec3::ZERO,
-                            rotation: default(),
-                            scale: acc.scale * nt.scale,
-                        }
-                    } else {
-                        ColliderTransform {
-                            translation: acc.transform_point(nt.translation),
-                            rotation: acc.rotation * nt.rotation,
-                            scale: scale_in_child_axes(acc.scale, tf.rotation) * nt.scale,
-                        }
-                    };
-                }
-                // An omitted Transform contributes identity; a body still
-                // resets the frame.
-                Err(_) if is_rb => {
-                    acc = ColliderTransform {
-                        translation: Vec3::ZERO,
-                        rotation: default(),
-                        scale: acc.scale,
-                    };
-                }
-                Err(_) => {}
-            }
-            prefix = ColliderHierarchyPrefix {
-                transform: acc,
-                depth: prefix.depth + 1,
-                dirty: prefix.dirty || dirty.contains(&n),
-            };
-            prefixes.insert(n, prefix);
-        }
-        if (all_dirty || ct.is_added() || prefix.dirty) && *ct != acc {
-            *ct = acc;
         }
     }
     // Keep allocation capacity, but no scene-derived values between invocations.
     prefixes.clear();
+}
+
+/// Why a node has no transform to pass on.
+enum ColliderPrefixError {
+    Topology(lunco_spatial::coords::CoordinateError),
+    Rotation { node: Entity, rotation: Quat },
+}
+
+/// Compose what `entity` passes on, from the nearest prefix that is already known.
+fn collider_prefix(
+    entity: Entity,
+    q_parents: &Query<&ChildOf>,
+    q_transforms: &Query<&Transform>,
+    q_rb: &Query<(), With<RigidBody>>,
+    prefixes: &mut EntityHashMap<ColliderHierarchyPrefix>,
+    path: &mut Vec<Entity>,
+) -> Result<ColliderHierarchyPrefix, ColliderPrefixError> {
+    let mut prefix = collider_prefix_path(entity, q_parents, prefixes, path)
+        .map_err(ColliderPrefixError::Topology)?;
+    for &node in path.iter().rev() {
+        let parent = prefix.transform;
+        let transform = q_transforms.get(node).ok();
+        if let Some(transform) = transform
+            && !lunco_physics::avian_backend_rotation_is_valid(transform.rotation.as_dquat())
+        {
+            return Err(ColliderPrefixError::Rotation {
+                node,
+                rotation: transform.rotation,
+            });
+        }
+        // An omitted Transform contributes identity; a body still resets the frame.
+        let transform = match (transform, q_rb.contains(node)) {
+            (None, false) => parent,
+            (transform, true) => ColliderTransform {
+                translation: Vec3::ZERO,
+                rotation: default(),
+                scale: transform.map_or(parent.scale, |transform| parent.scale * transform.scale),
+            },
+            (Some(transform), false) => {
+                let own = ColliderTransform::from(*transform);
+                ColliderTransform {
+                    translation: parent.transform_point(own.translation),
+                    rotation: parent.rotation * own.rotation,
+                    scale: scale_in_child_axes(parent.scale, transform.rotation) * own.scale,
+                }
+            }
+        };
+        prefix = ColliderHierarchyPrefix {
+            transform,
+            depth: prefix.depth + 1,
+        };
+        prefixes.insert(node, prefix);
+    }
+    Ok(prefix)
 }
 
 /// Check the unshared ancestry up to a validated prefix or the tree root.
@@ -1988,6 +1988,7 @@ mod tests {
     //! writeback conversion (world → parent-grid-local → cell remainder)
     //! must reproduce the original translation.
     use super::*;
+    use bevy::ecs::entity_disabling::Disabled;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::ecs::system::SystemState;
     use lunco_spatial::coords::world_pose;
@@ -2061,6 +2062,7 @@ mod tests {
                 "physical_parent" => parent,
                 _ => chain[0],
             };
+            world.init_resource::<PhysicsHierarchy>();
             let mut system = IntoSystem::into_system(propagate_collider_transforms_rootless);
             system.initialize(&mut world);
             system.run((), &mut world).unwrap();
@@ -2180,6 +2182,7 @@ mod tests {
                 "physical_parent" => parent,
                 _ => unreachable!(),
             };
+            world.init_resource::<PhysicsHierarchy>();
             let mut system = IntoSystem::into_system(pose_to_position_fixed_step);
             system.initialize(&mut world);
             system.run((), &mut world).unwrap();
@@ -2304,6 +2307,7 @@ mod tests {
     #[test]
     fn a_turned_collider_takes_the_scale_of_its_own_axes() {
         let mut app = App::new();
+        app.init_resource::<PhysicsHierarchy>();
         app.add_systems(Update, propagate_collider_transforms_rootless);
         let parent = app
             .world_mut()
@@ -2327,9 +2331,226 @@ mod tests {
         assert!(scale(along_x).abs_diff_eq(Vec3::new(0.5, 12.0, 2.0), 1.0e-5));
     }
 
+    /// A small deterministic source of test choices.
+    struct Choices(u64);
+
+    impl Choices {
+        fn below(&mut self, count: usize) -> usize {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 33) as usize % count
+        }
+    }
+
+    /// Edit a hierarchy at random, and hand it to `check` after each round of edits.
+    fn edit_hierarchies(check: impl Fn(&mut World, Entity, &[Entity])) {
+        for seed in 1..=40 {
+            let mut choices = Choices(seed);
+            let mut world = World::new();
+            world.init_resource::<PhysicsHierarchy>();
+            let frame = world.spawn(Transform::default()).id();
+            let mut nodes = vec![world.spawn(Transform::default()).id(), frame];
+            world.entity_mut(frame).insert(ChildOf(nodes[0]));
+            for _ in 0..40 {
+                for _ in 0..4 {
+                    let node = nodes[choices.below(nodes.len())];
+                    let other = nodes[choices.below(nodes.len())];
+                    let mut above = std::iter::successors(Some(other), |node| {
+                        world.get::<ChildOf>(*node).map(ChildOf::parent)
+                    });
+                    let makes_cycle = above.any(|above| above == node);
+                    let holds_frame = std::iter::successors(Some(frame), |node| {
+                        world.get::<ChildOf>(*node).map(ChildOf::parent)
+                    })
+                    .any(|above| above == node);
+                    let mut entity = world.entity_mut(node);
+                    match choices.below(10) {
+                        0 | 1 => {
+                            let child = (Transform::from_xyz(1.0, 0.5, 0.0), ChildOf(other));
+                            nodes.push(world.spawn(child).id());
+                        }
+                        2 if !makes_cycle => {
+                            entity.insert(ChildOf(other));
+                        }
+                        3 if node != frame => {
+                            entity.remove::<ChildOf>();
+                        }
+                        4 if entity.contains::<RigidBody>() => {
+                            entity.remove::<(RigidBody, Position, BridgeShadow)>();
+                        }
+                        4 if node != frame => {
+                            entity.insert((
+                                RigidBody::Kinematic,
+                                Position::default(),
+                                BridgeShadow::default(),
+                            ));
+                        }
+                        5 if entity.contains::<ColliderTransform>() => {
+                            entity.remove::<ColliderTransform>();
+                        }
+                        5 | 6 => {
+                            entity.insert(ColliderTransform::default());
+                        }
+                        8 if entity.contains::<Disabled>() => {
+                            entity.remove::<Disabled>();
+                        }
+                        8 if node != frame => {
+                            entity.insert(Disabled);
+                        }
+                        7 if nodes.len() > 12 && !holds_frame => {
+                            entity.despawn();
+                            nodes.retain(|node| world.get_entity(*node).is_ok());
+                        }
+                        _ => {
+                            let mut transform = entity.get_mut::<Transform>().unwrap();
+                            transform.translation.x += 1.0;
+                            match choices.below(3) {
+                                0 => transform.scale.y += 0.5,
+                                1 => transform.rotate_z(0.25),
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                check(&mut world, frame, &nodes);
+            }
+        }
+    }
+
+    /// Following only what changed must give what composing every collider gives.
+    #[test]
+    fn collider_transforms_follow_every_kind_of_hierarchy_edit() {
+        let checked = std::cell::Cell::new(0);
+        edit_hierarchies(|world, _, nodes| {
+            let run = |world: &mut World| {
+                let mut state = world
+                    .remove_resource::<ColliderPass>()
+                    .unwrap_or_else(|| ColliderPass(Vec::new()));
+                if state.0.is_empty() {
+                    let mut system =
+                        IntoSystem::into_system(propagate_collider_transforms_rootless);
+                    system.initialize(world);
+                    state.0.push(Box::new(system));
+                }
+                state.0[0].run((), world).unwrap();
+                world.insert_resource(state);
+            };
+            run(world);
+            let mut parents = SystemState::<(
+                Query<&ChildOf>,
+                Query<&Transform>,
+                Query<(), With<RigidBody>>,
+            )>::new(world);
+            let (q_parents, q_transforms, q_rb) = parents.get(world).unwrap();
+            for node in nodes {
+                let Some(followed) = world.get::<ColliderTransform>(*node) else {
+                    continue;
+                };
+                if world.get::<Disabled>(*node).is_some() {
+                    continue;
+                }
+                // A chain that is too deep is reported and has no transform.
+                if let Ok(composed) = collider_prefix(
+                    *node,
+                    &q_parents,
+                    &q_transforms,
+                    &q_rb,
+                    &mut default(),
+                    &mut default(),
+                ) {
+                    assert_eq!(*followed, composed.transform);
+                    checked.set(checked.get() + 1);
+                }
+            }
+        });
+        assert!(checked.get() > 1000);
+    }
+
+    #[derive(Resource)]
+    struct ColliderPass(Vec<Box<dyn System<In = (), Out = ()>>>);
+
+    /// The bodies below a node are those that reach it without crossing the frame.
+    #[test]
+    fn hierarchy_index_knows_the_bodies_below_each_node() {
+        let checked = std::cell::Cell::new(0);
+        edit_hierarchies(|world, frame, nodes| {
+            let mut state = SystemState::<(
+                ResMut<PhysicsHierarchy>,
+                Query<&ChildOf>,
+                Query<(), (With<RigidBody>, With<Position>)>,
+            )>::new(world);
+            let (mut hierarchy, q_parents, q_bodies) = state.get_mut(world).unwrap();
+            let below = hierarchy.bodies(frame, |entity| q_bodies.contains(entity), &q_parents);
+            for node in nodes {
+                let mut found = below.of(*node).collect::<Vec<_>>();
+                let mut expected = nodes
+                    .iter()
+                    .copied()
+                    .filter(|body| q_bodies.contains(*body))
+                    .filter(|body| {
+                        body == node
+                            || q_parents
+                                .iter_ancestors(*body)
+                                .take_while(|above| *above != frame)
+                                .any(|above| above == *node)
+                    })
+                    .collect::<Vec<_>>();
+                found.sort_unstable();
+                expected.sort_unstable();
+                assert_eq!(found, expected);
+                checked.set(checked.get() + expected.len());
+            }
+        });
+        assert!(checked.get() > 1000);
+    }
+
+    /// A moved body passes on only its scale, so its colliders are left alone, as are
+    /// those below a planet that turns above them.
+    #[test]
+    fn moving_a_body_or_a_planet_reaches_no_collider() {
+        let mut world = World::new();
+        world.init_resource::<PhysicsHierarchy>();
+        let planet = world.spawn(Transform::default()).id();
+        let body = world
+            .spawn((RigidBody::Dynamic, Transform::default(), ChildOf(planet)))
+            .id();
+        let collider = world
+            .spawn((
+                Transform::from_xyz(1.0, 0.0, 0.0),
+                ColliderTransform::default(),
+                ChildOf(body),
+            ))
+            .id();
+        let mut pass = IntoSystem::into_system(propagate_collider_transforms_rootless);
+        pass.initialize(&mut world);
+        pass.run((), &mut world).unwrap();
+        // A wrong value stays as long as nothing reaches the collider.
+        let wrong = ColliderTransform::from(Transform::from_xyz(9.0, 0.0, 0.0));
+        *world.get_mut::<ColliderTransform>(collider).unwrap() = wrong;
+        for (node, turn) in [(body, 0.0), (planet, 0.5)] {
+            let mut transform = world.get_mut::<Transform>(node).unwrap();
+            transform.translation.x = 3.0;
+            transform.rotation = Quat::from_rotation_y(turn);
+            pass.run((), &mut world).unwrap();
+            // The first look at a node takes note of its scale.
+            *world.get_mut::<ColliderTransform>(collider).unwrap() = wrong;
+            world.get_mut::<Transform>(node).unwrap().translation.x = 4.0;
+            pass.run((), &mut world).unwrap();
+            assert_eq!(world.get::<ColliderTransform>(collider), Some(&wrong));
+        }
+        world.get_mut::<Transform>(planet).unwrap().scale = Vec3::splat(2.0);
+        pass.run((), &mut world).unwrap();
+        let reached = world.get::<ColliderTransform>(collider).unwrap();
+        assert_eq!(reached.scale, Vec3::splat(2.0));
+        assert_eq!(reached.translation, Vec3::X * 2.0);
+    }
+
     #[test]
     fn rootless_collider_transform_tracks_parent_removal() {
         let mut app = App::new();
+        app.init_resource::<PhysicsHierarchy>();
         app.add_systems(Update, propagate_collider_transforms_rootless);
         let parent = app
             .world_mut()
@@ -2629,6 +2850,7 @@ mod tests {
                 lunco_physics::PhysicsPoseSeeded,
             ))
             .id();
+        world.init_resource::<PhysicsHierarchy>();
         world.run_system_once(pose_to_position_fixed_step).unwrap();
         let refreshed = world.get::<Rotation>(body).unwrap().0;
         assert!(
@@ -2832,6 +3054,7 @@ mod tests {
             let collider = world
                 .spawn((transform, ColliderTransform::default(), ChildOf(parent)))
                 .id();
+            world.init_resource::<PhysicsHierarchy>();
             world
                 .run_system_once(propagate_collider_transforms_rootless)
                 .unwrap();

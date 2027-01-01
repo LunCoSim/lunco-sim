@@ -289,7 +289,8 @@ pub(crate) fn resolve_camera_segment(
                     return Ok(position);
                 };
                 remaining = rest;
-                planes.push(
+                add_contact_plane(
+                    &mut planes,
                     Dir3::new(normal.as_vec3())
                         .map_err(|_| "camera source contact normal exceeds native range")?,
                 );
@@ -350,7 +351,8 @@ pub(crate) fn resolve_camera_segment(
                     };
                     remaining -= prefix - position;
                     position = prefix;
-                    planes.push(
+                    add_contact_plane(
+                        &mut planes,
                         Dir3::new(normal.as_vec3())
                             .map_err(|_| "camera draw contact normal exceeds native range")?,
                     );
@@ -400,13 +402,46 @@ pub(crate) fn resolve_camera_segment(
             targets.clear(camera);
             return Err("camera slide displacement exceeds native solver range".into());
         }
-        // Avian owns multi-plane projection at the checked native boundary.
         // Source, prop and finest-render contacts constrain this same request.
-        remaining = avian3d::prelude::MoveAndSlide::project_velocity(remaining.as_vec3(), &planes)
-            .as_dvec3();
+        remaining = slide_along(remaining, &planes);
     }
     targets.clear(camera);
     Ok(position)
+}
+
+/// Cosine above which two contact normals describe the same surface.
+const SAME_PLANE_COS: f32 = 0.999;
+/// Length that a displacement has while Avian projects it. Avian leaves an inward
+/// component below 0.005 in place, whatever the length of its input, so this
+/// length makes that 5e-6 of the displacement.
+const PROJECTION_LENGTH: f64 = 1_000.0;
+/// Outward part of a slide, as a fraction of its length: more than the inward part
+/// that the projection and native rounding leave.
+const SLIDE_LIFT: f64 = 2.0e-5;
+
+/// Add a contact plane. It replaces an earlier contact with the same surface, whose
+/// slightly different normal would otherwise stop the slide like a corner.
+pub(crate) fn add_contact_plane(planes: &mut Vec<Dir3>, normal: Dir3) {
+    planes.retain(|plane| plane.dot(*normal) < SAME_PLANE_COS);
+    planes.push(normal);
+}
+
+/// The part of `displacement` that leads into none of `planes`. A camera that
+/// already touches or overlaps a surface has no travel at all along a direction
+/// that leads into it, however little, so the result points slightly outward.
+pub(crate) fn slide_along(displacement: DVec3, planes: &[Dir3]) -> DVec3 {
+    let length = displacement.length();
+    if length == 0.0 {
+        return displacement;
+    }
+    let scale = PROJECTION_LENGTH / length;
+    // Avian owns multi-plane projection at the checked native boundary.
+    let slide =
+        avian3d::prelude::MoveAndSlide::project_velocity((displacement * scale).as_vec3(), planes)
+            .as_dvec3()
+            / scale;
+    let outward: DVec3 = planes.iter().map(|plane| plane.as_dvec3()).sum();
+    slide + outward * (slide.length() * SLIDE_LIFT)
 }
 
 /// Admission facts for one straight physical camera step.

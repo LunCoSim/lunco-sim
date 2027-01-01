@@ -1085,6 +1085,64 @@ struct CompileCompletion<P> {
     result: Result<P, Diagnostic>,
 }
 
+/// A scenario program did not compile, or one of its functions or task leaves
+/// ended with an error. A task tree that ends in a plain failure is not one.
+#[derive(Event, Clone, Debug, PartialEq, Eq)]
+pub struct ScenarioFaulted {
+    /// The program's file, or the name of a program without one.
+    pub program: String,
+    /// 1-based line in the program, when the error has one.
+    pub line: Option<u32>,
+    pub message: String,
+}
+
+impl std::fmt::Display for ScenarioFaulted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.line {
+            Some(line) => write!(f, "{}:{line}: {}", self.program, self.message),
+            None => write!(f, "{}: {}", self.program, self.message),
+        }
+    }
+}
+
+/// What an author calls the program of `document`.
+fn program_name(world: &World, document: DocumentId) -> String {
+    let unnamed = || format!("script document {}", document.raw());
+    let Some(host) = world
+        .get_resource::<ScriptRegistry>()
+        .and_then(|registry| registry.documents.get(&document))
+    else {
+        return unnamed();
+    };
+    let script = host.document();
+    script.asset_id.clone().unwrap_or_else(|| {
+        let name = script.origin.display_name();
+        if name.is_empty() { unnamed() } else { name }
+    })
+}
+
+/// Log the errors of `diagnostics` with the program and the line, and announce
+/// each as [`ScenarioFaulted`].
+fn report_scenario_faults(world: &mut World, document: DocumentId, diagnostics: &[Diagnostic]) {
+    let errors: Vec<&Diagnostic> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == lunco_doc::DiagnosticSeverity::Error)
+        .collect();
+    if errors.is_empty() {
+        return;
+    }
+    let program = program_name(world, document);
+    for diagnostic in errors {
+        let fault = ScenarioFaulted {
+            program: program.clone(),
+            line: diagnostic.line,
+            message: diagnostic.message.clone(),
+        };
+        bevy::log::error!("[scenario] {fault}");
+        world.trigger(fault);
+    }
+}
+
 fn publish_scenario_stop_error(
     world: &mut World,
     document_id: Option<u64>,
@@ -1097,6 +1155,11 @@ fn publish_scenario_stop_error(
         );
         return;
     };
+    report_scenario_faults(
+        world,
+        DocumentId::new(raw),
+        std::slice::from_ref(&diagnostic),
+    );
     if let Some(mut diagnostics) = world.get_resource_mut::<DocumentDiagnostics>() {
         let document = DocumentId::new(raw);
         let mut current = diagnostics.diagnostics(document).to_vec();
@@ -1157,7 +1220,8 @@ fn scenario_execution_context(
                 lunco_core::RuntimeRoute::twin_owned(cycle, generation, twin.raw())
             }
             (Some(twin), None) => lunco_core::RuntimeRoute::twin_owned(cycle, 0, twin.raw()),
-            (None, _) => lunco_core::RuntimeRoute::application(cycle),
+            (None, Some(generation)) => lunco_core::RuntimeRoute::scene(cycle, generation),
+            (None, None) => lunco_core::RuntimeRoute::application(cycle),
         }),
         phase: lunco_core::RuntimePhase::Unclassified,
         clock,
@@ -1290,13 +1354,13 @@ fn held_recording_step(world: &World) -> Option<HeldRecordingStep> {
 /// Whether fixed cycles of the last applied grant are still to come, so that
 /// the simulation is between two pictures.
 fn held_recording_step_is_open(world: &mut World) -> bool {
-    use lunco_time::RecordingClockWait::{FixedCycle, Grant, Participant, Progress};
+    use lunco_time::RecordingClockWait::{FixedCycle, Grant, HostScene, Participant, Progress};
     let state = world
         .run_system_cached(|now: lunco_time::RecordingClockNow| now.state())
         .expect("reading the recording clock needs no resource");
     match state.and_then(|state| state.waits_for) {
         Some(FixedCycle | Participant | Progress) => true,
-        Some(Grant) | None => false,
+        Some(HostScene | Grant) | None => false,
     }
 }
 
@@ -2248,6 +2312,11 @@ impl<R: ScenarioRuntime> ScenarioDriver<R> {
                 .entered();
                 let _script_entity = bridge_core::ScriptEntityScope::enter(gid as u64);
                 if let Some(diagnostic) = driver.runtime.call_visualization(*entity, gid) {
+                    report_scenario_faults(
+                        world,
+                        DocumentId::new(raw),
+                        std::slice::from_ref(&diagnostic),
+                    );
                     if let Some(mut diagnostics) = world.get_resource_mut::<DocumentDiagnostics>() {
                         let document = DocumentId::new(raw);
                         let mut current = diagnostics.diagnostics(document).to_vec();
@@ -3056,29 +3125,25 @@ impl<R: ScenarioRuntime> ScenarioDriver<R> {
         });
 
         if !diag_updates.is_empty() {
-            let mut store = world.resource_mut::<DocumentDiagnostics>();
             for (raw, status) in diag_updates {
+                let document = DocumentId::new(raw);
+                // A failed lifecycle step stops the scenario, so it is reported
+                // once per distinct set.
+                if let Some(diags) = &status
+                    && world
+                        .resource::<DocumentDiagnostics>()
+                        .diagnostics(document)
+                        != diags.as_slice()
+                {
+                    report_scenario_faults(world, document, diags);
+                }
+                let mut store = world.resource_mut::<DocumentDiagnostics>();
                 match status {
                     // Severity-derived: an error-carrying set marks Error, a
                     // warning-only set (e.g. a dropped client-peer command)
                     // stays Ready while still surfacing the notice.
-                    Some(diags) => {
-                        // A failed lifecycle step stops the scenario, so it
-                        // reaches the log once per distinct report.
-                        if store.diagnostics(DocumentId::new(raw)) != diags.as_slice() {
-                            for diagnostic in diags
-                                .iter()
-                                .filter(|d| d.severity == lunco_doc::DiagnosticSeverity::Error)
-                            {
-                                bevy::log::error!(
-                                    "[scenario] document {raw}: {}",
-                                    diagnostic.message
-                                );
-                            }
-                        }
-                        store.set_diagnostics(DocumentId::new(raw), diags);
-                    }
-                    None => store.set_ok(DocumentId::new(raw)),
+                    Some(diags) => store.set_diagnostics(document, diags),
+                    None => store.set_ok(document),
                 }
             }
         }
@@ -3344,10 +3409,6 @@ fn finish_compile_completion<R: ScenarioRuntime>(
             state.initialization_progress_key = Some(pending.progress_key);
         }
         CompileOutcome::Failed(diagnostic) => {
-            bevy::log::error!(
-                "[scenario] compilation failed for document {document_id}: {}",
-                diagnostic.message
-            );
             state.attempted_generation = Some(generation);
             state.attempted_dependency_revision =
                 Some(driver.runtime.source_dependency_revision(entity));
@@ -3361,6 +3422,7 @@ fn finish_compile_completion<R: ScenarioRuntime>(
             let mut diagnostics = Vec::new();
             diagnostics.extend(state.pending_transition_error.take());
             diagnostics.push(diagnostic);
+            report_scenario_faults(world, DocumentId::new(document_id), &diagnostics);
             if let Some(mut store) = world.get_resource_mut::<DocumentDiagnostics>() {
                 store.set_diagnostics(DocumentId::new(document_id), diagnostics);
             }
@@ -4588,12 +4650,9 @@ mod lifecycle_readiness_tests {
             world.insert_resource(ScriptEventInbox::default());
             world.insert_resource(lunco_core_runtime::SimTick(0));
             world.init_resource::<lunco_core_runtime::SimulationProgress>();
-            world.init_resource::<lunco_api::ApiEntityRegistry>();
+            world.init_resource::<lunco_core::GlobalEntityIndex>();
             let model_id = lunco_core::GlobalEntityId::from_raw(9);
             let model = world.spawn(model_id).id();
-            world
-                .resource_mut::<lunco_api::ApiEntityRegistry>()
-                .assign(model, model_id);
             let mut participants = lunco_core_runtime::SimulationBarrierParticipants::default();
             participants.replace_modelica_entities([model]);
             world.insert_resource(participants);
@@ -5877,7 +5936,15 @@ mod lifecycle_readiness_tests {
                 scene: Some(6)
             }
         );
-        assert_eq!(ScenarioLease::capture(&world, scene_script).scene, Some(6));
+        let scene_lease = ScenarioLease::capture(&world, scene_script);
+        assert_eq!(scene_lease.scene, Some(6));
+        assert_eq!(
+            scenario_execution_context(&world, scene_lease, false).route,
+            Some(lunco_core::RuntimeRoute::scene(
+                lunco_core::RuntimeCycle::Lifecycle,
+                6
+            ))
+        );
 
         let app_route = scenario_execution_context(&world, application_lease, false)
             .route

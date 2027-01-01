@@ -12,6 +12,7 @@ use rumoca_compile::{
     parsing::ast::{AstIndexMap, ClassDef, StoredDefinition},
 };
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// Inherited member info with variability + causality.
 #[derive(Debug, Clone)]
@@ -217,14 +218,14 @@ impl ModelicaEngine {
     pub fn install_parsed_ast(
         &mut self,
         doc_id: DocumentId,
-        ast: rumoca_compile::parsing::ast::StoredDefinition,
+        ast: impl Into<Arc<StoredDefinition>>,
     ) {
         let uri = self.uri(doc_id);
         self.uri_for_doc
             .entry(doc_id)
             .or_insert_with(|| uri.clone());
         lunco_modelica_ast::source_memo::invalidate_source_memos();
-        self.session.add_parsed_batch(vec![(uri, ast)]);
+        self.session.add_parsed_batch(vec![(uri, ast.into())]);
     }
 
     /// Lenient install — used when the strict parse fails. Falls back
@@ -253,14 +254,14 @@ impl ModelicaEngine {
     pub fn upsert_document_with_ast(
         &mut self,
         doc_id: DocumentId,
-        ast: rumoca_compile::parsing::ast::StoredDefinition,
+        ast: impl Into<Arc<StoredDefinition>>,
     ) {
         let uri = self.uri(doc_id);
         self.uri_for_doc
             .entry(doc_id)
             .or_insert_with(|| uri.clone());
         lunco_modelica_ast::source_memo::invalidate_source_memos();
-        self.session.add_parsed_batch(vec![(uri, ast)]);
+        self.session.add_parsed_batch(vec![(uri, ast.into())]);
     }
 
     /// The engine's view of `doc_id`'s parsed AST, or `None` if the
@@ -523,7 +524,9 @@ impl ModelicaEngine {
                     .then_some((candidate, definition))
             })
             .collect();
-        if installed == Some(ast) && competing.is_empty() {
+        let is_installed =
+            installed.is_some_and(|installed| std::ptr::eq(installed, ast) || installed == ast);
+        if is_installed && competing.is_empty() {
             return None;
         }
         let mut scoped = Self {
@@ -545,7 +548,7 @@ impl ModelicaEngine {
                 retained.push((candidate.to_owned(), definition));
             }
         }
-        if installed != Some(ast) {
+        if !is_installed {
             retained.push((uri, ast.clone()));
         }
         if !retained.is_empty() {
@@ -776,9 +779,7 @@ mod tests {
     #[test]
     fn admitted_source_sets_resolve_diagrams_and_retire_only_their_owner() {
         let file = |uri: &str, source: &str| {
-            lunco_modelica_ast::rumoca_adapter::SourceFileParser::default()
-                .parse(uri, source)
-                .unwrap()
+            lunco_modelica_ast::rumoca_adapter::parse_source_file(uri, source).unwrap()
         };
         let mut engine = ModelicaEngine::new();
         engine

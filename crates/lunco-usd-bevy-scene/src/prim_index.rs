@@ -1,6 +1,10 @@
 //! Live ECS candidates for a composed USD prim path.
 
 use crate::UsdPrimPath;
+use bevy::ecs::entity_disabling::Disabled;
+use bevy::ecs::lifecycle::HookContext;
+use bevy::ecs::query::Allow;
+use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 use lunco_usd_bevy_stage::UsdStageAsset;
 use std::collections::{BTreeMap, HashMap};
@@ -42,10 +46,12 @@ impl MountedUsdScope {
     }
 }
 
-/// Lifecycle-maintained lookup for every ECS projection of a USD path.
+/// Lookup for every ECS projection of a USD path. [`UsdPrimPath`] keeps it
+/// through its component hooks, and a new index is built from the World it goes
+/// into; there is no other way to write to it.
 /// Live simulation reads exclude preview ancestry; visual and structural edits
 /// reconcile every explicit preview lease through the same indexed candidates.
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct UsdPrimIndex {
     by_stage: HashMap<AssetId<UsdStageAsset>, BTreeMap<Arc<str>, Vec<Entity>>>,
     by_entity: HashMap<Entity, (AssetId<UsdStageAsset>, Arc<str>)>,
@@ -59,6 +65,35 @@ impl UsdPrimIndex {
             .and_then(|paths| paths.get(path))
             .map(Vec::as_slice)
             .unwrap_or_default()
+    }
+
+    /// Every projection of one stage with its path, in path order.
+    pub fn stage_prims(
+        &self,
+        stage: AssetId<UsdStageAsset>,
+    ) -> impl Iterator<Item = (&str, Entity)> + '_ {
+        self.by_stage
+            .get(&stage)
+            .into_iter()
+            .flatten()
+            .flat_map(|(path, members)| members.iter().map(move |&entity| (&**path, entity)))
+    }
+
+    /// The projection of a path on this stage that `keep` accepts, if it is the
+    /// only one.
+    pub fn only_in_stage(
+        &self,
+        stage: AssetId<UsdStageAsset>,
+        path: &str,
+        keep: impl FnMut(&Entity) -> bool,
+    ) -> Option<Entity> {
+        only(self.in_stage(stage, path).iter().copied().filter(keep))
+    }
+
+    /// The projection of a path on any stage that `keep` accepts, if it is the
+    /// only one.
+    pub fn only_at_path(&self, path: &str, keep: impl FnMut(&Entity) -> bool) -> Option<Entity> {
+        only(self.at_path(path).filter(keep))
     }
 
     /// Resolve a unique live projection, excluding previews and optionally
@@ -106,18 +141,21 @@ impl UsdPrimIndex {
         entities
     }
 
-    /// Candidates across all admitted stages. The caller supplies any ordering or mount policy.
-    pub fn at_path<'a>(&'a self, path: &'a str) -> impl Iterator<Item = Entity> + 'a {
-        self.by_stage
+    /// Candidates across all admitted stages, in stable entity order. The caller
+    /// supplies any mount policy.
+    pub fn at_path(&self, path: &str) -> impl Iterator<Item = Entity> + use<> {
+        let mut entities: Vec<Entity> = self
+            .by_stage
             .values()
-            .filter_map(move |paths| paths.get(path))
+            .filter_map(|paths| paths.get(path))
             .flatten()
             .copied()
+            .collect();
+        entities.sort_unstable_by_key(|entity| entity.to_bits());
+        entities.into_iter()
     }
 
-    fn insert(&mut self, entity: Entity, prim: &UsdPrimPath) {
-        let stage = prim.stage_handle.id();
-        let path: Arc<str> = Arc::from(prim.path.as_str());
+    fn insert(&mut self, entity: Entity, stage: AssetId<UsdStageAsset>, path: Arc<str>) {
         let key = (stage, Arc::clone(&path));
         if self.by_entity.get(&entity) == Some(&key) {
             return;
@@ -155,32 +193,99 @@ impl UsdPrimIndex {
     }
 }
 
-fn index_live_usd_prim(
-    trigger: On<Insert<UsdPrimPath>>,
-    prims: Query<&UsdPrimPath>,
-    mut index: ResMut<UsdPrimIndex>,
-) {
-    if let Ok(prim) = prims.get(trigger.entity) {
-        index.insert(trigger.entity, prim);
+fn only(mut entities: impl Iterator<Item = Entity>) -> Option<Entity> {
+    let entity = entities.next()?;
+    entities.next().is_none().then_some(entity)
+}
+
+impl FromWorld for UsdPrimIndex {
+    fn from_world(world: &mut World) -> Self {
+        let mut index = Self {
+            by_stage: HashMap::new(),
+            by_entity: HashMap::new(),
+        };
+        let mut prims = world.query_filtered::<(Entity, &UsdPrimPath), Allow<Disabled>>();
+        for (entity, prim) in prims.iter(world) {
+            index.insert(
+                entity,
+                prim.stage_handle.id(),
+                Arc::from(prim.path.as_str()),
+            );
+        }
+        index
     }
 }
 
-fn unindex_live_usd_prim(trigger: On<Remove<UsdPrimPath>>, mut index: ResMut<UsdPrimIndex>) {
-    index.remove(trigger.entity);
+pub(crate) fn index_prim(mut world: DeferredWorld, context: HookContext) {
+    if !world.contains_resource::<UsdPrimIndex>() {
+        return;
+    }
+    let Some((stage, path)) = world
+        .get::<UsdPrimPath>(context.entity)
+        .map(|prim| (prim.stage_handle.id(), Arc::from(prim.path.as_str())))
+    else {
+        return;
+    };
+    world
+        .resource_mut::<UsdPrimIndex>()
+        .insert(context.entity, stage, path);
 }
 
-/// Maintains the shared lookup when a projected identity is inserted, replaced or removed.
-pub struct UsdPrimIndexPlugin;
+pub(crate) fn unindex_prim(mut world: DeferredWorld, context: HookContext) {
+    if let Some(mut index) = world.get_resource_mut::<UsdPrimIndex>() {
+        index.remove(context.entity);
+    }
+}
 
-impl Plugin for UsdPrimIndexPlugin {
-    fn build(&self, app: &mut App) {
-        let world = app.world_mut();
-        let mut index = UsdPrimIndex::default();
-        for (entity, prim) in world.query::<(Entity, &UsdPrimPath)>().iter(world) {
-            index.insert(entity, prim);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STAGE: AssetId<UsdStageAsset> = AssetId::Uuid {
+        uuid: AssetId::<UsdStageAsset>::DEFAULT_UUID,
+    };
+
+    fn prim(path: &str) -> UsdPrimPath {
+        UsdPrimPath {
+            stage_handle: Handle::default(),
+            path: path.into(),
         }
-        app.insert_resource(index)
-            .add_observer(index_live_usd_prim)
-            .add_observer(unindex_live_usd_prim);
+    }
+
+    #[test]
+    fn the_component_keeps_the_index_and_a_late_index_takes_in_earlier_prims() {
+        let mut world = World::new();
+        let early = world.spawn(prim("/Scene/Early")).id();
+        world.init_resource::<UsdPrimIndex>();
+        let moved = world.spawn(prim("/Scene/Before")).id();
+        world.entity_mut(moved).insert(prim("/Scene/After"));
+        let index = world.resource::<UsdPrimIndex>();
+        assert_eq!(index.in_stage(STAGE, "/Scene/Before"), &[]);
+        assert_eq!(
+            index.stage_prims(STAGE).collect::<Vec<_>>(),
+            [("/Scene/After", moved), ("/Scene/Early", early)]
+        );
+
+        world.despawn(early);
+        world.entity_mut(moved).remove::<UsdPrimPath>();
+        let index = world.resource::<UsdPrimIndex>();
+        assert_eq!(index.stage_prims(STAGE).count(), 0);
+    }
+
+    #[test]
+    fn a_path_with_two_projections_names_neither() {
+        let mut world = World::new();
+        world.init_resource::<UsdPrimIndex>();
+        let unique = world.spawn(prim("/Scene/Unique")).id();
+        let first = world.spawn(prim("/Scene/Repeated")).id();
+        world.spawn(prim("/Scene/Repeated"));
+        let index = world.resource::<UsdPrimIndex>();
+        assert_eq!(index.only_at_path("/Scene/Unique", |_| true), Some(unique));
+        assert_eq!(index.only_at_path("/Scene/Repeated", |_| true), None);
+        assert_eq!(
+            index.only_in_stage(STAGE, "/Scene/Repeated", |entity| *entity == first),
+            Some(first)
+        );
+        assert_eq!(index.only_at_path("/Scene/Missing", |_| true), None);
     }
 }

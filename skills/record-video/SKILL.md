@@ -130,7 +130,7 @@ update; `RecordingClockStatus` answers at once. `CaptureScreenshot` is refused d
 
 | Problem | Do |
 |---|---|
-| Never starts | Read `startup_blocker` and `visual_pending_reasons` |
+| Never starts | Read `startup_blocker` and `visual_pending_reasons`, or the log line `no picture yet`. `the host's scene has not arrived`: the client is not let in; read `last_error` of `NetworkStatus` |
 | Stops moving | `frame_index`, `is_waiting_for_frame`, readiness, encoder log. A Modelica step or a hold delays a picture; that is normal |
 | Black | Check the camera and its exposure, then the raw pictures. Terrain lies at its DEM height: a camera aimed at height 0 can miss all of it |
 | Ends with an error | `failure`. Usual causes: full disk, lost graphics device, a missing camera or port. Pictures up to then are complete |

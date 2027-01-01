@@ -566,6 +566,41 @@ class "LunCoProgramAPI" (
     )
 }
 
+class "LunCoProgramModelsAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "Several models of one Modelica program, for example a detailed and a simple\n    battery, that can change places while the scene runs. Apply it with\n    `LunCoProgramAPI`. The program's own source is the model that starts; each other\n    model is a child prim with `LunCoProgramModelAPI`.\n\n    All of them have the same inputs, every output the scene declares and every\n    variable in `lunco:programModels:sharedState`. A change passes that state on\n    unchanged; other internal state of a model is dropped. The command\n    `SelectProgramModel` changes the model."
+)
+{
+    uniform token[] lunco:programModels:sharedState = [] (
+        doc = "Names of the continuous state variables that pass from one model to the\n        next, such as `[\"soc\", \"temperature_k\"]`. Every model declares them as states."
+    )
+    uniform token lunco:programModels:ownName = "default" (
+        doc = "Name of the model in the program's own source, used to select it again."
+    )
+    uniform double lunco:programModels:minimumTime = 1.0 (
+        doc = "Simulation seconds a model runs before a policy may change it again, so\n        that the choice does not flicker. A pinned selection does not wait."
+    )
+}
+
+class "LunCoProgramModelAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "One more model of the parent program. The prim's name is the model's name.\n    See `LunCoProgramModelsAPI`."
+)
+{
+    uniform asset lunco:programModel:sourceAsset = @@ (
+        doc = "The model's Modelica file."
+    )
+    uniform token lunco:programModel:subIdentifier = "" (
+        doc = "Which class of the file, when it holds more than one, as in\n        `info:sourceAsset:subIdentifier`."
+    )
+}
+
 class "LunCoModelicaTopologyAPI" (
     inherits = </APISchemaBase>
     customData = {
@@ -1492,6 +1527,20 @@ class "LunCoSurfaceAPI" (
     )
     double lunco:surface:volumeResolution = 1.0 (
         doc = "Size of the image that a marched volume is drawn into, as a share\n        of the picture's width and height: 1 (full), 0.5 or 0.25. A smaller image\n        costs a quarter or a sixteenth of the marching; it is scaled up along the\n        edges of solid parts. Only for geometry whose material connects\n        `outputs:volume`. Another value is an error."
+    )
+}
+
+class "LunCoDrawAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "How the renderer may draw a prim and everything below it. It changes\n    the speed of drawing only, never the picture or the simulation."
+)
+{
+    uniform token lunco:draw:merge = "auto" (
+        allowedTokens = ["auto", "never", "together"]
+        doc = "Whether parts that do not move against each other are drawn as one\n        piece. `auto` waits until the parts have been still for a while, `together`\n        does not wait, `never` draws every part on its own. The nearest choice\n        above a part applies, its own included."
     )
 }
 

@@ -10,7 +10,8 @@
 //!   the gizmo.
 
 use avian3d::prelude::{
-    AngularVelocity, CustomPositionIntegration, LinearVelocity, Position, RigidBody, Rotation,
+    AngularVelocity, CustomPositionIntegration, LinearVelocity, Position, RigidBody,
+    RigidBodyDisabled, Rotation,
 };
 use bevy::ecs::system::SystemParam;
 use bevy::math::{DQuat, DVec3};
@@ -29,11 +30,12 @@ use lunco_scene_command_contracts::{
     DeleteEntity, MoveEntity, SetColliderEnabled, TransformEntity,
 };
 use lunco_scene_selection::{SelectedEntities, SelectionIntent};
-use lunco_spatial::coords::{GridPos, GridRot};
+use lunco_spatial::coords::{GridPos, GridRot, MAX_SPATIAL_HIERARCHY_DEPTH};
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneRoot};
 use lunco_usd_core::commands::ApplyUsdOps;
 use lunco_usd_document::document::UsdDocument;
 use lunco_usd_document::document::{LayerId, UsdOp};
+use std::collections::{HashMap, HashSet};
 
 /// Change the live scene selection. The one selection command for the API,
 /// Rhai and tools, in Editor and runtime modes alike; the editor projects its
@@ -55,7 +57,7 @@ pub struct SelectEntities {
 #[on_command(SelectEntities)]
 pub fn on_select_entities(
     trigger: On<SelectEntities>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     selected: Option<ResMut<SelectedEntities>>,
     q_paths: Query<&UsdPrimPath>,
 ) -> Result<Ack, Reject> {
@@ -100,7 +102,7 @@ pub fn on_select_entities(
 fn reconcile_stable_scene_selection(
     mut selected: ResMut<SelectedEntities>,
     stage_revision: Res<lunco_usd_bevy_scene::UsdStageRevision>,
-    q_paths: Query<(Entity, &UsdPrimPath)>,
+    prims: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
 ) {
     if !selected.is_changed() && !stage_revision.is_changed() {
         return;
@@ -109,13 +111,10 @@ fn reconcile_stable_scene_selection(
     if requested.is_empty() {
         return;
     }
-    let mut resolved = Vec::with_capacity(requested.len());
-    for path in requested {
-        if let Some((entity, _)) = q_paths.iter().find(|(_, prim)| prim.path == path) {
-            resolved.push(entity);
-        }
-    }
-    selected.entities = resolved;
+    selected.entities = requested
+        .iter()
+        .filter_map(|path| prims.at_path(path).min())
+        .collect();
 }
 
 /// Release an admitted physics joint through its solver-safe retirement owner.
@@ -264,7 +263,7 @@ struct SpawnCommandAdmission<'w, 's> {
     q_grids: Query<'w, 's, &'static Grid>,
     poses: lunco_physics::SimulationPoseQuery<'w, 's>,
     q_ids: Query<'w, 's, &'static lunco_core::GlobalEntityId>,
-    entity_registry: Res<'w, lunco_api::registry::ApiEntityRegistry>,
+    entity_registry: Res<'w, lunco_core::GlobalEntityIndex>,
     role: Res<'w, lunco_core_session::NetworkRole>,
     backed: Res<'w, lunco_usd_bevy_twin::DocBackedTwinScenes>,
     documents: Option<Res<'w, DocumentRegistry<UsdDocument>>>,
@@ -521,7 +520,7 @@ fn commit_runtime_spawn(
     asset_server: Res<AssetServer>,
     active_frame: Res<lunco_spatial::ActivePhysicsFrame>,
     role: Res<lunco_core_session::NetworkRole>,
-    entity_registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    entity_registry: Res<lunco_core::GlobalEntityIndex>,
     q_scene_root: Query<(), (With<UsdSceneRoot>, With<UsdPrimPath>)>,
     q_ids: Query<&lunco_core::GlobalEntityId>,
     q_grids: Query<&Grid>,
@@ -842,7 +841,7 @@ fn shortest_angular_delta(previous: DQuat, target: DQuat) -> DVec3 {
 #[on_command(MoveEntity)]
 pub(crate) fn on_move_entity_command(
     trigger: On<MoveEntity>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     preparation: RuntimePosePreparation,
     persistence: TransformPersistence,
     mut commands: Commands,
@@ -857,6 +856,9 @@ pub(crate) fn on_move_entity_command(
             target,
             translation: Some(cmd.translation),
             rotation: None,
+            cut: false,
+            local: false,
+            leaves_physics: false,
         },
         cmd.intent,
         "Move entity",
@@ -896,7 +898,7 @@ pub(crate) fn on_move_entity_command(
 #[Command(default, simulation)]
 pub struct RotateEntity {
     /// API-stable global entity ID from `ListEntities`, resolved to the live
-    /// Bevy entity by `ApiEntityRegistry`.
+    /// Bevy entity by `GlobalEntityIndex`.
     pub entity_id: u64,
     /// Target world orientation as `[x, y, z, w]`. Normalised on arrival — a
     /// quaternion that has been interpolated or sampled is unit only to float
@@ -915,7 +917,7 @@ pub struct RotateEntity {
 #[on_command(RotateEntity)]
 pub(crate) fn on_rotate_entity_command(
     trigger: On<RotateEntity>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     preparation: RuntimePosePreparation,
     persistence: TransformPersistence,
     mut commands: Commands,
@@ -930,6 +932,9 @@ pub(crate) fn on_rotate_entity_command(
             target,
             translation: None,
             rotation: Some(cmd.rotation),
+            cut: false,
+            local: false,
+            leaves_physics: false,
         },
         cmd.intent,
         "Rotate entity",
@@ -959,7 +964,7 @@ pub struct RotateEntityLocal {
 #[on_command(RotateEntityLocal)]
 pub(crate) fn on_rotate_entity_local_command(
     trigger: On<RotateEntityLocal>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     mut commands: Commands,
     reply: CommandReply,
 ) -> Result<CommandOutcome, Reject> {
@@ -992,6 +997,7 @@ pub(crate) fn on_rotate_entity_local_command(
                 target,
                 position: None,
                 rotation: Some(rotation),
+                cut: false,
             });
         }
         Ok(Ack::default())
@@ -1131,6 +1137,21 @@ struct RuntimePoseInput {
     target: Entity,
     translation: Option<[f64; 3]>,
     rotation: Option<[f64; 4]>,
+    /// No movement from the old pose is drawn.
+    cut: bool,
+    /// The pose is given in the axes of the target's parent.
+    local: bool,
+    /// The same command takes the body out of physics before it is placed.
+    leaves_physics: bool,
+}
+
+/// Active-frame pose of a target before and after the command that moves it.
+/// Everything below the target moves with it, so a later target of the same
+/// command composes with `to`.
+#[derive(Clone, Copy)]
+struct PlannedMove {
+    from: (DVec3, DQuat),
+    to: (DVec3, DQuat),
 }
 
 /// A validated live pose in native storage coordinates, shared by single and
@@ -1152,6 +1173,11 @@ pub(crate) struct PreparedRuntimePose {
     linear_velocity: Option<Vec3>,
     angular_velocity: Option<Vec3>,
     kinematic: Option<JustMovedKinematic>,
+    /// The target is a static body in physics. It keeps its kind, and a move
+    /// drops the contacts of its old place.
+    fixed: bool,
+    /// No movement from the old pose is drawn.
+    cut: bool,
 }
 
 #[derive(SystemParam)]
@@ -1162,7 +1188,17 @@ pub(crate) struct RuntimePosePreparation<'w, 's> {
     spatial: Query<'w, 's, (Option<&'static CellCoord>, &'static Transform)>,
     parents: Query<'w, 's, &'static ChildOf>,
     grids: Query<'w, 's, &'static Grid>,
-    bodies: Query<'w, 's, &'static RigidBody>,
+    bodies: Query<'w, 's, (&'static RigidBody, Has<RigidBodyDisabled>)>,
+    /// Entities whose pose does not follow their parent.
+    placed_elsewhere: Query<
+        'w,
+        's,
+        (),
+        Or<(
+            With<lunco_spatial::MountFollower>,
+            With<lunco_physics::PrescribedSimulationPose>,
+        )>,
+    >,
     marker: Query<'w, 's, &'static JustMovedKinematic>,
     linear_receivers: Query<'w, 's, (), With<LinearVelocity>>,
     angular_receivers: Query<'w, 's, (), With<AngularVelocity>>,
@@ -1171,7 +1207,60 @@ pub(crate) struct RuntimePosePreparation<'w, 's> {
 }
 
 impl RuntimePosePreparation<'_, '_> {
+    /// Active-frame pose of `parent` once the `planned` moves are made.
+    fn parent_pose(
+        &self,
+        parent: Entity,
+        planned: &HashMap<Entity, PlannedMove>,
+    ) -> Option<(DVec3, DQuat)> {
+        let frame = self.active_frame.0;
+        if parent == frame {
+            return Some((DVec3::ZERO, DQuat::IDENTITY));
+        }
+        let (position, rotation) = self.poses.pose(parent)?;
+        let (position, rotation) = (position.0, rotation.0.normalize());
+        if planned.is_empty() {
+            return Some((position, rotation));
+        }
+        let mut ancestor = parent;
+        for _ in 0..MAX_SPATIAL_HIERARCHY_DEPTH {
+            if ancestor == frame {
+                break;
+            }
+            if let Some(moved) = planned.get(&ancestor) {
+                if ancestor == parent {
+                    return Some((moved.to.0, moved.to.1.normalize()));
+                }
+                // What lies between keeps its place on the moved ancestor.
+                let turn = (moved.to.1 * moved.from.1.normalize().inverse()).normalize();
+                return Some((
+                    moved.to.0 + turn * (position - moved.from.0),
+                    (turn * rotation).normalize(),
+                ));
+            }
+            if self.placed_elsewhere.contains(ancestor) {
+                break;
+            }
+            let Ok(next) = self.parents.get(ancestor) else {
+                break;
+            };
+            ancestor = next.parent();
+        }
+        Some((position, rotation))
+    }
+
     fn prepare(&self, input: RuntimePoseInput) -> Result<PreparedRuntimePose, Reject> {
+        self.prepare_after(input, &HashMap::new())
+            .map(|(pose, _)| pose)
+    }
+
+    /// Validate `input` as it will be once the `planned` moves of its
+    /// ancestors are made.
+    fn prepare_after(
+        &self,
+        input: RuntimePoseInput,
+        planned: &HashMap<Entity, PlannedMove>,
+    ) -> Result<(PreparedRuntimePose, PlannedMove), Reject> {
         let invalid = |message: &str| Reject::InvalidOp(message.into());
         let target = input.target;
         let requested_position = input.translation.map(DVec3::from_array);
@@ -1211,18 +1300,45 @@ impl RuntimePosePreparation<'_, '_> {
             .get(target)
             .map_err(|_| invalid("entity has no parent frame"))?
             .parent();
-        let target_position = requested_position.unwrap_or(previous_position);
-        let rotation = requested_rotation.unwrap_or(previous_rotation);
-        let (local_position, new_rotation) = self
-            .poses
-            .to_local(parent, GridPos(target_position), GridRot(rotation))
+        let (parent_position, parent_rotation) = self
+            .parent_pose(parent, planned)
             .ok_or_else(|| invalid("pose cannot be expressed in the parent frame"))?;
+        let into_parent = parent_rotation.inverse();
+        let (target_position, local_position) = match requested_position {
+            Some(local) if input.local => (parent_position + parent_rotation * local, local),
+            requested => {
+                let position = requested.unwrap_or(previous_position);
+                (position, into_parent * (position - parent_position))
+            }
+        };
+        let (rotation, new_rotation) = match requested_rotation {
+            Some(local) if input.local => ((parent_rotation * local).normalize(), local),
+            requested => {
+                let rotation = requested.unwrap_or(previous_rotation);
+                (rotation, (into_parent * rotation).normalize())
+            }
+        };
+        if !target_position.is_finite() || !rotation.is_finite() {
+            return Err(invalid("active-frame pose must be finite"));
+        }
         if !local_position.is_finite() || !new_rotation.is_finite() {
             return Err(invalid("parent-local pose must be finite"));
         }
         // A body's Transform is one pose input to the physics bridge. Writing
         // one channel would hand it the interpolated value of the other.
-        let body = self.bodies.get(target).ok().copied();
+        let (body, disabled) = self
+            .bodies
+            .get(target)
+            .map_or((None, false), |(body, disabled)| (Some(*body), disabled));
+        // A body out of physics is put down. It makes no movement that joints
+        // or contacts could follow, so it gets no pulse and no distance limit.
+        let out = body.is_some() && (disabled || input.leaves_physics);
+        // A static body has no velocity in the solver, so a pulse says nothing.
+        // It also stays static: as a kinematic body it would make contacts with
+        // the static ground, and Avian panics when neither side of a contact is
+        // in an island.
+        let fixed = !out && body == Some(RigidBody::Static);
+        let moves = !out && !fixed;
         let write_position = requested_position.is_some() || body.is_some();
         let write_rotation = requested_rotation.is_some() || body.is_some();
         let (cell, new_translation) = if write_position {
@@ -1237,7 +1353,8 @@ impl RuntimePosePreparation<'_, '_> {
         let dt = f64::from(self.time.delta_secs().max(1.0 / 240.0));
         let mut linear_velocity = None;
         let mut angular_velocity = None;
-        if requested_position.is_some()
+        if moves
+            && requested_position.is_some()
             && (body.is_some() || self.linear_receivers.contains(target))
         {
             let velocity = delta / dt;
@@ -1248,7 +1365,7 @@ impl RuntimePosePreparation<'_, '_> {
                 linear_velocity = Some(velocity.as_vec3());
             }
         }
-        if requested_rotation.is_some() && self.angular_receivers.contains(target) {
+        if moves && requested_rotation.is_some() && self.angular_receivers.contains(target) {
             let velocity = (shortest_angular_delta(previous_rotation, rotation) / dt)
                 .clamp_length_max(lunco_physics::MAX_KINEMATIC_DRIVE_SPEED);
             if !lunco_physics::avian_backend_vector_is_valid(velocity) {
@@ -1256,10 +1373,19 @@ impl RuntimePosePreparation<'_, '_> {
             }
             angular_velocity = Some(velocity.as_vec3());
         }
+        if out {
+            // It comes back at rest in its new place.
+            linear_velocity = self.linear_receivers.contains(target).then_some(Vec3::ZERO);
+            angular_velocity = self
+                .angular_receivers
+                .contains(target)
+                .then_some(Vec3::ZERO);
+        }
         if requested_position.is_some() && body.is_some_and(|rb| rb != RigidBody::Static) {
-            if delta.length_squared() > MAX_MOVE_ENTITY_DISPLACEMENT.powi(2) {
+            if !out && delta.length_squared() > MAX_MOVE_ENTITY_DISPLACEMENT.powi(2) {
                 return Err(invalid(
-                    "physics-body displacement exceeds the interactive move limit",
+                    "physics-body displacement exceeds the interactive move limit; \
+                     SetSceneParticipation places a body that is out of physics at any distance",
                 ));
             }
             if self
@@ -1271,19 +1397,20 @@ impl RuntimePosePreparation<'_, '_> {
             }
         }
         let previous_marker = self.marker.get(target).ok();
-        let kinematic = (body.is_some() || linear_velocity.is_some() || angular_velocity.is_some())
-            .then(|| JustMovedKinematic {
-                restore: previous_marker.map_or_else(
-                    || body.filter(|body| *body != RigidBody::Kinematic),
-                    |marker| marker.restore,
-                ),
-                linear_pulse: linear_velocity.is_some()
-                    || previous_marker.is_some_and(|marker| marker.linear_pulse),
-                angular_pulse: angular_velocity.is_some()
-                    || previous_marker.is_some_and(|marker| marker.angular_pulse),
-                held_integration: previous_marker.is_some_and(|marker| marker.held_integration),
-            });
-        Ok(PreparedRuntimePose {
+        let kinematic = (moves
+            && (body.is_some() || linear_velocity.is_some() || angular_velocity.is_some()))
+        .then(|| JustMovedKinematic {
+            restore: previous_marker.map_or_else(
+                || body.filter(|body| *body != RigidBody::Kinematic),
+                |marker| marker.restore,
+            ),
+            linear_pulse: linear_velocity.is_some()
+                || previous_marker.is_some_and(|marker| marker.linear_pulse),
+            angular_pulse: angular_velocity.is_some()
+                || previous_marker.is_some_and(|marker| marker.angular_pulse),
+            held_integration: previous_marker.is_some_and(|marker| marker.held_integration),
+        });
+        let pose = PreparedRuntimePose {
             target,
             local_position: requested_position.map(|_| local_position),
             local_rotation: requested_rotation.map(|_| new_rotation),
@@ -1296,7 +1423,14 @@ impl RuntimePosePreparation<'_, '_> {
             linear_velocity,
             angular_velocity,
             kinematic,
-        })
+            fixed,
+            cut: input.cut || out,
+        };
+        let planned = PlannedMove {
+            from: (previous_position, previous_rotation),
+            to: (target_position, rotation),
+        };
+        Ok((pose, planned))
     }
 }
 
@@ -1304,6 +1438,7 @@ impl PreparedRuntimePose {
     /// Consume immediately in the exclusive command that validated this pose.
     pub(crate) fn apply(self, world: &mut World) {
         let mut entity = world.entity_mut(self.target);
+        let mut moved = false;
         {
             // A pose is state. A command that repeats the pose its target
             // already has is no move: a presentation script sends its poses in
@@ -1317,11 +1452,13 @@ impl PreparedRuntimePose {
                 && transform.translation != translation
             {
                 transform.translation = translation;
+                moved = true;
             }
             if let Some(rotation) = self.rotation
                 && transform.rotation != rotation
             {
                 transform.rotation = rotation;
+                moved = true;
             }
         }
         if let Some(position) = self.exact_translation {
@@ -1362,6 +1499,7 @@ impl PreparedRuntimePose {
                 (Some(cell), _) => {
                     if entity.get::<CellCoord>() != Some(&cell) {
                         entity.insert(cell);
+                        moved = true;
                     }
                 }
                 (None, Some(_)) => {
@@ -1369,6 +1507,11 @@ impl PreparedRuntimePose {
                 }
                 (None, None) => {}
             }
+        }
+        // Inserting the kind again drops the body's contacts and wakes what
+        // rested on it.
+        if self.fixed && moved {
+            entity.insert(RigidBody::Static);
         }
         if let Some(mut marker) = self.kinematic {
             if entity.contains::<RigidBody>() {
@@ -1388,6 +1531,7 @@ impl PreparedRuntimePose {
                 target: self.target,
                 position: self.translation.map(|translation| (translation, cell)),
                 rotation: self.rotation,
+                cut: self.cut,
             });
         }
     }
@@ -1403,13 +1547,15 @@ pub struct RuntimePoseApplied {
     /// The new translation with the grid cell it is in.
     pub position: Option<(Vec3, Option<CellCoord>)>,
     pub rotation: Option<Quat>,
+    /// No movement from the old pose is drawn.
+    pub cut: bool,
 }
 
 /// Validate and apply a complete live pose, optionally journaling the same pose.
 #[on_command(TransformEntity)]
 pub(crate) fn on_transform_entity_command(
     trigger: On<TransformEntity>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     preparation: RuntimePosePreparation,
     persistence: TransformPersistence,
     mut commands: Commands,
@@ -1424,6 +1570,9 @@ pub(crate) fn on_transform_entity_command(
             target,
             translation: Some(cmd.translation),
             rotation: Some(cmd.rotation),
+            cut: cmd.cut,
+            local: false,
+            leaves_physics: false,
         },
         cmd.intent,
         "Transform entity",
@@ -1476,22 +1625,36 @@ fn prepare_runtime_pose(
         .map_err(|error| format!("{:?}: {error}", input.target))
 }
 
+/// Validate the poses of one command. Ancestors come before their descendants,
+/// so each pose composes with the new pose of what carries it. `leaving` holds
+/// the bodies that the command takes out of physics before it writes a pose.
 pub(crate) fn prepare_runtime_poses(
-    In(poses): In<Vec<lunco_scene_command_contracts::RuntimePose>>,
+    In((poses, leaving)): In<(
+        Vec<lunco_scene_command_contracts::RuntimePose>,
+        HashSet<Entity>,
+    )>,
     preparation: RuntimePosePreparation,
 ) -> Result<Vec<PreparedRuntimePose>, String> {
-    poses
-        .into_iter()
-        .map(|pose| {
-            preparation
-                .prepare(RuntimePoseInput {
+    let mut planned = HashMap::new();
+    let mut prepared = Vec::with_capacity(poses.len());
+    for pose in poses {
+        let (write, moved) = preparation
+            .prepare_after(
+                RuntimePoseInput {
                     target: pose.target,
                     translation: Some(pose.translation),
                     rotation: Some(pose.rotation),
-                })
-                .map_err(|error| format!("{:?}: {error}", pose.target))
-        })
-        .collect()
+                    cut: false,
+                    local: pose.local,
+                    leaves_physics: leaving.contains(&pose.target),
+                },
+                &planned,
+            )
+            .map_err(|error| format!("{:?}: {error}", pose.target))?;
+        planned.insert(pose.target, moved);
+        prepared.push(write);
+    }
+    Ok(prepared)
 }
 
 /// Publish a contact enablement command through the native physics owner.
@@ -1821,10 +1984,7 @@ impl Plugin for SpawnCommandPlugin {
     fn build(&self, app: &mut App) {
         // Runtime spawn IDs must be checked through the same maintained index
         // used by API entity lookup, not by walking every live identity.
-        lunco_api::add_plugin_once::<lunco_api::registry::ApiEntityRegistryPlugin>(
-            app,
-            lunco_api::registry::ApiEntityRegistryPlugin,
-        );
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         // Catalog discovery is a separate production package. Its plugin is
         // added here because every scene command host needs SpawnEntity's
         // authoritative catalog, but its systems/resources remain owned there.
@@ -1906,6 +2066,8 @@ mod tests {
             linear_velocity: None,
             angular_velocity: None,
             kinematic: None,
+            fixed: false,
+            cut: false,
         };
         let written = |world: &World| {
             let entity = world.entity(target);
@@ -2054,7 +2216,7 @@ mod tests {
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
             .init_resource::<lunco_core::PendingApiRequest>();
-        app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.add_observer(on_move_entity_command);
 
         let grid = app
@@ -2078,9 +2240,7 @@ mod tests {
             ))
             .id();
         let gid = lunco_core::GlobalEntityId::from_raw(7);
-        app.world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
-            .assign(body, gid);
+        app.world_mut().entity_mut(body).insert(gid);
 
         // Move it 100 m up, in grid-absolute terms: 3947 → 4047.
         app.world_mut().trigger(MoveEntity {
@@ -2120,7 +2280,7 @@ mod tests {
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
             .init_resource::<lunco_core::PendingApiRequest>();
-        app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.add_observer(on_move_entity_command);
 
         let grid = app
@@ -2141,8 +2301,8 @@ mod tests {
             ))
             .id();
         app.world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
-            .assign(loose, lunco_core::GlobalEntityId::from_raw(9));
+            .entity_mut(loose)
+            .insert(lunco_core::GlobalEntityId::from_raw(9));
 
         app.world_mut().trigger(MoveEntity {
             intent: lunco_core::EditIntent::Interactive,
@@ -2167,7 +2327,7 @@ mod tests {
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
             .init_resource::<lunco_core::PendingApiRequest>();
-        app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.add_observer(on_move_entity_command);
 
         let grid = app
@@ -2192,8 +2352,8 @@ mod tests {
             ))
             .id();
         app.world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
-            .assign(body, lunco_core::GlobalEntityId::from_raw(10));
+            .entity_mut(body)
+            .insert(lunco_core::GlobalEntityId::from_raw(10));
 
         app.world_mut().trigger(MoveEntity {
             intent: lunco_core::EditIntent::Interactive,
@@ -2218,7 +2378,7 @@ mod tests {
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
             .init_resource::<lunco_core::PendingApiRequest>();
-        app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.insert_resource(lunco_physics::WorldBounds::Some {
             min: DVec3::splat(-100.0),
             max: DVec3::splat(100.0),
@@ -2247,8 +2407,8 @@ mod tests {
             ))
             .id();
         app.world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
-            .assign(body, lunco_core::GlobalEntityId::from_raw(11));
+            .entity_mut(body)
+            .insert(lunco_core::GlobalEntityId::from_raw(11));
 
         app.world_mut().trigger(MoveEntity {
             intent: lunco_core::EditIntent::Interactive,
@@ -2275,7 +2435,7 @@ mod tests {
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
             .init_resource::<lunco_core::PendingApiRequest>();
-        app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.add_observer(on_rotate_entity_command);
 
         let active = app
@@ -2296,8 +2456,8 @@ mod tests {
             .spawn((Transform::default(), ChildOf(parent)))
             .id();
         app.world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
-            .assign(body, lunco_core::GlobalEntityId::from_raw(12));
+            .entity_mut(body)
+            .insert(lunco_core::GlobalEntityId::from_raw(12));
         let desired = DQuat::from_rotation_x(-0.35);
 
         app.world_mut().trigger(RotateEntity {
@@ -2332,7 +2492,7 @@ mod tests {
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
             .init_resource::<lunco_core::PendingApiRequest>();
-        app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.add_observer(on_rotate_entity_command);
 
         let active = app
@@ -2357,8 +2517,8 @@ mod tests {
             ))
             .id();
         app.world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
-            .assign(body, lunco_core::GlobalEntityId::from_raw(13));
+            .entity_mut(body)
+            .insert(lunco_core::GlobalEntityId::from_raw(13));
 
         // The negative quaternion names the same quarter-turn as the positive
         // one. The pulse must follow the short +Y arc, not a nearly full turn.
@@ -2395,7 +2555,7 @@ mod tests {
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
             .init_resource::<lunco_core::PendingApiRequest>();
-        app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.add_observer(on_rotate_entity_command);
         app.add_observer(on_rotate_entity_local_command);
 
@@ -2428,11 +2588,12 @@ mod tests {
         // pose one step behind afterwards.
         let drawn = Transform::from_xyz(1.0, 0.0, 0.0);
         app.world_mut().entity_mut(body).insert(drawn);
-        let mut registry = app
-            .world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>();
-        registry.assign(body, lunco_core::GlobalEntityId::from_raw(20));
-        registry.assign(mount, lunco_core::GlobalEntityId::from_raw(21));
+        app.world_mut()
+            .entity_mut(body)
+            .insert(lunco_core::GlobalEntityId::from_raw(20));
+        app.world_mut()
+            .entity_mut(mount)
+            .insert(lunco_core::GlobalEntityId::from_raw(21));
 
         let offset = Quat::from_rotation_y(0.3);
         app.world_mut().trigger(RotateEntity {

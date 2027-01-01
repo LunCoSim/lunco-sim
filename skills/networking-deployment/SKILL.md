@@ -45,6 +45,7 @@ puts the reason in `last_error`; there is no fallback port.
 | Client connects but has no scene | `scene_admitted` on the client; `uuid` and the manifest error on the host; the HTTP asset port (`LUNCO_ASSET_PORT`, default 5889) |
 | The scene downloads very slowly | the host advertises no asset URL, so files use the slow path inside the session |
 | Refused at once | different builds: host, desktop and web must be updated together. Then the session key |
+| A script runs on the host and fails on a client | `GetDiagnostics scope=runtime` on the client: `script-library-missing` names the script and the library. Clients get the host's files `tools/*.rhai`, not deeper folders |
 | Browser refuses the certificate | a self-signed certificate without its digest; use a CA certificate and a host name |
 | A vehicle cannot be taken | another session controls it; see `refused` |
 | A client's vehicle stops | no packet for `control_silence_secs` (1.5 s) frees its controls; the connection ends after 5 s |
@@ -61,6 +62,8 @@ Use the narrowest gate. Each one starts and stops its own processes; give it fre
 | `scripts/net_smoke.sh [port]` | wire, possession, ordered control, release, late and dropped packets, no scene | builds by itself; uses the UDP port and the next two for the API |
 | `python3 scripts/api/test_network_session.py --port PORT` | a real Twin: download, both peers driving, equal final poses, pause and rate, silent and leaving clients, wrong key | `luncosim-server`; four ports |
 | `python3 scripts/api/test_network_sign_in.py --port PORT` | a client proves a wallet to the host with a throwaway key; wrong key and wrong server name refused | `luncosim-server`, `openssl`; four ports |
+| `python3 scripts/api/test_network_scene_libraries.py --port PORT` | a `@peer both` script uses a library of the host's Twin on a client; libraries leave with the scene; a missing one is named | `luncosim-server`; four ports |
+| `python3 scripts/api/test_network_recording_client.py --port PORT` | a client with 200 ms of delay records offline what the host shows; without a host it says what it waits for | also a networking build of `luncosim`, a graphics card; five ports |
 | `python3 scripts/api/test_network_window_client.py --port PORT` | a user in a window: join, take with a double click, drive, give back, refused takeover, follow another user, leave | also a networking build of `luncosim`; five ports |
 | `python3 scripts/api/test_network_browser_client.py --port PORT` | the web page and a desktop client in one session | also Chrome and `./scripts/build_web.sh build luncosim`; five ports |
 

@@ -11,13 +11,6 @@ use rumoca_ir_ast::{ClassDef, Component, StoredDefinition};
 
 use crate::{Causality, ClassType, ModelicaDefinitionExt, PredefinedComponentType};
 
-/// Parses exact source text through Rumoca and returns its AST and expanded
-/// text together, preserving the source coordinates authored consumers read.
-#[derive(Default)]
-pub struct SourceFileParser {
-    session: Session,
-}
-
 /// LunCo's serializable source facts paired with Rumoca's source-bearing
 /// parsed document for compiler-session admission.
 #[derive(Debug, Clone)]
@@ -26,52 +19,33 @@ pub struct ParsedSourceFile {
     pub rumoca_document: rumoca_compile::compile::ParsedSourceDocument,
 }
 
-impl SourceFileParser {
-    pub fn parse(
-        &mut self,
-        source_uri: impl Into<String>,
-        source: impl Into<String>,
-    ) -> Result<crate::resource_uri::SourceFileSnapshot, String> {
-        self.parse_with_document(source_uri, source)
-            .map(|parsed| parsed.snapshot)
-    }
+/// Parse exact source text through Rumoca. The snapshot holds the expanded text
+/// that the source coordinates of its definition address.
+pub fn parse_source_file(
+    source_uri: impl Into<String>,
+    source: impl Into<String>,
+) -> Result<crate::resource_uri::SourceFileSnapshot, String> {
+    parse_source_file_with_document(source_uri, source).map(|parsed| parsed.snapshot)
+}
 
-    /// Parse once through Rumoca and retain its source text alongside the
-    /// serializable LunCo snapshot used by asset and authoring consumers.
-    pub fn parse_with_document(
-        &mut self,
-        source_uri: impl Into<String>,
-        source: impl Into<String>,
-    ) -> Result<ParsedSourceFile, String> {
-        let source_uri = source_uri.into();
-        let source = source.into();
-        let rumoca_document =
-            rumoca_compile::compile::ParsedSourceDocument::parse(source_uri.clone(), source)
-                .map_err(|error| format!("could not parse {source_uri}: {error}"))?;
-        self.session
-            .add_in_memory_parsed_batch(vec![rumoca_document.clone()]);
-        let result = (|| {
-            let definition = self
-                .session
-                .parsed_file_query(&source_uri)
-                .cloned()
-                .ok_or_else(|| format!("Rumoca did not retain parsed source `{source_uri}`"))?;
-            let expanded = self
-                .session
-                .document_source_text(&source_uri)
-                .ok_or_else(|| format!("Rumoca did not retain source text `{source_uri}`"))?;
-            Ok(ParsedSourceFile {
-                snapshot: crate::resource_uri::SourceFileSnapshot::new(
-                    source_uri.clone(),
-                    expanded.to_string(),
-                    definition,
-                ),
-                rumoca_document: rumoca_document.clone(),
-            })
-        })();
-        self.session.remove_document(&source_uri);
-        result
-    }
+/// Parse once through Rumoca and keep its document for a compiler session. The
+/// document and the snapshot share one definition.
+pub fn parse_source_file_with_document(
+    source_uri: impl Into<String>,
+    source: impl Into<String>,
+) -> Result<ParsedSourceFile, String> {
+    let source_uri = source_uri.into();
+    let rumoca_document =
+        rumoca_compile::compile::ParsedSourceDocument::parse(source_uri.clone(), source.into())
+            .map_err(|error| format!("could not parse {source_uri}: {error}"))?;
+    Ok(ParsedSourceFile {
+        snapshot: crate::resource_uri::SourceFileSnapshot::new(
+            source_uri,
+            rumoca_document.source(),
+            rumoca_document.shared_definition(),
+        ),
+        rumoca_document,
+    })
 }
 
 /// A component declaration projected for LunCo's authoring and diagram views.

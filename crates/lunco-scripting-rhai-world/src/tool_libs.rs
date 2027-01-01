@@ -36,15 +36,35 @@ lunco_hooks::declare_hook! {
     installable: true,
 }
 
+/// Whose lifetime a set of Twin libraries shares.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToolLibraryOwner {
+    /// A Twin that is open in this application.
+    Twin(lunco_workspace::TwinId),
+    /// The scene of the host that this network client joined. Its Twin is not
+    /// open here, so the scene brings the libraries and takes them along.
+    Scene(lunco_workspace::ReplicatedSceneOwner),
+}
+
+impl ToolLibraryOwner {
+    fn scope(&self) -> lunco_tools::ToolScope {
+        match self {
+            Self::Twin(twin) => lunco_tools::ToolScope::Twin(twin.raw().to_string()),
+            Self::Scene(scene) => lunco_tools::ToolScope::Scene(scene.host_twin.raw().to_string()),
+        }
+    }
+}
+
 /// The active Twin's tool scope is an ECS lifecycle owner. The low-level tool
 /// registry keeps standard/core/application/Twin layers separately; this
 /// resource only selects the active Twin and retires its registrations in its
-/// App's [`lunco_tools::ToolRegistry`].
+/// App's [`lunco_tools::ToolRegistry`]. On a network client it does the same for
+/// the scene of the host, which hides a local Twin's tools while it is there.
 #[derive(Resource)]
 pub struct TwinToolLibraries {
     tools: lunco_tools::ToolRegistry,
     owner: Option<lunco_workspace::TwinId>,
-    loaded: HashSet<String>,
+    scene: Option<lunco_workspace::ReplicatedSceneOwner>,
 }
 
 impl FromWorld for TwinToolLibraries {
@@ -63,13 +83,40 @@ impl TwinToolLibraries {
         Self {
             tools,
             owner: None,
-            loaded: HashSet::new(),
+            scene: None,
         }
     }
 
     /// The Twin whose libraries are currently installed.
     pub fn owner(&self) -> Option<lunco_workspace::TwinId> {
         self.owner
+    }
+
+    /// Whether `owner` may install libraries now.
+    pub fn is_active(&self, owner: &ToolLibraryOwner) -> bool {
+        match owner {
+            ToolLibraryOwner::Twin(twin) => self.owner == Some(*twin),
+            ToolLibraryOwner::Scene(scene) => self.scene.as_ref() == Some(scene),
+        }
+    }
+
+    /// Start the library scope of a host's scene, without the libraries of the
+    /// scene before it.
+    fn activate_scene(&mut self, scene: lunco_workspace::ReplicatedSceneOwner) {
+        self.wind_down_scene();
+        let owner = ToolLibraryOwner::Scene(scene.clone());
+        if let lunco_tools::ToolScope::Scene(id) = owner.scope() {
+            self.tools.set_active_scene(Some(id));
+        }
+        self.scene = Some(scene);
+    }
+
+    fn wind_down_scene(&mut self) {
+        if let Some(scene) = self.scene.take() {
+            self.tools
+                .unregister_scope(&ToolLibraryOwner::Scene(scene).scope());
+            self.tools.set_active_scene(None);
+        }
     }
 
     /// Replace the active Twin scope before admitting the new one.
@@ -87,27 +134,26 @@ impl TwinToolLibraries {
         }
     }
 
-    /// Install one library into the active Twin scope. A Twin may shadow a
+    fn admit(&self, owner: &ToolLibraryOwner) -> Result<lunco_tools::ToolScope, String> {
+        if self.is_active(owner) {
+            return Ok(owner.scope());
+        }
+        Err(format!(
+            "tool library scope belongs to Twin {:?} and scene {:?}, not to {owner:?}",
+            self.owner, self.scene
+        ))
+    }
+
+    /// Install one library into the scope of its active owner. It may shadow a
     /// standard, core, or application tool without overwriting that layer.
     pub fn register(
-        &mut self,
-        twin: lunco_workspace::TwinId,
+        &self,
+        owner: &ToolLibraryOwner,
         name: &str,
         source: &str,
     ) -> Result<(), String> {
-        if self.owner != Some(twin) {
-            return Err(format!(
-                "tool library scope belongs to {:?}, not Twin {:?}",
-                self.owner, twin
-            ));
-        }
-        lunco_tools_rhai::register_rhai_tool_in_scope(
-            &self.tools,
-            lunco_tools::ToolScope::Twin(twin.raw().to_string()),
-            name,
-            source,
-        );
-        self.loaded.insert(name.to_string());
+        let scope = self.admit(owner)?;
+        lunco_tools_rhai::register_rhai_tool_in_scope(&self.tools, scope, name, source);
         Ok(())
     }
 
@@ -115,26 +161,20 @@ impl TwinToolLibraries {
     /// asset. The ordinary source registration path remains for explicit
     /// editor and journal commands whose source arrives as a command payload.
     pub fn register_prepared(
-        &mut self,
-        twin: lunco_workspace::TwinId,
+        &self,
+        owner: &ToolLibraryOwner,
         name: &str,
         source: &str,
         ast: rhai::AST,
     ) -> Result<(), String> {
-        if self.owner != Some(twin) {
-            return Err(format!(
-                "tool library scope belongs to {:?}, not Twin {:?}",
-                self.owner, twin
-            ));
-        }
+        let scope = self.admit(owner)?;
         lunco_tools_rhai::register_prepared_rhai_tool_in_scope(
             &self.tools,
-            lunco_tools::ToolScope::Twin(twin.raw().to_string()),
+            scope,
             name,
             source,
             ast,
         );
-        self.loaded.insert(name.to_string());
         Ok(())
     }
 
@@ -151,10 +191,9 @@ impl TwinToolLibraries {
     fn wind_down(&mut self) {
         if let Some(twin) = self.owner {
             self.tools
-                .unregister_scope(&lunco_tools::ToolScope::Twin(twin.raw().to_string()));
+                .unregister_scope(&ToolLibraryOwner::Twin(twin).scope());
             self.tools.set_active_twin(None);
         }
-        self.loaded.clear();
         self.owner = None;
     }
 }
@@ -181,7 +220,7 @@ pub struct LoadTwinToolLibrary {
 #[derive(Clone)]
 struct PendingTwinTool {
     handle: Handle<crate::source_asset::RhaiSource>,
-    twin: lunco_workspace::TwinId,
+    owner: ToolLibraryOwner,
     library_name: String,
     relative_path: String,
 }
@@ -196,17 +235,183 @@ pub struct PendingTwinTools {
 }
 
 impl PendingTwinTools {
-    fn release_twin(&mut self, twin: lunco_workspace::TwinId) {
-        self.items.retain(|item| item.twin != twin);
-        self.installed.retain(|item| item.twin != twin);
+    fn release(&mut self, owner: &ToolLibraryOwner) {
+        self.items.retain(|item| item.owner != *owner);
+        self.installed.retain(|item| item.owner != *owner);
+    }
+
+    /// Whether libraries of `owner` are still loading.
+    pub fn is_loading(&self, owner: &ToolLibraryOwner) -> bool {
+        self.items.iter().any(|item| item.owner == *owner)
+    }
+
+    /// Whether any requested library is still loading.
+    pub fn any_loading(&self) -> bool {
+        !self.items.is_empty()
+    }
+
+    /// The library that a script file, its imports or the libraries it uses
+    /// name and that is still loading.
+    pub fn awaited_by_script(
+        &self,
+        root: &Handle<crate::source_asset::RhaiSource>,
+        assets: &Assets<crate::source_asset::RhaiSource>,
+    ) -> Option<&str> {
+        if self.items.is_empty() {
+            return None;
+        }
+        let mut seen = HashSet::new();
+        let mut handles = vec![root];
+        let mut texts = Vec::new();
+        while let Some(handle) = handles.pop() {
+            if seen.insert(handle.id())
+                && let Some(source) = assets.get(handle)
+            {
+                texts.push(source.text.as_str());
+                handles.extend(&source.dependencies);
+            }
+        }
+        self.awaited_by(texts, assets)
+    }
+
+    /// The same for the text of a script without a file.
+    pub fn awaited_by_text(
+        &self,
+        text: &str,
+        assets: &Assets<crate::source_asset::RhaiSource>,
+    ) -> Option<&str> {
+        self.awaited_by(vec![text], assets)
+    }
+
+    fn awaited_by<'text>(
+        &self,
+        mut texts: Vec<&'text str>,
+        assets: &'text Assets<crate::source_asset::RhaiSource>,
+    ) -> Option<&str> {
+        let mut followed = HashSet::new();
+        while let Some(text) = texts.pop() {
+            if let Some(item) = self
+                .items
+                .iter()
+                .find(|item| names_library(text, &item.library_name))
+            {
+                return Some(&item.library_name);
+            }
+            for item in &self.installed {
+                if names_library(text, &item.library_name)
+                    && followed.insert(item.library_name.as_str())
+                    && let Some(source) = assets.get(&item.handle)
+                {
+                    texts.push(&source.text);
+                }
+            }
+        }
+        None
     }
 
     fn install(&mut self, item: PendingTwinTool) {
         self.installed.retain(|installed| {
-            installed.twin != item.twin || installed.library_name != item.library_name
+            installed.owner != item.owner || installed.library_name != item.library_name
         });
         self.installed.push(item);
     }
+}
+
+/// Whether `text` imports library `name` or calls it as `name::function`. A
+/// name in a comment counts too: waiting for a library that loads is harmless.
+fn names_library(text: &str, name: &str) -> bool {
+    [
+        format!("\"{name}\""),
+        format!("`{name}`"),
+        format!("{name}::"),
+    ]
+    .iter()
+    .any(|form| text.contains(form.as_str()))
+}
+
+/// Load the libraries that a host's Twin brings to this client: the files
+/// `tools/*.rhai` that the manifest of the host names, at the place where the
+/// download put them. They pass the same validation and limits as the libraries
+/// of a Twin that is open here, and nothing else of the mount is read.
+pub fn request_scene_libraries(
+    scene: &lunco_workspace::ReplicatedSceneOwner,
+    twin_prefix: &str,
+    files: &[String],
+    asset_server: &AssetServer,
+    scoped: &mut TwinToolLibraries,
+    pending: &mut PendingTwinTools,
+    commands: &mut Commands,
+) {
+    let owner = ToolLibraryOwner::Scene(scene.clone());
+    let mut requested = Vec::new();
+    for file in files {
+        let Some(library_name) = file
+            .strip_prefix(twin_prefix)
+            .and_then(|file| file.strip_prefix(TOOLS_DIR)?.strip_prefix('/'))
+            .and_then(|file| file.strip_suffix(".rhai"))
+            .filter(|name| !name.contains('/'))
+        else {
+            continue;
+        };
+        let checked = lunco_scripting_rhai_core::names::validate_file_stem(library_name)
+            .and_then(|()| {
+                if lunco_assets_path::is_safe_relative_path(file) {
+                    Ok(())
+                } else {
+                    Err("its path leaves the scene".to_owned())
+                }
+            })
+            .and_then(|()| {
+                let uri = lunco_assets_core::twin_uri(&scene.authority, file);
+                lunco_assets_core::asset_path::load_asset_path(&uri, None, None, None)
+                    .map_err(|error| error.to_string())
+            });
+        match checked {
+            Ok(path) => requested.push(PendingTwinTool {
+                handle: asset_server.load::<crate::source_asset::RhaiSource>(path),
+                owner: owner.clone(),
+                library_name: library_name.to_owned(),
+                relative_path: file.clone(),
+            }),
+            Err(error) => report_rejected_library(file, &error, commands),
+        }
+    }
+    // Only now: a scene that is mounted again keeps the sources it still uses.
+    if let Some(previous) = scoped.scene.clone() {
+        pending.release(&ToolLibraryOwner::Scene(previous));
+    }
+    scoped.activate_scene(scene.clone());
+    pending.items.extend(requested);
+}
+
+/// Take the libraries of a host's scene away with the scene. A late event of a
+/// scene that was replaced changes nothing.
+pub fn retire_scene_libraries(
+    scene: &lunco_workspace::ReplicatedSceneOwner,
+    scoped: &mut TwinToolLibraries,
+    pending: &mut PendingTwinTools,
+) {
+    let owner = ToolLibraryOwner::Scene(scene.clone());
+    pending.release(&owner);
+    if scoped.is_active(&owner) {
+        scoped.wind_down_scene();
+    }
+}
+
+/// Raise a library that cannot be used as a warning in Recent Events.
+fn report_rejected_library(file: &str, reason: &str, commands: &mut Commands) {
+    warn!("[tool_libs] library `{file}` is not available: {reason}");
+    commands.trigger(lunco_telemetry_core::TelemetryEvent {
+        name: "script.library-rejected".to_owned(),
+        source: 0,
+        severity: lunco_telemetry_core::Severity::Warning,
+        data: lunco_telemetry_core::TelemetryValue::String(format!(
+            "Script library {file} is not available: {reason}"
+        )),
+        timestamp: 0.0,
+        sim_secs: 0.0,
+        sim_tick: 0,
+    });
 }
 
 /// Send an installed Twin tool whose source file changed back through
@@ -243,7 +448,7 @@ fn on_activate_twin_tool_scope(
     {
         return Err(format!("Twin {} is not active", trigger.event().twin_id));
     }
-    pending.release_twin(twin_id);
+    pending.release(&ToolLibraryOwner::Twin(twin_id));
     scoped.activate(twin_id);
     Ok(lunco_command_contracts::Ack::new(
         lunco_command_contracts::OpId::new(),
@@ -303,8 +508,9 @@ fn on_load_twin_tool_library(
         .authority_for_root(&twin.root)
         .map_err(|_| "Twin asset source is unavailable".to_owned())?
         .ok_or_else(|| "Twin asset source is unavailable".to_owned())?;
+    let owner = ToolLibraryOwner::Twin(twin_id);
     if pending.items.iter().any(|item| {
-        item.twin == twin_id
+        item.owner == owner
             && item.relative_path == request.relative_path
             && item.library_name == request.library_name
     }) {
@@ -319,7 +525,7 @@ fn on_load_twin_tool_library(
     let handle = asset_server.load::<crate::source_asset::RhaiSource>(path);
     pending.items.push(PendingTwinTool {
         handle,
-        twin: twin_id,
+        owner,
         library_name: request.library_name.clone(),
         relative_path: request.relative_path.clone(),
     });
@@ -336,7 +542,7 @@ fn drain_pending_twin_tools(
     mut driver: Option<
         ResMut<lunco_scripting::scenario::ScenarioDriver<crate::world_bridge::RhaiScenarioRuntime>>,
     >,
-    mut scoped: ResMut<TwinToolLibraries>,
+    scoped: Res<TwinToolLibraries>,
     datasets: Option<Res<lunco_assets_datasets::DatasetRegistry>>,
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
     mount: Option<Res<lunco_core::SceneMountState>>,
@@ -345,11 +551,13 @@ fn drain_pending_twin_tools(
     let items = std::mem::take(&mut pending.items);
     let mut still_pending = Vec::new();
     for item in items {
-        if !workspace
-            .as_deref()
-            .is_some_and(|workspace| workspace.active_twin == Some(item.twin))
-            || scoped.owner() != Some(item.twin)
-        {
+        let owner_left = match &item.owner {
+            ToolLibraryOwner::Twin(twin) => workspace
+                .as_deref()
+                .is_none_or(|workspace| workspace.active_twin != Some(*twin)),
+            ToolLibraryOwner::Scene(_) => false,
+        };
+        if owner_left || !scoped.is_active(&item.owner) {
             continue;
         }
         if crate::source_asset::required_source_data_wait(
@@ -367,9 +575,10 @@ fn drain_pending_twin_tools(
             continue;
         }
         let Some(driver) = driver.as_deref_mut() else {
-            warn!(
-                "[tool_libs] Rhai runtime is unavailable; cannot validate `{}`",
-                item.relative_path
+            report_rejected_library(
+                &item.relative_path,
+                "the Rhai runtime is not there to validate it",
+                &mut commands,
             );
             continue;
         };
@@ -384,9 +593,10 @@ fn drain_pending_twin_tools(
                 continue;
             }
             Err(error) => {
-                warn!(
-                    "[tool_libs] cannot prepare imports for `{}`: {error}",
-                    item.relative_path
+                report_rejected_library(
+                    &item.relative_path,
+                    &lunco_assets_core::asset_path::display_source_text(&error, roots.as_deref()),
+                    &mut commands,
                 );
                 continue;
             }
@@ -402,20 +612,17 @@ fn drain_pending_twin_tools(
         ) {
             Ok(validation) => validation,
             Err(error) => {
-                warn!("[tool_libs] invalid `{}`: {error}", item.relative_path);
+                report_rejected_library(&item.relative_path, &error, &mut commands);
                 continue;
             }
         };
         if let Err(error) = scoped.register_prepared(
-            item.twin,
+            &item.owner,
             &item.library_name,
             &source.text,
             source.ast.clone(),
         ) {
-            warn!(
-                "[tool_libs] cannot install `{}`: {error}",
-                item.relative_path
-            );
+            report_rejected_library(&item.relative_path, &error, &mut commands);
             continue;
         }
         info!(
@@ -438,7 +645,7 @@ fn wind_down_twin_tool_scope(
     mut scoped: ResMut<TwinToolLibraries>,
 ) {
     let closed = trigger.event().twin;
-    pending.release_twin(closed);
+    pending.release(&ToolLibraryOwner::Twin(closed));
     scoped.wind_down_for(closed);
 }
 
@@ -750,11 +957,73 @@ mod tests {
         let twin = lunco_workspace::TwinId::new(1);
         let mut scoped = TwinToolLibraries::new(tools.clone());
         scoped.activate(twin);
-        scoped.register(twin, "persist_probe", &stored).unwrap();
+        scoped
+            .register(&ToolLibraryOwner::Twin(twin), "persist_probe", &stored)
+            .unwrap();
         let tool = tools.get("persist_probe").expect("registered");
         assert_eq!(tool.backend(), "rhai");
         assert_eq!(tool.source(), Some(src));
         assert!(scoped.wind_down_for(twin));
         assert!(tools.get("persist_probe").is_none());
+    }
+
+    fn hosts_scene(authority: &str) -> lunco_workspace::ReplicatedSceneOwner {
+        lunco_workspace::ReplicatedSceneOwner {
+            connection: Entity::PLACEHOLDER,
+            host_twin: lunco_workspace::TwinId::new(9),
+            authority: authority.into(),
+            root: "/cache/scene".into(),
+            owns_mount: true,
+        }
+    }
+
+    #[test]
+    fn the_libraries_of_a_hosts_scene_leave_with_it() {
+        let tools = lunco_tools::ToolRegistry::default();
+        let mut scoped = TwinToolLibraries::new(tools.clone());
+        let twin = lunco_workspace::TwinId::new(1);
+        scoped.activate(twin);
+        scoped
+            .register(&ToolLibraryOwner::Twin(twin), "crew", "fn own() { 1 }")
+            .unwrap();
+
+        let scene = hosts_scene("first");
+        let owner = ToolLibraryOwner::Scene(scene.clone());
+        assert!(
+            scoped.register(&owner, "crew", "fn hosts() { 2 }").is_err(),
+            "a scene that is not mounted installs nothing"
+        );
+        scoped.activate_scene(scene.clone());
+        scoped.register(&owner, "crew", "fn hosts() { 2 }").unwrap();
+        assert_eq!(
+            tools.get("crew").unwrap().source(),
+            Some("fn hosts() { 2 }")
+        );
+
+        let mut pending = PendingTwinTools::default();
+        retire_scene_libraries(&hosts_scene("replaced"), &mut scoped, &mut pending);
+        assert!(scoped.is_active(&owner), "a late event changes nothing");
+        retire_scene_libraries(&scene, &mut scoped, &mut pending);
+        assert_eq!(tools.get("crew").unwrap().source(), Some("fn own() { 1 }"));
+    }
+
+    #[test]
+    fn a_script_waits_only_for_the_libraries_it_names() {
+        let item = |name: &str| PendingTwinTool {
+            handle: Handle::default(),
+            owner: ToolLibraryOwner::Scene(hosts_scene("first")),
+            library_name: name.into(),
+            relative_path: format!("tools/{name}.rhai"),
+        };
+        let assets = Assets::<crate::source_asset::RhaiSource>::default();
+        let pending = PendingTwinTools {
+            items: vec![item("crew")],
+            installed: vec![item("site")],
+        };
+        let waits = |text| pending.awaited_by_text(text, &assets);
+        assert_eq!(waits("import \"crew\" as c;"), Some("crew"));
+        assert_eq!(waits("fn on_start() { crew::hire(3) }"), Some("crew"));
+        assert_eq!(waits("import \"site\" as s;"), None);
+        assert_eq!(waits("import \"crews\" as c;"), None);
     }
 }

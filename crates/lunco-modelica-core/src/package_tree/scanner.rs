@@ -220,10 +220,10 @@ fn parse_source_file(
         .read(relative)
         .map_err(|error| format!("{}: {error}", relative.display()))?
         .ok_or_else(|| format!("source member disappeared: {}", relative.display()))?;
-    let text =
-        String::from_utf8(bytes).map_err(|error| format!("{}: {error}", relative.display()))?;
+    let text = lunco_storage::decode_text(bytes)
+        .map_err(|error| format!("{}: {error}", relative.display()))?;
     let uri = relative.to_str().ok_or("source identity is not UTF-8")?;
-    lunco_modelica_ast::rumoca_adapter::SourceFileParser::default().parse(uri, text)
+    lunco_modelica_ast::rumoca_adapter::parse_source_file(uri, text)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -387,7 +387,7 @@ fn on_set_scene_view_object_position(
     trigger: On<SetSceneViewObjectPosition>,
     views: Query<&SceneViewObject, With<view_objects::PreviewOf>>,
     backed: Res<lunco_usd_bevy_twin::DocBackedTwinScenes>,
-    entities: Res<lunco_api::registry::ApiEntityRegistry>,
+    entities: Res<lunco_core::GlobalEntityIndex>,
     q_prim: Query<&lunco_usd_bevy_scene::UsdPrimPath>,
     mut spatial: ParamSet<(
         (
@@ -560,7 +560,7 @@ impl ApiQueryProvider for InspectUsdCurveViewProvider {
         };
         let entity_id = lunco_core::GlobalEntityId::from_raw(raw_entity);
         let Some(entity) = world
-            .get_resource::<lunco_api::registry::ApiEntityRegistry>()
+            .get_resource::<lunco_core::GlobalEntityIndex>()
             .and_then(|registry| registry.resolve(&entity_id))
         else {
             return Err(ApiQueryError::new(
@@ -658,23 +658,25 @@ impl ApiQueryProvider for InspectUsdCurveViewProvider {
             annotation,
             displayed_publication.and_then(|p| p.image.as_ref()),
         ) {
-            world
-                .iter_entities()
-                .filter(|candidate| {
-                    let owner = candidate
-                        .get::<lunco_terrain_surface::LodTileOf>()
-                        .map(|tile| tile.0);
-                    (candidate.id() == annotation.terrain || owner == Some(annotation.terrain))
-                        && candidate
-                            .get::<lunco_materials::ShaderLook>()
-                            .is_some_and(|look| {
-                                look.textures
-                                    .get(&lunco_materials::TextureLayer::SurfaceAnnotations)
-                                    .and_then(lunco_materials::ShaderTexture::image)
-                                    == Some(image)
-                            })
-                })
-                .count()
+            QueryState::<(
+                Entity,
+                &lunco_materials::ShaderLook,
+                Option<&lunco_terrain_surface::LodTileOf>,
+            )>::try_new(world)
+            .map_or(0, |mut looks| {
+                looks
+                    .iter(world)
+                    .filter(|(candidate, look, tile)| {
+                        (*candidate == annotation.terrain
+                            || tile.is_some_and(|tile| tile.0 == annotation.terrain))
+                            && look
+                                .textures
+                                .get(&lunco_materials::TextureLayer::SurfaceAnnotations)
+                                .and_then(lunco_materials::ShaderTexture::image)
+                                == Some(image)
+                    })
+                    .count()
+            })
         } else {
             0
         };
@@ -731,7 +733,7 @@ impl ApiQueryProvider for InspectUsdCurveViewProvider {
 fn on_update_usd_curve_view(
     trigger: On<UpdateUsdCurveView>,
     backed: Res<lunco_usd_bevy_twin::DocBackedTwinScenes>,
-    entities: Res<lunco_api::registry::ApiEntityRegistry>,
+    entities: Res<lunco_core::GlobalEntityIndex>,
     q_root: Query<&lunco_usd_bevy_scene::UsdPrimPath>,
     views: Query<&SceneViewObject>,
     q_look: Query<(&lunco_render::PbrLook, Option<&lunco_render::PbrViewColor>)>,

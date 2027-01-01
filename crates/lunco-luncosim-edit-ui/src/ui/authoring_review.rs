@@ -19,7 +19,6 @@ use lunco_ui::property_panel::{Rows, publish_property_panel};
 use lunco_usd_bevy_scene::UsdPrimPath;
 use lunco_viewport_core::SceneViewport;
 use lunco_workbench_core::{PanelCtx, PanelId, WorkbenchSnapshot};
-use std::collections::HashMap;
 
 use crate::diagnostic_visuals::{
     AcquireDiagnosticVisual, DiagnosticVisualKind, DiagnosticVisualStore, ReleaseDiagnosticVisual,
@@ -289,19 +288,6 @@ pub(crate) fn install_view_model_tracking(app: &mut App) {
         .add_observer(mark_authoring_review_view_dirty_on_remove::<SceneCamera>);
 }
 
-fn index_target_ids_by_path<'a>(
-    entities: impl IntoIterator<Item = (&'a str, Option<u64>)>,
-) -> HashMap<&'a str, Option<u64>> {
-    let mut index: HashMap<&'a str, Option<u64>> = HashMap::new();
-    for (path, target_id) in entities {
-        index
-            .entry(path)
-            .and_modify(|existing| *existing = None)
-            .or_insert(target_id);
-    }
-    index
-}
-
 fn label(
     entity: Entity,
     q_name: &Query<&Name>,
@@ -349,15 +335,7 @@ pub(crate) struct AuthoringReviewQueries<'w, 's> {
     spring: Query<'w, 's, &'static SpringArmCamera>,
     orbit: Query<'w, 's, &'static OrbitCamera>,
     paths: Query<'w, 's, &'static UsdPrimPath>,
-    entities: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static UsdPrimPath,
-            Option<&'static GlobalEntityId>,
-        ),
-    >,
+    prims: Res<'w, lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
     scene_cameras: Query<'w, 's, (), With<SceneCamera>>,
     names: Query<'w, 's, &'static Name>,
     callsigns: Query<'w, 's, &'static lunco_core::markers::Callsign>,
@@ -365,9 +343,8 @@ pub(crate) struct AuthoringReviewQueries<'w, 's> {
     gids: Query<'w, 's, &'static GlobalEntityId>,
 }
 
-/// Produce the compact evidence model. The live target chain is O(1); the
-/// path-to-entity lookup only scans projected USD paths while a diagnostic
-/// resource is changing, and is reused by the panel for one-click selection.
+/// Produce the compact evidence model. A finding names its subject by prim path;
+/// one that a single entity projects can be selected with a click.
 pub(crate) fn populate_authoring_review_view(
     mut view: ResMut<AuthoringReviewView>,
     selected: Res<SelectedEntities>,
@@ -415,19 +392,15 @@ pub(crate) fn populate_authoring_review_view(
 
     if diagnostics.is_changed() || target_index_dirty.0 {
         target_index_dirty.0 = false;
-        let target_ids_by_path = index_target_ids_by_path(
-            q.entities
-                .iter()
-                .map(|(_, path, id)| (path.path.as_str(), id.map(GlobalEntityId::get))),
-        );
         view.findings = diagnostics
             .findings
             .iter()
             .map(|finding| {
-                let target_id = target_ids_by_path
-                    .get(finding.subject.as_str())
-                    .copied()
-                    .flatten();
+                let target_id = q
+                    .prims
+                    .only_at_path(&finding.subject, |_| true)
+                    .and_then(|entity| q.gids.get(entity).ok())
+                    .map(|id| id.get());
                 AuthoringReviewFinding {
                     code: finding.code.clone(),
                     severity: finding.severity.as_str().into(),
@@ -753,20 +726,5 @@ mod tests {
             .target = next_target;
         app.update();
         assert_eq!(app.world().resource::<ViewModelRuns>().0, 2);
-    }
-
-    #[test]
-    fn diagnostic_targets_use_one_path_index_and_leave_duplicate_instances_ambiguous() {
-        let index = index_target_ids_by_path([
-            ("/Scene/Unique", Some(12)),
-            ("/Scene/Pending", None),
-            ("/Scene/Repeated", Some(34)),
-            ("/Scene/Repeated", Some(56)),
-        ]);
-
-        assert_eq!(index.get("/Scene/Unique"), Some(&Some(12)));
-        assert_eq!(index.get("/Scene/Pending"), Some(&None));
-        assert_eq!(index.get("/Scene/Repeated"), Some(&None));
-        assert_eq!(index.get("/Scene/Missing"), None);
     }
 }

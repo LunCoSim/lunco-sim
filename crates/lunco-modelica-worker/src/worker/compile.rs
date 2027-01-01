@@ -932,6 +932,7 @@ fn dispatch_one(
         pending_generation: generation,
         source_snapshot: Some(source_snapshot),
         resume_after_compile,
+        take_over: None,
     };
     let mut entry = world.entity_mut(entity);
     if entry.contains::<lunco_modelica_runtime::EditorModelicaActor>() || !entry.contains::<Name>()
@@ -988,6 +989,7 @@ fn dispatch_one(
             expected_library_revision,
             initial_inputs,
             initial_state_values,
+            take_over_at: None,
             live_solver,
         })
         .is_err()
@@ -1176,6 +1178,7 @@ mod tests {
             .add_message::<CompileRequested>()
             .add_message::<ModelicaNotice>()
             .add_message::<ModelicaSessionStarted>()
+            .add_message::<lunco_modelica_runtime::ModelicaTakeOverFinished>()
             .init_resource::<lunco_core_runtime::SimulationBarrier>()
             .init_resource::<CosimLag>()
             .init_resource::<super::super::ModelicaResponseBacklog>()
@@ -1379,6 +1382,7 @@ mod tests {
         let mut app = App::new();
         app.add_message::<ModelicaNotice>()
             .add_message::<ModelicaSessionStarted>()
+            .add_message::<lunco_modelica_runtime::ModelicaTakeOverFinished>()
             .init_resource::<super::super::ModelicaResponseBacklog>()
             .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .init_resource::<ModelResultAdmission>()

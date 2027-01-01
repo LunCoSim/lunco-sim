@@ -9,15 +9,17 @@
 //! Native composition and snapshot extraction run on Bevy's async-compute pool
 //! after source-layer reads complete.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
 use bevy::prelude::Transform;
 use openusd::sdf::{Path as SdfPath, Value};
-use openusd::usd::{MembershipQuery, Stage};
+use openusd::usd::{MembershipQuery, ResolveInfoSource, Stage};
 use openusd_schemas::geom::{Imageable, ImageableExt, PurposeInfo};
 
+use crate::named::{Named, Names};
+use crate::read::attribute_ui_hint;
 use crate::{BoundShader, MaterialPurpose, StageView, UsdRead, UsdReadPrimFacts};
 use lunco_usd_compose::recipe::StageRecipe;
 use lunco_usd_data::metadata::AttrUiHint;
@@ -40,18 +42,18 @@ pub struct UsdPrimProjectionPlan {
     pub catalog_entry_id: Option<String>,
     type_name: Option<String>,
     kind: Option<String>,
-    property_names: Vec<String>,
-    attributes: HashMap<String, Value>,
-    attribute_types: HashMap<String, String>,
-    asset_sources: HashMap<String, String>,
+    property_names: Box<[Arc<str>]>,
+    attributes: Named<Value>,
+    attribute_types: Named<Arc<str>>,
+    asset_sources: Named<String>,
     sampled_asset_sources: HashMap<(String, u64), String>,
-    authored_attributes: HashSet<String>,
-    attr_ui_hints: HashMap<String, AttrUiHint>,
-    api_schemas: Vec<String>,
-    relationships: HashMap<String, Vec<String>>,
-    connections: HashMap<String, Vec<String>>,
-    time_samples: HashMap<String, Vec<f64>>,
-    time_sample_values: HashMap<String, Vec<(f64, Value)>>,
+    authored_attributes: Named<()>,
+    attr_ui_hints: Named<AttrUiHint>,
+    api_schemas: Box<[Arc<str>]>,
+    relationships: Named<Vec<String>>,
+    connections: Named<Vec<String>>,
+    time_samples: Named<Vec<f64>>,
+    time_sample_values: Named<Vec<(f64, Value)>>,
     binary_asset_uri: Option<String>,
     documentation: Option<String>,
     active: bool,
@@ -223,6 +225,7 @@ impl UsdStageProjectionPlan {
         // its inheritable state through the existing prim index during traversal.
         let mut purpose_infos = Vec::<PurposeInfo>::new();
         let mut prim_paths = Vec::with_capacity(active_count);
+        let mut names = Names::default();
         for (path, active) in paths {
             let path_string = path.to_string();
             let transform_span = bevy::log::debug_span!("usd_projection_transforms").entered();
@@ -232,27 +235,42 @@ impl UsdStageProjectionPlan {
             let (transform, transform_matrix_d) = prepared_transform.local.unzip();
             drop(transform_span);
             let properties_span = bevy::log::debug_span!("usd_projection_property_names").entered();
-            let attribute_names = reader.attr_names(&path);
+            let attribute_names: Box<[Arc<str>]> = reader
+                .attr_names(&path)
+                .iter()
+                .map(|name| names.share(name))
+                .collect();
             // Retain native property paths across reads of this prim. Their
             // immutable parent derivation is shared by the native queries.
             let native_prim = stage.prim(&path)?;
             let native_attributes = attribute_names
                 .iter()
-                .map(|name| native_prim.attribute(name.as_str()))
+                .map(|name| native_prim.attribute(&**name))
                 .collect::<Vec<_>>();
             drop(properties_span);
             let values_span = bevy::log::debug_span!("usd_projection_attribute_values").entered();
+            // Where each value comes from also says which attributes have no value
+            // and which cannot vary, so neither is looked up again below.
+            let sources = native_attributes
+                .iter()
+                .map(|attribute| attribute.resolve_info().ok())
+                .collect::<Vec<_>>();
             let attributes = attribute_names
                 .iter()
-                .zip(&native_attributes)
-                .filter_map(|(name, attribute)| {
+                .zip(native_attributes.iter().zip(&sources))
+                .filter(|(_, (_, source))| {
+                    source
+                        .as_ref()
+                        .is_none_or(|source| source.source() != ResolveInfoSource::None)
+                })
+                .filter_map(|(name, (attribute, _))| {
                     attribute
                         .get::<Value>()
                         .ok()
                         .flatten()
                         .map(|value| (name.clone(), value))
                 })
-                .collect::<HashMap<_, _>>();
+                .collect::<Named<_>>();
             drop(values_span);
             let metadata_span =
                 bevy::log::debug_span!("usd_projection_attribute_metadata").entered();
@@ -264,31 +282,34 @@ impl UsdStageProjectionPlan {
                         .type_name()
                         .ok()
                         .flatten()
-                        .map(|type_name| (name.clone(), type_name.to_string()))
+                        .map(|type_name| (name.clone(), names.share(&type_name.to_string())))
                 })
-                .collect::<HashMap<_, _>>();
+                .collect::<Named<_>>();
             let authored_attributes = attribute_names
                 .iter()
-                .zip(&native_attributes)
-                .filter(|(_, attribute)| {
-                    attribute
-                        .resolve_info()
-                        .map(|info| info.has_authored_value())
-                        .unwrap_or(false)
+                .zip(&sources)
+                .filter(|(_, source)| {
+                    source
+                        .as_ref()
+                        .is_some_and(|source| source.has_authored_value())
                 })
-                .map(|(name, _)| name.clone())
+                .map(|(name, _)| (name.clone(), ()))
                 .collect();
             let attr_ui_hints = attribute_names
                 .iter()
-                .filter_map(|name| {
-                    reader
-                        .attr_ui_hint(&path, name)
+                .zip(&native_attributes)
+                .filter_map(|(name, attribute)| {
+                    attribute_ui_hint(&native_prim, attribute, name)
                         .map(|hint| (name.clone(), hint))
                 })
                 .collect();
             drop(metadata_span);
             let connections_span = bevy::log::debug_span!("usd_projection_connections").entered();
-            let api_schemas = reader.api_schemas(&path);
+            let api_schemas: Box<[Arc<str>]> = reader
+                .api_schemas(&path)
+                .iter()
+                .map(|name| names.share(name))
+                .collect();
             let connections = attribute_names
                 .iter()
                 .zip(&native_attributes)
@@ -306,10 +327,15 @@ impl UsdStageProjectionPlan {
                 .collect();
             drop(connections_span);
             let time_span = bevy::log::debug_span!("usd_projection_time_samples").entered();
-            let time_samples: HashMap<String, Vec<f64>> = attribute_names
+            let time_samples: Named<Vec<f64>> = attribute_names
                 .iter()
-                .zip(&native_attributes)
-                .map(|(name, attribute)| {
+                .zip(native_attributes.iter().zip(&sources))
+                .filter(|(_, (_, source))| {
+                    source
+                        .as_ref()
+                        .is_none_or(|source| source.value_source_might_be_time_varying())
+                })
+                .map(|(name, (attribute, _))| {
                     (
                         name.clone(),
                         attribute.time_sample_times().unwrap_or_default(),
@@ -351,7 +377,7 @@ impl UsdStageProjectionPlan {
                         .into_iter()
                         .map(|target| target.to_string())
                         .collect::<Vec<_>>();
-                    (name, targets)
+                    (names.share(&name), targets)
                 })
                 .collect();
             drop(relationships_span);
@@ -391,9 +417,7 @@ impl UsdStageProjectionPlan {
             drop(bindings_span);
             let collection_names: std::collections::BTreeSet<String> = api_schemas
                 .iter()
-                .filter_map(|schema: &String| {
-                    schema.strip_prefix("CollectionAPI:").map(str::to_owned)
-                })
+                .filter_map(|schema| schema.strip_prefix("CollectionAPI:").map(str::to_owned))
                 .chain(attribute_names.iter().filter_map(|name| {
                     name.strip_prefix("collection:")
                         .and_then(|rest| rest.split_once(':'))
@@ -405,7 +429,7 @@ impl UsdStageProjectionPlan {
                 .iter()
                 .filter(|name| {
                     matches!(
-                        attribute_types.get(*name).map(String::as_str),
+                        attribute_types.get(*name).map(|kind| &**kind),
                         Some("asset" | "asset[]")
                     )
                 })
@@ -419,7 +443,7 @@ impl UsdStageProjectionPlan {
                 .iter()
                 .filter(|name| {
                     matches!(
-                        attribute_types.get(*name).map(String::as_str),
+                        attribute_types.get(*name).map(|kind| &**kind),
                         Some("asset" | "asset[]")
                     )
                 })
@@ -432,7 +456,7 @@ impl UsdStageProjectionPlan {
                         .filter_map(|time| {
                             reader
                                 .asset_source_layer(&path, name, Some(time))
-                                .map(|source| ((name.clone(), time.to_bits()), source))
+                                .map(|source| ((name.to_string(), time.to_bits()), source))
                         })
                         .collect::<Vec<_>>()
                 })
@@ -465,7 +489,7 @@ impl UsdStageProjectionPlan {
                     .filter(|id| !id.trim().is_empty()),
                 type_name: reader.type_name(&path),
                 kind: reader.kind(&path),
-                property_names: attribute_names.clone(),
+                property_names: attribute_names,
                 attributes,
                 attribute_types,
                 asset_sources,
@@ -573,7 +597,7 @@ impl UsdStageProjectionPlan {
             }
             for schema in &prim.api_schemas {
                 data.api_schema_indices
-                    .entry(schema.clone())
+                    .entry(schema.to_string())
                     .or_default()
                     .push(index);
             }
@@ -667,7 +691,7 @@ impl UsdStageProjectionPlan {
         if time != 0.0
             && plan
                 .time_samples
-                .keys()
+                .names()
                 .any(|name| name.starts_with("xformOp:"))
         {
             bevy::log::error!(%path, %time, "continuous USD transforms require the native temporal stage");
@@ -705,7 +729,7 @@ impl UsdStageProjectionPlan {
                 let matches_api = prim
                     .api_schemas
                     .iter()
-                    .any(|name| api_schemas.contains(&name.as_str()));
+                    .any(|name| api_schemas.contains(&&**name));
                 let has_attr_prefix = !attr_prefix.is_empty()
                     && prim
                         .property_names
@@ -717,7 +741,7 @@ impl UsdStageProjectionPlan {
                 Some(UsdReadPrimFacts {
                     path: SdfPath::new(&prim.path).ok()?,
                     type_name: prim.type_name.clone(),
-                    api_schemas: prim.api_schemas.clone(),
+                    api_schemas: prim.api_schemas.iter().map(ToString::to_string).collect(),
                     has_attr_prefix,
                 })
             })
@@ -756,7 +780,8 @@ impl UsdRead for UsdStageProjectionPlan {
 
     fn attr_type_name(&self, prim: &SdfPath, name: &str) -> Option<String> {
         self.prim(prim)
-            .and_then(|prim| prim.attribute_types.get(name).cloned())
+            .and_then(|prim| prim.attribute_types.get(name))
+            .map(ToString::to_string)
     }
 
     fn has_authored_attribute(&self, prim: &SdfPath, name: &str) -> bool {
@@ -770,12 +795,12 @@ impl UsdRead for UsdStageProjectionPlan {
 
     fn has_api_schema(&self, prim: &SdfPath, schema: &str) -> bool {
         self.prim(prim)
-            .is_some_and(|prim| prim.api_schemas.iter().any(|name| name == schema))
+            .is_some_and(|prim| prim.api_schemas.iter().any(|name| &**name == schema))
     }
 
     fn api_schemas(&self, prim: &SdfPath) -> Vec<String> {
         self.prim(prim)
-            .map(|prim| prim.api_schemas.clone())
+            .map(|prim| prim.api_schemas.iter().map(ToString::to_string).collect())
             .unwrap_or_default()
     }
 
@@ -800,8 +825,8 @@ impl UsdRead for UsdStageProjectionPlan {
             .map(|prim| {
                 prim.property_names
                     .iter()
-                    .filter(|name| prim.relationships.contains_key(*name))
-                    .cloned()
+                    .filter(|name| prim.relationships.contains(name))
+                    .map(ToString::to_string)
                     .collect()
             })
             .ok_or_else(|| format!("{prim}: prim is absent from the prepared stage"))
@@ -900,7 +925,12 @@ impl UsdRead for UsdStageProjectionPlan {
 
     fn attr_names(&self, prim: &SdfPath) -> Vec<String> {
         self.prim(prim)
-            .map(|prim| prim.property_names.clone())
+            .map(|prim| {
+                prim.property_names
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -1019,7 +1049,7 @@ impl UsdRead for UsdStageProjectionPlan {
 
     fn has_time_samples(&self, prim: &SdfPath, name: &str) -> bool {
         self.prim(prim)
-            .is_some_and(|prim| prim.time_samples.contains_key(name))
+            .is_some_and(|prim| prim.time_samples.contains(name))
     }
 
     fn time_codes_per_second(&self) -> f64 {
@@ -1983,6 +2013,74 @@ def Xform \"World\"\n\
                 live.asset_source_layer(&child, "inputs:map", Some(time))
             );
         }
+    }
+
+    #[test]
+    fn every_value_source_reads_the_same_prepared_and_live() {
+        let recipe = StageRecipe::from_source(
+            "scene.usda",
+            r#"#usda 1.0
+def Cube "Parent"
+{
+    double weak.timeSamples = { 1: 5, 2: 6 }
+    double hidden.timeSamples = { 1: 5, 2: 6 }
+    double blocked = 3
+}
+def Cube "Part" (
+    references = </Parent>
+)
+{
+    double size.timeSamples = { 4: 1, 8: 2 }
+    double hidden = 7
+    double blocked = None
+    double both = 1
+    double both.timeSamples = { 3: 2 }
+    double emptied.timeSamples = {}
+    double valueless
+    double hinted = 1 (
+        customData = { double min = 0
+            double max = 9
+            string unit = "m" }
+    )
+}
+"#,
+        );
+        let (stage, _) = crate::compose::build_stage_with_resolver(&recipe).unwrap();
+        let live = StageView::new(&stage);
+        let plan = UsdStageProjectionPlan::from_stage(&stage).unwrap();
+        let part = SdfPath::new("/Part").unwrap();
+        let names = live.attr_names(&part);
+        for name in ["weak", "hidden", "blocked", "both", "valueless"] {
+            assert!(names.iter().any(|found| found == name), "{name}");
+        }
+        for name in &names {
+            assert_eq!(
+                plan.time_sample_times(&part, name),
+                live.time_sample_times(&part, name),
+                "{name}"
+            );
+            assert_eq!(
+                plan.attr_value(&part, name),
+                live.attr_value(&part, name),
+                "{name}"
+            );
+            assert_eq!(
+                plan.attr_ui_hint(&part, name),
+                live.attr_ui_hint(&part, name),
+                "{name}"
+            );
+            for time in std::iter::once(0.0).chain(live.time_sample_times(&part, name)) {
+                assert_eq!(
+                    plan.attr_value_at(&part, name, time),
+                    live.attr_value_at(&part, name, time),
+                    "{name} at {time}"
+                );
+            }
+        }
+        assert_eq!(plan.time_sample_times(&part, "weak"), vec![1.0, 2.0]);
+        assert_eq!(plan.time_sample_times(&part, "both"), vec![3.0]);
+        assert!(plan.time_sample_times(&part, "hidden").is_empty());
+        assert!(plan.attr_ui_hint(&part, "hinted").is_some());
     }
 
     #[test]

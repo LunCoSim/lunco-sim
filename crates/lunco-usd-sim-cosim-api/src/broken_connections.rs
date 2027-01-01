@@ -79,8 +79,8 @@ impl ApiQueryProvider for BrokenConnectionsProvider {
             .map(|fault| {
                 let global_id = fault.entity.and_then(|entity| {
                     world
-                        .get_resource::<lunco_api::registry::ApiEntityRegistry>()?
-                        .api_id_for(entity)
+                        .get_resource::<lunco_core::GlobalEntityIndex>()?
+                        .id_of(entity)
                 });
                 let entity_name = fault.entity.and_then(|entity| world.get::<Name>(entity));
                 api_value!({

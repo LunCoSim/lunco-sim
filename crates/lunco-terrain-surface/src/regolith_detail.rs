@@ -5,7 +5,8 @@
 //! regolith statistics and the Graphics quality resolution, never on a scene.
 //! The bake runs on a worker during loading and is persisted in the shared
 //! content-addressed cache (`terrain/regolith`), so later launches only read it.
-//! A browser has no pool threads, so there a web worker bakes and stores it.
+//! A browser has no pool threads, so there a web worker bakes and stores it, and
+//! makes the smaller levels of the textures.
 //!
 //! The uploaded result is published as [`lunco_materials::RegolithDetail`]. The
 //! render binder fills the repeatable detail roles of every shader that
@@ -18,10 +19,10 @@ use bevy::tasks::{AsyncComputeTaskPool, Task};
 use lunco_core_runtime::async_work::ExternalWorkPermit;
 use lunco_core_runtime::{AsyncWorkAdmission, AsyncWorkKey, AsyncWorkKind, AsyncWorkPriority};
 use lunco_materials::RegolithDetail;
+use lunco_terrain_bake::regolith_textures::RegolithTextures;
 use lunco_terrain_core::{
     REGOLITH_DETAIL_REVISION, RegolithDetailMaps, RegolithDetailSpec, bake_regolith_detail,
 };
-use lunco_texture::{Rgba8MipMode, rgba8_mip_chain};
 use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
 /// The published bake identity and its in-flight replacement.
@@ -38,14 +39,7 @@ struct RegolithDetailLibrary {
 struct PendingRegolithBake {
     key: u64,
     tile_size_m: f32,
-    task: Task<(Result<MippedRegolith, String>, ExternalWorkPermit)>,
-}
-
-struct MippedRegolith {
-    res: usize,
-    normal: (Vec<u8>, u32),
-    surface: (Vec<u8>, u32),
-    albedo_mean_linear: f32,
+    task: Task<(Result<RegolithTextures, String>, ExternalWorkPermit)>,
 }
 
 /// The persisted bake: the three base rasters plus their measured mean.
@@ -123,27 +117,6 @@ impl lunco_precompute::Bake for RegolithBake {
     }
 }
 
-fn mip(maps: RegolithDetailMaps) -> MippedRegolith {
-    let res = maps.res;
-    let chain = |data: Vec<u8>, mode| {
-        rgba8_mip_chain(data, res, res, mode)
-            .expect("regolith detail rasters are square and complete")
-    };
-    // The grey tone travels in the alpha of the normal raster, so a shader reads
-    // both with one sample.
-    let (tone, _) = chain(maps.albedo_srgb, Rgba8MipMode::SrgbColor);
-    let mut normal = chain(maps.normal, Rgba8MipMode::Normal);
-    for (normal, tone) in normal.0.chunks_exact_mut(4).zip(tone.chunks_exact(4)) {
-        normal[3] = tone[0];
-    }
-    MippedRegolith {
-        res,
-        normal,
-        surface: chain(maps.surface, Rgba8MipMode::Linear),
-        albedo_mean_linear: maps.albedo_mean_linear,
-    }
-}
-
 /// Start the bake for the current Graphics resolution when it differs from
 /// the published one. A superseded in-flight bake is dropped.
 fn start_regolith_bake(
@@ -193,14 +166,16 @@ fn start_regolith_bake(
     let task = AsyncComputeTaskPool::get().spawn(async move {
         let bake = RegolithBake { spec };
         #[cfg(not(target_arch = "wasm32"))]
-        let maps: Result<_, String> = Ok(lunco_precompute::bake_or_load(&bake, &root));
+        let textures = Ok(RegolithTextures::new(lunco_precompute::bake_or_load(
+            &bake, &root,
+        )));
         #[cfg(target_arch = "wasm32")]
-        let maps = lunco_terrain_bake::worker_client::bake_regolith_detail(
+        let textures = lunco_terrain_bake::worker_client::regolith_textures(
             &bake.spec,
             &lunco_precompute::key_hex(key),
         )
         .await;
-        (maps.map(mip), permit)
+        (textures, permit)
     });
     library.pending = Some(PendingRegolithBake {
         key,
@@ -221,30 +196,36 @@ fn finish_regolith_bake(
     let Some(pending) = library.pending.as_mut() else {
         return;
     };
-    let Some((maps, _permit)) = lunco_core_runtime::poll_work(&mut pending.task) else {
+    let Some((textures, _permit)) = lunco_core_runtime::poll_work(&mut pending.task) else {
         return;
     };
     let pending = library.pending.take().expect("polled bake is pending");
-    let maps = match maps {
-        Ok(maps) => maps,
+    let textures = match textures {
+        Ok(textures) => textures,
         Err(reason) => {
             warn!("[terrain] surfaces stay without regolith detail: {reason}");
             return;
         }
     };
-    let res = maps.res;
+    let RegolithTextures {
+        res,
+        levels,
+        normal,
+        surface,
+        albedo_mean_linear,
+    } = textures;
     library.current_key = Some(pending.key);
     commands.insert_resource(RegolithDetail {
-        normal: images.add(detail_image(res, maps.normal)),
-        surface: images.add(detail_image(res, maps.surface)),
-        albedo_mean_linear: maps.albedo_mean_linear,
+        normal: images.add(detail_image(res, normal, levels)),
+        surface: images.add(detail_image(res, surface, levels)),
+        albedo_mean_linear,
         tile_size_m: pending.tile_size_m,
     });
 }
 
 /// A mipped detail raster. The material binder owns the repeating detail
 /// sampler, so the image carries no sampler of its own.
-fn detail_image(res: usize, (data, mip_levels): (Vec<u8>, u32)) -> Image {
+fn detail_image(res: usize, data: Vec<u8>, mip_levels: u32) -> Image {
     let mut image = Image::new_uninit(
         Extent3d {
             width: res as u32,
@@ -269,26 +250,6 @@ pub(crate) fn register(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lunco_precompute::Bake;
-
-    #[test]
-    fn mipped_bake_carries_full_chains() {
-        let maps = RegolithBake {
-            spec: RegolithDetailSpec::lunar(64),
-        }
-        .bake();
-        let tone: Vec<u8> = maps.albedo_srgb.iter().step_by(4).copied().collect();
-        let mipped = mip(maps);
-        for (data, levels) in [&mipped.normal, &mipped.surface] {
-            assert_eq!(*levels, 7);
-            assert!(data.len() > 64 * 64 * 4);
-        }
-        // The alpha of the normal raster is the grey tone, down to its mean.
-        let alpha: Vec<u8> = mipped.normal.0.iter().skip(3).step_by(4).copied().collect();
-        assert_eq!(alpha[..tone.len()], tone);
-        let mean = tone.iter().map(|t| f64::from(*t)).sum::<f64>() / tone.len() as f64;
-        assert!((f64::from(*alpha.last().unwrap()) - mean).abs() < 4.0);
-    }
 
     #[test]
     fn key_tracks_resolution_and_statistics() {

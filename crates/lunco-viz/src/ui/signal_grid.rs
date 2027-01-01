@@ -102,7 +102,7 @@ fn validate_shape(columns: u32, count: usize) -> Result<(), String> {
 #[on_command(ConfigureSignalGrid)]
 fn on_configure_signal_grid(
     trigger: On<ConfigureSignalGrid>,
-    entities: Res<lunco_api::registry::ApiEntityRegistry>,
+    entities: Res<lunco_core::GlobalEntityIndex>,
     signals: Res<SignalRegistry>,
     mut registry: ResMut<VisualizationRegistry>,
     mut grids: ResMut<SignalGrids>,
@@ -119,7 +119,7 @@ fn on_configure_signal_grid(
 /// Shared native grid mutation; all consumers validate before changing plots.
 pub(super) fn configure_signal_grid(
     request: &ConfigureSignalGrid,
-    entities: &lunco_api::registry::ApiEntityRegistry,
+    entities: &lunco_core::GlobalEntityIndex,
     signals: &SignalRegistry,
     registry: &mut VisualizationRegistry,
     grids: &mut SignalGrids,
@@ -329,10 +329,8 @@ mod tests {
     #[test]
     fn active_scalar_with_empty_history_can_be_configured() {
         let mut world = World::new();
-        let owner = world.spawn_empty().id();
-        let owner_gid = GlobalEntityId::from_raw(42);
-        let mut entities = lunco_api::registry::ApiEntityRegistry::default();
-        entities.assign(owner, owner_gid);
+        let owner = world.spawn(GlobalEntityId::from_raw(42)).id();
+        let entities = lunco_core::GlobalEntityIndex::from_world(&mut world);
         let signal = SignalRef::new(owner, "late_sensor");
         let mut signals = SignalRegistry::default();
         signals.admit_scalar(&signal, 8, 1).unwrap();
@@ -346,7 +344,7 @@ mod tests {
                 title: "Waiting channel".into(),
                 columns: 1,
                 signals: vec![SignalGridEntry {
-                    target_gid: owner_gid,
+                    target_gid: GlobalEntityId::from_raw(42),
                     signal: "late_sensor".into(),
                     caption: "Late sensor".into(),
                     units: Vec::new(),

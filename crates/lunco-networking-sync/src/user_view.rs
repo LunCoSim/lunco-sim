@@ -133,6 +133,13 @@ impl WireFrames<'_, '_> {
         )
     }
 
+    /// Where a received view is in the root frame now. A body's frame moves in
+    /// it, so the answer holds for this instant only.
+    pub(crate) fn root_position(&self, pose: &WirePose) -> Option<DVec3> {
+        let root = self.index.resolve(ReferenceFrame::World)?;
+        self.from_wire(pose, root).map(|(position, _)| position)
+    }
+
     /// A received pose in the grid `target`.
     fn from_wire(&self, pose: &WirePose, target: Entity) -> Option<(DVec3, DQuat)> {
         let position = DVec3::from_array(pose.position_m);
@@ -175,16 +182,7 @@ impl UserViewInbox<'_, '_> {
         }
         // The connection says who sent it; a client cannot report for another.
         message.session = sender.0;
-        let world = self.frames.index.resolve(ReferenceFrame::World);
-        match world.and_then(|world| self.frames.from_wire(&message.view, world)) {
-            Some((position, _)) => {
-                self.centers.0.insert(sender, position);
-            }
-            None => error_once!(
-                "cannot place the view of {sender:?}: {:?} is missing or disconnected",
-                message.view.frame
-            ),
-        }
+        self.centers.0.insert(sender, message.view);
         for follower in self.followers.of(sender) {
             if follower == local {
                 continue;
@@ -424,6 +422,54 @@ mod tests {
             .expect("the view is shown");
         assert!((shown.eye - eye).length() < 1.0e-6);
         assert!(shown.rotation.angle_between(rotation) < 1.0e-6);
+    }
+
+    #[test]
+    fn a_resting_view_moves_with_its_body() {
+        let mut world = surface_world();
+        let grid = lunco_spatial::WorldGridConfig::default().grid();
+        let moon = world
+            .query_filtered::<Entity, With<ReferenceFrame>>()
+            .single(&world)
+            .unwrap();
+        let root = world
+            .spawn((
+                ReferenceFrame::World,
+                grid.clone(),
+                CellCoord::ZERO,
+                Transform::IDENTITY,
+            ))
+            .id();
+        world.entity_mut(moon).insert(ChildOf(root));
+        world
+            .run_system_once(lunco_celestial_spatial_core::update_reference_frame_index)
+            .unwrap();
+        let view = WirePose {
+            position_m: [1_737_400.0, 2.0, 3.0],
+            orientation_xyzw: [0.0, 0.0, 0.0, 1.0],
+            frame: MOON,
+        };
+        world
+            .run_system_once(move |mut inbox: UserViewInbox| {
+                inbox.receive_on_host(
+                    SessionId(1),
+                    SessionId::LOCAL,
+                    UserViewMsg { session: 1, view },
+                );
+            })
+            .unwrap();
+        let place = |frames: WireFrames, centers: Res<ViewCenters>| {
+            frames.root_position(&centers.0[&SessionId(1)]).unwrap()
+        };
+        let before = world.run_system_once(place).unwrap();
+        // The Moon moves on its orbit; the user reports nothing new.
+        let travelled = DVec3::new(0.0, 0.0, 30_000.0);
+        let (cell, translation) = grid.translation_to_grid(travelled);
+        world
+            .entity_mut(moon)
+            .insert((cell, Transform::from_translation(translation)));
+        let after = world.run_system_once(place).unwrap();
+        assert!((after - before - travelled).length() < 1.0e-3);
     }
 
     #[test]

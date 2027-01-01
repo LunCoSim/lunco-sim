@@ -652,7 +652,7 @@ fn waits_for_the_clock(clock: Option<&lunco_time::RecordingClockState>) -> usize
     match clock.and_then(|clock| clock.waits_for) {
         Some(FixedCycle) => 2,
         Some(Participant) => 3,
-        Some(Progress) => 4,
+        Some(HostScene | Progress) => 4,
         Some(Grant) | None => 1,
     }
 }
@@ -2494,6 +2494,11 @@ pub struct OfflineVideoSettings {
     pub preset: OfflineVideoPreset,
     /// Who compresses them.
     pub encoder: OfflineVideoEncoder,
+    /// A constant data rate in kbit/s for a take that is broadcast as it is
+    /// written, with a key frame every two seconds and no reordered pictures.
+    /// Such a take waits for the finest ground only before its first picture.
+    /// `None`: constant quality, for a film.
+    pub bitrate: Option<u32>,
 }
 
 /// Command to start frame-by-frame recording.
@@ -2705,6 +2710,7 @@ fn on_start_offline_recording(
         fps: cmd.fps.max(1),
         requested_at: web_time::Instant::now(),
         last_blocker: None,
+        reported_at: None,
     });
     Ok(Ack::new(OpId::new()))
 }
@@ -2940,8 +2946,32 @@ struct PendingShotStart {
     fps: u32,
     /// When the request arrived — reported when the recorder activates.
     requested_at: web_time::Instant,
-    /// The most recent reason readiness was refused, kept for the next wait log.
+    /// The most recent reason readiness was refused.
     last_blocker: Option<String>,
+    /// When the log last said what the take waits for.
+    reported_at: Option<web_time::Instant>,
+}
+
+/// How often an armed take says in the log what it waits for.
+const WAIT_REPORT_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
+/// A scene that is ready within this time needs no line in the log.
+const FIRST_WAIT_REPORT: std::time::Duration = std::time::Duration::from_secs(5);
+
+impl PendingShotStart {
+    /// Keep why the take has not started, and return whether the log is due.
+    fn wait_for(&mut self, reason: &str, now: web_time::Instant) -> bool {
+        if self.last_blocker.as_deref() != Some(reason) {
+            self.last_blocker = Some(reason.to_owned());
+        }
+        let due = match self.reported_at {
+            Some(reported) => now.duration_since(reported) >= WAIT_REPORT_PERIOD,
+            None => now.duration_since(self.requested_at) >= FIRST_WAIT_REPORT,
+        };
+        if due {
+            self.reported_at = Some(now);
+        }
+        due
+    }
 }
 
 /// [`StatusBus`](lunco_status_core::status_bus::StatusBus) sources whose in-flight work makes the
@@ -3237,6 +3267,12 @@ fn start_recording_when_scene_ready(
         }))
     .then(|| "another primary-window screenshot has not been submitted yet".into());
     let blocker = blocker.or_else(|| {
+        clock
+            .as_deref()
+            .is_some_and(|clock| clock.waits_for == Some(lunco_time::RecordingClockWait::HostScene))
+            .then(|| "the host's scene has not arrived".to_string())
+    });
+    let blocker = blocker.or_else(|| {
         scene_visuals_ready(
             &meshes,
             &pending_looks,
@@ -3287,9 +3323,12 @@ fn start_recording_when_scene_ready(
         }
     });
     if let Some(reason) = blocker {
-        if pending.last_blocker.as_deref() != Some(reason.as_str()) {
-            pending.last_blocker = Some(reason.clone());
-            debug!("[offline-record] waiting for scene visuals — {reason}");
+        let now = web_time::Instant::now();
+        if pending.wait_for(&reason, now) {
+            info!(
+                "[offline-record] no picture yet after {:.0} s: {reason}",
+                now.duration_since(pending.requested_at).as_secs_f64()
+            );
         }
         return;
     }
@@ -3533,7 +3572,10 @@ fn drive_offline_clock(
         Option<Res<lunco_core_runtime::SimulationTimeline>>,
     ),
     (signal_sample, mut signal_log): (Option<Res<RecordSignalSample>>, Option<ResMut<SignalLog>>),
-    limit: Option<Res<OfflineRecordLimit>>,
+    (limit, video): (
+        Option<Res<OfflineRecordLimit>>,
+        Option<Res<OfflineVideoSettings>>,
+    ),
     mut commands: Commands,
 ) {
     // PHASE 0 — armed, waiting for the scene. A CLI request can arrive before
@@ -3578,13 +3620,17 @@ fn drive_offline_clock(
         return;
     };
 
+    // The viewers of a broadcast watch while the pictures are made: once it has
+    // begun, ground that is still being refined is shown as it is, because a film
+    // that stands still is worse than a coarse stone.
+    let broadcast = state.requested > 0 && video.is_some_and(|video| video.bitrate.is_some());
     // Renderer faults, visual refinement and the rendered loading-overlay
     // acknowledgement keep this logical image fixed: the held clock receives
     // no grant and no dirty image is numbered.
     if renderer
         .as_ref()
         .is_some_and(|renderer| renderer.error.is_some() || renderer.pending_reason.is_some())
-        || visual_work_pending(status_bus.as_deref())
+        || (!broadcast && visual_work_pending(status_bus.as_deref()))
         || ui_presentation.as_ref().is_some_and(|ui| !ui.ready())
     {
         state.did = DID_AWAIT_LOOKS;
@@ -4148,6 +4194,30 @@ impl lunco_api::queries::ApiQueryProvider for GetOfflineRecordingStatusProvider 
 #[cfg(test)]
 mod recording_readiness_tests {
     use super::*;
+
+    #[test]
+    fn an_armed_take_says_what_it_waits_for_at_most_once_a_minute() {
+        let armed = web_time::Instant::now();
+        let mut pending = PendingShotStart {
+            output_dir: "take".into(),
+            fps: 30,
+            requested_at: armed,
+            last_blocker: None,
+            reported_at: None,
+        };
+        let mut due = |reason, second| {
+            pending.wait_for(reason, armed + std::time::Duration::from_secs(second))
+        };
+        assert!(
+            !due("meshes", 1),
+            "a scene that is ready soon needs no line"
+        );
+        assert!(due("meshes", 6));
+        assert!(!due("meshes", 7));
+        assert!(!due("the camera", 60), "a new reason does not add a line");
+        assert!(due("the camera", 66));
+        assert_eq!(pending.last_blocker.as_deref(), Some("the camera"));
+    }
 
     /// A recorder World with an active take and the clock state it reads.
     fn recorder(clock: lunco_time::RecordingClockState, presented_tick: u64) -> World {
@@ -5208,6 +5278,7 @@ mod recording_readiness_tests {
             fps: 30,
             requested_at: web_time::Instant::now(),
             last_blocker: None,
+            reported_at: None,
         });
         let (armed, mut main) = holds(main);
         assert!(

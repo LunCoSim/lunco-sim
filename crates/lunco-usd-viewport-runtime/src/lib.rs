@@ -238,6 +238,7 @@ impl Plugin for UsdViewportPlugin {
     fn build(&self, app: &mut App) {
         lunco_core::ComponentChangesAppExt::track_component_changes::<ChildOf>(app);
         lunco_core::ComponentChangesAppExt::track_component_changes::<UsdPrimPath>(app);
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         app.init_resource::<UsdViewportState>();
         app.init_resource::<lunco_usd_bevy_twin::DocBackedTwinScenes>();
         // A preview mount wakes the document projection (wake_twin_projection),
@@ -330,31 +331,21 @@ fn sync_usd_prim_display_mode_intents(
     viewport: Res<UsdViewportState>,
     parents: Query<&ChildOf>,
     target_modes: Query<Option<&UsdPrimDisplayMode>>,
-    prims: Query<(Entity, &UsdPrimPath, Option<&UsdVisualMeshTarget>)>,
+    prims: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
+    visual_targets: Query<&UsdVisualMeshTarget>,
     mut commands: Commands,
 ) {
-    let sessions: Vec<_> = viewport
-        .sessions()
-        .filter_map(|session| {
-            Some((
-                session.id(),
-                session.scene_root(),
-                session.stage_handle()?.id(),
-            ))
-        })
-        .collect();
-    if sessions.is_empty() {
-        return;
-    }
-
-    for (entity, path, visual_target) in &prims {
-        let Some((preview, _root, _)) = sessions.iter().find(|(_, root, stage)| {
-            *stage == path.stage_handle.id() && is_preview_entity(entity, *root, &parents)
-        }) else {
-            continue;
-        };
-        let target = visual_target.map_or(entity, |target| target.0);
-        let desired = modes.effective(*preview, &path.path);
+    let projected = viewport.sessions().flat_map(|session| {
+        session
+            .stage_handle()
+            .into_iter()
+            .flat_map(|stage| prims.stage_prims(stage.id()))
+            .filter(|(_, entity)| is_preview_entity(*entity, session.scene_root(), &parents))
+            .map(|(path, entity)| (session.id(), path, entity))
+    });
+    for (preview, path, entity) in projected {
+        let target = visual_targets.get(entity).map_or(entity, |target| target.0);
+        let desired = modes.effective(preview, path);
         let current = target_modes.get(target).ok().flatten().copied();
         if current == desired {
             continue;
@@ -720,9 +711,8 @@ fn reconcile_preview_projection_state(
         ),
         With<UsdPreviewOnly>,
     >,
+    index: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
     prims: Query<(
-        Entity,
-        &UsdPrimPath,
         Has<UsdSceneProjected>,
         Has<UsdSceneAwaitingStage>,
         Has<UsdSceneProjectionQueued>,
@@ -755,16 +745,15 @@ fn reconcile_preview_projection_state(
             },
         );
         let descendants_ready = root_ready
-            && prims
-                .iter()
+            && index
+                .stage_prims(stage_id)
                 // A preview normally reuses the active Twin's deduplicated
                 // stage asset. Restrict the fence to this preview root before
                 // checking readiness; entities from the live Twin have the
                 // same stage id but are outside this session's ownership.
-                .filter(|(entity, path, ..)| {
-                    path.stage_handle.id() == stage_id && is_preview_entity(*entity, root, &parents)
-                })
-                .all(|(_, _, synced, awaiting, queued, mesh_pending, failed)| {
+                .filter(|(_, entity)| is_preview_entity(*entity, root, &parents))
+                .filter_map(|(_, entity)| prims.get(entity).ok())
+                .all(|(synced, awaiting, queued, mesh_pending, failed)| {
                     synced && !awaiting && !queued && !mesh_pending && !failed
                 });
         let generation = registry
@@ -1194,7 +1183,7 @@ fn frame_preview_views(
         Option<&InheritedVisibility>,
         Option<&Visibility>,
     )>,
-    q_paths: Query<(Entity, &UsdPrimPath)>,
+    prims: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
     mut q_cameras: Query<(&mut Transform, &mut Projection)>,
 ) {
     let scan_all = state.is_changed();
@@ -1234,11 +1223,12 @@ fn frame_preview_views(
             else {
                 continue;
             };
-            let Some((entity, _)) = q_paths.iter().find(|(entity, prim)| {
-                prim.stage_handle.id() == stage_id
-                    && prim.path == path
-                    && is_descendant_of(*entity, root, &q_children)
-            }) else {
+            let Some(entity) = prims
+                .in_stage(stage_id, path)
+                .iter()
+                .copied()
+                .find(|entity| is_descendant_of(*entity, root, &q_children))
+            else {
                 // Keep the target pending until the exact prim is projected;
                 // framing the whole assembly here would hide a stale path.
                 continue;
@@ -2662,7 +2652,6 @@ fn collect_preview_explode_targets(
     let part_paths = canonical_explode_parts(&command.parts)?;
 
     let mut query = world.query::<(
-        Entity,
         &UsdPrimPath,
         &Transform,
         Option<&ChildOf>,
@@ -2671,10 +2660,13 @@ fn collect_preview_explode_targets(
     )>();
     let mut snapshots = HashMap::new();
     let mut parents = HashMap::new();
-    for (entity, prim, local, parent, kind, synced) in query.iter(world) {
-        if prim.stage_handle.id() != stage_id {
+    let members = world
+        .resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
+        .stage_prims(stage_id);
+    for (_, entity) in members {
+        let Ok((prim, local, parent, kind, synced)) = query.get(world, entity) else {
             continue;
-        }
+        };
         if !finite_transform(local) {
             return Err(format!(
                 "USD preview explode target `{}` has a non-finite transform",
@@ -3712,6 +3704,7 @@ mod tests {
 
     fn explode_fixture() -> (App, UsdPreviewId, DocumentId, Entity, Entity) {
         let mut app = App::new();
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         app.init_resource::<Assets<Image>>();
         let preview = UsdPreviewId(77);
         let doc = DocumentId::new(9);
@@ -4212,6 +4205,7 @@ mod tests {
     #[test]
     fn preview_text_reads_are_generation_matched_and_coalesced() {
         let mut app = App::new();
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         app.add_plugins(MinimalPlugins);
         app.init_resource::<Assets<Image>>();
         app.init_resource::<DocumentRegistry<UsdDocument>>();
@@ -4376,6 +4370,7 @@ mod tests {
     #[test]
     fn preview_readiness_requires_own_projection_and_consumed_source_generation() {
         let mut app = App::new();
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         app.add_plugins(MinimalPlugins);
         app.init_resource::<Assets<Image>>();
         app.init_resource::<Assets<UsdStageAsset>>();

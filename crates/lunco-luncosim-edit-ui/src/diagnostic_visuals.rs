@@ -8,8 +8,8 @@
 use avian3d::prelude::{Collider, ColliderOf};
 use bevy::camera::{Camera, Projection};
 use bevy::prelude::*;
-use lunco_api::registry::ApiEntityRegistry;
 use lunco_command_contracts::{Ack, OpId};
+use lunco_core::GlobalEntityIndex;
 use lunco_core::SceneMountState;
 use lunco_core::{Command, GlobalEntityId, on_command, register_commands};
 use lunco_render::SceneCamera;
@@ -248,7 +248,7 @@ impl DiagnosticVisualStore {
         self.generation
     }
 
-    fn api_value(&self, entities: &ApiEntityRegistry) -> lunco_api_core::ApiValue {
+    fn api_value(&self, entities: &GlobalEntityIndex) -> lunco_api_core::ApiValue {
         let mut source_leases: Vec<_> = self.leases.values().collect();
         source_leases.sort_by_key(|lease| lease.id);
         let leases: Vec<_> = source_leases
@@ -256,11 +256,11 @@ impl DiagnosticVisualStore {
             .map(|lease| {
                 lunco_api_core::api_value!({
                     "lease_id": lease.id,
-                    "target": lease.target.and_then(|entity| entities.api_id_for(entity).map(|id| id.get())),
+                    "target": lease.target.and_then(|entity| entities.id_of(entity).map(|id| id.get())),
                     "kind": lease.kind.as_str(),
                     "policy": lease.policy.clone(),
                     "generation": lease.generation,
-                    "root": lease.root.and_then(|entity| entities.api_id_for(entity).map(|id| id.get())),
+                    "root": lease.root.and_then(|entity| entities.id_of(entity).map(|id| id.get())),
                     "revision": lease.revision,
                 })
             })
@@ -409,7 +409,7 @@ fn on_acquire_diagnostic_visual(
     q_roots: Query<(), With<UsdSceneRoot>>,
     q_camera: Query<(&SceneCamera, Option<&Projection>, Option<&Camera>)>,
     q_collider: Query<(Entity, Option<&ColliderOf>), With<Collider>>,
-    entities: Res<ApiEntityRegistry>,
+    entities: Res<GlobalEntityIndex>,
 ) -> Result<Ack, String> {
     let cmd = trigger.event();
     if cmd.target == Entity::PLACEHOLDER {
@@ -434,7 +434,7 @@ fn on_acquire_diagnostic_visual(
         cmd.policy.clone()
     };
     let target_id = entities
-        .api_id_for(cmd.target)
+        .id_of(cmd.target)
         .ok_or_else(|| "identity_unavailable: target has no stable API id".to_string())?
         .get();
     let (id, changed) = store.acquire(cmd.target, kind, policy, root);
@@ -451,7 +451,7 @@ fn on_update_diagnostic_visual(
     q_roots: Query<(), With<UsdSceneRoot>>,
     q_camera: Query<(&SceneCamera, Option<&Projection>, Option<&Camera>)>,
     q_collider: Query<(Entity, Option<&ColliderOf>), With<Collider>>,
-    entities: Res<ApiEntityRegistry>,
+    entities: Res<GlobalEntityIndex>,
 ) -> Result<Ack, String> {
     let cmd = trigger.event();
     let Some(existing) = store.leases.get(&cmd.lease).cloned() else {
@@ -490,7 +490,7 @@ fn on_update_diagnostic_visual(
         &q_collider,
     )?;
     let target_id = entities
-        .api_id_for(target)
+        .id_of(target)
         .ok_or_else(|| "identity_unavailable: target has no stable API id".to_string())?
         .get();
     let changed = store.update(cmd.lease, target, kind, policy, root)?;
@@ -608,7 +608,7 @@ impl lunco_api::ApiQueryProvider for DiagnosticVisualsQueryProvider {
                 "DiagnosticVisuals: store is unavailable",
             ));
         };
-        let Some(entities) = world.get_resource::<ApiEntityRegistry>() else {
+        let Some(entities) = world.get_resource::<GlobalEntityIndex>() else {
             return Err(lunco_api::ApiQueryError::new(
                 lunco_api_core::ApiErrorCode::InternalError,
                 "DiagnosticVisuals: entity registry is unavailable",

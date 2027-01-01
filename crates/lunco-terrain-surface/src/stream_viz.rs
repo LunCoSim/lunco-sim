@@ -62,7 +62,7 @@ use crate::derived_layers::{TerrainAuthoredMaps, TerrainDerivedMaps};
 use crate::oracle::{DemHeightField, SurfaceOracle};
 use crate::surface_change::TerrainSurfaceChange;
 use crate::terrain::DemTerrainSurface;
-use crate::tile_mesh::TileTopology;
+use crate::tile_surface::TileSurface;
 use bevy::platform::hash::FixedHasher;
 use lunco_terrain_core::quadtree::{QuadCoord, Quadtree, Selected, Square};
 use lunco_terrain_core::selection::{
@@ -702,6 +702,17 @@ impl TerrainDetailDemands {
             .get(&terrain)
             .copied()
     }
+    /// Perspective cameras that look at some terrain.
+    pub(crate) fn perspective_views(&self) -> usize {
+        self.visual
+            .iter()
+            .filter(|demand| {
+                matches!(demand.projection, TerrainProjection::Perspective { .. })
+                    && !demand.terrain_poses.is_empty()
+            })
+            .count()
+    }
+
     /// Relief windows use the same consumed camera lease and local precision frame
     /// as geometry. Ground windows ignore heading; elevated windows use the
     /// projected ground focus.
@@ -2588,31 +2599,6 @@ struct MeshCacheEntry {
     bytes: usize,
 }
 
-/// The arrays of a drawn tile that the application reads: camera collision,
-/// publication admission and queries.
-#[derive(Debug)]
-pub(crate) struct TileSurface {
-    pub(crate) positions: Vec<[f32; 3]>,
-    pub(crate) morph_targets: Vec<[f32; 3]>,
-    pub(crate) uvs: Vec<[f32; 2]>,
-    pub(crate) topology: Arc<TileTopology>,
-}
-
-impl TileSurface {
-    /// The bytes that this tile alone keeps. The topology of a regular grid
-    /// belongs to all tiles of its resolution.
-    fn retained_bytes(&self) -> usize {
-        size_of_val(self.positions.as_slice())
-            + size_of_val(self.morph_targets.as_slice())
-            + size_of_val(self.uvs.as_slice())
-            + if self.topology.is_grid {
-                0
-            } else {
-                self.topology.bytes()
-            }
-    }
-}
-
 /// The surface of a drawn tile. The renderer owns the drawn mesh itself, which
 /// leaves the main World when it is uploaded.
 #[derive(Component, Clone, Debug)]
@@ -3069,12 +3055,7 @@ fn assemble_baked_tile(
     resolution: usize,
 ) -> BakedTile {
     let draw_bounds = terrain_draw_bounds(&tile_mesh.positions, &tile_mesh.morph_targets);
-    let surface = TileSurface {
-        positions: tile_mesh.positions.clone(),
-        morph_targets: tile_mesh.morph_targets.clone(),
-        uvs: tile_mesh.uvs.clone(),
-        topology: tile_mesh.topology,
-    };
+    let surface = TileSurface::new(&tile_mesh);
     let mut mesh = grid_mesh(
         tile_mesh.positions,
         tile_mesh.normals,
@@ -5308,50 +5289,6 @@ fn swept_nodes(
     Ok(nodes)
 }
 
-/// Bound clipping work independently of raster size. Missing certification keeps
-/// the node eligible; it can never discard geometry from an uncertain envelope.
-fn projected_node_height_bounds(oracle: &SurfaceOracle, region: Square) -> Option<[f64; 2]> {
-    const MAX_NODE_ENCLOSURE_CELLS: usize = 64;
-    let resolution = oracle.domain_resolution();
-    if resolution < 2 {
-        return None;
-    }
-    let half = f64::from(oracle.domain_half_extent());
-    let spacing = oracle.occlusion_spacing();
-    if !spacing.is_finite() || spacing <= 0.0 {
-        return None;
-    }
-    let rect = [
-        region.center[0] - region.half,
-        region.center[1] - region.half,
-        region.center[0] + region.half,
-        region.center[1] + region.half,
-    ];
-    let index = |value: f64| (((value + half) / spacing).floor() as usize).min(resolution - 2);
-    let [x0, z0, x1, z1] = rect.map(index);
-    if (x1 - x0 + 1).checked_mul(z1 - z0 + 1)? > MAX_NODE_ENCLOSURE_CELLS {
-        return None;
-    }
-    let mut bounds = [f64::INFINITY, f64::NEG_INFINITY];
-    let mut remaining = MAX_NODE_ENCLOSURE_CELLS;
-    for z in z0..=z1 {
-        for x in x0..=x1 {
-            let cell_rect = [
-                rect[0].max(-half + x as f64 * spacing),
-                rect[1].max(-half + z as f64 * spacing),
-                rect[2].min(-half + (x + 1) as f64 * spacing),
-                rect[3].min(-half + (z + 1) as f64 * spacing),
-            ];
-            let enclosure = oracle
-                .height_bounds_in_cell([x, z], cell_rect, &mut remaining)
-                .ok()?;
-            bounds[0] = bounds[0].min(enclosure[0]);
-            bounds[1] = bounds[1].max(enclosure[1]);
-        }
-    }
-    Some(bounds)
-}
-
 fn prepare_terrain_cover(request: TerrainCoverRequest) -> PreparedTerrainCover {
     let TerrainCoverRequest {
         quadtree,
@@ -5535,10 +5472,7 @@ fn prepare_terrain_cover(request: TerrainCoverRequest) -> PreparedTerrainCover {
                 return 0.0;
             }
             let bounds = *clip_bounds.borrow_mut().entry(coord).or_insert_with(|| {
-                match (
-                    projected_node_height_bounds(&oracle, region),
-                    global_height_bounds,
-                ) {
+                match (oracle.square_height_bounds(region), global_height_bounds) {
                     (Some(local), Some(global)) => {
                         let bounds = [local[0].max(global[0]), local[1].min(global[1])];
                         (bounds[0] <= bounds[1]).then_some(bounds)
@@ -9544,26 +9478,21 @@ mod draw_partition_tests {
         let oracle = SurfaceOracle::bare(Arc::new(
             lunco_obstacle_field::field::HeightGrid::new_flat(3, 20.0),
         ));
-        let bounds = projected_node_height_bounds(
-            &oracle,
-            Square {
+        let bounds = oracle
+            .square_height_bounds(Square {
                 center: [0.0, 0.0],
                 half: 20.0,
-            },
-        )
-        .expect("flat enclosure");
+            })
+            .expect("flat enclosure");
         assert!(bounds[0] <= 0.0 && bounds[1] >= 0.0 && bounds[1] - bounds[0] < 1e-12);
         let large = SurfaceOracle::bare(Arc::new(
             lunco_obstacle_field::field::HeightGrid::new_flat(33, 20.0),
         ));
         assert_eq!(
-            projected_node_height_bounds(
-                &large,
-                Square {
-                    center: [0.0, 0.0],
-                    half: 20.0
-                }
-            ),
+            large.square_height_bounds(Square {
+                center: [0.0, 0.0],
+                half: 20.0
+            }),
             None,
             "bounded enclosure work cannot silently certify exclusion of a large node"
         );
@@ -9911,12 +9840,14 @@ mod draw_partition_tests {
 
     fn test_geometry(upload_bytes: usize) -> TerrainTileGeometry {
         TerrainTileGeometry {
-            surface: Arc::new(TileSurface {
+            surface: Arc::new(TileSurface::new(&crate::tile_mesh::TileMesh {
                 positions: Vec::new(),
                 morph_targets: Vec::new(),
+                morph_normals: Vec::new(),
+                normals: Vec::new(),
                 uvs: Vec::new(),
-                topology: TileTopology::grid(2),
-            }),
+                topology: crate::tile_mesh::TileTopology::grid(2),
+            })),
             retained_bytes: 0,
             upload_bytes,
         }

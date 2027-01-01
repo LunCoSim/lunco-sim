@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §4 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**482 commands** across **65** crates. All documented.
+**486 commands** across **66** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -95,11 +95,11 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-control-core`](#lunco-control-core) (2 commands)
 - [`lunco-core-runtime`](#lunco-core-runtime) (1 command)
 - [`lunco-core-session`](#lunco-core-session) (14 commands)
-- [`lunco-cosim-core`](#lunco-cosim-core) (4 commands)
+- [`lunco-cosim-core`](#lunco-cosim-core) (6 commands)
 - [`lunco-fmi`](#lunco-fmi) (2 commands)
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
 - [`lunco-luncosim-runtime`](#lunco-luncosim-runtime) (3 commands)
-- [`lunco-luncosim-services`](#lunco-luncosim-services) (2 commands)
+- [`lunco-luncosim-services`](#lunco-luncosim-services) (3 commands)
 - [`lunco-luncosim-ui`](#lunco-luncosim-ui) (18 commands)
 - [`lunco-modelica-api`](#lunco-modelica-api) (30 commands)
 - [`lunco-modelica-assets`](#lunco-modelica-assets) (2 commands)
@@ -109,6 +109,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-networking-core`](#lunco-networking-core) (1 command)
 - [`lunco-networking-sync`](#lunco-networking-sync) (2 commands)
 - [`lunco-notifications-core`](#lunco-notifications-core) (1 command)
+- [`lunco-render-bevy`](#lunco-render-bevy) (1 command)
 - [`lunco-scene-authoring`](#lunco-scene-authoring) (6 commands)
 - [`lunco-scene-camera`](#lunco-scene-camera) (2 commands)
 - [`lunco-scene-catalog`](#lunco-scene-catalog) (2 commands)
@@ -699,7 +700,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  Bevy entity by `ApiEntityRegistry`. |
+| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  Bevy entity by `GlobalEntityIndex`. |
 | `rotation` | `[f64 ; 4]` |  Target world orientation as `[x, y, z, w]`. Normalised on arrival — a  quaternion that has been interpolated or sampled is unit only to float  tolerance, and refusing it would make this fail for poses that are  perfectly usable. A degenerate (near-zero) quaternion IS refused: it  names no orientation, and silently substituting identity would spin the  body to an attitude the caller never asked for. |
 | `intent` | `lunco_core :: EditIntent` |  Live by default; Persistent explicitly authors the accepted rotation. |
 
@@ -1384,7 +1385,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `PauseSimulationObject`
 
- Suspend a complete coupled system at a completed communication boundary.
+ Suspend a complete coupled system. A participant's step in flight ends at its
+ own communication point and is that participant's last.
  Membership follows active dynamic joints, physical ownership and all live
  simulation connections. Shared port connections therefore share suspension.
  Supervisors outside that graph remain live to explain or restart the scene.
@@ -2672,7 +2674,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  vessel by `ApiEntityRegistry`. |
+| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  vessel by `GlobalEntityIndex`. |
 
 #### `RemoveTerrainLayer`
 
@@ -3415,7 +3417,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `source` | `Entity` |  The producer releasing its control relationship. |
+| `source` | `Option < Entity >` |  The producer releasing its control relationship. `None` resolves to the  local embodiment on the application that sent the command. |
 
 ### `lunco-core-runtime` <a id="lunco-core-runtime"></a>
 
@@ -3607,6 +3609,26 @@ actually call, with the fields the deserializer actually accepts. See the
 | `tick` | `u64` |  Producer simulation tick; zero uses the local committed tick. |
 | `producer_id` | `Option < u64 >` |  Stable producer identity for API, actorless Rhai, and direct typed  releases admitted to the session's next fixed tick. Internal releases  omit this field because their cause is owned by another fixed-step or  lifecycle boundary. |
 
+#### `SelectProgramModel`
+
+ Change a Modelica program to another of its authored models while the scene
+ runs. The models share their ports and the authored shared state, which
+ passes unchanged. The change takes place after the current tick; the scene
+ reports `PROGRAM_MODEL_CHANGED`, or `PROGRAM_MODEL_REFUSED` with the reason.
+
+ An accepted command says that the change was requested; whether the model fits
+ is known when it takes over. Without `pin` the command is refused while
+ another model is pinned, and before the running model has had its minimum
+ time.
+
+- *defined in:* `crates/lunco-cosim-core/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `target` | `Entity` |  The program prim's entity. |
+| `model` | `String` |  Name of the model: that of its child prim, or the program's own. |
+| `pin` | `bool` |  Keep this model until `UnpinProgramModel`. For a person's choice. |
+
 #### `SetPorts`
 
  Write a batch of named input ports on `target`.
@@ -3639,6 +3661,17 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `batches` | `Vec < PortInputBatch >` |  Every endpoint participating in the atomic transaction and local authority checks. |
 | `producer_id` | `Option < u64 >` |  Stable producer identity for external producers admitted to session inputs. |
+
+#### `UnpinProgramModel`
+
+ Let policy select the model of a program again after a pinned
+ `SelectProgramModel`. The running model stays until it does.
+
+- *defined in:* `crates/lunco-cosim-core/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `target` | `Entity` |  The program prim's entity. |
 
 ### `lunco-fmi` <a id="lunco-fmi"></a>
 
@@ -3760,6 +3793,16 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `manifest_asset` | `String` |  Registered asset URI of `twin.toml`; no native root is guessed. |
+
+#### `RunWithoutStartScene`
+
+ Run the simulation although this session loads no first scene itself. A web
+ page sends it when it opens nothing or gets its scene from a server; until
+ then the clock waits for the first scene. It changes nothing once a scene
+ has begun to load.
+
+- *defined in:* `crates/lunco-luncosim-services/src/start_scene.rs`
+- *fields:* none — call with `RunWithoutStartScene` (no params)
 
 ### `lunco-luncosim-ui` <a id="lunco-luncosim-ui"></a>
 
@@ -4409,7 +4452,7 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `twin_id` | `u64` |  Workspace identity of the Twin that declared the source root. |
 | `source_index` | `u32` |  Index in the selected Twin's ordered Modelica root list. |
-| `path` | `String` |  Twin-relative directory, or an external path that the manifest declares: an absolute one, or `twin://<dependency>/<directory>` of a used Twin. |
+| `path` | `String` |  Twin-relative directory, or an external path that the manifest declares:  an absolute one, or `twin://<dependency>/<directory>` of a used Twin. |
 
 ### `lunco-modelica-ui-core` <a id="lunco-modelica-ui-core"></a>
 
@@ -4522,6 +4565,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | `text` | `String` |  The message text. |
 | `kind` | `String` |  Visual style: "info" (default), "success", "warn", or "error". |
 | `secs` | `f32` |  Seconds to display; `0` uses the default (~4.5s). |
+
+### `lunco-render-bevy` <a id="lunco-render-bevy"></a>
+
+#### `SetPartMerging`
+
+ Switches the merging of still parts for this viewer, as the Graphics settings
+ do. The report is in `RenderInventory`.
+
+- *defined in:* `crates/lunco-render-bevy/src/part_merge.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `enabled` | `bool` |   |
 
 ### `lunco-scene-authoring` <a id="lunco-scene-authoring"></a>
 
@@ -4637,7 +4693,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  Bevy entity by `ApiEntityRegistry`. |
+| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  Bevy entity by `GlobalEntityIndex`. |
 | `property` | `String` |  Property name (see struct docs). |
 | `value` | `String` |  Value; comma-separated `r,g,b` for colors, a single float for params,  an asset path for `shader`, `true`/`false` for `visible`. |
 | `intent` | `EditIntent` |  `Interactive` previews in ECS. `Persistent` commits supported authored  properties to the document. |
@@ -4674,7 +4730,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  Bevy entity by `ApiEntityRegistry`. |
+| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  Bevy entity by `GlobalEntityIndex`. |
 | `distance` | `f32` |  Camera distance from the target, metres. `<= 0` → default 6. |
 
 #### `FocusEntityByPath`
@@ -4814,11 +4870,18 @@ actually call, with the fields the deserializer actually accepts. See the
  Apply one live scene transition. All destinations and their owners are
  validated before publishing any pose, physics, radio or presentation changes.
 
+ This is also the way to put a rigid body anywhere. Bodies that leave are
+ taken out first, then the poses are written, then bodies that return are let
+ in. A body that is out of physics has no distance limit and comes back at
+ rest: take it out with `active: false`, and give the pose in the same command
+ or in the one that says `active: true`. A body that stays in physics keeps
+ the 500 m limit of `MoveEntity`.
+
 - *defined in:* `crates/lunco-scene-command-contracts/src/lib.rs`
 
 | Field | Type | Description |
 |---|---|---|
-| `poses` | `Vec < RuntimePose >` |  Complete live poses. Targets must not be ancestors of one another. |
+| `poses` | `Vec < RuntimePose >` |  Complete live poses, in any order. A target below another target is placed on the new pose of that one. A rigid body below a moved rigid body is refused. |
 | `bodies` | `Vec < BodyParticipation >` |  Bodies with all their attached contact shapes. Bodies that joints tie together are named together, and their joints follow. |
 | `colliders` | `Vec < ParticipationSwitch >` |  Individual admitted shapes outside the requested bodies. |
 | `occluders` | `Vec < ParticipationSwitch >` |  Admitted sight-line blockers, independent of contact shapes. |
@@ -4855,6 +4918,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `translation` | `[f64 ; 3]` |  Target translation in the active physics frame. |
 | `rotation` | `[f64 ; 4]` |  Target orientation in the active physics frame, `[x, y, z, w]`. |
 | `intent` | `EditIntent` |  Interactive (default) changes only the live pose; Persistent authors the accepted pose. |
+| `cut` | `bool` |  The entity jumps to this pose, as at a camera cut: no movement from the old pose is drawn. |
 
 #### `UpdateBodyDrag`
 
@@ -5077,16 +5141,19 @@ actually call, with the fields the deserializer actually accepts. See the
 
  Step vocabulary (see prelude `timeline_step`): `{move_to,speed,radius}`,
  `{move_to_entity,speed,radius}`, `{possess}`, `{brake,secs}`,
- `{cmd,params}`, `{emit,value}`, `{wait}`, `{wait_event}`. Each step must
- contain exactly one operation field; the operation word is the timeline
- discriminator and common fields are validated separately below.
+ `{cmd,params}`, `{emit,value}`, `{wait}`, `{wait_event}`, `{set_ports,ports}`,
+ `{wait_ports,or_ports,hold}`, `{release}`. Each step must contain exactly one operation
+ field; the operation word is the timeline discriminator. Every step may also
+ carry `name`, which is sent as `TIMELINE_STEP` when the step starts, and
+ `timeout` in simulated seconds, after which `TIMELINE_TIMEOUT` names the step
+ and the timeline ends as failed.
 
 - *defined in:* `crates/lunco-scripting-rhai-runtime/src/commands.rs`
 
 | Field | Type | Description |
 |---|---|---|
 | `target` | `Entity` |   |
-| `timeline` | `ScenarioParameters` |  Structured timeline object with required `steps` and optional `name`. |
+| `timeline` | `ScenarioParameters` |  Structured timeline object with required `steps`, optional `name`, and  optional `step_port` (`/Prim/Path.port`), an input that receives the number  of the running named step, counted from 1. |
 
 ### `lunco-scripting-rhai-world` <a id="lunco-scripting-rhai-world"></a>
 
@@ -6697,7 +6764,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `SaveTwinData`
 
- Replace the Twin's local data document `name` with `json`.
+ Replace the Twin's local data document `name` with `json`. Refused when a
+ list in it holds `null`, which a script writes for `()`.
 
 - *defined in:* `crates/lunco-workspace/src/twin_data.rs`
 

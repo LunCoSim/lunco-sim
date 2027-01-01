@@ -6,7 +6,7 @@
 //! argument the list does not know, and [`help`] prints the list. The value of
 //! an option is parsed by the crate that owns that value.
 //!
-//! The `test`, `test-component`, `test-twin` and `rhai` subcommands and
+//! The `run`, `test`, `test-component`, `test-twin` and `rhai` subcommands and
 //! `--validate` have their own arguments; the launcher dispatches them before
 //! it checks the launch options.
 
@@ -520,6 +520,17 @@ pub static LAUNCH_OPTIONS: &[LaunchOption] = &[
                and the log says so.",
     },
     LaunchOption {
+        names: &["--record-bitrate"],
+        arity: Arity::Value("KBIT_S"),
+        equals: true,
+        hosts: RENDERED,
+        needs: Some(Feature::Ui),
+        section: Section::Recording,
+        help: "Compress a video to a constant data rate, with a key\n\
+               frame every two seconds, so that it can be broadcast\n\
+               as it is written (default: constant quality).",
+    },
+    LaunchOption {
         names: &["--record-frames"],
         arity: Arity::Value("N"),
         equals: true,
@@ -585,6 +596,17 @@ pub static LAUNCH_OPTIONS: &[LaunchOption] = &[
         help: "Show the labels of prims and the Twin's own panels in\n\
                the pictures. Without it a take, and each picture of\n\
                --offscreen, shows the scene alone.",
+    },
+    LaunchOption {
+        names: &["--presentation"],
+        arity: Arity::Flag,
+        equals: false,
+        hosts: RENDERED,
+        needs: Some(Feature::Ui),
+        section: Section::Recording,
+        help: "Show only the surfaces made for a presentation in the\n\
+               pictures: those whose visible_in_perspective names\n\
+               `presentation`. Menus, notices and panels stay away.",
     },
     LaunchOption {
         names: &["--record-allow-sleep"],
@@ -1065,6 +1087,7 @@ fn usage(command: Command, build: &Build) -> String {
             }
             text.push_str(
                 "    luncosim --validate PATH…\n    \
+                 luncosim run FILE.rhai [ARGS…]\n    \
                  luncosim rhai [--api PORT] [-e SNIPPET | -f FILE]\n    \
                  luncosim sun --lat DEG --lon DEG --utc TIME [--body moon|earth]\n    \
                  luncosim twin add|status|override [ARGS…]\n    \
@@ -1087,6 +1110,10 @@ OTHER MODES (each has its own arguments):
                          or a Twin folder (its namespaces and every loadable
                          scene), without a window or a GPU. Compiles the
                          shaders that a scene uses. Prints a report and exits 0 (all ok) or 1 (any failed).
+    run FILE.rhai        Run a Rhai tool without a simulation, for example one that
+                         builds the scenes of a Twin. It reads and writes files
+                         below its Twin's folder. Exits 0, 1 when it fails, or
+                         with the code of exit(code).
     rhai                 REPL client against a RUNNING instance's --api port.
                          Reads stdin, or -e SNIPPET / -f FILE for one-shot.
     sun                  Print the Sun's azimuth and elevation over a place
@@ -1312,6 +1339,7 @@ mod tests {
                 "--record-preset",
                 "medium",
                 "--record-encoder=card",
+                "--record-bitrate=2800",
                 "--record-size",
                 "1920x1080",
                 "--record-signals",
@@ -1319,6 +1347,7 @@ mod tests {
                 "--fresh-session",
                 "--record-profile",
                 "--record-ui",
+                "--presentation",
                 "--record-allow-sleep",
                 "--render-quality=high",
                 "--no-load-default-scene",

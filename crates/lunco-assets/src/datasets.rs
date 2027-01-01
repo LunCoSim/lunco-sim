@@ -6,7 +6,7 @@ use lunco_assets_datasets::{CancelDataset, ProcessDataset, RequestDataset};
 use lunco_core::{on_command, register_commands};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use crate::provision_plan::{DATASET_PLAN_HOOK, DatasetPlanPolicy};
+pub use crate::provision_plan::{DATASET_PLAN_HOOK, DATASET_START_HOOK, DatasetPlanPolicy};
 #[cfg(not(target_arch = "wasm32"))]
 pub use lunco_assets_download::download::ASSET_DOWNLOAD_PREPARE_HOOK;
 
@@ -17,7 +17,9 @@ pub struct DatasetPlanAdmission;
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::*;
-    use crate::provision_plan::{Intent, Request, Step, plan_requests};
+    use crate::provision_plan::{
+        Intent, Request, Startable, Step, plan_requests, select_starting, startable,
+    };
     use lunco_assets_datasets::{
         DatasetEntry, DatasetInstalled, DatasetRegistry, DatasetScope, DatasetScopeRemoved,
         DatasetState, SceneDatasetRequirements, dataset_state_changed,
@@ -777,6 +779,40 @@ mod native {
         )
     }
 
+    /// Request the idle datasets that the `assets.provision.start` policy selects:
+    /// the scene's files, and files that are on this computer and not prepared.
+    fn start_idle(
+        registry: Res<DatasetRegistry>,
+        requirements: Option<Res<SceneDatasetRequirements>>,
+        policy: Res<DatasetPlanPolicy>,
+        mut asked: Local<Vec<Startable>>,
+        mut commands: Commands,
+    ) {
+        if !registry.is_changed()
+            && !policy.is_changed()
+            && !requirements.as_ref().is_some_and(|r| r.is_changed())
+        {
+            return;
+        }
+        let idle = startable(&registry, requirements.as_deref());
+        if idle == *asked && !policy.is_changed() {
+            return;
+        }
+        match select_starting(&policy, &idle) {
+            Ok(ids) => {
+                for id in ids {
+                    info!("[datasets] '{id}' starts by itself");
+                    commands.trigger(RequestDataset { id });
+                }
+            }
+            Err(error) => {
+                warn!("[datasets] {error}");
+                commands.trigger(lunco_assets_datasets::dataset_failed(error));
+            }
+        }
+        *asked = idle;
+    }
+
     fn admit(
         settings: Res<lunco_settings::DownloadSettings>,
         processing: Res<lunco_settings::AssetProcessingSettings>,
@@ -1059,7 +1095,14 @@ mod native {
             register_all_commands(app);
             app.add_observer(on_twin_closed)
                 .add_observer(on_retire_scope);
-            app.add_systems(Update, (drain, admit.in_set(DatasetPlanAdmission)).chain());
+            app.add_systems(
+                Update,
+                (
+                    drain,
+                    (start_idle, admit).chain().in_set(DatasetPlanAdmission),
+                )
+                    .chain(),
+            );
         }
     }
 }

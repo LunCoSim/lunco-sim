@@ -1,10 +1,11 @@
-//! Content-keyed primitive preparation with native weak asset lifetimes.
+//! Content-keyed USD meshes with native weak asset lifetimes.
 
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::{Arc, Weak};
 
 use bevy::{
     asset::StrongHandle,
-    platform::collections::HashMap,
+    platform::{collections::HashMap, hash::FixedHasher},
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, futures_lite::future},
 };
@@ -90,12 +91,43 @@ pub enum PrimitiveMeshResult {
 /// Shares CPU preparation and immutable GPU mesh identity without pinning an
 /// asset after its native handles disappear. Independent source readers retain
 /// their own admission fences and may cancel without cancelling another reader.
+///
+/// Equal geometry has one asset, so the renderer draws every copy of a part
+/// together: twenty equal rovers take the draw calls of one.
 #[derive(Resource, Default)]
-pub struct PrimitiveMeshAssets {
+pub struct UsdMeshAssets {
     entries: HashMap<PrimitiveKey, Entry>,
+    /// Built geometry by the hash of its content.
+    contents: HashMap<u64, Weak<StrongHandle>>,
 }
 
-impl PrimitiveMeshAssets {
+fn content_hash(mesh: &Mesh) -> u64 {
+    let mut hasher = FixedHasher.build_hasher();
+    mesh.primitive_topology().hash(&mut hasher);
+    for (attribute, values) in mesh.attributes() {
+        attribute.id.hash(&mut hasher);
+        values.get_bytes().hash(&mut hasher);
+    }
+    mesh.get_index_buffer_bytes().hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Whether both meshes draw the same. A mesh whose vertices are no longer in
+/// the main World equals none.
+fn same_content(a: &Mesh, b: &Mesh) -> bool {
+    let (Ok(a_attributes), Ok(b_attributes)) = (a.try_attributes(), b.try_attributes()) else {
+        return false;
+    };
+    a.asset_usage == b.asset_usage
+        && a.primitive_topology() == b.primitive_topology()
+        && a.indices() == b.indices()
+        && a_attributes
+            .map(|(attribute, values)| (attribute.id, attribute.format, values.get_bytes()))
+            .eq(b_attributes
+                .map(|(attribute, values)| (attribute.id, attribute.format, values.get_bytes())))
+}
+
+impl UsdMeshAssets {
     pub fn request(
         &mut self,
         shape: ShapeDims,
@@ -208,8 +240,30 @@ impl PrimitiveMeshAssets {
         Some(handle)
     }
 
+    /// The asset for built geometry: the live one with the same content, or a
+    /// new one. Its entity carries `SharedMeshAsset`.
+    pub fn share(&mut self, mesh: Mesh, meshes: &mut Assets<Mesh>) -> Handle<Mesh> {
+        let key = content_hash(&mesh);
+        if let Some(handle) = self.contents.get(&key).and_then(Weak::upgrade) {
+            let handle = Handle::<Mesh>::Strong(handle);
+            if meshes
+                .get(&handle)
+                .is_some_and(|live| same_content(live, &mesh))
+            {
+                return handle;
+            }
+        }
+        let handle = meshes.add(mesh);
+        let Handle::Strong(strong) = &handle else {
+            unreachable!("Assets::add returns a native strong handle");
+        };
+        self.contents.insert(key, Arc::downgrade(strong));
+        handle
+    }
+
     /// Called on reader/asset retirement, not during steady frames.
     pub fn prune(&mut self) {
+        self.contents.retain(|_, handle| handle.strong_count() > 0);
         self.entries.retain(|_, entry| {
             entry.readers.strong_count() > 0
                 || matches!(&entry.product, Product::Ready(handle) if handle.strong_count() > 0)
@@ -222,7 +276,7 @@ mod tests {
     use super::*;
 
     fn ready(
-        pool: &mut PrimitiveMeshAssets,
+        pool: &mut UsdMeshAssets,
         request: &PrimitiveMeshRequest,
         meshes: &mut Assets<Mesh>,
     ) -> Handle<Mesh> {
@@ -243,7 +297,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         let mut meshes = Assets::<Mesh>::default();
-        let mut pool = PrimitiveMeshAssets::default();
+        let mut pool = UsdMeshAssets::default();
         let quality = RenderQualityProfile {
             primitive_sphere_longitudes: 24,
             primitive_sphere_latitudes: 16,
@@ -322,5 +376,25 @@ mod tests {
             }
         }
         panic!("invalid primitive worker did not finish");
+    }
+
+    #[test]
+    fn equal_geometry_has_one_asset_that_lives_as_long_as_its_users() {
+        let mut meshes = Assets::<Mesh>::default();
+        let mut pool = UsdMeshAssets::default();
+        let part = || Mesh::from(Cuboid::new(1.0, 2.0, 3.0));
+
+        let first = pool.share(part(), &mut meshes);
+        let second = pool.share(part(), &mut meshes);
+        let other = pool.share(Mesh::from(Cuboid::new(1.0, 2.0, 3.5)), &mut meshes);
+        assert_eq!(first.id(), second.id());
+        assert_ne!(first.id(), other.id());
+        let mut coloured = part();
+        coloured.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0_f32; 4]; 24]);
+        assert_ne!(first.id(), pool.share(coloured, &mut meshes).id());
+
+        drop((first, second, other));
+        pool.prune();
+        assert!(pool.contents.is_empty());
     }
 }

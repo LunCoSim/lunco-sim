@@ -67,7 +67,7 @@ impl PresentedCameraBinding {
         match binding {
             Self::Bind(id) => {
                 let Some(target) = world
-                    .resource::<lunco_api::ApiEntityRegistry>()
+                    .resource::<lunco_core::GlobalEntityIndex>()
                     .resolve(&id)
                 else {
                     error!(
