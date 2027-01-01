@@ -1606,11 +1606,8 @@ pub fn build_usd_mesh(reader: &impl UsdRead, path: &SdfPath) -> Option<Mesh> {
 
     let left_handed = reader.text(path, "orientation").as_deref() == Some("leftHanded");
 
-    let mut vertices = SharedVertices::new(
-        points.len(),
-        n_corners,
-        uvs_per_vertex || uvs_per_corner,
-    );
+    let mut vertices =
+        SharedVertices::new(points.len(), n_corners, uvs_per_vertex || uvs_per_corner);
 
     // Walk faces; `base` is the running offset of the face's first corner into
     // the flat `indices` (and per-corner attribute) arrays.
