@@ -695,3 +695,79 @@ cmd("RequestDataset", #{ id: id });
 `declare_dataset(key, entry)` returns the dataset id. The entry is in the `runtime` group of `ListDatasets` and its artifact has the Twin's usual `twin://` address. Declaring the key again replaces the entry, unless its operation is still running: cancel it first. It writes only to the Twin's cache: `shared = true` and a processed output with `output_root = "twin"` are refused, as are a key the Twin's `Assets.toml` already declares, a key that is not letters, digits, `_`, `-` and `.`, and a field of the wrong type. A runtime dataset lasts until the Twin closes; its cached files stay, so declaring it again later finds them installed. Fixed simulation callbacks cannot declare datasets.
 
 An entry with `window: #{ min_lat, min_lon, max_lat, max_lon }` reads only that box of a cloud-optimized GeoTIFF through HTTP byte ranges, so a field of a Sentinel-2 band is fetched without the scene. `lunco://scripting/lib/stac.rhai` builds these entries from a STAC search: `stac::search_body(collection, area, first, last, max_cloud_cover, limit)` is the body to POST to `<api>/search` with `http_request`, `stac::items(reply.text)` reads the items oldest first with cloud cover and band reflectance, and `stac::declare_item(item, #{ B04: "red", B08: "nir", SCL: "scl" }, area)` declares one windowed dataset per band, tagged with the `imagery` table that `lunco://scripting/lib/imagery.rhai` selects acquisitions by. Request each returned id with `RequestDataset`, then drape with `imagery::ndvi_request` and `SetTerrainImagery`. A scene without a DEM terrain reads the same bands as values instead: `cmd("LoadRasterLayer", #{ layer: "nir", source: entry.artifact_uri, unit: "DN" })`, then `query("RasterLayer", #{ layer: "nir", points: [[lat, lon], ...] }).values`, with `site_geolocation([x, y, z])` giving the `lat`/`lon` of a site position. To fill gaps (tile edges, clouds) from other dates, declare a `composite` entry listing the bands in order of preference; each cell takes the first source with a valid, unmasked value, and the composite's `metadata` reports how many cells each source filled (see the geo-assets skill).
+
+## P. Command-line tools
+
+`luncosim run FILE.rhai [ARGS…]` evaluates one Rhai file from its first line to its last and exits. It starts no
+simulation, window or port. Use it for scripts that generate files, above all the scenes of a Twin.
+
+```sh
+luncosim run tools/build/scenes.rhai sim/scenes
+```
+
+Such a script has the language, the maths, the vectors and the `parse_json` and `parse_toml` of every script. It has no
+`cmd`, `query`, hooks or prelude. These functions exist only here:
+
+| Function | Does |
+|---|---|
+| `args()` | the arguments after the file, as a list of strings |
+| `exit()`, `exit(code)` | ends the tool with 0, or with a code from 0 to 255 |
+| `read_text(path)` | the UTF-8 text of a file |
+| `write_text(path, text)` | writes a file whole or not at all and makes its folders; returns a list of warnings |
+| `file_exists(path)` | whether a file or folder exists |
+| `list_files(path)` | the sorted names in a folder; the name of a folder ends with `/` |
+
+`print` writes to the standard output. The exit code is 0 at the last line, 1 when the script fails and 2 when the command
+line is wrong. An error names its file, line and column, and the calls that led there.
+
+**Files.** Paths are relative to the folder of the Twin: the nearest folder above the script with a `twin.toml`, or the
+script's own folder when there is none. The current folder of the shell does not matter. Absolute paths, `..`, links that
+lead out of that folder, `.lunco/` and `.git/` are refused.
+
+**USD.** `write_text` to a `.usda` or `.usd` file first parses the text and composes it at its place, as `WriteUsdLayer`
+does. A syntax error, a missing referenced layer or a missing target prim is an error, and the old file stays. So write
+a layer before the one that refers to it. An application that has the file open is not told.
+
+**Imports.** `import "shapes" as shapes;` loads `shapes.rhai` beside the importing file. `twin:/…` starts at the folder of
+the Twin and `lunco://…` at the shipped assets. Other Twins and the names of tool libraries are not available.
+
+**Limits.** A tool gets more room than a script of a simulation, but not without end: 5 billion operations, 64 MiB for one
+text, 2 million list items and 4 million points of a mesh. The numbers are in `lunco_hooks_rhai::tool_limits`. Rhai
+measures a list each time it is changed, so a loop that adds many thousands of points to one list is slow; use the methods
+of a mesh, which run in Rust, or several short lists.
+
+**Where to keep them.** Use a folder such as `<twin>/tools/build/`. A `.rhai` file directly in `tools/` is registered as a
+[tool library](#e-tools-shared-libraries) of the simulation. `luncosim --validate` checks the syntax of a command-line
+tool and warns that the functions of this chapter are unknown.
+
+### Writing scenes
+
+[`lib/usd_write.rhai`](../assets/scripting/lib/usd_write.rhai) writes USD text. Lengths are metres, Y is up:
+
+```rhai
+import "lunco://scripting/lib/usd_write.rhai" as usd;
+
+let m = usd::mesh();
+m.box([0, 0.5, 0], [1, 1, 1]);
+m.lathe([[0.4, 1.0], [0.2, 1.6]], 24);
+let body = usd::looks("/Crate", [usd::surface("Steel", [0.6, 0.6, 0.6], 0.8, 0.4)])
+    + usd::mesh_prim(m, "Body", "/Crate/Looks/Steel", #{ smooth: true });
+write_text("sim/components/crate.usda", usd::layer("Crate", usd::prim("Xform", "Crate", body), "A crate."));
+```
+
+| Function | Gives |
+|---|---|
+| `num(x)`, `exact(x)`, `vec(list)`, `indent(text[, levels])` | a number with five decimals, one with all digits, a tuple, moved text |
+| `prim(kind, name, body[, #{ api, refs, over, meta }])` | a prim |
+| `xform(#{ t, r, s })`, `bind(material)` | translate, rotateXYZ in degrees and scale; a material binding |
+| `layer(root, body, doc)` | a whole layer |
+| `mesh()`, `mesh_prim(mesh, name, material[, #{ smooth, collide, extra }])` | an empty mesh; its prim |
+| `truss(mesh, corners, y0, y1, step, leg, brace)` | adds a lattice mast to a mesh |
+| `surface(name, color[, metallic, rough])`, `emissive(name, color[, glow])` | a material for `looks` |
+| `looks(path, materials)` | the scope `Looks` with its materials |
+| `lamp(name, at[, #{ lumens, reach, color }])` | a lamp that lights its surroundings |
+
+The head of the file lists the methods of a mesh. A mesh is a handle: a function that gets one adds to the same mesh.
+The text of a call never changes without a change of
+[`test_usd_write.rhai`](../assets/scripting/tests/command_line/test_usd_write.rhai), so a Twin can compare its generated
+files. [`examples/summit_line`](../assets/scripting/examples/summit_line/build.rhai) builds three layers of a power line.
