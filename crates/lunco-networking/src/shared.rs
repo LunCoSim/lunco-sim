@@ -250,6 +250,9 @@ fn add_protocol(app: &mut App) {
     app.declare_channel::<lunco_cosim_core::commands::SetPorts>(SyncChannel::ControlStream);
     app.declare_channel::<lunco_cosim_core::commands::ReleasePort>(SyncChannel::CommandBus);
     app.declare_channel::<lunco_cosim_core::commands::ReleaseControl>(SyncChannel::CommandBus);
+    // The host decides which model a program runs, and reports it to every peer.
+    app.declare_channel::<lunco_cosim_core::commands::SelectProgramModel>(SyncChannel::CommandBus);
+    app.declare_channel::<lunco_cosim_core::commands::UnpinProgramModel>(SyncChannel::CommandBus);
     app.declare_channel::<lunco_core_session::commands::ClaimControl>(SyncChannel::CommandBus);
     app.declare_channel::<lunco_core_session::commands::ReleaseControlClaim>(
         SyncChannel::CommandBus,

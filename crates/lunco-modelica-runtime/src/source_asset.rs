@@ -43,6 +43,8 @@ impl AssetLoader for ModelicaSourceLoader {
     ) -> Result<Self::Asset, Self::Error> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
+        // The reader doubles its buffer as it fills, and the asset keeps the text.
+        bytes.shrink_to_fit();
         let text = lunco_storage::decode_text(bytes)?;
         // Asset loaders run on Bevy's I/O pool. Native builds move CPU-heavy
         // parsing to the existing async-compute pool so a large Modelica file

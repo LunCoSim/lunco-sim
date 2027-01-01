@@ -103,6 +103,8 @@ of surface operations. At high time rates, full dynamics cannot keep up.
   model stays until then and goes on after a refusal.
 - With `pin` the choice is a person's: it does not wait for the minimum time and holds until
   `UnpinProgramModel`.
+- In a shared session the host decides. A client's command goes to the host, and each
+  client changes the model of its own copy when the host reports the change.
 - The events are `PROGRAM_MODEL_CHANGED` and `PROGRAM_MODEL_REFUSED`; the query
   `ProgramModels` reads the names, the running model and the pin.
 

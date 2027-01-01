@@ -233,7 +233,7 @@ pub struct DespawnReplicationMsg {
 /// Current positional codec and ordered-control contract.
 /// Bump for wire shape or semantics changes, including command input ordering.
 /// Only this exact version may enter a session.
-pub const WIRE_VERSION: u32 = 17;
+pub const WIRE_VERSION: u32 = 18;
 
 fn validate_wire_version(version: u32) -> Result<(), String> {
     if version != WIRE_VERSION {
@@ -483,6 +483,8 @@ pub enum SyncEnvelope {
     FollowUser(crate::user_view::FollowUserMsg),
     /// Host → one client: the next step of its sign-in with a wallet.
     SignIn(lunco_core_session::SignInReply),
+    /// Host → clients: which of its models each program runs.
+    ProgramModels(ProgramModelsMsg),
 }
 
 /// Host → the client that sent a command: the host did not apply it, and why.
@@ -553,6 +555,31 @@ pub struct BrokenJointsMsg {
     pub scope: crate::scope::WireSceneScope,
     /// The joints' stable identities, in order.
     pub joints: Vec<u64>,
+}
+
+/// Host → clients: which model runs in each program that has several. The whole
+/// list, sent to a joining peer and on every change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgramModelsMsg {
+    pub scope: crate::scope::WireSceneScope,
+    /// The program's stable identity, its running model and whether a person
+    /// pinned that, in order of identity.
+    pub programs: Vec<(u64, String, bool)>,
+}
+
+impl ProgramModelsMsg {
+    pub fn of(
+        scope: crate::scope::WireSceneScope,
+        programs: &lunco_networking_core::session::ProgramsWithModels,
+    ) -> Self {
+        Self {
+            scope,
+            programs: lunco_networking_core::session::running_program_models(programs)
+                .into_iter()
+                .map(|(gid, running)| (gid, running.model, running.pinned))
+                .collect(),
+        }
+    }
 }
 
 /// Host → clients: the present command inputs of replicated vessels, such as the
@@ -849,11 +876,14 @@ pub struct ReplicationState {
 #[derive(Resource, Default)]
 pub struct PeerInterest(pub HashMap<SessionId, HashSet<u64>>);
 
-/// Host-side latest reported world-space view center per peer, from each client's
+/// Host-side latest reported view per peer, from each client's
 /// [`crate::user_view::UserViewMsg`]. Read by [`recompute_interest`] for FREE observers (possessing
 /// peers use their vehicle position instead). Pruned when a session disconnects.
+///
+/// Kept in the frame it was reported in: a resting view is reported once a
+/// second, and by then the Moon has moved tens of kilometres in the root frame.
 #[derive(Resource, Default)]
-pub struct ViewCenters(pub HashMap<SessionId, DVec3>);
+pub struct ViewCenters(pub HashMap<SessionId, crate::user_view::WirePose>);
 
 /// short type name → its declared [`SyncChannel`].
 #[derive(Resource, Default)]
@@ -1670,6 +1700,7 @@ pub fn drain_sync_inbox(
             SyncEnvelope::RunStatus(message) => Some(message.scope),
             SyncEnvelope::PausedSystems(message) => Some(message.scope),
             SyncEnvelope::BrokenJoints(message) => Some(message.scope),
+            SyncEnvelope::ProgramModels(message) => Some(message.scope),
             SyncEnvelope::VesselInputs(message) => Some(message.scope),
             SyncEnvelope::SessionValues(message) => Some(message.scope),
             _ => None,
@@ -1969,6 +2000,21 @@ pub fn drain_sync_inbox(
                 ctx.scenario
                     .prediction
                     .adopt_host_broken_joints(message.joints);
+            }
+            SyncEnvelope::ProgramModels(message) => {
+                // Authority: only the host decides which model runs.
+                if role.is_host() {
+                    continue;
+                }
+                ctx.scenario.prediction.adopt_host_program_models(
+                    message
+                        .programs
+                        .into_iter()
+                        .map(|(gid, model, pinned)| {
+                            (gid, lunco_cosim_core::RunningProgramModel { model, pinned })
+                        })
+                        .collect(),
+                );
             }
             SyncEnvelope::VesselInputs(message) => {
                 // Authority: only the host commits a vessel's inputs.
@@ -2792,6 +2838,7 @@ pub fn recompute_interest(
     registry: Res<SessionRegistry>,
     rbac: Res<lunco_core_session::SessionRbac>,
     view_centers: Res<ViewCenters>,
+    frames: crate::user_view::WireFrames,
     followers: Res<crate::user_view::ViewFollowers>,
     q: Query<(Entity, &GlobalEntityId, Option<&RigidBody>), With<NetReplicate>>,
     q_parents: Query<&ChildOf>,
@@ -2834,6 +2881,18 @@ pub fn recompute_interest(
             dynamic.insert(key);
         }
     }
+    let mut centers: HashMap<SessionId, DVec3> = HashMap::new();
+    for (&session, view) in &view_centers.0 {
+        match frames.root_position(view) {
+            Some(position) => {
+                centers.insert(session, position);
+            }
+            None => error_once!(
+                "cannot place the view of {session:?}: {:?} is missing or disconnected",
+                view.frame
+            ),
+        }
+    }
     let total = positions.len();
     let sessions: Vec<SessionId> = rbac.sessions.keys().map(|&r| SessionId(r)).collect();
     interest.0 = compute_interest_sets(
@@ -2841,7 +2900,7 @@ pub fn recompute_interest(
         &positions,
         &dynamic,
         &table,
-        &view_centers.0,
+        &centers,
         &followers,
         &interest.0,
         config.aoi_radius,
@@ -3422,6 +3481,19 @@ mod codec_roundtrip {
         let bytes = serialize_env(&SyncEnvelope::BrokenJoints(message.clone())).unwrap();
         match deserialize_env(&bytes) {
             Some(SyncEnvelope::BrokenJoints(decoded)) => assert_eq!(decoded, message),
+            other => panic!("unexpected envelope {other:?}"),
+        }
+    }
+
+    #[test]
+    fn program_models_roundtrip() {
+        let message = ProgramModelsMsg {
+            scope: crate::scope::WireSceneScope::Twin { mount_id: 3 },
+            programs: vec![(7, "Simple".to_owned(), true)],
+        };
+        let bytes = serialize_env(&SyncEnvelope::ProgramModels(message.clone())).unwrap();
+        match deserialize_env(&bytes) {
+            Some(SyncEnvelope::ProgramModels(decoded)) => assert_eq!(decoded, message),
             other => panic!("unexpected envelope {other:?}"),
         }
     }

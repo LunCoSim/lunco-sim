@@ -120,3 +120,34 @@ pub struct ReleaseControl {
     #[reflect(default)]
     pub producer_id: Option<u64>,
 }
+
+/// Change a Modelica program to another of its authored models while the scene
+/// runs. The models share their ports and the authored shared state, which
+/// passes unchanged. The change takes place after the current tick; the scene
+/// reports `PROGRAM_MODEL_CHANGED`, or `PROGRAM_MODEL_REFUSED` with the reason.
+///
+/// An accepted command says that the change was requested; whether the model fits
+/// is known when it takes over. Without `pin` the command is refused while
+/// another model is pinned, and before the running model has had its minimum
+/// time.
+#[Command(simulation)]
+pub struct SelectProgramModel {
+    /// The program prim's entity.
+    #[authz_target]
+    pub target: Entity,
+    /// Name of the model: that of its child prim, or the program's own.
+    pub model: String,
+    /// Keep this model until `UnpinProgramModel`. For a person's choice.
+    #[serde(default)]
+    #[reflect(default)]
+    pub pin: bool,
+}
+
+/// Let policy select the model of a program again after a pinned
+/// `SelectProgramModel`. The running model stays until it does.
+#[Command(simulation)]
+pub struct UnpinProgramModel {
+    /// The program prim's entity.
+    #[authz_target]
+    pub target: Entity,
+}

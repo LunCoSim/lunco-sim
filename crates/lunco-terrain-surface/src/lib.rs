@@ -67,6 +67,7 @@ pub mod terrain;
 pub mod terrain_layers;
 pub mod tile_cache;
 pub mod tile_mesh;
+mod tile_surface;
 
 /// The shared Nyquist filter policy for independent visual and physics surface
 /// products. The products share the analytic oracle, but neither product's

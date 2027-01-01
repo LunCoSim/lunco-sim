@@ -111,7 +111,13 @@ stage that falls belly first. Lift of the body, stall, and heating are not model
 
 `LunCo.Propulsion.GimballedCluster` is a stage's engines as one force: groups that start
 and stop, throttle floor, gimbal limit, engines that fail, propellant, mass and inertia
-(gate: `stage_parts.usda`). `LunCo.GNC.GatedLandingGuidance` flies a powered landing from
+(gate: `stage_parts.usda`). `UnsteadyCluster` takes the engines that should burn and their steady
+thrust, and says what really comes out: engines light in groups, fast, and burn unevenly. Wire its
+`thrust_out_n` and `engines_out` to the sound, to `HullVibration` (with `own_rough` 0) and to the
+flame, so that all three flicker together; `out_n` and `lean_x_n` tell a shader what left the
+nozzles a moment ago. `grainVeil` is the light that the frozen part of a gas stops far out in
+space, one law for gas jets and engines, so that their sizes in a picture follow from their
+flows. `LunCo.GNC.GatedLandingGuidance` flies a powered landing from
 the braking burn through a gate to cutoff on the ground, and asks for a thrust and a
 torque in scene axes. Its defaults fit a lander of 500 kg; the landing point's height is a
 parameter, not read from the terrain. `Examples/LanderInFlight.mo` shows both together, and
@@ -121,7 +127,8 @@ parameter, not read from the terrain. `Examples/LanderInFlight.mo` shows both to
 for: with flaps in the air, with pulses of cold gas in space, or held by the engines.
 Something else decides which of them is in charge; use a behaviour tree. Wire its jet
 outputs to `components/propulsion/cold_gas_jet.usda`, which shows the gas where the Sun
-lights it (`LunCo.Propulsion.ColdGasJet`). `attitude_pilot.usda` is the gate.
+lights it (`LunCo.Propulsion.ColdGasJet`). `LunCo.GNC.pulseShare` gives the length of a pulse
+from the error, for an autopilot of your own. `attitude_pilot.usda` is the gate.
 
 `LunCo/Acoustics/` has the sound and the shaking of a rocket, from the thrust, engines,
 air and place that the scene's other models give. All of it runs in real time.
@@ -129,20 +136,24 @@ air and place that the scene's other models give. All of it runs in real time.
 - `RocketNoise`: what one listener hears, with travel time, loss in the air and change of
   pitch, and nothing where there is no air. NASA SP-8072's method; for Artemis I it gives
   135 dB at 1.43 km, where 137 +- 2 dB was measured (`Examples/MeasuredLaunch.mo`).
+  Its `wave_pa` is the slow pressure itself, from the gas that the engines add to the air and
+  the air that the body drives aside. Nothing in it knows of a bang or a boom: engines that
+  light change the push at once, which is the ignition bang, and a vehicle that slows down
+  through the speed of sound on its way to the listener has the push of a long time arrive in
+  one moment, which is the sonic boom. Give the vehicle's `length_m` and `drag_m2`; with a
+  length of 0 only the engines are heard. `body_push` is set by the 340 Pa measured 9.7 km from
+  the first catch of Super Heavy. `rocket_waves.usda` is the gate.
 - `HullVibration`: the shaking of a camera fixed to the hull. `Examples/PublishedLimits.mo`
   compares it with the user guides of Falcon 9 and Starship. The parameter `forward`, the
   share of the jet noise that reaches the hull, is set by hand.
-- `SonicBoom`: when the boom of a vehicle that comes in faster than sound reaches a
-  listener on the ground, how strong it is (Carlson's method, NASA TP-1122, with a shape
-  factor from the first catch of Super Heavy) and its pressure over time. The listener must
-  stand still. The shape factor, `stretch`, `middle` and `nearest_m` fit boosters; other
-  vehicles need their own. `sonic_boom.usda` is the gate.
 - `GroundShake` and `TripodShake`: ground that a jet presses on, on the Earth or the Moon,
   and a camera that stands there.
 
-All but `SonicBoom` give levels, not a waveform. A Modelica `delay()`
-slows a scene down more with every second that it runs, so sound on its way is kept as 40
-values, 0.25 s apart: from more than 3.3 km away it arrives too early.
+All but `wave_pa` are levels, not a waveform. A Modelica `delay()` slows a scene down more
+with every second that it runs, so `RocketNoise` adds what is sent to the moments at which it
+will arrive, 200 moments of 0.05 s: sound from more than 3.3 km away is not heard. The moments
+stand in five short rings (`SoundOnItsWay`), because the simulator's memory grows with the
+square of an array's length.
 `rocket_shaking.usda` is the gate.
 
 `LunCo/Effects/` has pictures of physical effects: entry shock layer, heat shield
@@ -168,6 +179,41 @@ commit.
 The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
+
+### 3.1.1 (2027-01-01)
+
+- `LunCo.Acoustics.RocketNoise`: a source that moves or burns as a scene starts is taken to have done so
+  before, so the start is no bang; its speed and distance follow a
+  line through the last steps, so a scene's ticks and pictures are not heard.
+
+### 3.1.0 (2027-01-01)
+
+- `LunCo.Acoustics.RocketNoise`: a source or a listener that is put elsewhere sends nothing in that
+  step, where the way it made was heard as a boom. `Examples.LandingBoom` gained `late_m`.
+
+### 3.0.0 (2026-12-31)
+
+- Removed `LunCo.Acoustics.SonicBoom` and the function `travelTime`. `RocketNoise` gives the boom
+  itself: set `length_m` and read `wave_pa` in place of `pressure_pa` of `SonicBoom`, and
+  `shaking_pa` in place of its `shaking_pa`.
+- `LunCo.Acoustics.RocketNoise`: added `wave_pa`, `shaking_pa`, `gas_push`, `length_m`, `drag_m2`,
+  `body_push` and `ground_gain`; `places` now counts the moments in one of five rings. Sound from
+  further away than 10 s is not heard, where it came too early.
+- Added `LunCo.Acoustics.SoundOnItsWay`, `LunCo.Propulsion.UnsteadyCluster` and the function
+  `LunCo.Propulsion.grainVeil`.
+- `LunCo.Acoustics.HullVibration`: added `own_rough`.
+- `LunCo.Propulsion.ColdGasJet`: smaller defaults for `frozen` and `flakes`, so that a jet is as
+  faint beside a rocket engine as its flow makes it.
+- `LunCo.Acoustics.Examples.LandingBoom`: engines that light, and `wave_pa` in place of the
+  outputs of `SonicBoom`.
+
+### 2.11.0 (2026-12-31)
+
+- `LunCo.Propulsion.ColdGasJet`: the new outputs `age_1` to `age_6`, `jump_1` to `jump_6`,
+  `before`, `clock_s`, `lag_s`, `gas_mps`, `flake_mps`, `grain_veil_m` and `flake_veil_m` say
+  what left the nozzle when; new parameters for the flakes, and a quicker valve.
+- Added the function `LunCo.GNC.pulseShare`. `AttitudePilot` uses it: the jets blow in pulses
+  whose length follows the error (`full_deg`, `period_steps`, `least_pulse`, `most_pulse`).
 
 ### 2.10.0 (2026-12-31)
 

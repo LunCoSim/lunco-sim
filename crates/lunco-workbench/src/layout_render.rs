@@ -56,7 +56,12 @@ pub(super) fn render_layout(
         // pictures of a take that shows the interface, without any shell chrome.
         let scene_alone = world
             .get_resource::<lunco_ui::RuntimeUiGates>()
-            .is_some_and(|gates| gates.audience == lunco_ui::RuntimeUiAudience::Scene);
+            .is_some_and(|gates| {
+                matches!(
+                    gates.audience,
+                    lunco_ui::RuntimeUiAudience::Scene | lunco_ui::RuntimeUiAudience::Presentation
+                )
+            });
         if !scene_alone {
             render_floating_panels(ctx, layout, world, theme, ctx.content_rect());
         }

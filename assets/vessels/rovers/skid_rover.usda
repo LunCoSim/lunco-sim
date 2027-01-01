@@ -458,6 +458,7 @@ def Xform "SkidRover" (
         prepend references = @lunco://components/power/battery.usda@</Battery>
     )
     {
+        custom bool parameters:delayed_drop = true
     }
     def Cube "Chassis" (
         prepend references = @lunco://components/mobility/chassis/box_chassis.usda@</Chassis>

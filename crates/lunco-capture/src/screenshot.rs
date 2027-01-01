@@ -2494,6 +2494,11 @@ pub struct OfflineVideoSettings {
     pub preset: OfflineVideoPreset,
     /// Who compresses them.
     pub encoder: OfflineVideoEncoder,
+    /// A constant data rate in kbit/s for a take that is broadcast as it is
+    /// written, with a key frame every two seconds and no reordered pictures.
+    /// Such a take waits for the finest ground only before its first picture.
+    /// `None`: constant quality, for a film.
+    pub bitrate: Option<u32>,
 }
 
 /// Command to start frame-by-frame recording.
@@ -3533,7 +3538,10 @@ fn drive_offline_clock(
         Option<Res<lunco_core_runtime::SimulationTimeline>>,
     ),
     (signal_sample, mut signal_log): (Option<Res<RecordSignalSample>>, Option<ResMut<SignalLog>>),
-    limit: Option<Res<OfflineRecordLimit>>,
+    (limit, video): (
+        Option<Res<OfflineRecordLimit>>,
+        Option<Res<OfflineVideoSettings>>,
+    ),
     mut commands: Commands,
 ) {
     // PHASE 0 — armed, waiting for the scene. A CLI request can arrive before
@@ -3578,13 +3586,17 @@ fn drive_offline_clock(
         return;
     };
 
+    // The viewers of a broadcast watch while the pictures are made: once it has
+    // begun, ground that is still being refined is shown as it is, because a film
+    // that stands still is worse than a coarse stone.
+    let broadcast = state.requested > 0 && video.is_some_and(|video| video.bitrate.is_some());
     // Renderer faults, visual refinement and the rendered loading-overlay
     // acknowledgement keep this logical image fixed: the held clock receives
     // no grant and no dirty image is numbered.
     if renderer
         .as_ref()
         .is_some_and(|renderer| renderer.error.is_some() || renderer.pending_reason.is_some())
-        || visual_work_pending(status_bus.as_deref())
+        || (!broadcast && visual_work_pending(status_bus.as_deref()))
         || ui_presentation.as_ref().is_some_and(|ui| !ui.ready())
     {
         state.did = DID_AWAIT_LOOKS;

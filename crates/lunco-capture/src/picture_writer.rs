@@ -424,7 +424,7 @@ struct Encoder {
     device: Vec<String>,
     /// After the crop, in the filter chain.
     filter: &'static str,
-    quality: Vec<&'static str>,
+    quality: Vec<String>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -438,7 +438,7 @@ impl Encoder {
             "-c:v".to_owned(),
             self.name.to_owned(),
         ];
-        arguments.extend(self.quality.iter().map(|&argument| argument.to_owned()));
+        arguments.extend(self.quality.iter().cloned());
         arguments
     }
 
@@ -454,7 +454,7 @@ impl Encoder {
             name: "libx264",
             device: Vec::new(),
             filter: "format=yuv420p",
-            quality: vec!["-preset", preset.ffmpeg_name(), "-crf", "16"],
+            quality: owned(&["-preset", preset.ffmpeg_name(), "-crf", "16"]),
         }
     }
 
@@ -465,7 +465,7 @@ impl Encoder {
             name: "h264_nvenc",
             device: Vec::new(),
             filter: "format=yuv420p",
-            quality: vec![
+            quality: owned(&[
                 "-preset",
                 match preset {
                     OfflineVideoPreset::Ultrafast => "p1",
@@ -476,7 +476,7 @@ impl Encoder {
                 "constqp",
                 "-qp",
                 "18",
-            ],
+            ]),
         }];
         let mut devices: Vec<String> = std::fs::read_dir("/dev/dri")
             .into_iter()
@@ -489,7 +489,7 @@ impl Encoder {
             name: "h264_vaapi",
             device: vec!["-vaapi_device".to_owned(), device],
             filter: "format=nv12,hwupload",
-            quality: vec!["-qp", "18"],
+            quality: owned(&["-qp", "18"]),
         }));
         encoders
     }
@@ -513,15 +513,56 @@ impl Encoder {
         }
     }
 
+    /// The same encoder at a constant data rate: what a live stream needs. Its
+    /// viewers join at a key frame, and pictures in their own order are shown
+    /// without waiting for a later one.
+    fn at_a_constant_rate(mut self, kbit_s: u32, fps: u32) -> Self {
+        let effort = self
+            .quality
+            .iter()
+            .position(|argument| argument == "-preset")
+            .map(|at| self.quality[at..at + 2].to_vec())
+            .unwrap_or_default();
+        let rate = format!("{kbit_s}k");
+        self.quality = effort;
+        match self.name {
+            "h264_nvenc" => self.quality.extend(owned(&["-rc", "cbr"])),
+            "libx264" => self.quality.extend(owned(&[
+                "-x264-params",
+                "nal-hrd=cbr",
+                "-tune",
+                "zerolatency",
+            ])),
+            _ => self.quality.extend(owned(&["-rc_mode", "CBR"])),
+        }
+        self.quality.extend([
+            "-b:v".to_owned(),
+            rate.clone(),
+            "-maxrate".to_owned(),
+            rate,
+            "-bufsize".to_owned(),
+            format!("{}k", kbit_s * 2),
+            "-g".to_owned(),
+            (fps * 2).to_string(),
+            "-bf".to_owned(),
+            "0".to_owned(),
+        ]);
+        self
+    }
+
     /// The encoder a take asked for, or x264 when no card has one that works.
     fn choose(take: &TakeOutputs, width: u32, height: u32) -> Self {
         let settings = &take.settings;
-        let software = Self::x264(settings.preset);
+        let rated = |encoder: Self| match settings.bitrate {
+            Some(kbit_s) => encoder.at_a_constant_rate(kbit_s, take.fps),
+            None => encoder,
+        };
+        let software = rated(Self::x264(settings.preset));
         if settings.encoder == OfflineVideoEncoder::X264 {
             return software;
         }
         let mut refused = Vec::new();
-        for encoder in Self::of_the_card(settings.preset) {
+        for encoder in Self::of_the_card(settings.preset).into_iter().map(rated) {
             match encoder.try_out(&take.encoder_program, width, height) {
                 Ok(()) => return encoder,
                 Err(reason) => refused.push(format!("{}: {reason}", encoder.name)),
@@ -533,6 +574,11 @@ impl Encoder {
         );
         software
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn owned(arguments: &[&str]) -> Vec<String> {
+    arguments.iter().map(|&it| it.to_owned()).collect()
 }
 
 /// The end of a program's messages, on one line.

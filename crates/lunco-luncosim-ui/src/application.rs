@@ -141,6 +141,31 @@ fn parse_record_encoder(
     Ok(encoder)
 }
 
+fn parse_record_bitrate(args: &[String]) -> Result<Option<u32>, String> {
+    let mut bitrate = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let value = if arg == "--record-bitrate" {
+            args.next()
+                .ok_or_else(|| "`--record-bitrate` needs a number of kbit/s".to_string())?
+        } else if let Some(value) = arg.strip_prefix("--record-bitrate=") {
+            value
+        } else {
+            continue;
+        };
+        bitrate = Some(
+            value
+                .parse::<u32>()
+                .ok()
+                .filter(|kbit_s| (100..=200_000).contains(kbit_s))
+                .ok_or_else(|| {
+                    format!("invalid record bitrate `{value}`; expected 100 to 200000 kbit/s")
+                })?,
+        );
+    }
+    Ok(bitrate)
+}
+
 fn parse_recording_args(
     args: &[String],
 ) -> Result<
@@ -795,6 +820,7 @@ impl GuiOptions {
             record_video: lunco_capture::screenshot::OfflineVideoSettings {
                 preset: parse_record_preset(args)?,
                 encoder: parse_record_encoder(args)?,
+                bitrate: parse_record_bitrate(args)?,
             },
             record_keep_awake: !args.iter().any(|arg| arg == "--record-allow-sleep"),
             record_profile: args.iter().any(|arg| arg == "--record-profile"),
@@ -2164,8 +2190,12 @@ fn default_plugins_with_profile(
                 .to_string(),
             // File watching is an interactive authoring capability. Offscreen
             // runs must be deterministic and must not allocate OS watcher
-            // resources; scene tests and render capture use explicit paths.
-            watch_for_changes_override: Some(!offscreen),
+            // resources; scene tests and render capture use explicit paths. A
+            // presentation is the exception: its surfaces are edited while the
+            // film runs, and appear without a new start.
+            watch_for_changes_override: Some(
+                !offscreen || std::env::args().any(|arg| arg == "--presentation"),
+            ),
             // Don't probe for `.meta` sidecars: we ship none, so every asset
             // load would otherwise fire a failed `<asset>.meta` fetch.
             meta_check: AssetMetaCheck::Never,

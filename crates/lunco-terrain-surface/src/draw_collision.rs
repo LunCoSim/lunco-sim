@@ -24,10 +24,9 @@ use lunco_spatial::{
 
 use crate::{
     oracle::DemHeightField,
-    stream_viz::{
-        LodTiles, TerrainDetailDemands, TerrainDrawBounds, TerrainTileGeometry, TileSurface,
-    },
+    stream_viz::{LodTiles, TerrainDetailDemands, TerrainDrawBounds, TerrainTileGeometry},
     surface_query::{TerrainPoseInPhysicsFrame, terrain_up_translation},
+    tile_surface::TileSurface,
 };
 
 /// Result of testing a camera sphere against every consumed output of its source.
@@ -478,15 +477,13 @@ fn triangle_vertices(
         high: DVec3::splat(f64::NEG_INFINITY),
     };
     for (slot, index) in indices.into_iter().enumerate() {
-        let (Some(position), Some(target), Some(edge)) = (
-            surface.positions.get(index),
-            surface.morph_targets.get(index),
-            surface.topology.edge_masks.get(index),
-        ) else {
+        let (Some([position, target]), Some(edge)) =
+            (surface.point(index), surface.topology.edge_masks.get(index))
+        else {
             return Err("presented terrain index exceeds its vertex arrays".into());
         };
-        let fine = Vec3::from_array(*position).as_dvec3();
-        let parent = Vec3::from_array(*target).as_dvec3();
+        let fine = Vec3::from_array(position).as_dvec3();
+        let parent = Vec3::from_array(target).as_dvec3();
         if !fine.is_finite() || !parent.is_finite() {
             return Err("presented terrain contains invalid vertex data".into());
         }
@@ -1334,7 +1331,9 @@ mod tests {
         resolution: usize,
         edge_member: u8,
     ) -> TileSurface {
-        TileSurface {
+        TileSurface::new(&crate::tile_mesh::TileMesh {
+            normals: Vec::new(),
+            morph_normals: Vec::new(),
             uvs: Vec::new(),
             topology: std::sync::Arc::new(crate::tile_mesh::TileTopology {
                 edge_masks: vec![[edge_member; 4]; positions.len()],
@@ -1343,7 +1342,7 @@ mod tests {
             }),
             positions,
             morph_targets,
-        }
+        })
     }
 
     #[test]

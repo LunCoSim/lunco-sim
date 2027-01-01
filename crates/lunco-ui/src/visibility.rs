@@ -16,7 +16,14 @@ pub enum RuntimeUiAudience {
     /// it: named gates are open, and a host without a workbench counts as showing
     /// this perspective.
     SceneWithTwin { perspective: &'static str },
+    /// A picture of the scene with the surfaces made for it: those that name
+    /// [`PRESENTATION_PERSPECTIVE`]. No menu, notice or panel of the
+    /// application or of the Twin is drawn, whatever a server sends.
+    Presentation,
 }
+
+/// The perspective a surface names to be shown in a presentation, and there only.
+pub const PRESENTATION_PERSPECTIVE: &str = "presentation";
 
 /// Generic named visibility gates supplied by the host application.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
@@ -30,7 +37,12 @@ pub struct RuntimeUiGates {
 /// `run_if` for what is painted over the scene as part of the interface, such as
 /// the labels of prims.
 pub fn scene_annotations_shown(gates: Option<Res<RuntimeUiGates>>) -> bool {
-    gates.is_none_or(|gates| gates.audience != RuntimeUiAudience::Scene)
+    gates.is_none_or(|gates| {
+        !matches!(
+            gates.audience,
+            RuntimeUiAudience::Scene | RuntimeUiAudience::Presentation
+        )
+    })
 }
 
 impl RuntimeUiGates {
@@ -90,6 +102,12 @@ pub(crate) fn runtime_ui_visibility_allows(
     };
     let audience = gates.map(|gates| gates.audience).unwrap_or_default();
     match audience {
+        // First of all rules: not even the system layer is drawn over it.
+        RuntimeUiAudience::Presentation => {
+            return rules
+                .perspective
+                .is_some_and(|named| named.allows(Some(PRESENTATION_PERSPECTIVE)));
+        }
         _ if rules.owner == RuntimeUiSurfaceOwner::System => {}
         RuntimeUiAudience::Operator => {}
         RuntimeUiAudience::Scene => return false,

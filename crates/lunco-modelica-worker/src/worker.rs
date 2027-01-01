@@ -19,13 +19,13 @@ use crossbeam_channel::{Receiver, Sender};
 use lunco_experiments::solver;
 use lunco_modelica_compiler::{ModelicaCompiler, PreparedSourceRoot};
 use lunco_modelica_runtime::{
-    CompileRequested, InFlightModelicaStep, LIVE_INTERNAL_STEP_SECS, LIVE_TOLERANCE,
-    LoadSourceRootPayload, MAX_MACRO_STEP_DT, ModelResultAdmission, ModelicaCacheLimits,
-    ModelicaChannels, ModelicaCommand, ModelicaInitializationOutcome, ModelicaInterfaceOutcome,
-    ModelicaLiveSolverRequest, ModelicaLiveSolverSnapshot, ModelicaModel, ModelicaNotice,
-    ModelicaPreparationOutcome, ModelicaPreparationResult, ModelicaResult, ModelicaRuntimeProfile,
-    ModelicaSessionStarted, ModelicaSolverCapabilities, ModelicaSolverParameters,
-    ModelicaVariables, ModelicaWorkerResponse, NoticeLevel,
+    CompileRequested, InFlightModelicaStep, LIVE_CONDITION_SCAN_SPAN_SECS, LIVE_INTERNAL_STEP_SECS,
+    LIVE_TOLERANCE, LoadSourceRootPayload, MAX_MACRO_STEP_DT, ModelResultAdmission,
+    ModelicaCacheLimits, ModelicaChannels, ModelicaCommand, ModelicaInitializationOutcome,
+    ModelicaInterfaceOutcome, ModelicaLiveSolverRequest, ModelicaLiveSolverSnapshot, ModelicaModel,
+    ModelicaNotice, ModelicaPreparationOutcome, ModelicaPreparationResult, ModelicaResult,
+    ModelicaRuntimeProfile, ModelicaSessionStarted, ModelicaSolverCapabilities,
+    ModelicaSolverParameters, ModelicaVariables, ModelicaWorkerResponse, NoticeLevel,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lunco_modelica_runtime::{ModelicaPreparationId, ModelicaResponseSender};
@@ -126,10 +126,9 @@ fn live_stepper_options(
         // Fixed prediction owns this internal lattice. Adaptive sessions
         // consume the same numerical setting through Rumoca's options adapter.
         h0: Some(LIVE_INTERNAL_STEP_SECS),
-        // Live sessions are open. This span sets the initial root-scan scale;
-        // it is not a stop time.
+        // Live sessions are open: this span is not a stop time.
         t_start: 0.0,
-        t_end: LIVE_INTERNAL_STEP_SECS,
+        t_end: LIVE_CONDITION_SCAN_SPAN_SECS,
     };
     let options = lunco_modelica_solver::solver_backends::rumoca_options(&spec, &parameters)?;
     Ok((spec, parameters, options))
@@ -206,7 +205,7 @@ impl LiveBuildPlan {
     /// Start the session at this reading of the participant's clock.
     fn starting_at(mut self, time: f64) -> Self {
         self.options.t_start = time;
-        self.options.t_end = time + LIVE_INTERNAL_STEP_SECS;
+        self.options.t_end = time + LIVE_CONDITION_SCAN_SPAN_SECS;
         let parameters = &mut Arc::make_mut(&mut self.snapshot).parameters;
         parameters.t_start = self.options.t_start;
         parameters.t_end = self.options.t_end;
@@ -6284,7 +6283,10 @@ mod live_solver_snapshot_tests {
         assert_eq!(plan.snapshot.parameters.rtol, LIVE_TOLERANCE);
         assert_eq!(plan.snapshot.parameters.h0, Some(LIVE_INTERNAL_STEP_SECS));
         assert_eq!(plan.snapshot.parameters.t_start, 0.0);
-        assert_eq!(plan.snapshot.parameters.t_end, LIVE_INTERNAL_STEP_SECS);
+        assert_eq!(
+            plan.snapshot.parameters.t_end,
+            LIVE_CONDITION_SCAN_SPAN_SECS
+        );
         assert_eq!(
             plan.snapshot.parameter_overrides,
             vec![("alpha".to_owned(), 1.0), ("zeta".to_owned(), 2.0)]
@@ -6344,6 +6346,36 @@ mod checked_step_tests {
                     < 1e-12
             );
         }
+    }
+
+    #[test]
+    fn a_condition_that_changes_and_returns_within_one_tick_is_found_and_located() {
+        // The step size of the solver does not see `z`: `x` is a straight line.
+        let source = "model Dip Real x(start=0, fixed=true); Real z; discrete Real count(start=0, fixed=true); discrete Real seen(start=0, fixed=true); equation der(x)=1; z=(x-0.0050)*(x-0.0065); when z<0 then count=pre(count)+1; seen=time; end when; end Dip;";
+        let compiled = ModelicaCompiler::new()
+            .compile_str("Dip", source, "Dip.mo")
+            .unwrap();
+        let plan = live_build_plan(
+            ModelicaLiveSolverRequest::default(),
+            &[],
+            &[],
+            0,
+            &[],
+            Some(0),
+        )
+        .unwrap();
+        let mut stepper =
+            lunco_modelica_solver::simulation_session::live(&compiled.dae, plan.options).unwrap();
+        let values = advance_checked_step(&mut stepper, &[], 1.0 / 60.0).unwrap();
+        let value = |wanted: &str| {
+            values
+                .iter()
+                .find(|(name, _)| name.as_str() == wanted)
+                .unwrap()
+                .1
+        };
+        assert_eq!(value("count"), 1.0);
+        assert!((value("seen") - 0.005).abs() < 1e-9, "{}", value("seen"));
     }
 
     #[test]

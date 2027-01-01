@@ -62,7 +62,7 @@ use crate::derived_layers::{TerrainAuthoredMaps, TerrainDerivedMaps};
 use crate::oracle::{DemHeightField, SurfaceOracle};
 use crate::surface_change::TerrainSurfaceChange;
 use crate::terrain::DemTerrainSurface;
-use crate::tile_mesh::TileTopology;
+use crate::tile_surface::TileSurface;
 use bevy::platform::hash::FixedHasher;
 use lunco_terrain_core::quadtree::{QuadCoord, Quadtree, Selected, Square};
 use lunco_terrain_core::selection::{
@@ -2599,31 +2599,6 @@ struct MeshCacheEntry {
     bytes: usize,
 }
 
-/// The arrays of a drawn tile that the application reads: camera collision,
-/// publication admission and queries.
-#[derive(Debug)]
-pub(crate) struct TileSurface {
-    pub(crate) positions: Vec<[f32; 3]>,
-    pub(crate) morph_targets: Vec<[f32; 3]>,
-    pub(crate) uvs: Vec<[f32; 2]>,
-    pub(crate) topology: Arc<TileTopology>,
-}
-
-impl TileSurface {
-    /// The bytes that this tile alone keeps. The topology of a regular grid
-    /// belongs to all tiles of its resolution.
-    fn retained_bytes(&self) -> usize {
-        size_of_val(self.positions.as_slice())
-            + size_of_val(self.morph_targets.as_slice())
-            + size_of_val(self.uvs.as_slice())
-            + if self.topology.is_grid {
-                0
-            } else {
-                self.topology.bytes()
-            }
-    }
-}
-
 /// The surface of a drawn tile. The renderer owns the drawn mesh itself, which
 /// leaves the main World when it is uploaded.
 #[derive(Component, Clone, Debug)]
@@ -3080,12 +3055,7 @@ fn assemble_baked_tile(
     resolution: usize,
 ) -> BakedTile {
     let draw_bounds = terrain_draw_bounds(&tile_mesh.positions, &tile_mesh.morph_targets);
-    let surface = TileSurface {
-        positions: tile_mesh.positions.clone(),
-        morph_targets: tile_mesh.morph_targets.clone(),
-        uvs: tile_mesh.uvs.clone(),
-        topology: tile_mesh.topology,
-    };
+    let surface = TileSurface::new(&tile_mesh);
     let mut mesh = grid_mesh(
         tile_mesh.positions,
         tile_mesh.normals,
@@ -9870,12 +9840,14 @@ mod draw_partition_tests {
 
     fn test_geometry(upload_bytes: usize) -> TerrainTileGeometry {
         TerrainTileGeometry {
-            surface: Arc::new(TileSurface {
+            surface: Arc::new(TileSurface::new(&crate::tile_mesh::TileMesh {
                 positions: Vec::new(),
                 morph_targets: Vec::new(),
+                morph_normals: Vec::new(),
+                normals: Vec::new(),
                 uvs: Vec::new(),
-                topology: TileTopology::grid(2),
-            }),
+                topology: crate::tile_mesh::TileTopology::grid(2),
+            })),
             retained_bytes: 0,
             upload_bytes,
         }
