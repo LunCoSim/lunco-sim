@@ -12,6 +12,8 @@ Read this for Mesh, NURBS, trim curves, curves, instancing or revolved profiles.
   per vertex; equal to `faceVertexIndices` is per corner; any other length is
   ignored silently, so `uniform` and `constant` values vanish.
 - UVs come only from `primvars:st`. Bare `st` and `primvars:st0` are not read.
+  A mesh without them draws no texture, and a shader of its own must guard
+  `in.uv` with `@if(VERTEX_UVS_A)`.
   `st = (0, 0)` is the lower-left corner of the picture; do not flip `t`.
 - `primvars:normals` wins over `normals`; without either, normals are flat.
   Nothing is smoothed.

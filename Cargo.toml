@@ -200,6 +200,7 @@ members = [
     "crates/lunco-scripting-rhai",
     "crates/lunco-scripting-ui",
     "crates/lunco-rhai-repl",
+    "crates/lunco-rhai-run",
     "crates/lunco-scripting-bridge-core",
     "crates/lunco-scripting-bridge-spatial",
     "crates/lunco-scripting-bridge-time",
@@ -394,20 +395,20 @@ lunco-web = { path = "crates/lunco-web" }
 libm = "0.2.16"
 
 # The Modelica compiler, editor, and runtime share one revision of upstream Rumoca.
-rumoca-core = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
-rumoca-ir-ast = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
-rumoca-ir-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
-rumoca-eval-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
-rumoca-ir-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
-rumoca-phase-parse = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
-rumoca-compile = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
-rumoca-sim = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
+rumoca-core = { git = "https://github.com/CogniPilot/rumoca", rev = "e85a87ce3eaa405832571ec00fae35e727f015ab" }
+rumoca-ir-ast = { git = "https://github.com/CogniPilot/rumoca", rev = "e85a87ce3eaa405832571ec00fae35e727f015ab" }
+rumoca-ir-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "e85a87ce3eaa405832571ec00fae35e727f015ab" }
+rumoca-eval-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "e85a87ce3eaa405832571ec00fae35e727f015ab" }
+rumoca-ir-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "e85a87ce3eaa405832571ec00fae35e727f015ab" }
+rumoca-phase-parse = { git = "https://github.com/CogniPilot/rumoca", rev = "e85a87ce3eaa405832571ec00fae35e727f015ab" }
+rumoca-compile = { git = "https://github.com/CogniPilot/rumoca", rev = "e85a87ce3eaa405832571ec00fae35e727f015ab" }
+rumoca-sim = { git = "https://github.com/CogniPilot/rumoca", rev = "e85a87ce3eaa405832571ec00fae35e727f015ab" }
 # Structural diagnostics need rumoca-sim's analysis API but not its native solver backends.
-rumoca-solver = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
-rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
-rumoca-tool-build-info = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
-rumoca-tool-fmt = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
-rumoca-tool-lint = { git = "https://github.com/CogniPilot/rumoca", rev = "4a21056c8516e7aba4ee55fc08be86e2389287a8" }
+rumoca-solver = { git = "https://github.com/CogniPilot/rumoca", rev = "e85a87ce3eaa405832571ec00fae35e727f015ab" }
+rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "e85a87ce3eaa405832571ec00fae35e727f015ab" }
+rumoca-tool-build-info = { git = "https://github.com/CogniPilot/rumoca", rev = "e85a87ce3eaa405832571ec00fae35e727f015ab" }
+rumoca-tool-fmt = { git = "https://github.com/CogniPilot/rumoca", rev = "e85a87ce3eaa405832571ec00fae35e727f015ab" }
+rumoca-tool-lint = { git = "https://github.com/CogniPilot/rumoca", rev = "e85a87ce3eaa405832571ec00fae35e727f015ab" }
 
 # Centralised here so version drift across crates is visible in one
 # place. Each crate opts in via `dep = { workspace = true }`.
@@ -852,6 +853,9 @@ opt-level = "s"
 [profile.release.package.lunco-rhai-repl]
 opt-level = "s"
 
+[profile.release.package.lunco-rhai-run]
+opt-level = "s"
+
 [profile.release.package.lunco-scene-authoring]
 opt-level = "s"
 
@@ -1107,26 +1111,26 @@ strip = "none"
 # - reflect_derive: one compiled copy of the methods of a reflected type
 # - render, tasks, winit: a browser page with threads, and one whose tab is hidden
 # - camera, core_pipeline, render: a smaller scene picture enlarged into the window, and shared main textures written once
-bevy_a11y = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_asset = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_world_serialization = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_core_pipeline = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_ecs = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_reflect_derive = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_tasks = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_ui_widgets = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
-bevy_winit = { git = "https://github.com/LunCoSim/bevy", rev = "0afacd4d3bd115e768e0b5f720d20114dbe4b1ec" }
+bevy_a11y = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_asset = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_world_serialization = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_core_pipeline = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_ecs = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_reflect_derive = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_tasks = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_ui_widgets = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_winit = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
 # egui 0.37, whose handles of dropped files may cross threads in a browser.
 bevy_egui = { git = "https://github.com/LunCoSim/bevy_egui", rev = "6e4db5e74b54a3622a1470e2bc36616679839e1e" }
 # `TaffyTree` resolves `calc()` lengths through a caller-supplied function.
@@ -1143,6 +1147,7 @@ bevy_flair_css_parser = { git = "https://github.com/LunCoSim/bevy_flair", rev = 
 # unroll by mobile rank, and coupled contacts keep exact graph rows. A diverged
 # drive budget reaches body state, where escape containment reports it, instead
 # of panicking. A revolute joint's armature is a rotor on its free-axis row.
-# Mechanisms that share no body are solved on separate threads.
-avian3d = { git = "https://github.com/LunCoSim/avian", rev = "a7b1baa34f729d86bd3b1782584156213d7f54b5" }
+# Mechanisms that share no body are solved on separate threads. Contacts of a sprung
+# mechanism are answered joint by joint.
+avian3d = { git = "https://github.com/LunCoSim/avian", rev = "d061cf51584d11b5165d63a7fe66ee9f88670bd2" }
 transform-gizmo-bevy = { git = "https://github.com/LunCoSim/mitchty-transform-gizmo", rev = "6d87d6c28ed1ad3bd134c444e8367ce8cf8d7e41" }

@@ -88,6 +88,8 @@ ImageMagick.
 
 - `QueryPhysicsState { id }` reports body mode, velocities, computed mass, `inertia_tensor_kgm2`, readiness, collider presence and
   `collider_local_bounds`. Compare `computed_mass_finite` and `computed_inertia_finite` first.
+  A script that reads it every tick names what it needs, `fields: ["wheel_contacts"]`: the whole answer takes a quarter of a millisecond.
+  For the load or spring travel of a wheel, read its ports `wheel_load` and `suspension_compression` instead.
 - `assets/scripting/tools/physics_acceptance.rhai` holds the shared contact, pose, drive and motion checks. The fixture gives paths and
   thresholds.
 - A flat `Plane` is not a streamed DEM. `TerrainLodStatus` on it would be falsely green. No deterministic DEM fixture covers terrain

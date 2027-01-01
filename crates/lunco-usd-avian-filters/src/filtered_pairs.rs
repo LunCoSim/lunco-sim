@@ -231,40 +231,42 @@ fn collider_owner(
     path: &str,
     stage_handle: &Handle<UsdStageAsset>,
     root: Option<u64>,
-    q_colliders: &Query<(Entity, &UsdPrimPath), Or<(With<Collider>, With<RigidBody>)>>,
-    q_parts: &Query<(
-        Entity,
-        &ColliderOf,
-        &lunco_usd_avian_contracts::UsdColliderSource,
-    )>,
+    prims: &lunco_usd_bevy_scene::prim_index::UsdPrimIndex,
+    q_colliders: &Query<&UsdPrimPath, Or<(With<Collider>, With<RigidBody>)>>,
+    q_attached: &Query<&RigidBodyColliders>,
+    q_parts: &Query<&lunco_usd_avian_contracts::UsdColliderSource>,
     q_provenance: &Query<&lunco_core::Provenance>,
     q_gid: &Query<&lunco_core::GlobalEntityId>,
     q_instance_root: &Query<(), With<UsdInstanceRoot>>,
 ) -> Option<Entity> {
-    let mut candidate = Some(path.to_string());
-    while let Some(p) = candidate {
-        if let Some((e, _)) = q_colliders.iter().find(|(e, up)| {
-            up.path == p
-                && up.stage_handle == *stage_handle
-                && instance_key(*e, q_provenance, q_gid, q_instance_root) == root
-        }) {
-            return Some(e);
-        }
-        if let Some((collider, _, _)) = q_parts.iter().find(|(_, owner, source)| {
-            source.0 == p
-                && q_colliders.get(owner.body).is_ok_and(|(body, up)| {
-                    up.stage_handle == *stage_handle
-                        && instance_key(body, q_provenance, q_gid, q_instance_root) == root
-                })
-        }) {
-            return Some(collider);
-        }
-        candidate = p
-            .rsplit_once('/')
-            .map(|(head, _)| head.to_string())
-            .filter(|h| !h.is_empty());
-    }
-    None
+    let owner_at = |path: &str| {
+        prims
+            .in_stage(stage_handle.id(), path)
+            .iter()
+            .copied()
+            .find(|entity| {
+                q_colliders.contains(*entity)
+                    && instance_key(*entity, q_provenance, q_gid, q_instance_root) == root
+            })
+    };
+    let ancestry = |path| {
+        std::iter::successors(Some(path), |path: &&str| {
+            let (parent, _) = path.rsplit_once('/')?;
+            (!parent.is_empty()).then_some(parent)
+        })
+    };
+    ancestry(path).find_map(|part| {
+        owner_at(part).or_else(|| {
+            // A compound part is a collider of the body that encloses its source.
+            ancestry(part).filter_map(owner_at).find_map(|body| {
+                q_attached
+                    .get(body)
+                    .ok()?
+                    .iter()
+                    .find(|collider| q_parts.get(*collider).is_ok_and(|source| source.0 == part))
+            })
+        })
+    })
 }
 
 /// Resolves authored pairs to entities and arms avian's pair filter on both ends.
@@ -278,12 +280,10 @@ fn collider_owner(
 pub fn resolve_filtered_pairs(
     mut commands: Commands,
     q_pending: Query<(Entity, &PendingFilteredPairs, &UsdPrimPath)>,
-    q_colliders: Query<(Entity, &UsdPrimPath), Or<(With<Collider>, With<RigidBody>)>>,
-    q_parts: Query<(
-        Entity,
-        &ColliderOf,
-        &lunco_usd_avian_contracts::UsdColliderSource,
-    )>,
+    prims: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
+    q_colliders: Query<&UsdPrimPath, Or<(With<Collider>, With<RigidBody>)>>,
+    q_attached: Query<&RigidBodyColliders>,
+    q_parts: Query<&lunco_usd_avian_contracts::UsdColliderSource>,
     q_filtered: Query<&FilteredPairs>,
     q_provenance: Query<&lunco_core::Provenance>,
     q_gid: Query<&lunco_core::GlobalEntityId>,
@@ -309,7 +309,9 @@ pub fn resolve_filtered_pairs(
             &prim.path,
             &prim.stage_handle,
             root,
+            &prims,
             &q_colliders,
+            &q_attached,
             &q_parts,
             &q_provenance,
             &q_gid,
@@ -335,7 +337,9 @@ pub fn resolve_filtered_pairs(
                 target,
                 &prim.stage_handle,
                 root,
+                &prims,
                 &q_colliders,
+                &q_attached,
                 &q_parts,
                 &q_provenance,
                 &q_gid,
@@ -385,7 +389,7 @@ pub fn resolve_filtered_pairs(
                 prim.path,
                 q_colliders
                     .get(other)
-                    .map(|(_, p)| p.path.clone())
+                    .map(|prim| prim.path.clone())
                     .unwrap_or_default(),
             );
         }

@@ -35,17 +35,17 @@ impl lunco_api::queries::ApiQueryProvider for InspectSelectionProvider {
                 "InspectSelection: SelectedEntities resource is not present",
             ));
         };
-        let Some(registry) = world.get_resource::<lunco_api::registry::ApiEntityRegistry>() else {
+        let Some(registry) = world.get_resource::<lunco_core::GlobalEntityIndex>() else {
             return Err(lunco_api::ApiQueryError::new(
                 lunco_api_core::ApiErrorCode::InternalError,
-                "InspectSelection: ApiEntityRegistry resource is not present",
+                "InspectSelection: GlobalEntityIndex resource is not present",
             ));
         };
 
         let selected_ids: Vec<u64> = selected
             .entities
             .iter()
-            .filter_map(|entity| registry.api_id_for(*entity).map(|id| id.get()))
+            .filter_map(|entity| registry.id_of(*entity).map(|id| id.get()))
             .collect();
         let primary = selected_ids.last().copied();
         let stale_count = selected.entities.len() - selected_ids.len();
@@ -167,7 +167,7 @@ pub struct SelectEntityTarget {
 /// id (the last one; absent when nothing is selected) and the gizmo flag.
 fn publish_selection_changes(
     selected: Res<SelectedEntities>,
-    registry: Option<Res<lunco_api::registry::ApiEntityRegistry>>,
+    registry: Option<Res<lunco_core::GlobalEntityIndex>>,
     mut published: Local<Option<(Vec<Entity>, bool)>>,
     mut commands: Commands,
 ) {
@@ -186,7 +186,7 @@ fn publish_selection_changes(
         .filter_map(|entity| {
             registry
                 .as_deref()
-                .and_then(|registry| registry.api_id_for(*entity))
+                .and_then(|registry| registry.id_of(*entity))
                 .map(|id| lunco_telemetry_core::TelemetryValue::U64(id.get()))
         })
         .collect();

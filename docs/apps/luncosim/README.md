@@ -205,6 +205,7 @@ These commands answer and exit without opening the application:
 | `luncosim datasets fetch\|list --twin DIR` | Prepare [the data of a Twin](../assets-manager/README.md#datasets-of-a-twin). |
 | `luncosim test`, `test-component`, `test-twin` | Run scene tests, one component's test, or a Twin's suite. See [author-rhai-tests](../../../skills/author-rhai-tests/SKILL.md). |
 | `luncosim --validate PATH…` | Check `.mo`, `.usda`, `.sysml`, `.kerml`, `.wesl` and `.rhai` files. See [validate-assets](../../../skills/validate-assets/SKILL.md). |
+| `luncosim run FILE.rhai [ARGS…]` | Run a [command-line tool in Rhai](../../scripting-guide.md#p-command-line-tools), for example one that builds the scenes of a Twin. |
 | `luncosim rhai` | A Rhai prompt on a running instance, over its API port. |
 | `luncosim sun` | [Where the Sun stands over a place](#sun-over-a-place). |
 

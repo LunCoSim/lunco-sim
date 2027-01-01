@@ -160,16 +160,16 @@ pub fn runtime_joint_facts(
     let graph_available = graph_entities.is_some();
 
     let mut facts = Vec::new();
-    for entity in world.iter_entities() {
-        let path = entity.get::<UsdPrimPath>().map(|prim| prim.path.clone());
-        let stage_owned = entity
-            .get::<UsdPrimPath>()
-            .is_some_and(|prim| prim.stage_handle.id() == stage_id);
-        let synthesized = entity.get::<ScenePhysicsOwned>().is_some() && path.is_none();
-        if !stage_owned && !synthesized {
-            continue;
-        }
-
+    let authored = world
+        .resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
+        .stage_prims(stage_id)
+        .map(|(path, entity)| (Some(path.to_owned()), entity));
+    let synthesized: Vec<Entity> =
+        QueryState::<Entity, (With<ScenePhysicsOwned>, Without<UsdPrimPath>)>::try_new(world)
+            .map(|mut owned| owned.iter(world).collect())
+            .unwrap_or_default();
+    for (path, entity) in authored.chain(synthesized.into_iter().map(|entity| (None, entity))) {
+        let entity = world.entity(entity);
         let linked = entity.get::<lunco_physics::PhysicsJointLink>().is_some();
         let pending = entity.get::<lunco_physics::PhysicsJointPending>().is_some();
         let native = entity
@@ -248,40 +248,25 @@ pub fn prepare_stage_projection_reset(
     world: &mut World,
     stage_id: AssetId<UsdStageAsset>,
 ) -> Result<(), String> {
-    let mut stage_entities: EntityHashSet = {
-        let mut query = world.query::<(Entity, &UsdPrimPath)>();
-        query
-            .iter(world)
-            .filter(|(_, path)| path.stage_handle.id() == stage_id)
-            .map(|(entity, _)| entity)
-            .collect()
-    };
+    let mut stage_entities: EntityHashSet = world
+        .resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
+        .stage_prims(stage_id)
+        .map(|(_, entity)| entity)
+        .collect();
 
     // Synthesized bodies and joints live below authored prims in the entity
     // hierarchy. Include those explicit physics owners even when they have no
     // USD path of their own.
-    let hierarchy: Vec<(Entity, Entity)> = {
-        let mut query = world.query::<(Entity, &ChildOf)>();
-        query
-            .iter(world)
-            .map(|(child, parent)| (child, parent.parent()))
-            .collect()
-    };
-    let mut descendants = stage_entities.clone();
-    loop {
-        let before = descendants.len();
-        for (child, parent) in &hierarchy {
-            if descendants.contains(parent) {
-                descendants.insert(*child);
-            }
-        }
-        if descendants.len() == before {
-            break;
-        }
-    }
-    for entity in descendants {
+    let mut descendants: Vec<Entity> = stage_entities.iter().copied().collect();
+    let mut visited = stage_entities.clone();
+    while let Some(entity) = descendants.pop() {
         if world.get::<ScenePhysicsOwned>(entity).is_some() {
             stage_entities.insert(entity);
+        }
+        for child in world.get::<Children>(entity).into_iter().flatten() {
+            if visited.insert(*child) {
+                descendants.push(*child);
+            }
         }
     }
 
@@ -353,26 +338,19 @@ pub fn subtree_requires_stage_projection_reset(
     let prefix = prim_path.trim_end_matches('/');
     // Geometry descendants contribute to compound bodies even when their own
     // collisionEnabled is false (a derived proxy may read that visual source).
-    if world.iter_entities().any(|entity| {
-        entity.contains::<RigidBody>()
-            && entity.get::<UsdPrimPath>().is_some_and(|prim| {
-                prim.stage_handle.id() == stage_id && prefix.starts_with(&format!("{}/", prim.path))
-            })
-    }) {
-        return true;
+    let index = world.resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
+    let mut enclosing = prefix;
+    while let Some((parent, _)) = enclosing.rsplit_once('/') {
+        enclosing = parent;
+        if index
+            .in_stage(stage_id, enclosing)
+            .iter()
+            .any(|entity| world.get::<RigidBody>(*entity).is_some())
+        {
+            return true;
+        }
     }
-    let affected: EntityHashSet = world
-        .iter_entities()
-        .filter(|entity| {
-            entity.get::<UsdPrimPath>().is_some_and(|prim| {
-                prim.stage_handle.id() == stage_id
-                    && (prim.path == prefix
-                        || prefix == "/"
-                        || prim.path.starts_with(&format!("{prefix}/")))
-            })
-        })
-        .map(|entity| entity.id())
-        .collect();
+    let affected: EntityHashSet = index.in_subtree(stage_id, prefix).into_iter().collect();
 
     // A disabled shape can acquire physical participation through an
     // edit before it has a native body or collider. Its composed schemas still
@@ -447,7 +425,7 @@ fn prepare_physics_teardown(
         );
     }
 
-    let graph_joints: Vec<Entity> = world
+    let graph_joints: EntityHashSet = world
         .resource::<avian3d::dynamics::joints::joint_graph::JointGraph>()
         .graph()
         .all_edge_weights()
@@ -2235,7 +2213,8 @@ fn build_usd_physics_joints(
     // `Position` is still only pose storage until `q_shadow` below confirms the
     // bridge has seeded it. Keeping those two facts separate prevents seating
     // against the required-component default at the origin.
-    q_bodies: Query<(Entity, &UsdPrimPath), (With<RigidBody>, With<Position>)>,
+    prims: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
+    q_bodies: Query<(), (With<RigidBody>, With<Position>)>,
     // **Pose readiness gate**: has the physics-transform bridge written a real
     // world pose into `Position` yet? See `BridgeShadow::is_seeded`.
     q_shadow: Query<&lunco_usd_avian_core::BridgeShadow>,
@@ -2273,22 +2252,19 @@ fn build_usd_physics_joints(
         // resolves to a fresh static anchor body below instead of a lookup.
         let world0 = pending.body0_path.is_empty();
         let world1 = pending.body1_path.is_empty();
-        let body0_ent = q_bodies
-            .iter()
-            .find(|(e, path)| {
-                path.path == pending.body0_path
-                    && path.stage_handle == joint_prim_path.stage_handle
-                    && instance_key(*e, &q_provenance, &q_gid, &q_instance_root) == joint_root
-            })
-            .map(|(e, _)| e);
-        let body1_ent = q_bodies
-            .iter()
-            .find(|(e, path)| {
-                path.path == pending.body1_path
-                    && path.stage_handle == joint_prim_path.stage_handle
-                    && instance_key(*e, &q_provenance, &q_gid, &q_instance_root) == joint_root
-            })
-            .map(|(e, _)| e);
+        let body_at = |path: &str| {
+            prims
+                .in_stage(joint_prim_path.stage_handle.id(), path)
+                .iter()
+                .copied()
+                .find(|entity| {
+                    q_bodies.contains(*entity)
+                        && instance_key(*entity, &q_provenance, &q_gid, &q_instance_root)
+                            == joint_root
+                })
+        };
+        let body0_ent = body_at(&pending.body0_path);
+        let body1_ent = body_at(&pending.body1_path);
 
         let missing0 = !world0 && body0_ent.is_none();
         let missing1 = !world1 && body1_ent.is_none();
@@ -4785,6 +4761,7 @@ mod stage_projection_reset_tests {
     #[test]
     fn local_refresh_promotes_physics_subtrees_and_keeps_visual_subtrees_local() {
         let mut world = World::new();
+        world.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         let stage = Handle::<UsdStageAsset>::default();
         world.spawn((
             UsdPrimPath {
@@ -4818,6 +4795,7 @@ mod stage_projection_reset_tests {
     #[test]
     fn reset_reports_missing_avian_graph_resources_without_mutating_the_stage() {
         let mut world = World::new();
+        world.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         let stage = Handle::<UsdStageAsset>::default();
         let body = world
             .spawn((

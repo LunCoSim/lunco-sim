@@ -1,0 +1,24 @@
+[package]
+name = "lunco-rhai-run"
+version = "0.1.0-dev"
+edition = "2024"
+license.workspace = true
+description = "luncosim run: evaluates one Rhai tool from the command line, without an app, a window or a port"
+
+[dependencies]
+libm = { workspace = true }
+lunco-assets-core = { path = "../lunco-assets-core" }
+lunco-assets-path = { path = "../lunco-assets-path" }
+lunco-assets-runtime = { path = "../lunco-assets-runtime" }
+lunco-hooks-rhai = { path = "../lunco-hooks-rhai" }
+lunco-scripting-rhai-core = { path = "../lunco-scripting-rhai-core" }
+lunco-storage = { path = "../lunco-storage" }
+lunco-workspace = { path = "../lunco-workspace" }
+rhai = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

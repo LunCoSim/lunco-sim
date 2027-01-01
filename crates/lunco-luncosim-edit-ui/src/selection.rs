@@ -16,7 +16,7 @@ use lunco_luncosim_edit_gizmo_ui::GizmoSelected;
 use lunco_scene_selection::{
     SelectEntityTarget, SelectedEntities, SelectionIntent, SelectionTarget,
 };
-use lunco_usd_bevy_scene::UsdPrimPath;
+use lunco_usd_bevy_scene::{UsdPrimPath, prim_index::UsdPrimIndex};
 use lunco_usd_bevy_stage::UsdStageAsset;
 use lunco_usd_viewport_core::{UsdPreviewId, UsdViewportState};
 
@@ -305,7 +305,7 @@ register_commands!(on_focus_inspector_part, on_select_usd_prim);
 #[on_command(FocusInspectorPart)]
 pub fn on_focus_inspector_part(
     trigger: On<FocusInspectorPart>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     selected: Res<SelectedEntities>,
     mut inspector_target: ResMut<SelectionTarget>,
     q_parents: Query<&ChildOf>,
@@ -355,7 +355,8 @@ pub fn on_focus_inspector_part(
 pub(crate) fn on_select_usd_prim(
     trigger: On<SelectUsdPrim>,
     viewport: Option<Res<UsdViewportState>>,
-    q_paths: Query<(Entity, &UsdPrimPath)>,
+    prims: Res<UsdPrimIndex>,
+    q_paths: Query<&UsdPrimPath>,
     q_parents: Query<&ChildOf>,
     mut selected: ResMut<SelectedEntities>,
     mut inspector_target: ResMut<SelectionTarget>,
@@ -398,7 +399,7 @@ pub(crate) fn on_select_usd_prim(
         session.scene_root(),
         stage.id(),
         &cmd.path,
-        &q_paths,
+        &prims,
         &q_parents,
     ) else {
         warn!(
@@ -436,17 +437,12 @@ pub(crate) fn resolve_usd_prim_in_preview(
     preview_root: Entity,
     stage_id: bevy::asset::AssetId<UsdStageAsset>,
     path: &str,
-    q_paths: &Query<(Entity, &UsdPrimPath)>,
+    prims: &UsdPrimIndex,
     q_parents: &Query<&ChildOf>,
 ) -> Option<Entity> {
-    let mut matches = q_paths.iter().filter_map(|(entity, prim)| {
-        (prim.stage_handle.id() == stage_id
-            && prim.path == path
-            && lunco_usd_bevy_scene::is_preview_entity(entity, preview_root, q_parents))
-        .then_some(entity)
-    });
-    let entity = matches.next()?;
-    matches.next().is_none().then_some(entity)
+    prims.only_in_stage(stage_id, path, |entity| {
+        lunco_usd_bevy_scene::is_preview_entity(*entity, preview_root, q_parents)
+    })
 }
 
 /// Finds the most appropriate entity to select from a hit entity.
@@ -830,7 +826,7 @@ mod tests {
             ))
             .id();
 
-        let mut q_paths = app.world_mut().query::<(Entity, &UsdPrimPath)>();
+        app.init_resource::<UsdPrimIndex>();
         let mut q_parents = app.world_mut().query::<&ChildOf>();
 
         assert_eq!(
@@ -838,7 +834,7 @@ mod tests {
                 root_b,
                 stage_b.id(),
                 "/World/Chassis",
-                &q_paths.query(app.world()),
+                app.world().resource(),
                 &q_parents.query(app.world()),
             ),
             Some(prim_b)
@@ -848,7 +844,7 @@ mod tests {
                 root_b,
                 stage_b.id(),
                 "/World/Chassis",
-                &q_paths.query(app.world()),
+                app.world().resource(),
                 &q_parents.query(app.world()),
             ),
             Some(live_collision)
@@ -858,7 +854,7 @@ mod tests {
                 root_b,
                 stage_b.id(),
                 "/World/Chassis",
-                &q_paths.query(app.world()),
+                app.world().resource(),
                 &q_parents.query(app.world()),
             ),
             Some(prim_a)

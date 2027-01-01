@@ -628,6 +628,79 @@ if [[ -z "$FILTER" || "twin_verification_suite" == *"$FILTER"* ]]; then
         echo "FAIL  twin_verification_suite: a passing Twin must exit 0 (log $suite_log)"
         overall=1
     fi
+    # A PASS does not count while a program of the scene is dead, and a declared
+    # program fault must come. Both cases of this copy report PASS and must fail.
+    fault_root="$(mktemp -d)"
+    cp -r assets/scenes/fixtures/twin_verification_suite "$fault_root/"
+    for case_script in passes fails; do
+        if [[ "$case_script" == passes ]]; then
+            channel=SUITE_PASSES
+            start='this.task = once(|m| { throw "suite fault"; });'
+        else
+            channel=SUITE_FAILS
+            start='expect_script_fault("a fault that never comes");'
+        fi
+        cat >"$fault_root/twin_verification_suite/$case_script.rhai" <<RHAI
+fn simulation_dependencies(me, ctx) {
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: [], required_inputs: [] }
+}
+
+fn on_start(me, ctx) {
+    this.ticks = 0;
+    $start
+}
+
+fn on_tick(me, ctx) {
+    this.ticks += 1;
+    if this.ticks == 5 { report_verdict([t_true(true, "holds")], "SUITE", "$channel"); }
+}
+RHAI
+    done
+    fault_log="$LOG_DIR/twin_script_faults.log"
+    "$BIN" test-twin --twin "$fault_root/twin_verification_suite" >"$fault_log" 2>/dev/null
+    fault_status=$?
+    if [[ $fault_status -ne 1 ]] \
+        || ! grep -q "^  FAIL  Suite::Passes" "$fault_log" \
+        || ! grep -q "program fault: .*passes.rhai:7: .*suite fault" "$fault_log" \
+        || ! grep -q "^  FAIL  Suite::Fails" "$fault_log" \
+        || ! grep -q "a fault that never comes" "$fault_log"; then
+        echo "FAIL  twin_script_faults: a dead program or a missing declared fault must fail its case (exit $fault_status, log $fault_log)"
+        overall=1
+    else
+        echo "PASS  twin_script_faults: program faults fail a case and name program and line"
+    fi
+    rm -rf "$fault_root"
+fi
+
+# `luncosim run` starts no simulation, so no scene test can observe it. The
+# library must write the recorded text, and the starter with generated scenes
+# must write the scenes it ships and pass its own cases.
+if [[ -z "$FILTER" || "generated_scenes" == *"$FILTER"* ]]; then
+    echo
+    echo "==> generated scenes pass (luncosim run)"
+    generated_log="$LOG_DIR/generated_scenes.log"
+    starter=assets/starters/generated
+    if "$BIN" run assets/scripting/tests/command_line/test_usd_write.rhai >"$generated_log" 2>&1; then
+        echo "PASS  generated_scenes: usd_write.rhai writes the recorded text"
+    else
+        echo "FAIL  generated_scenes: usd_write.rhai writes another text (log $generated_log)"
+        overall=1
+    fi
+    fresh="$(mktemp -d)"
+    cp -R "$starter/." "$fresh/"
+    rm -rf "$fresh/scenes" "$fresh/.lunco"
+    if ! LUNCOSIM="$BIN" sh "$fresh/build.sh" >>"$generated_log" 2>&1 \
+        || ! diff -r "$starter/scenes" "$fresh/scenes" >>"$generated_log" 2>&1; then
+        echo "FAIL  generated_scenes: $starter does not write the scenes it ships (log $generated_log)."
+        echo "      After an intended change run: LUNCOSIM=$BIN sh $starter/build.sh"
+        overall=1
+    elif ! LUNCOSIM="$BIN" sh "$fresh/test.sh" >>"$generated_log" 2>&1; then
+        echo "FAIL  generated_scenes: $starter does not pass its own cases (log $generated_log)"
+        overall=1
+    else
+        echo "PASS  generated_scenes: the starter writes the scenes it ships and passes its cases"
+    fi
+    rm -rf "$fresh"
 fi
 
 # Route runtime persistence is a separate two-launch boundary gate: the

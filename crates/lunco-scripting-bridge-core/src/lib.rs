@@ -47,9 +47,9 @@ use lunco_api::executor::{
 use lunco_api::queries::{
     ApiQueryRegistry, ApiVisibility, SimulationQueryReadScope, execute_query_value,
 };
-use lunco_api::registry::ApiEntityRegistry;
 use lunco_api_core::{ApiErrorCode, ApiValue, api_value_from_u64};
 use lunco_command_contracts::{OpId, SessionId};
+use lunco_core::GlobalEntityIndex;
 use lunco_core::{CommandResults, DTransform, GlobalEntityId};
 use lunco_core_session::{CommandPolicyRegistry, SessionRbac, SessionRegistry, authorize};
 use lunco_hooks::HookValue;
@@ -305,27 +305,27 @@ pub fn build_from_reflect<B: ValueBuilder>(
 }
 
 /// Convert a typed in-process value into a backend-native value in one pass.
-pub fn build_from_value<B: ValueBuilder>(b: &B, value: &ApiValue) -> B::Value {
+pub fn build_from_value<B: ValueBuilder>(b: &B, value: ApiValue) -> B::Value {
     match value {
         HookValue::Unit => b.unit(),
-        HookValue::Int(value) => b.int(*value),
-        HookValue::UInt(value) => b.uint(*value),
-        HookValue::Float(value) => b.float(*value),
-        HookValue::Bool(value) => b.bool(*value),
-        HookValue::Str(value) => b.string(value),
+        HookValue::Int(value) => b.int(value),
+        HookValue::UInt(value) => b.uint(value),
+        HookValue::Float(value) => b.float(value),
+        HookValue::Bool(value) => b.bool(value),
+        HookValue::Str(value) => b.string(&value),
         HookValue::Array(values) => b.array(
             values
-                .iter()
+                .into_iter()
                 .map(|value| build_from_value(b, value))
                 .collect(),
         ),
         HookValue::Map(values) => b.map(
             values
-                .iter()
-                .map(|(key, value)| (key.clone(), build_from_value(b, value)))
+                .into_iter()
+                .map(|(key, value)| (key, build_from_value(b, value)))
                 .collect(),
         ),
-        HookValue::Bytes(value) => b.bytes(value),
+        HookValue::Bytes(value) => b.bytes(&value),
     }
 }
 
@@ -804,7 +804,7 @@ pub fn with_world<R>(f: impl FnOnce(&mut World) -> R) -> Option<R> {
 /// Resolve a reflected global entity id through the authoritative API registry.
 pub fn resolve_entity(world: &World, gid: u64) -> Option<Entity> {
     world
-        .get_resource::<ApiEntityRegistry>()?
+        .get_resource::<GlobalEntityIndex>()?
         .resolve(&GlobalEntityId::from_raw(gid))
 }
 
@@ -925,7 +925,7 @@ fn redact_opaque_authority_tokens(text: &str) -> String {
             run_start.get_or_insert(index);
         } else if let Some(start) = run_start.take() {
             let run = &text[start..index];
-            if run.len() == 32 && text[..start].ends_with("twin://") {
+            if run.len() == MOUNT_AUTHORITY_LEN && text[..start].ends_with("twin://") {
                 output.push_str("[Twin source]");
             } else {
                 output.push_str(run);
@@ -937,7 +937,7 @@ fn redact_opaque_authority_tokens(text: &str) -> String {
     }
     if let Some(start) = run_start {
         let run = &text[start..];
-        if run.len() == 32 && text[..start].ends_with("twin://") {
+        if run.len() == MOUNT_AUTHORITY_LEN && text[..start].ends_with("twin://") {
             output.push_str("[Twin source]");
         } else {
             output.push_str(run);
@@ -946,7 +946,15 @@ fn redact_opaque_authority_tokens(text: &str) -> String {
     output
 }
 
+/// Characters in a mount authority: a UUID in simple hexadecimal form.
+const MOUNT_AUTHORITY_LEN: usize = 32;
+
 fn sanitize_mount_authority_text(text: String, world: Option<&World>) -> String {
+    // Field names and labels are too short to hold an authority, and they are
+    // nearly every string of an answer.
+    if text.len() < MOUNT_AUTHORITY_LEN {
+        return text;
+    }
     #[cfg(feature = "workspace")]
     if let Some(roots) =
         world.and_then(|world| world.get_resource::<lunco_assets_core::TwinRoots>())
@@ -1053,7 +1061,7 @@ fn project_reflected_script_read<B: ValueBuilder>(
     let mut typed = build_from_reflect(&ApiValueBuilder, value)?;
     hide_workspace_twin_identity(&mut typed, None);
     sanitize_mount_authorities(&mut typed, Some(world));
-    Some(build_from_value(builder, &typed))
+    Some(build_from_value(builder, typed))
 }
 
 /// Bind command identity fields from the active execution owner. The identity
@@ -1186,7 +1194,7 @@ pub fn cmd_value(name: &str, params: ApiValue) -> ApiValue {
                     Ok(params) => params,
                     Err(error) => return command_result_error(id, "rejected", error),
                 };
-                let Some(entity_registry) = world.get_resource::<ApiEntityRegistry>() else {
+                let Some(entity_registry) = world.get_resource::<GlobalEntityIndex>() else {
                     return command_result_error(
                         id,
                         "failed",
@@ -1321,7 +1329,7 @@ pub fn cmd_value(name: &str, params: ApiValue) -> ApiValue {
 
 /// `cmd` as a native value: fire a typed command and lower the typed result.
 pub fn cmd<B: ValueBuilder>(b: &B, name: &str, params: ApiValue) -> B::Value {
-    build_from_value(b, &cmd_value(name, params))
+    build_from_value(b, cmd_value(name, params))
 }
 
 /// Read the terminal state of a command issued by `cmd()`. Deferred handlers
@@ -1341,7 +1349,7 @@ pub fn command_result_value_for_id(id: u64) -> ApiValue {
 
 /// Native-value wrapper for [`command_result_value_for_id`].
 pub fn command_result<B: ValueBuilder>(b: &B, id: u64) -> B::Value {
-    build_from_value(b, &command_result_value_for_id(id))
+    build_from_value(b, command_result_value_for_id(id))
 }
 
 // ── Verbs: query ────────────────────────────────────────────────────────────
@@ -1359,6 +1367,9 @@ pub struct ScriptQueryError {
     pub message: String,
 }
 
+/// Code [`ApiErrorCode::Unauthorized`] is a read that the calling program does
+/// not declare in `simulation_dependencies`; nothing else has it.
+///
 /// A query the other World serves is rejected here: its answer arrives on a
 /// later update, so it is requested with [`request_query_id`] instead.
 pub fn query_value(name: &str, params: ApiValue) -> Result<Option<ApiValue>, ScriptQueryError> {
@@ -1397,9 +1408,11 @@ pub fn query_value(name: &str, params: ApiValue) -> Result<Option<ApiValue>, Scr
         match provider.simulation_read_scope(&params) {
             SimulationQueryReadScope::EntityTargets => {}
             SimulationQueryReadScope::SceneGeneration => {
+                // A scene between two generations is a state that passes, not
+                // a fault of the program.
                 validate_simulation_scene_query_access(world, name).map_err(|message| {
                     ScriptQueryError {
-                        code: ApiErrorCode::Unauthorized,
+                        code: ApiErrorCode::CommandRejected,
                         message,
                     }
                 })?;
@@ -1430,7 +1443,7 @@ pub fn query_value(name: &str, params: ApiValue) -> Result<Option<ApiValue>, Scr
     if let Some(Err(error)) = access {
         return Err(ScriptQueryError {
             code: error.code,
-            message: format!("query '{name}' denied: {}", error.message),
+            message: format!("query refused: {}", error.message),
         });
     }
     with_world(|world| execute_query_value(world, name, &params))
@@ -1468,22 +1481,31 @@ fn script_query_error_value(error: &ScriptQueryError) -> ApiValue {
 }
 
 /// `query` as a native value. Successful data remains the provider's native
-/// value; a successful no-data response is unit. Errors become an explicit
-/// `#{ ok: false, status, code, error }` value so a script can branch on the
-/// typed failure category without parsing the provider's diagnostic.
-pub fn query<B: ValueBuilder>(b: &B, name: &str, params: ApiValue) -> B::Value {
+/// value; a successful no-data response is unit. Errors of the provider become
+/// an explicit `#{ ok: false, status, code, error }` value so a script can branch
+/// on the typed failure category without parsing the provider's diagnostic.
+///
+/// A read that the program's `simulation_dependencies` does not declare is `Err`
+/// with the message: it fails the same way on every call, and as a value a script
+/// that reads one field of the answer would take it for "no data".
+pub fn query<B: ValueBuilder>(b: &B, name: &str, params: ApiValue) -> Result<B::Value, String> {
     match query_value(name, params) {
-        Ok(Some(data)) => build_from_value(b, &data),
-        Ok(None) => b.unit(),
-        Err(error) => build_from_value(b, &project_script_value(script_query_error_value(&error))),
+        Ok(Some(data)) => Ok(build_from_value(b, data)),
+        Ok(None) => Ok(b.unit()),
+        Err(error) if error.code == ApiErrorCode::Unauthorized => Err(error.message),
+        Err(error) => Ok(build_from_value(
+            b,
+            project_script_value(script_query_error_value(&error)),
+        )),
     }
 }
 
 /// Request query `name` and return the id its answer is read under with
 /// [`query_answer_value`]. A query this World serves is answered at once,
 /// with the access checks of [`query_value`]; one the other World serves is
-/// pending until that World answers.
-pub fn request_query_id(name: &str, params: ApiValue) -> u64 {
+/// pending until that World answers. A read that the program does not declare is
+/// `Err`, as in [`query`].
+pub fn request_query_id(name: &str, params: ApiValue) -> Result<u64, String> {
     let id = OpId::new().0;
     let answer = |result: lunco_api::ApiQueryResult| {
         with_world(|world| {
@@ -1498,17 +1520,19 @@ pub fn request_query_id(name: &str, params: ApiValue) -> u64 {
                 lunco_api::route_query(world, name, params, lunco_api::QueryCaller::InProcess(id))
             });
         }
-        Some(Ok(false)) => answer(
-            query_value(name, params)
-                .map_err(|error| lunco_api::ApiQueryError::new(error.code, error.message)),
-        ),
+        Some(Ok(false)) => match query_value(name, params) {
+            Err(error) if error.code == ApiErrorCode::Unauthorized => return Err(error.message),
+            result => answer(
+                result.map_err(|error| lunco_api::ApiQueryError::new(error.code, error.message)),
+            ),
+        },
         Some(Err(message)) => answer(Err(lunco_api::ApiQueryError::new(
             ApiErrorCode::CommandRejected,
             message,
         ))),
         None => {}
     }
-    id
+    Ok(id)
 }
 
 /// The answer of a [`request_query_id`] request: `#{ ok: false, status:
@@ -1547,7 +1571,7 @@ pub fn query_answer_value(id: u64) -> ApiValue {
 
 /// Native-value wrapper for [`query_answer_value`].
 pub fn query_answer<B: ValueBuilder>(b: &B, id: u64) -> B::Value {
-    build_from_value(b, &query_answer_value(id))
+    build_from_value(b, query_answer_value(id))
 }
 
 // ── Verbs: ports ──────────────────────────────────────────────────────────────
@@ -1568,6 +1592,27 @@ pub fn read_port(gid: u64, name: &str) -> Option<f64> {
         let entity = resolve_entity(world, gid)?;
         let registry = world.get_resource::<lunco_port_core::ports::PortRegistry>()?;
         registry.read_port(world, entity, name)
+    })
+    .flatten()
+}
+
+/// Read the ports `names` of entity `gid`, each as [`read_port`] does, in the
+/// order asked. The outer `None` means there is no such entity, the calling
+/// scenario may not read it, or one of the names is no port of it; an inner
+/// `None` is a declared port that has no sample yet.
+pub fn read_port_values<'n>(
+    gid: u64,
+    names: impl IntoIterator<Item = &'n str>,
+) -> Option<Vec<Option<f64>>> {
+    with_world(|world| {
+        validate_simulation_entity_access(world, Some(gid), "port_map", ScriptEntityAccess::Read)
+            .ok()?;
+        let entity = resolve_entity(world, gid)?;
+        let registry = world.get_resource::<lunco_port_core::ports::PortRegistry>()?;
+        names
+            .into_iter()
+            .map(|name| registry.read_declared_port(world, entity, name))
+            .collect()
     })
     .flatten()
 }
@@ -1629,7 +1674,7 @@ fn validate_simulation_query_read(world: &World, operation: &str) -> Result<(), 
         return Ok(());
     }
     Err(format!(
-        "{operation} denied: broad simulation query is not declared; add its public name to simulation_dependencies `query_reads`"
+        "the program did not declare the query '{operation}'; add \"{operation}\" to `query_reads` of simulation_dependencies"
     ))
 }
 
@@ -1962,7 +2007,7 @@ pub fn despawn_entity(gid: u64) -> Result<(), String> {
 /// `find(name)` — first entity gid with that canonical `Name`, or `-1`.
 pub fn find(name: &str) -> i64 {
     with_world(|world| {
-        let Some(registry) = world.get_resource::<ApiEntityRegistry>() else {
+        let Some(registry) = world.get_resource::<GlobalEntityIndex>() else {
             return -1;
         };
         registry
@@ -1995,8 +2040,8 @@ pub fn parent_of(gid: u64) -> Option<i64> {
         let entity = resolve_entity(world, gid)?;
         let parent = world.get::<ChildOf>(entity)?.parent();
         world
-            .get_resource::<ApiEntityRegistry>()?
-            .api_id_for(parent)
+            .get_resource::<GlobalEntityIndex>()?
+            .id_of(parent)
             .map(|g| g.get() as i64)
     })
     .flatten()
@@ -2011,10 +2056,10 @@ pub fn children_of(gid: u64) -> Vec<i64> {
         let Some(children) = world.get::<Children>(entity) else {
             return Vec::new();
         };
-        let reg = world.resource::<ApiEntityRegistry>();
+        let reg = world.resource::<GlobalEntityIndex>();
         children
             .iter()
-            .filter_map(|child| reg.api_id_for(child))
+            .filter_map(|child| reg.id_of(child))
             .map(|g| g.get() as i64)
             .collect()
     })
@@ -2107,7 +2152,7 @@ pub fn get_twin_setting<B: ValueBuilder>(b: &B, key: &str) -> Option<B::Value> {
         })
     })
     .flatten()?;
-    Some(build_from_value(b, &project_script_value(value)))
+    Some(build_from_value(b, project_script_value(value)))
 }
 
 /// Read one scalar from the generic engine exposure registry. This is the
@@ -2125,7 +2170,7 @@ pub fn get_exposure<B: ValueBuilder>(b: &B, namespace: &str, property: &str) -> 
         Some(exposure_value_to_native(&ApiValueBuilder, value))
     })
     .flatten()?;
-    Some(build_from_value(b, &project_script_value(value)))
+    Some(build_from_value(b, project_script_value(value)))
 }
 
 fn exposure_value_to_native<B: ValueBuilder>(
@@ -2730,7 +2775,7 @@ mod tests {
         type_registry.write().register::<ScriptOpenCommand>();
         type_registry.write().register::<ScriptOwnedCommand>();
         world.insert_resource(type_registry);
-        world.init_resource::<ApiEntityRegistry>();
+        world.init_resource::<GlobalEntityIndex>();
         world.init_resource::<lunco_hooks::HookRegistry>();
         world.init_resource::<SessionRegistry>();
         world.init_resource::<SessionRbac>();
@@ -2819,7 +2864,7 @@ mod tests {
         type_registry.write().register::<HiddenCommand>();
         type_registry.write().register::<InternalEvent>();
         world.insert_resource(type_registry);
-        world.init_resource::<ApiEntityRegistry>();
+        world.init_resource::<GlobalEntityIndex>();
         world.init_resource::<ApiVisibility>();
         world.init_resource::<CommandResults>();
         world.resource_mut::<ApiVisibility>().hide("HiddenCommand");
@@ -2909,7 +2954,7 @@ mod tests {
             types.register::<SharedStateCommand>();
         }
         world.insert_resource(type_registry);
-        world.init_resource::<ApiEntityRegistry>();
+        world.init_resource::<GlobalEntityIndex>();
         world.init_resource::<CommandResults>();
         world.init_resource::<CommandPolicyRegistry>();
         let _scope = WorldScope::enter(

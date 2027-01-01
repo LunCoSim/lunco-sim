@@ -112,8 +112,9 @@
 //   facts.connector_programs[] #{ path, source_asset, connectors[] }
 //       every program that declares an acausal `connectors:*` interface.
 //
-//   facts.collections[] #{ path, parent, name, members, error }
-//       standard computed collection membership from the composed stage.
+//   facts.collections[] #{ path, parent, name, error }
+//       every standard collection of the composed stage. error is () or why its
+//       membership cannot be computed.
 //
 //   facts.network_roots[] #{ path, parent, members[], synthesizer,
 //                             modelica_member_count,

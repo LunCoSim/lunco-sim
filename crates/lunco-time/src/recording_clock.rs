@@ -12,6 +12,10 @@
 //! it follows the published state it receives, advancing its own virtual time
 //! by exactly the seconds the simulation's grants advanced and presenting the
 //! completed tick while the clock is held.
+//!
+//! A client that waits for its host's scene has nothing to record yet. Until
+//! the scene is there its held clock runs on the computer's time, because the
+//! connection that brings the scene does.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -31,9 +35,23 @@ pub struct RecordingClock {
     queued: VecDeque<Duration>,
     advances: u64,
     advanced_secs: f64,
+    host_scene_awaited: bool,
+    /// The replaced strategy runs again, for the host's scene to arrive.
+    runs: bool,
 }
 
 impl RecordingClock {
+    /// The network client says whether its host's scene is still to come.
+    pub fn await_host_scene(&mut self, awaited: bool) {
+        self.host_scene_awaited = awaited;
+    }
+
+    /// A take has nothing to hold before the host's scene arrives. Its first
+    /// grant ends that: from then on only grants move the clock.
+    fn waits_for_host_scene(&self) -> bool {
+        self.host_scene_awaited && !(self.held && self.advances > 0)
+    }
+
     /// A recorder holds the clock.
     pub fn held(&self) -> bool {
         self.held
@@ -74,6 +92,9 @@ pub struct RecordingClockState {
 /// What keeps a held clock from settling, the first that applies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordingClockWait {
+    /// The scene of the host that this client joined or is joining. Also a held
+    /// clock runs on the computer's time until it is there.
+    HostScene,
     /// A grant the clock has not applied yet.
     Grant,
     /// A fixed cycle the grant admitted and that has not run yet.
@@ -124,6 +145,7 @@ fn on_hold_recording_clock(
     }
     if held {
         clock.held = true;
+        clock.runs = false;
         clock.previous_strategy = Some(copy_strategy(&strategy));
         if *mode != lunco_core_runtime::SimulationExecutionMode::MaxSpeed {
             clock.previous_mode = Some(*mode);
@@ -177,9 +199,20 @@ fn copy_strategy(strategy: &TimeUpdateStrategy) -> TimeUpdateStrategy {
     }
 }
 
-/// Feed the held clock's next grant to Bevy's clock, or nothing.
+/// Feed the held clock's next grant to Bevy's clock, or nothing. While the
+/// host's scene is awaited, the strategy that the hold replaced runs.
 fn apply_recording_clock(mut clock: ResMut<RecordingClock>, mut commands: Commands) {
     if !clock.held {
+        return;
+    }
+    let runs = clock.waits_for_host_scene();
+    let ran = std::mem::replace(&mut clock.runs, runs);
+    if runs {
+        if !ran && let Some(previous) = clock.previous_strategy.as_ref().map(copy_strategy) {
+            commands.queue(move |world: &mut World| {
+                crate::set_time_update_strategy(world, previous);
+            });
+        }
         return;
     }
     let step = clock.queued.pop_front();
@@ -288,7 +321,9 @@ impl OwnedRecordingClock<'_> {
             .progress
             .as_deref()
             .is_some_and(lunco_core_runtime::SimulationProgress::is_held);
-        let waits_for = if !clock.queued.is_empty() {
+        let waits_for = if clock.waits_for_host_scene() {
+            Some(RecordingClockWait::HostScene)
+        } else if !clock.queued.is_empty() {
             Some(RecordingClockWait::Grant)
         } else if participants_pending {
             Some(RecordingClockWait::Participant)
@@ -447,6 +482,50 @@ mod tests {
             lunco_core_runtime::SimulationExecutionMode::Realtime
         );
         assert!(!app.world().resource::<RecordingClockState>().held);
+    }
+
+    #[test]
+    fn a_held_clock_runs_until_the_hosts_scene_is_there_and_never_after_a_grant() {
+        let mut app = clock();
+        app.update();
+        let real = |app: &App| app.world().resource::<Time<Real>>().elapsed();
+        let wait = || std::thread::sleep(Duration::from_millis(5));
+        app.world_mut()
+            .resource_mut::<RecordingClock>()
+            .await_host_scene(true);
+        app.world_mut().trigger(HoldRecordingClock { held: true });
+        app.update();
+        let before = real(&app);
+        wait();
+        app.update();
+        assert!(
+            real(&app) >= before + Duration::from_millis(5),
+            "the connection needs the computer's clock"
+        );
+        let state = app.world().resource::<RecordingClockState>().clone();
+        assert!(state.held && !state.settled);
+        assert_eq!(state.waits_for, Some(RecordingClockWait::HostScene));
+
+        app.world_mut()
+            .resource_mut::<RecordingClock>()
+            .await_host_scene(false);
+        app.update();
+        let held_at = (real(&app), virtual_elapsed(&app));
+        wait();
+        app.update();
+        assert_eq!((real(&app), virtual_elapsed(&app)), held_at);
+        assert!(app.world().resource::<RecordingClockState>().settled);
+
+        // A host that replaces its scene during a take does not free the clock.
+        app.world_mut()
+            .trigger(AdvanceRecordingClock { seconds: 0.25 });
+        app.update();
+        app.world_mut()
+            .resource_mut::<RecordingClock>()
+            .await_host_scene(true);
+        wait();
+        app.update();
+        assert_eq!(real(&app), held_at.0 + Duration::from_millis(250));
     }
 
     /// Whether the held clock reports settled for one fixed cycle of pending

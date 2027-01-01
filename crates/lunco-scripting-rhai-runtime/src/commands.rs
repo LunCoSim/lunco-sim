@@ -1156,12 +1156,28 @@ pub fn attach_embedded_scenarios(
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     twin_roots: Option<Res<lunco_assets_core::twin_source::TwinRoots>>,
     replicated_scene: Option<Res<lunco_core_session::ReplicatedScene>>,
+    (libraries, sources): (
+        Res<lunco_scripting_rhai_world::tool_libs::PendingTwinTools>,
+        Res<Assets<lunco_scripting_rhai_world::source_asset::RhaiSource>>,
+    ),
     mut admissions: ResMut<ScenarioPreparationAdmissions>,
     mut progress: ResMut<lunco_core_runtime::SimulationProgress>,
     mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
     mut commands: Commands,
 ) {
     for (entity, embedded, asset_id, prim_path) in q.iter() {
+        // A source from a file waited for its libraries before it came here.
+        if asset_id.is_none()
+            && let Some(library) = libraries.awaited_by_text(&embedded.0, &sources)
+        {
+            admissions.reserve_source(entity, &mut progress);
+            admissions.describe_source(
+                entity,
+                format!("An authored scenario waits for the script library `{library}`"),
+                &mut progress,
+            );
+            continue;
+        }
         let source_asset = asset_id.map(|id| id.0.as_str());
         let subject = || match (source_asset, prim_path) {
             (Some(source), _) => source.to_owned(),
@@ -1473,6 +1489,7 @@ pub fn resolve_embedded_scenario_paths(
     datasets: Option<Res<lunco_assets_datasets::DatasetRegistry>>,
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
     mount: Option<Res<lunco_core::SceneMountState>>,
+    libraries: Res<lunco_scripting_rhai_world::tool_libs::PendingTwinTools>,
     mut commands: Commands,
 ) {
     admissions.retain_sources(
@@ -1557,6 +1574,13 @@ pub fn resolve_embedded_scenario_paths(
                 continue;
             }
         }
+        // A program that is compiled before its libraries are installed does
+        // not find them.
+        if let Some(library) = libraries.awaited_by_script(handle, &sources) {
+            let wait = format!("the script library `{library}`");
+            waits.note(entity, &path.0, wait, &mut admissions, &mut progress);
+            continue;
+        }
         // Native load completion precedes main-world Assets publication.
         // Admission stays held until the source value is published here.
         if let Some(src) = sources.get(&*handle) {
@@ -1610,6 +1634,125 @@ pub fn resolve_embedded_scenario_paths(
         }
     }
     waits.report(|entity| pending.contains_key(&entity));
+}
+
+/// Load the script libraries of the host's Twin with the scene that this client
+/// received, before the scene's first program.
+#[cfg(feature = "rhai")]
+pub(crate) fn load_replicated_scene_libraries(
+    mounted: On<lunco_core_session::ReplicatedSceneMounted>,
+    asset_server: Res<AssetServer>,
+    mut scoped: ResMut<lunco_scripting_rhai_world::tool_libs::TwinToolLibraries>,
+    mut pending: ResMut<lunco_scripting_rhai_world::tool_libs::PendingTwinTools>,
+    mut commands: Commands,
+) {
+    lunco_scripting_rhai_world::tool_libs::request_scene_libraries(
+        &mounted.scene,
+        &mounted.twin_prefix,
+        &mounted.files,
+        &asset_server,
+        &mut scoped,
+        &mut pending,
+        &mut commands,
+    );
+}
+
+/// The libraries of the host's scene leave with it.
+#[cfg(feature = "rhai")]
+pub(crate) fn retire_replicated_scene_libraries(
+    retired: On<lunco_core_session::ReplicationOwnerRetired>,
+    mut scoped: ResMut<lunco_scripting_rhai_world::tool_libs::TwinToolLibraries>,
+    mut pending: ResMut<lunco_scripting_rhai_world::tool_libs::PendingTwinTools>,
+) {
+    if let lunco_core_session::ReplicationOwner::Twin { scene } = &retired.owner {
+        lunco_scripting_rhai_world::tool_libs::retire_scene_libraries(
+            scene,
+            &mut scoped,
+            &mut pending,
+        );
+    }
+}
+
+/// Producer and code of the finding for an import that names nothing.
+#[cfg(feature = "rhai")]
+const MISSING_LIBRARY_PRODUCER: &str = "script-libraries";
+#[cfg(feature = "rhai")]
+const MISSING_LIBRARY_CODE: &str = "script-library-missing";
+
+/// Name each library that a scenario imports and that is not there, once for
+/// the scene. The program's own failure names neither its file nor the places
+/// that were searched. A library that is registered later takes the finding away.
+#[cfg(feature = "rhai")]
+pub(crate) fn report_missing_script_libraries(
+    scripts: Query<&ScenarioAssetHandle>,
+    changed: Query<(), Changed<ScenarioAssetHandle>>,
+    mut removed: RemovedComponents<ScenarioAssetHandle>,
+    mut edited: MessageReader<AssetEvent<lunco_scripting_rhai_world::source_asset::RhaiSource>>,
+    runtime: Option<Res<lunco_scripting_rhai_world::world_bridge::RhaiRuntimeStatus>>,
+    libraries: Res<lunco_scripting_rhai_world::tool_libs::PendingTwinTools>,
+    tools: Res<lunco_tools::ToolRegistry>,
+    sources: Res<Assets<lunco_scripting_rhai_world::source_asset::RhaiSource>>,
+    asset_server: Res<AssetServer>,
+    roots: Option<Res<lunco_assets_core::TwinRoots>>,
+    findings: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
+    mut stale: Local<bool>,
+    mut generation: Local<u64>,
+) {
+    let (removed, edited) = (removed.read().count(), edited.read().count());
+    *stale |= !changed.is_empty() || removed > 0 || edited > 0 || *generation != tools.generation();
+    *generation = tools.generation();
+    let Some(mut findings) = findings else {
+        return;
+    };
+    if !*stale
+        || libraries.any_loading()
+        || !lunco_scripting_rhai_world::world_bridge::rhai_runtime_ready(runtime)
+    {
+        return;
+    }
+    *stale = false;
+    let missing: std::collections::BTreeSet<(String, String)> = scripts
+        .iter()
+        .flat_map(|script| {
+            lunco_scripting_rhai_world::source_asset::missing_library_imports(
+                &script.0,
+                &sources,
+                &asset_server,
+                &tools,
+            )
+        })
+        .collect();
+    let current: Vec<_> = missing
+        .into_iter()
+        .map(|(script, import)| {
+            let script =
+                lunco_assets_core::asset_path::display_source_path(&script, roots.as_deref());
+            lunco_core::RuntimeDiagnostic {
+                code: MISSING_LIBRARY_CODE.into(),
+                severity: lunco_core::DiagnosticSeverity::Warning,
+                producer: MISSING_LIBRARY_PRODUCER.into(),
+                message: format!(
+                    "Script {script} imports `{import}`, but there is no file of that name \
+                     beside it and no library of that name in the Twin's tools/ folder or in \
+                     the engine"
+                ),
+                subject: script,
+            }
+        })
+        .collect();
+    let known: Vec<_> = findings
+        .findings
+        .iter()
+        .filter(|finding| finding.producer == MISSING_LIBRARY_PRODUCER)
+        .cloned()
+        .collect();
+    if known == current {
+        return;
+    }
+    for finding in current.iter().filter(|finding| !known.contains(finding)) {
+        warn!("[scripting] {}", finding.message);
+    }
+    findings.replace_producer(MISSING_LIBRARY_PRODUCER, current);
 }
 
 /// Register (or hot-replace) a named rhai **tool library** — a reusable bundle
@@ -1688,7 +1831,11 @@ fn on_register_tool_library(
     if let Some(twin_id) = active_twin {
         scoped.ensure_active(twin_id);
         scoped
-            .register(twin_id, &cmd.name, &cmd.source)
+            .register(
+                &lunco_scripting_rhai_world::tool_libs::ToolLibraryOwner::Twin(twin_id),
+                &cmd.name,
+                &cmd.source,
+            )
             .map_err(|error| format!("RegisterToolLibrary: {error}"))?;
     } else {
         // Explicit headless/session scope. A present Workspace always
@@ -2452,15 +2599,14 @@ mod tests {
 
     #[test]
     fn run_timeline_reflection_accepts_typed_steps_map() {
-        use bevy::prelude::{App, AppTypeRegistry};
+        use bevy::prelude::{App, AppTypeRegistry, FromWorld};
         use lunco_api_core::ApiValue;
 
         let mut app = App::new();
         super::__register_on_run_timeline(&mut app);
-        let target = app.world_mut().spawn_empty().id();
         let identity = lunco_core::GlobalEntityId::from_raw(42);
-        let mut entities = lunco_api::ApiEntityRegistry::default();
-        entities.assign(target, identity);
+        app.world_mut().spawn(identity);
+        let entities = lunco_core::GlobalEntityIndex::from_world(app.world_mut());
         let registry = app.world().resource::<AppTypeRegistry>().read();
         let registration = registry
             .get_with_short_type_path("RunTimeline")
@@ -2488,7 +2634,7 @@ mod tests {
 
     #[test]
     fn run_scenario_asset_reflection_accepts_omitted_host() {
-        use bevy::prelude::{App, AppTypeRegistry};
+        use bevy::prelude::{App, AppTypeRegistry, FromWorld};
         use lunco_api_core::api_value;
 
         let mut app = App::new();
@@ -2508,7 +2654,7 @@ mod tests {
             &params,
             registration,
             &registry,
-            &lunco_api::ApiEntityRegistry::default(),
+            &lunco_core::GlobalEntityIndex::from_world(&mut bevy::prelude::World::new()),
         )
         .expect("scenario launch may omit its default WorldRoot host");
     }

@@ -1,7 +1,7 @@
 //! Scene properties as scalar connection targets.
 //!
-//! USD `inputs:light_*`, `inputs:translation_*` and `inputs:scale_*`
-//! connections project model results into native light and transform components
+//! USD `inputs:light_*`, `inputs:translation_*`, `inputs:turn_*` and
+//! `inputs:scale_*` connections project model results into native light and transform components
 //! through the shared port registry. The backend declares inputs only; readable
 //! input samples use the registry's explicit input-side access contract.
 //!
@@ -15,6 +15,18 @@
 //! Drive transform ports only on prims without another transform owner, such as
 //! a rigid body or joint. A connected transform remains an authored consequence
 //! of the source model, rather than a second motion controller.
+//!
+//! `turn_x`, `turn_y` and `turn_z` turn a prim from its authored attitude, in
+//! radians about its own x, then y, then z axis.
+//!
+//! Every write is also recorded with its tick in [`DrivenSceneProperties`], from
+//! which the window draws the property; see [`presentation`].
+
+pub mod presentation;
+
+pub use presentation::{
+    ArrivingSceneProperties, DrivenSceneProperties, ScenePropertyPresentationPlugin,
+};
 
 use bevy::light::{PointLight, SpotLight};
 use bevy::prelude::*;
@@ -32,7 +44,7 @@ const LIGHT_PORTS: [&str; 5] = [
 ];
 
 /// The transform ports, in declaration order.
-const TRANSFORM_PORTS: [&str; 6] = lunco_port_core::TRANSFORM_INPUTS;
+const TRANSFORM_PORTS: [&str; 9] = lunco_port_core::TRANSFORM_INPUTS;
 
 #[repr(u64)]
 #[derive(Clone, Copy)]
@@ -48,6 +60,9 @@ enum ScenePropertySlot {
     ScaleX,
     ScaleY,
     ScaleZ,
+    TurnX,
+    TurnY,
+    TurnZ,
 }
 
 impl ScenePropertySlot {
@@ -67,7 +82,10 @@ impl ScenePropertySlot {
             | Self::TranslationZ
             | Self::ScaleX
             | Self::ScaleY
-            | Self::ScaleZ => world.get::<Transform>(entity).is_some(),
+            | Self::ScaleZ
+            | Self::TurnX
+            | Self::TurnY
+            | Self::TurnZ => world.get::<Transform>(entity).is_some(),
         }
     }
 
@@ -84,6 +102,9 @@ impl ScenePropertySlot {
             "scale_x" => Self::ScaleX,
             "scale_y" => Self::ScaleY,
             "scale_z" => Self::ScaleZ,
+            "turn_x" => Self::TurnX,
+            "turn_y" => Self::TurnY,
+            "turn_z" => Self::TurnZ,
             _ => return None,
         })
     }
@@ -101,8 +122,21 @@ impl ScenePropertySlot {
             8 => Self::ScaleX,
             9 => Self::ScaleY,
             10 => Self::ScaleZ,
+            11 => Self::TurnX,
+            12 => Self::TurnY,
+            13 => Self::TurnZ,
             _ => return None,
         })
+    }
+
+    /// The axis of a turn: 0, 1 or 2.
+    fn turn_axis(self) -> Option<usize> {
+        match self {
+            Self::TurnX => Some(0),
+            Self::TurnY => Some(1),
+            Self::TurnZ => Some(2),
+            _ => None,
+        }
     }
 }
 
@@ -136,12 +170,22 @@ fn read_transform_slot(world: &World, entity: Entity, slot: ScenePropertySlot) -
     })
 }
 
-fn read_value_slot(world: &World, entity: Entity, slot: ScenePropertySlot) -> Option<f32> {
-    read_light_slot(world, entity, slot).or_else(|| read_transform_slot(world, entity, slot))
+fn read_value_slot(world: &World, entity: Entity, slot: ScenePropertySlot) -> Option<f64> {
+    if let Some(axis) = slot.turn_axis() {
+        world.get::<Transform>(entity)?;
+        return Some(
+            world
+                .get::<DrivenSceneProperties>(entity)
+                .map_or(0.0, |driven| driven.turned(axis)),
+        );
+    }
+    read_light_slot(world, entity, slot)
+        .or_else(|| read_transform_slot(world, entity, slot))
+        .map(f64::from)
 }
 
 fn read_input(world: &World, entity: Entity, name: &str) -> Option<f64> {
-    read_value_slot(world, entity, ScenePropertySlot::from_name(name)?).map(f64::from)
+    read_value_slot(world, entity, ScenePropertySlot::from_name(name)?)
 }
 
 fn resolve_input_slot(world: &World, entity: Entity, name: &str) -> Option<u64> {
@@ -224,6 +268,10 @@ fn write_scene_property_slot(world: &mut World, entity: Entity, slot: u64, value
 }
 
 fn write_scene_property(world: &mut World, entity: Entity, slot: ScenePropertySlot, value: f64) {
+    if let Some(axis) = slot.turn_axis() {
+        presentation::turn(world, entity, axis, value);
+        return;
+    }
     // USD scene-property ports target Bevy's native `f32` Transform and light
     // components. Their metadata bounds writes to the finite `f32` range before
     // this explicit storage-boundary conversion.
@@ -244,11 +292,15 @@ fn write_scene_property(world: &mut World, entity: Entity, slot: ScenePropertySl
         | ScenePropertySlot::ScaleX
         | ScenePropertySlot::ScaleY
         | ScenePropertySlot::ScaleZ => write_transform_slot(world, entity, slot, scene_value_f32),
+        ScenePropertySlot::TurnX | ScenePropertySlot::TurnY | ScenePropertySlot::TurnZ => {
+            unreachable!("a turn is written above")
+        }
     };
     assert!(
         applied,
         "prepared scene-property slot must commit successfully"
     );
+    presentation::record(world, entity, slot as usize, scene_value_f32);
 }
 
 fn transform_translation_frame(
@@ -307,6 +359,12 @@ fn scene_property_metadata(
         ),
         ScenePropertySlot::ScaleX | ScenePropertySlot::ScaleY | ScenePropertySlot::ScaleZ => (
             Some(EngineUnit::Dimensionless.reference()),
+            Some(-float_max),
+            Some(float_max),
+            None,
+        ),
+        ScenePropertySlot::TurnX | ScenePropertySlot::TurnY | ScenePropertySlot::TurnZ => (
+            Some(EngineUnit::Radian.reference()),
             Some(-float_max),
             Some(float_max),
             None,
@@ -398,7 +456,7 @@ pub(crate) const SCENE_PROPERTY_BACKEND: PortBackend = PortBackend {
 
     read_slot: None,
     read_input_slot: Some(|world, entity, slot| {
-        read_value_slot(world, entity, ScenePropertySlot::from_slot(slot)?).map(f64::from)
+        read_value_slot(world, entity, ScenePropertySlot::from_slot(slot)?)
     }),
     write_slot: Some(write_scene_property_slot),
 };
@@ -593,6 +651,35 @@ mod tests {
             reg.read_input_port(app.world(), e, "light_intensity"),
             Some(500_000.0)
         );
+    }
+
+    /// A turn is about the part's own axes from its authored attitude, and a
+    /// new attitude from another owner is the one it turns from.
+    #[test]
+    fn a_port_turns_a_part_from_its_authored_attitude() {
+        let mut app = app();
+        let authored = Quat::from_rotation_y(std::f32::consts::PI);
+        let e = app
+            .world_mut()
+            .spawn(Transform::from_rotation(authored))
+            .id();
+        let reg = app.world().resource::<PortRegistry>().clone();
+        let rotation = |app: &App| app.world().get::<Transform>(e).unwrap().rotation;
+        assert_eq!(reg.read_input_port(app.world(), e, "turn_z"), Some(0.0));
+
+        for angle in [0.3, -0.2, 0.3] {
+            reg.write_port(app.world_mut(), e, "turn_z", angle).unwrap();
+            assert_eq!(reg.read_input_port(app.world(), e, "turn_z"), Some(angle));
+            let expected = authored * Quat::from_rotation_z(angle as f32);
+            assert!(rotation(&app).angle_between(expected) < 1.0e-3);
+        }
+        reg.write_port(app.world_mut(), e, "turn_x", 0.5).unwrap();
+        let both = Quat::from_rotation_x(0.5) * Quat::from_rotation_z(0.3);
+        assert!(rotation(&app).angle_between(authored * both) < 1.0e-3);
+
+        app.world_mut().get_mut::<Transform>(e).unwrap().rotation = Quat::IDENTITY;
+        reg.write_port(app.world_mut(), e, "turn_x", 0.0).unwrap();
+        assert!(rotation(&app).angle_between(Quat::from_rotation_z(0.3)) < 1.0e-3);
     }
 
     /// A scene property must never resolve as a connection SOURCE — that is what

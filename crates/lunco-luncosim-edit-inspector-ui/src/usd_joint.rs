@@ -393,7 +393,7 @@ fn preview_body_path(targets: &[String]) -> Option<&str> {
 fn preview_body_transform(
     path: &str,
     session: &UsdPreviewSession,
-    q_prims: &Query<(Entity, &UsdPrimPath, &GlobalTransform)>,
+    prims: &lunco_usd_bevy_scene::prim_index::UsdPrimIndex,
     q_globals: &Query<&GlobalTransform>,
     q_parents: &Query<&ChildOf>,
 ) -> Option<GlobalTransform> {
@@ -402,14 +402,14 @@ fn preview_body_transform(
     }
 
     let stage = session.stage_handle()?.id();
-    q_prims
+    prims
+        .in_stage(stage, path)
         .iter()
-        .find(|(entity, prim, _)| {
-            prim.stage_handle.id() == stage
-                && prim.path == path
-                && lunco_usd_bevy_scene::is_preview_entity(*entity, session.scene_root(), q_parents)
+        .filter(|entity| {
+            lunco_usd_bevy_scene::is_preview_entity(**entity, session.scene_root(), q_parents)
         })
-        .map(|(_, _, transform)| *transform)
+        .find_map(|entity| q_globals.get(*entity).ok())
+        .copied()
 }
 
 fn preview_joint_frame(
@@ -491,7 +491,7 @@ pub(crate) fn draw_usd_joint_preview_viz(
     mut gizmos: Gizmos<UsdJointPreviewGizmoConfigGroup>,
     viewport: Option<Res<UsdViewportState>>,
     views: Option<Res<UsdJointView>>,
-    q_prims: Query<(Entity, &UsdPrimPath, &GlobalTransform)>,
+    prims: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
     q_globals: Query<&GlobalTransform>,
     q_parents: Query<&ChildOf>,
 ) {
@@ -512,9 +512,9 @@ pub(crate) fn draw_usd_joint_preview_viz(
     }
 
     let body0 = preview_body_path(&view.body0)
-        .and_then(|path| preview_body_transform(path, session, &q_prims, &q_globals, &q_parents));
+        .and_then(|path| preview_body_transform(path, session, &prims, &q_globals, &q_parents));
     let body1 = preview_body_path(&view.body1)
-        .and_then(|path| preview_body_transform(path, session, &q_prims, &q_globals, &q_parents));
+        .and_then(|path| preview_body_transform(path, session, &prims, &q_globals, &q_parents));
     let frame0 = body0
         .as_ref()
         .and_then(|body| preview_joint_frame(view.local_pos0, view.local_rot0, body));

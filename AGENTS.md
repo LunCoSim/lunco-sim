@@ -88,6 +88,14 @@ State which layer owns each model when you hand off a task.
 - **Clean cutover.** A replacement deletes the old code, callers, tests, docs and
   comments in the same change. No shim, alias, compatibility branch or test of the
   old behavior. Fix the root cause.
+- **Look an entity up in an index; never search for it.** `GlobalEntityId` and
+  `UsdPrimPath` keep `lunco_core::GlobalEntityIndex` and `UsdPrimIndex` through
+  their own component hooks, in every World, and nothing else can write to them.
+  Take the entity from the index, then read the rest with `query.get(entity)`;
+  walk one stage with `UsdPrimIndex::stage_prims`. Do not keep a private id or
+  path map, iterate an identity query to find a match, or call
+  `World::iter_entities`. A new identity component gets its index the same way.
+  `scripts/check_entity_indexes.sh` enforces it.
 
 ## 4. USD and assets
 
@@ -96,8 +104,9 @@ State which layer owns each model when you hand off a task.
   `ApplyUsdOp`/`ApplyUsdOps`, `SaveDocument`, then read the result back. If an
   edit cannot be expressed, add the smallest typed operation at the USD layer.
   A Twin may generate whole layers from parameters when the generator is their only
-  source and saves them through `ReplaceSource` and `SaveDocument`; the Twin's
-  `AGENTS.md` names those files.
+  source. It saves them through `ReplaceSource` and `SaveDocument`, or without a
+  simulation through `write_text` of `luncosim run`, which checks each layer. The
+  Twin's `AGENTS.md` names those files.
 - **Live interaction is not authoring.** Use ports, `TransformEntity` with
   `Interactive` intent, `SetColliderEnabled` and `SetSceneView`. Do not touch a
   layer or advance the document for motion, switches or visibility.

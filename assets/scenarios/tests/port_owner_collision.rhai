@@ -93,6 +93,20 @@ fn on_tick(me, ctx) {
             .filter(|port| port.name == "mass").map(|port| port.value);
         failures.push(t_true(masses == [10.0],
             "a rigid body with a shape must list one `mass`, its own 10 kg, got " + masses.to_string()));
+        let part = query("QueryPhysicsState", #{ id: clean, fields: ["mass_kg", "wheel_contacts"] });
+        failures.push(t_true(part.len() == 2 && part.mass_kg == 10.0 && part.wheel_contacts == [],
+            "QueryPhysicsState must answer with the named fields only, got " + part));
+        failures.push(t_true(query("QueryPhysicsState", #{ id: clean, fields: ["no_such_field"] }).ok == false,
+            "QueryPhysicsState must refuse a field it does not have"));
+        let read = port_map(clean, ["mass", "velocity_x"]);
+        failures.push(t_true(read.len() == 2 && read.mass == 10.0 && read.velocity_x == port(clean, "velocity_x"),
+            "port_map must read each name as port does, got " + read));
+        failures.push(t_true(port_map(clean, ["mass", "no_such_port"]).is_empty(),
+            "port_map must be empty when one name is no port"));
+        failures.push(t_true(port_map((), ["mass"]).is_empty() && port_map(-1, ["mass"]).is_empty(),
+            "port_map must be empty without an entity"));
+        failures.push(t_true(port_map(me, ["mass"]).is_empty(),
+            "port_map must be empty for an entity this scenario does not declare"));
         failures.push(t_true(collisions.len() == 1,
             "expected one port-owner-collision finding, got " + collisions.len()));
         failures.push(t_true(report.ok == false && to_int(report.errors) > 0,

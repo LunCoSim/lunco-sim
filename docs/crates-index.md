@@ -44,7 +44,7 @@ responsibility or adds, renames or removes a crate.
 
 | Crate | Responsibility |
 | :--- | :--- |
-| **`lunco-core`** | Stable ECS contracts: identity and provenance, markers, `RuntimeCycleSet` labels, `BuildIdentity`, runtime faults, `ComponentChanges` (one change signal for all readers of an immutable component), and scene teardown (`AppSceneExt::init_scene_resource`, `SceneResource`, `SceneOwned`, `run_scene_teardown_with_entities`). No BigSpace, celestial, port or pacing semantics. |
+| **`lunco-core`** | Stable ECS contracts: identity and provenance, `GlobalEntityIndex` (which entity holds each `GlobalEntityId`), markers, `RuntimeCycleSet` labels, `BuildIdentity`, runtime faults, `ComponentChanges` (one change signal for all readers of an immutable component), and scene teardown (`AppSceneExt::init_scene_resource`, `SceneResource`, `SceneOwned`, `run_scene_teardown_with_entities`). No BigSpace, celestial, port or pacing semantics. |
 | **`lunco-core-runtime`** | The Bevy mechanisms behind those contracts: `SimTick`, `TickClock`, `SimulationCompletions`, `PresentationSettle`, the `work_signal` wake-up, `AsyncWorkAdmission`, pacing and barriers, subsystem toggles, and `EngineHealthPlugin`. |
 | **`lunco-runtime-context`** | Owner, cycle, route, clock and phase values shared by the ECS cycle labels and the hook ABI. No Bevy ECS. |
 | **`lunco-command-contracts`** | Pure mutation, session, `Ack` and rejection envelopes. `Ack.data` is a `HookValue`. No ECS. |
@@ -151,12 +151,12 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-usd-geometry`** | Curve and NURBS evaluation, trimmed tessellation, curve sweeps. No stage reader. |
 | **`lunco-usd-bevy-stage`** | Composed-stage reading: `UsdRead`, `StageView`, `UsdStageAsset`, canonical stages, projection plans, materials, transforms, units. No systems. |
 | **`lunco-usd-bevy-core`** | Runtime projection mechanisms: authored animation, live edits, mounts, point instancers, executable programs. |
-| **`lunco-usd-bevy-scene`** | The ECS contract between projections: `UsdPrimPath`, `UsdPrimIndex`, `UsdSceneProjected`, change batches, `RuntimeVisibilityOverride`, `FailedSceneLoad`, primitive and mesh readers, `collision` envelopes. |
+| **`lunco-usd-bevy-scene`** | The ECS contract between projections: `UsdPrimPath`, `UsdPrimIndex` (which entities project each prim path), `UsdSceneProjected`, change batches, `RuntimeVisibilityOverride`, `FailedSceneLoad`, primitive and mesh readers, `collision` envelopes. |
 | **`lunco-usd-bevy-twin`** | Which document backs which `twin://` stage: `DocBackedTwinScenes`, source leases, `TwinProjectionWake`. |
 | **`lunco-usd-bevy-runtime-core`** | Scene admission, loading and live projection: `ResetSceneRuntime`, `RestartScene`, `OpenTwinScene` start values, `UsdStageReplayPlugin` for a World without the document. |
 | **`lunco-usd-bevy-runtime-persistence`** | Opt-in save and restore of a Twin's runtime layer. |
 | **`lunco-usd-bevy-authored-runtime`** | Attaches authored control surfaces and `LunCoProgramAPI` children. Does nothing in a World without its plugin, such as the window World. |
-| **`lunco-usd-bevy-scene-ports`** | Lights and transforms as input ports. |
+| **`lunco-usd-bevy-scene-ports`** | Lights and transforms as input ports, and their drawing in a presentation World (`ScenePropertyPresentationPlugin`). |
 | **`lunco-usd-bevy-runtime`** | The plugin bundle of a full application. Features `simulation` (default) and `cosim`. |
 | **`lunco-usd-bevy`** | Projects hierarchy, transforms and material intent (`UsdProjectionPlugin`); `UsdVisualPlugin` adds meshes. |
 | **`lunco-usd-bevy-mesh`** | Meshes for USD primitives, `UsdGeomMesh`, curves and NURBS patches. Meshes without vertices are reported once by prim path and kept from the renderer. |
@@ -324,6 +324,7 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-luncosim-ui`** | — | The GUI application: window, menus, editor composition, offscreen recording, desktop integration, Windows console. |
 | **`lunco-scene-runner`** | — | `luncosim test`: runs authored scenes at a fixed step and returns their verdict. |
 | **`lunco-rhai-repl`** | — | `luncosim rhai`: sends code to a running simulator. |
+| **`lunco-rhai-run`** | — | `luncosim run`: evaluates one Rhai tool without an app, with files below its Twin's folder and native USD meshes and numbers. |
 | **`lunco-updater`** | — | Velopack updates, behind the `updates` feature. |
 | **`gen-command-docs`** | `gen-command-docs` | In `tools/`. Generates [commands-reference.md](commands-reference.md) from a runtime schema. |
 

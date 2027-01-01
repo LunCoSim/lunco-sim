@@ -129,6 +129,15 @@ rejected with the missing bodies' names otherwise. The joints follow the bodies:
 they leave the solver when the bodies do and return with them. A static body that
 a joint is anchored to keeps its own state.
 
+`SetSceneParticipation` is also the way to put a rigid body anywhere. It takes out
+the bodies with `active: false`, writes the poses, and then lets in the bodies with
+`active: true`. A body that is out of physics has no contacts, joints or islands, so
+its pose has no distance limit, and it comes back at rest. Give the pose together with
+`active: false`, or later together with `active: true`. The world bounds still apply.
+A body that stays in physics moves at most 500 m in one command, like `MoveEntity`.
+A static body (`physics:rigidBodyEnabled = false`) can be posed too. It stays static:
+`active: true` does not make it a moving body.
+
 Opening a physical door is a runtime action.
 Read its authored initial state, limits, travel, or hinge configuration from
 USD; keep the current open/closed state in the scenario or actuator owner.
@@ -455,9 +464,11 @@ Invalid source ids reject rather than selecting another mount.
 
 Complete pose transitions use the same native validation and storage mechanism
 as interactive `TransformEntity`. A compound `SetSceneParticipation` can include
-independent pose targets, colliders, bodies, and views; duplicate or
-ancestor/descendant pose targets are rejected because their active-frame
-destinations would otherwise depend on application order. Validate all
+pose targets, colliders, bodies, and views. Poses are applied from the top of the
+hierarchy down, whatever their order in the list, so a part below another target
+lands on the new pose of that target. A pose with `local: true` is relative to the
+parent as it is after the command. Duplicate targets are rejected, and so is a rigid
+body below a moved rigid body: the upper one carries the lower one. Validate all
 destinations before any owner changes. For authored policy, `world_pose(id)`
 returns position and rotation from one authoritative active-frame sample.
 
@@ -528,12 +539,11 @@ wheel/terrain remains stable across landing. The terrain shader paints the
 footprint on its own fragments, so width edges and the centreline follow LOD,
 geomorph and elevation without height-fitting vertices or per-history terrain
 samples. Non-DEM static supports use solved contact-plane triangle strips,
-split into meshes of 256 contact points; each chunk begins at the previous
-chunk's last point. Point ids are contiguous per lane and never reused, and
-only the newest point moves in place, so a chunk is identified by its width,
-first and last ids and its newest point. Recorded chunks are compared in
-constant time and never rebuilt: per-update ribbon work is one chunk whatever
-the retained history. Terrain tracks never acquire an independent mesh. Neither product edits USD,
+split into meshes of 256 recorded contact points; each chunk begins at the
+previous chunk's last point. Point ids are contiguous per lane and a recorded
+point never changes, so a chunk is rebuilt only when a point is recorded in it.
+One rectangle mesh that all wheels share covers the stretch from the last
+recorded point to the wheel: a rolling wheel changes a pose and no mesh. Terrain tracks never acquire an independent mesh. Neither product edits USD,
 alters physics, or models terrain deformation.
 
 The annotation owner indexes exact retained segments in a fixed DEM-local grid.
@@ -706,8 +716,8 @@ A shader is WESL. A part of it can come from a Modelica model, which Rumoca turn
 `Inputs`, a struct `Outputs` and `fn evaluate(inputs: Inputs) -> Outputs`.
 
 The model holds equations between Real scalars: no state, event, clock, table or implicit equation. It is refused by
-name otherwise. The generated function works out every branch and is as fast as the same formula written
-by hand; the speed comes from where it is called, which is why `smoke.wesl` calls it for its grid.
+name otherwise. The generated function works out every branch. It has not been timed against the same
+formula written by hand; what keeps it cheap is where it is called, which is why `smoke.wesl` calls it for its grid.
 `LunCo.Effects.latticeNoise` is a noise whose random values are whole numbers below 2^24, so each graphics card
 finds the same ones in single precision.
 

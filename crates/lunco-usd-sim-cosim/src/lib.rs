@@ -116,7 +116,6 @@ struct UsdTelemetryProjectionIndex {
         ),
         (Entity, String),
     >,
-    entities_by_path: HashMap<(bevy::asset::AssetId<UsdStageAsset>, String), Entity>,
     generated_entities_by_path: HashMap<(bevy::asset::AssetId<UsdStageAsset>, String), Entity>,
     diagnostics: HashMap<(bevy::asset::AssetId<UsdStageAsset>, String), RuntimeDiagnostic>,
     processed_entities: HashSet<Entity>,
@@ -133,7 +132,6 @@ impl Default for UsdTelemetryProjectionIndex {
     fn default() -> Self {
         Self {
             generated_outputs: HashMap::new(),
-            entities_by_path: HashMap::new(),
             generated_entities_by_path: HashMap::new(),
             diagnostics: HashMap::new(),
             processed_entities: HashSet::new(),
@@ -233,7 +231,6 @@ fn telemetry_projection_needed(
 
 fn reset_usd_telemetry_projection_index(mut index: ResMut<UsdTelemetryProjectionIndex>) {
     index.generated_outputs.clear();
-    index.entities_by_path.clear();
     index.generated_entities_by_path.clear();
     index.diagnostics.clear();
     index.processed_entities.clear();
@@ -1256,7 +1253,7 @@ fn read_authored_telemetry_real(
 /// the signal registry.
 fn project_usd_telemetry(
     mut commands: Commands,
-    entity_query: Query<(Entity, &UsdPrimPath, Option<&GeneratedModelicaSource>)>,
+    prims: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
     generated_query: Query<(
         Entity,
         &UsdPrimPath,
@@ -1301,16 +1298,12 @@ fn project_usd_telemetry(
     if index.dirty {
         index.diagnostics.clear();
         index.generated_outputs.clear();
-        index.entities_by_path.clear();
         index.generated_entities_by_path.clear();
-        for (entity, prim_path, generated) in &entity_query {
-            let key = (prim_path.stage_handle.id(), prim_path.path.clone());
-            index.entities_by_path.entry(key.clone()).or_insert(entity);
-            if generated.is_some() {
-                index.generated_entities_by_path.insert(key, entity);
-            }
-        }
         for (wrapper, prim_path, generated, layout, provenance, gid, is_root) in &generated_query {
+            index.generated_entities_by_path.insert(
+                (prim_path.stage_handle.id(), prim_path.path.clone()),
+                wrapper,
+            );
             let Some(layout) = layout else {
                 continue;
             };
@@ -1459,7 +1452,7 @@ fn project_usd_telemetry(
                 .generated_entities_by_path
                 .get(&target_key)
                 .copied()
-                .or_else(|| index.entities_by_path.get(&target_key).copied())
+                .or_else(|| prims.in_stage(id, &target_path).first().copied())
             else {
                 index.diagnostics.insert(
                     (id, path.as_str().to_owned()),

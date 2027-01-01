@@ -1161,7 +1161,10 @@ const RECEIPT_POLL: std::time::Duration = std::time::Duration::from_millis(1);
 
 /// Install the headless runner of a browser thread. Receipts, fetches and
 /// sockets reach the thread through its event loop, so the runner is a future
-/// that serves the events between two updates.
+/// that serves the events between two updates. There it also runs the cycles
+/// that are still due, as `service_admitted_simulation` does within the update
+/// of a native host: until nothing is pending or the service deadline of the
+/// update. A due cycle therefore does not cost an application update.
 #[cfg(target_arch = "wasm32")]
 fn install_dynamic_headless_runner(app: &mut App) {
     app.set_runner(|mut app| {
@@ -1186,12 +1189,23 @@ fn install_dynamic_headless_runner(app: &mut App) {
                     return;
                 }
                 let next = started + pacing.cadence(app.world_mut());
+                let service_end =
+                    lunco_time::fixed_service_deadline(app.world()).unwrap_or(started);
                 loop {
-                    let deadline = lunco_time::next_fixed_deadline(app.world(), next);
                     let held = app
                         .world()
                         .get_resource::<lunco_core_runtime::SimulationBarrier>()
                         .is_some_and(|barrier| barrier.held);
+                    let due = Instant::now() < service_end
+                        && lunco_time::can_service_pending_simulation(app.world());
+                    if due && !held && run_due_cycles(app.world_mut(), service_end) {
+                        continue;
+                    }
+                    let deadline = if due && awaits_participant(app.world()) {
+                        service_end
+                    } else {
+                        lunco_time::next_fixed_deadline(app.world(), next)
+                    };
                     let turn = if held {
                         deadline.min(Instant::now() + RECEIPT_POLL)
                     } else {
@@ -1209,12 +1223,31 @@ fn install_dynamic_headless_runner(app: &mut App) {
     });
 }
 
+/// Whether the next cycle waits for the receipt of a co-simulated model.
+fn awaits_participant(world: &World) -> bool {
+    world
+        .get_resource::<lunco_core_runtime::SimulationBarrier>()
+        .is_some_and(|barrier| barrier.held && barrier.active_participants > 0)
+}
+
+/// Run the admitted cycles until one awaits a model, none is due, or
+/// `deadline`. False when something other than a participant kept every cycle
+/// from running, so the host must not ask again in this update.
+fn run_due_cycles(world: &mut World, deadline: bevy::platform::time::Instant) -> bool {
+    let tick = world.resource::<lunco_core_runtime::SimTick>().0;
+    lunco_time::service_pending_simulation(world, || {
+        bevy::platform::time::Instant::now() < deadline
+    });
+    world.resource::<lunco_core_runtime::SimTick>().0 != tick || awaits_participant(world)
+}
+
 /// This host has no interactive frame to keep: its update may wait, within
 /// the service slice, for the receipt of a co-simulated model.
 ///
 /// Set by the native hosts without a window of their own: the headless host,
 /// which is also the simulation thread of a windowed run, and the offscreen
-/// recorder. A browser thread gets receipts between its updates only. A World
+/// recorder. A browser thread cannot wait within an update; its runner serves
+/// receipts and due cycles between two updates. A World
 /// that draws an interactive window does not set it; its main thread services
 /// ready work only.
 #[cfg(not(target_arch = "wasm32"))]
@@ -1241,11 +1274,6 @@ fn service_admitted_simulation(world: &mut World) {
     let Some(deadline) = lunco_time::fixed_service_deadline(world) else {
         return;
     };
-    let awaits_participant = |world: &World| {
-        world
-            .get_resource::<lunco_core_runtime::SimulationBarrier>()
-            .is_some_and(|barrier| barrier.held && barrier.active_participants > 0)
-    };
     while std::time::Instant::now() < deadline {
         if awaits_participant(world) {
             world
@@ -1258,10 +1286,7 @@ fn service_admitted_simulation(world: &mut World) {
         if !lunco_time::can_service_pending_simulation(world) {
             return;
         }
-        let tick = world.resource::<lunco_core_runtime::SimTick>().0;
-        lunco_time::service_pending_simulation(world, || std::time::Instant::now() < deadline);
-        if world.resource::<lunco_core_runtime::SimTick>().0 == tick && !awaits_participant(world) {
-            // Something other than a participant keeps the cycle from running.
+        if !run_due_cycles(world, deadline) {
             return;
         }
     }

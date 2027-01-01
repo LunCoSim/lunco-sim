@@ -1,7 +1,10 @@
 //! Pure-client adapter: WebTransport connect + outbox→server / server→inbox
 //! ferry. Compiles for native and wasm.
 
+use bevy::platform::time::Instant;
 use bevy::prelude::*;
+use bevy::time::Real;
+use lightyear::link::LinkReceiver;
 use lightyear::netcode::NetcodeClient;
 use lightyear::netcode::client_plugin::NetcodeConfig;
 // `Authentication` comes from `lightyear::prelude::*` (glob-imported below).
@@ -11,7 +14,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 
 use lunco_command_contracts::{SessionId, SyncChannel};
 use lunco_core_session::{
-    ClientConnection, LocalSession, NetStatus, NetworkRole,
+    ClientConnection, LocalSession, NetStatus, NetworkRole, ReplicatedScene,
     commands::{DismissConnectLink, JoinServer, LeaveServer},
 };
 
@@ -57,6 +60,16 @@ pub(crate) fn register_client_systems(app: &mut App) {
             // clearing arm of `client_send_outbox` still runs then.
             .run_if(lunco_networking_sync::wire_is_live),
     );
+    // A recording holds `Time<Real>`, and netcode counts its keep-alives and
+    // timeouts in it. The connection keeps the computer's time.
+    app.add_systems(
+        First,
+        await_host_scene_in_recordings.before(lunco_time::RecordingClockSet),
+    )
+    .add_systems(
+        PreUpdate,
+        keep_connection_on_computer_time.after(ConnectionSystems::Receive),
+    );
     app.init_resource::<HeldExit>()
         .add_systems(Last, close_connection_before_exit);
     register_all_commands(app);
@@ -85,6 +98,57 @@ pub(crate) fn register_client_systems(app: &mut App) {
             )),
         ),
     );
+}
+
+/// Tell the recording clock whether the scene of the host is still to come. A
+/// take that is armed before the client is let in would otherwise stop the
+/// clock that the connection is made with. A client whose connection failed
+/// keeps its role, so it also waits for its next attempt.
+fn await_host_scene_in_recordings(
+    clock: Option<ResMut<lunco_time::RecordingClock>>,
+    role: Res<NetworkRole>,
+    scene: Res<ReplicatedScene>,
+) {
+    if let Some(mut clock) = clock {
+        clock.await_host_scene(*role == NetworkRole::Client && scene.0.is_none());
+    }
+}
+
+/// The most of one update that netcode is told about. It has read the packets
+/// of a slow update before it learns how long the update took, so a long one
+/// must not count as silence of the host.
+const MAX_UPDATE_IN_NETCODE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Give netcode the time that a held recording clock kept from it. It runs
+/// after lightyear's own update, which has read the received packets: those
+/// left in the link are decrypted, so this update gets no packets.
+fn keep_connection_on_computer_time(
+    clock: Option<Res<lunco_time::RecordingClock>>,
+    real: Res<Time<Real>>,
+    mut last: Local<Option<Instant>>,
+    mut clients: Query<&mut NetcodeClient, With<Linked>>,
+) {
+    let now = Instant::now();
+    let passed = last
+        .replace(now)
+        .map_or(std::time::Duration::ZERO, |last| now.duration_since(last));
+    if !clock.is_some_and(|clock| clock.held()) {
+        return;
+    }
+    let missing = passed
+        .min(MAX_UPDATE_IN_NETCODE)
+        .saturating_sub(real.delta());
+    if missing.is_zero() {
+        return;
+    }
+    for mut client in &mut clients {
+        if let Err(error) = client
+            .inner
+            .try_update(missing.as_secs_f64(), &mut LinkReceiver::default())
+        {
+            warn!("[net] the connection was not kept up during a recording: {error}");
+        }
+    }
 }
 
 /// Fallback (no IPC wired): scan argv once for a `luncosim:` deep link and stage

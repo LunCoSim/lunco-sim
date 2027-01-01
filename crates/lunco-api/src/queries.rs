@@ -1,9 +1,9 @@
-use crate::registry::ApiEntityRegistry;
 use bevy::prelude::*;
 use lunco_api_core::{
     ApiErrorCode, ApiQueryParameterSchema, ApiQuerySchema, ApiResponse, ApiValue, ApiValueError,
     IntoApiValue, api_value_from_serializable, api_value_from_u64,
 };
+use lunco_core::GlobalEntityIndex;
 use lunco_engineering_values::{Unit, UnitReference, UnitScaleExactness};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -413,7 +413,9 @@ pub(crate) fn parse_port_names(
     parse_selected_names(params, "port_names", query_name)
 }
 
-pub(crate) fn parse_selected_names(
+/// Read the required parameter `field_name`: at least one and at most
+/// `MAX_PORT_READ_NAMES` distinct, non-empty names.
+pub fn parse_selected_names(
     params: &ApiValue,
     field_name: &str,
     query_name: &str,
@@ -592,10 +594,10 @@ impl ApiQueryProvider for ReadPortsProvider {
             ));
         };
         let gid = lunco_core::GlobalEntityId::from_raw(api_id);
-        let Some(entities) = world.get_resource::<ApiEntityRegistry>() else {
+        let Some(entities) = world.get_resource::<GlobalEntityIndex>() else {
             return Err(ApiQueryError::new(
                 ApiErrorCode::InternalError,
-                "ReadPorts: ApiEntityRegistry resource is not present",
+                "ReadPorts: GlobalEntityIndex resource is not present",
             ));
         };
         let Some(entity) = entities.resolve(&gid) else {

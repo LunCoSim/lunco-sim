@@ -344,7 +344,9 @@ rewrites the copied `twin.toml`: this Twin's name, a new uuid, and the
 dashboard) is the starter's own content; the engine lists starter folders for
 **File → New** and never names their files. A starter's `twin.toml` must
 declare `[verification]` cases that pass under `luncosim test-twin`, including
-a negative case. `assets/starters/tank/` is the shipped starter.
+a negative case. Two starters ship in `assets/starters/`: `tank` is an
+application with a model and a dashboard, and `generated` writes its scenes with
+[a Rhai tool](../scripting-guide.md#p-command-line-tools).
 
 #### Sharing a Twin
 
@@ -644,7 +646,9 @@ The target design, in which a Twin also owns named scenarios and archived runs, 
 - Session state is loaded only after a Twin becomes active. A corrupt file is kept as
   `workspace.json.bad` and defaults are used. Isolated test runs read and write none.
 - `.lunco/data.sqlite` holds what a Twin's programs save with `SaveTwinData`: named
-  documents, each written whole or not at all. When the file is first made it takes
+  documents, each written whole or not at all. A `()` in a map comes back
+  as `()`. In a list its place would be lost, so the document is refused with the name
+  of the key. When the file is first made it takes
   over the `.lunco/data/<name>.json` files of earlier versions and leaves them. A file
   of a newer LunCoSim is refused, not changed. A browser keeps the documents in its
   local storage.

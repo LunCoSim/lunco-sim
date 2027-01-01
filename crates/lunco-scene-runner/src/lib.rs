@@ -1333,6 +1333,113 @@ struct ExpectedFaults(std::collections::BTreeSet<String>);
 #[derive(Resource, Default)]
 struct ExpectedRuntimeFaults(std::collections::BTreeSet<String>);
 
+/// Most distinct program faults one run lists; the rest are only counted.
+const MAX_SCRIPT_FAULTS: usize = 32;
+
+/// Programs of the scene that did not compile or ended with an error. A document
+/// keeps only its newest diagnostics, so the run collects them as they happen.
+#[derive(Resource, Default)]
+struct ScriptFaults {
+    faults: Vec<String>,
+    omitted: usize,
+}
+
+/// Texts of the program faults a negative scene explicitly asserts.
+#[derive(Resource, Default)]
+struct ExpectedScriptFaults(std::collections::BTreeSet<String>);
+
+impl ScriptFaults {
+    fn record(&mut self, fault: String) {
+        if self.faults.contains(&fault) {
+            return;
+        }
+        if self.faults.len() == MAX_SCRIPT_FAULTS {
+            self.omitted += 1;
+        } else {
+            self.faults.push(fault);
+        }
+    }
+
+    /// What a passing verdict has to answer for: every fault that no declared
+    /// text names, and every declared text that no fault has.
+    fn problems(&self, expected: &ExpectedScriptFaults) -> Vec<String> {
+        let mut problems: Vec<String> = self
+            .faults
+            .iter()
+            .filter(|fault| !expected.0.iter().any(|text| fault.contains(text)))
+            .map(|fault| format!("program fault: {fault}"))
+            .collect();
+        if self.omitted > 0 {
+            problems.push(format!("{} more program faults", self.omitted));
+        }
+        problems.extend(
+            expected
+                .0
+                .iter()
+                .filter(|text| !self.faults.iter().any(|fault| fault.contains(*text)))
+                .map(|text| {
+                    format!(
+                        "the scenario declared expect_script_fault(\"{text}\") but no program failed with it"
+                    )
+                }),
+        );
+        problems
+    }
+}
+
+fn capture_script_fault(
+    trigger: On<lunco_scripting::scenario::ScenarioFaulted>,
+    mut faults: ResMut<ScriptFaults>,
+) {
+    faults.record(trigger.event().to_string());
+}
+
+/// `expect_script_fault(text)` in rhai lands here.
+fn catch_expected_script_fault(
+    trigger: On<lunco_telemetry_core::StampedTelemetryEvent>,
+    mut expected: ResMut<ExpectedScriptFaults>,
+) {
+    let evt = trigger.event();
+    if evt.name != "EXPECT_SCRIPT_FAULT" {
+        return;
+    }
+    let TelemetryValue::String(text) = &evt.data else {
+        return;
+    };
+    expected.0.insert(text.clone());
+}
+
+fn script_fault_problems(world: &World) -> Vec<String> {
+    world
+        .resource::<ScriptFaults>()
+        .problems(world.resource::<ExpectedScriptFaults>())
+}
+
+/// Fail a run that would otherwise pass while one of its programs is dead, or
+/// while a declared program fault never came.
+fn finish_script_faults(app: &App, cli: &Cli, context: &str) -> Option<u8> {
+    let problems = script_fault_problems(app.world());
+    if problems.is_empty() {
+        return None;
+    }
+    println!("luncosim test FAIL  scene={}  {context}", cli.scene);
+    print_details(&problems);
+    Some(finish_scene_test(
+        app,
+        cli,
+        1,
+        SceneTestProcessStatus::RunnerError,
+        Some(problems.join("; ")),
+    ))
+}
+
+fn print_details(details: &[String]) {
+    for detail in details {
+        // `test-twin` repeats only lines with this prefix.
+        println!("  luncosim test detail: {}", detail.replace('\n', " / "));
+    }
+}
+
 #[derive(Clone)]
 enum SceneLoadTerminalOutcome {
     Completed,
@@ -1964,12 +2071,11 @@ fn log_participant_readiness_blockers(world: &mut World) {
         With<lunco_usd_avian_contracts::PendingUsdJoint>,
     >();
     let describe_target = |path: &str| {
-        let found = world.iter_entities().find(|entity| {
-            entity
-                .get::<lunco_usd_bevy_scene::UsdPrimPath>()
-                .is_some_and(|value| value.path == path)
-        });
-        let Some(entity) = found else {
+        let found = world
+            .resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
+            .at_path(path)
+            .min();
+        let Some(entity) = found.map(|entity| world.entity(entity)) else {
             return format!("{path}:<missing>");
         };
         format!(
@@ -2380,6 +2486,10 @@ pub fn run() -> u8 {
     app.add_observer(catch_expected_fault);
     app.init_resource::<ExpectedRuntimeFaults>();
     app.add_observer(catch_expected_runtime_fault);
+    app.init_resource::<ScriptFaults>();
+    app.add_observer(capture_script_fault);
+    app.init_resource::<ExpectedScriptFaults>();
+    app.add_observer(catch_expected_script_fault);
     app.init_resource::<ExpectedSceneLoadFailures>();
     app.add_observer(catch_expected_scene_load_failure);
     app.add_observer(capture_scene_load_completed);
@@ -2902,18 +3012,12 @@ pub fn run() -> u8 {
         if ticks == 10 {
             if let Some(ref target_prim) = cli.select_prim {
                 use lunco_luncosim_edit_ui::selection::{Selected, compute_selection_aabb};
-                use lunco_usd_bevy_scene::UsdPrimPath;
 
-                let target_ent = {
-                    let mut q = app.world_mut().query::<(Entity, &UsdPrimPath)>();
-                    q.iter(app.world()).find_map(|(e, p)| {
-                        if p.path == *target_prim {
-                            Some(e)
-                        } else {
-                            None
-                        }
-                    })
-                };
+                let target_ent = app
+                    .world()
+                    .resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
+                    .at_path(target_prim)
+                    .min();
 
                 if let Some(e) = target_ent {
                     app.world_mut().entity_mut(e).insert(Selected);
@@ -3013,12 +3117,25 @@ pub fn run() -> u8 {
                             && fault.subject == expected.path
                             && fault.detail.contains(&expected.detail_contains)))
         });
+    let context = format!("ticks={ticks}  updates={updates}  sim={sim_seconds:.2}s  {cfg}");
+    let runtime_fault = app
+        .world()
+        .get_resource::<lunco_core::RuntimeFaults>()
+        .and_then(|faults| faults.first.as_ref());
+    let would_pass = match runtime_fault {
+        Some(fault) => declared_scene_fault || expected_runtime.contains(fault.kind),
+        None => matches!(
+            app.world().resource::<Verdict>().result,
+            Some((_, VerificationVerdict::Pass))
+        ),
+    };
+    if would_pass {
+        if let Some(result) = finish_script_faults(&app, &cli, &context) {
+            return result;
+        }
+    }
     if !declared_scene_fault {
-        if let Some(result) = finish_terminal_runtime_fault(
-            &app,
-            &cli,
-            &format!("ticks={ticks}  updates={updates}  sim={sim_seconds:.2}s  {cfg}"),
-        ) {
+        if let Some(result) = finish_terminal_runtime_fault(&app, &cli, &context) {
             return result;
         }
     }
@@ -3297,6 +3414,7 @@ pub fn run() -> u8 {
             if verdict.failure_details_truncated {
                 println!("  luncosim test detail: additional failure details were omitted");
             }
+            print_details(&script_fault_problems(app.world()));
             (1, SceneTestProcessStatus::VerdictProduced, Some(diagnostic))
         }
         None => {
@@ -3309,6 +3427,7 @@ pub fn run() -> u8 {
                 "luncosim test NO-VERDICT  scene={}  ticks={ticks}  updates={updates}  sim={sim_seconds:.2}s  {cfg}  — {why}",
                 cli.scene
             );
+            print_details(&script_fault_problems(app.world()));
             (
                 2,
                 SceneTestProcessStatus::NoVerdict,
@@ -3413,6 +3532,25 @@ mod tests {
     };
     use lunco_telemetry_core::TelemetryValue;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn script_faults_are_matched_with_the_declared_texts_both_ways() {
+        let mut faults = super::ScriptFaults::default();
+        for _ in 0..2 {
+            faults.record("main.rhai:7: action rejected".to_owned());
+        }
+        faults.record("main.rhai:9: unplanned".to_owned());
+        let expected = super::ExpectedScriptFaults(
+            ["action rejected", "never comes"]
+                .map(str::to_owned)
+                .into_iter()
+                .collect(),
+        );
+        let problems = faults.problems(&expected);
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems[0].contains("main.rhai:9: unplanned"));
+        assert!(problems[1].contains("never comes"));
+    }
 
     #[test]
     fn missing_scene_data_is_named_unless_the_run_can_get_it() {

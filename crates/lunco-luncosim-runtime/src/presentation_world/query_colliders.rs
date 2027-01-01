@@ -239,7 +239,7 @@ fn registered(key: ColliderKey) -> Option<GlobalEntityId> {
 
 fn resolve(world: &World, id: &GlobalEntityId) -> Option<Entity> {
     world
-        .resource::<lunco_api::ApiEntityRegistry>()
+        .resource::<lunco_core::GlobalEntityIndex>()
         .resolve(id)
         .filter(|entity| world.get_entity(*entity).is_ok())
 }
@@ -448,7 +448,7 @@ mod tests {
             .insert_resource(end.feed)
             .add_systems(Update, send_query_colliders);
         let mut window = App::new();
-        window.add_plugins(lunco_api::ApiEntityRegistryPlugin);
+        window.init_resource::<lunco_core::GlobalEntityIndex>();
         (simulation, window, link.receiver)
     }
 

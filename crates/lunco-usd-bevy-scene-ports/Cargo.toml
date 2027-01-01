@@ -7,9 +7,12 @@ description = "Bevy scene-property port backend for the USD runtime"
 
 [dependencies]
 bevy = { workspace = true, features = ["bevy_light"] }
+libm = { workspace = true }
 lunco-core = { path = "../lunco-core" }
+lunco-core-runtime = { path = "../lunco-core-runtime" }
 lunco-engineering-values = { path = "../lunco-engineering-values" }
 lunco-port-core = { path = "../lunco-port-core" }
+lunco-time = { path = "../lunco-time" }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]

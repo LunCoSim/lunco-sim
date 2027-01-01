@@ -1,0 +1,195 @@
+#usda 1.0
+(
+    defaultPrim = "StageFlameAndLoads"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "StageFlameAndLoads" (
+    doc = "The sum of loads, the shape of a flame and the attitude thrusters of the library against numbers worked out by hand."
+)
+{
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def Scope "Loads" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Actuation/WrenchSum.mo@
+        custom double inputs:quat_w = 0.7071067811865476
+        custom double inputs:quat_x = 0.0
+        custom double inputs:quat_y = 0.0
+        custom double inputs:quat_z = 0.7071067811865476
+        custom double inputs:body_force_y = 1000.0
+        custom double inputs:world_force_y = 500.0
+        custom double inputs:contact_force_z = 200.0
+        custom double inputs:body_torque_x = 10.0
+        custom double inputs:world_torque_x = 7.0
+        custom double inputs:mass_kg = 100.0
+        custom double outputs:force_x = 0.0
+        custom double outputs:force_y = 0.0
+        custom double outputs:force_z = 0.0
+        custom double outputs:torque_x = 0.0
+        custom double outputs:torque_y = 0.0
+        custom double outputs:torque_z = 0.0
+        custom double outputs:load_factor = 0.0
+    }
+    def Scope "Sea" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Propulsion/ClusterPlume.mo@
+        custom double inputs:engines = 4.0
+        custom double inputs:thrust_n = 9200000.0
+        custom double inputs:thrust_full_n = 9200000.0
+        custom double inputs:ground_m = 20.0
+        custom double outputs:throttle = 0.0
+        custom double outputs:pressure_ratio = 0.0
+        custom double outputs:jet_mach = 0.0
+        custom double outputs:widen = 0.0
+        custom double outputs:radius_m = 0.0
+        custom double outputs:spread_deg = 0.0
+        custom double outputs:cell_m = 0.0
+        custom double outputs:core_m = 0.0
+        custom double outputs:length_m = 0.0
+        custom double outputs:exit_pa = 0.0
+        custom double outputs:exit_k = 0.0
+        custom double outputs:exit_mps = 0.0
+        custom double outputs:fan_power = 0.0
+        custom double outputs:veil_m = 0.0
+        custom double outputs:shock_m = 0.0
+        custom double outputs:barrel_m = 0.0
+        custom double outputs:glow = 0.0
+        custom double outputs:splash_m = 0.0
+        custom double outputs:burn_off = 0.0
+    }
+    def Scope "Space" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Propulsion/ClusterPlume.mo@
+        custom double inputs:engines = 4.0
+        custom double inputs:thrust_n = 10000000.0
+        custom double inputs:thrust_full_n = 10000000.0
+        custom double inputs:air_pressure_pa = 0.0
+        custom double outputs:throttle = 0.0
+        custom double outputs:pressure_ratio = 0.0
+        custom double outputs:jet_mach = 0.0
+        custom double outputs:widen = 0.0
+        custom double outputs:radius_m = 0.0
+        custom double outputs:spread_deg = 0.0
+        custom double outputs:cell_m = 0.0
+        custom double outputs:core_m = 0.0
+        custom double outputs:length_m = 0.0
+        custom double outputs:exit_pa = 0.0
+        custom double outputs:exit_k = 0.0
+        custom double outputs:exit_mps = 0.0
+        custom double outputs:fan_power = 0.0
+        custom double outputs:veil_m = 0.0
+        custom double outputs:shock_m = 0.0
+        custom double outputs:barrel_m = 0.0
+        custom double outputs:glow = 0.0
+        custom double outputs:splash_m = 0.0
+        custom double outputs:burn_off = 0.0
+    }
+    def Scope "Push" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Actuation/AttitudeThrusters.mo@
+        custom double inputs:quat_w = 0.7071067811865476
+        custom double inputs:quat_x = 0.0
+        custom double inputs:quat_y = 0.0
+        custom double inputs:quat_z = 0.7071067811865476
+        custom double inputs:torque_y = 1000.0
+        custom double outputs:up1 = 0.0
+        custom double outputs:up2 = 0.0
+        custom double outputs:up3 = 0.0
+        custom double outputs:up4 = 0.0
+        custom double outputs:low1 = 0.0
+        custom double outputs:low2 = 0.0
+        custom double outputs:low3 = 0.0
+        custom double outputs:low4 = 0.0
+        custom double outputs:roll_plus = 0.0
+        custom double outputs:roll_minus = 0.0
+        custom double outputs:thruster_n = 0.0
+    }
+    def Scope "Touch" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Actuation/AttitudeThrusters.mo@
+        custom double inputs:quat_w = 0.7071067811865476
+        custom double inputs:quat_x = 0.0
+        custom double inputs:quat_y = 0.0
+        custom double inputs:quat_z = 0.7071067811865476
+        custom double inputs:torque_y = 300.0
+        custom double outputs:up1 = 0.0
+        custom double outputs:up2 = 0.0
+        custom double outputs:up3 = 0.0
+        custom double outputs:up4 = 0.0
+        custom double outputs:low1 = 0.0
+        custom double outputs:low2 = 0.0
+        custom double outputs:low3 = 0.0
+        custom double outputs:low4 = 0.0
+        custom double outputs:roll_plus = 0.0
+        custom double outputs:roll_minus = 0.0
+        custom double outputs:thruster_n = 0.0
+    }
+    def Scope "Roll" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Actuation/AttitudeThrusters.mo@
+        custom double inputs:quat_w = 0.7071067811865476
+        custom double inputs:quat_x = 0.0
+        custom double inputs:quat_y = 0.0
+        custom double inputs:quat_z = 0.7071067811865476
+        custom double inputs:torque_x = -250.0
+        custom double outputs:up1 = 0.0
+        custom double outputs:up2 = 0.0
+        custom double outputs:up3 = 0.0
+        custom double outputs:up4 = 0.0
+        custom double outputs:low1 = 0.0
+        custom double outputs:low2 = 0.0
+        custom double outputs:low3 = 0.0
+        custom double outputs:low4 = 0.0
+        custom double outputs:roll_plus = 0.0
+        custom double outputs:roll_minus = 0.0
+        custom double outputs:thruster_n = 0.0
+    }
+    def Scope "Rest" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Actuation/AttitudeThrusters.mo@
+        custom double outputs:up1 = 0.0
+        custom double outputs:up2 = 0.0
+        custom double outputs:up3 = 0.0
+        custom double outputs:up4 = 0.0
+        custom double outputs:low1 = 0.0
+        custom double outputs:low2 = 0.0
+        custom double outputs:low3 = 0.0
+        custom double outputs:low4 = 0.0
+        custom double outputs:roll_plus = 0.0
+        custom double outputs:roll_minus = 0.0
+        custom double outputs:thruster_n = 0.0
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/stage_flame_and_loads.rhai@
+    }
+}

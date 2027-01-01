@@ -395,7 +395,8 @@ fn sysml_report_value(path: &str) -> Dynamic {
         &RhaiBuilder,
         "AnalyzeSysml",
         HookValue::map([("path", HookValue::Str(path.to_owned()))]),
-    );
+    )
+    .unwrap_or_else(|message| sysml_value_error(path, "", &message));
     let issue = sysml_report_issue(&report, "AnalyzeSysml");
     publish_sysml_warning(path, None, issue.as_deref());
     report
@@ -681,7 +682,6 @@ fn sysml_map_issue(report: &Map, operation: &str) -> Option<String> {
     }
 }
 
-#[cfg(feature = "sysml")]
 fn sysml_value_error(path: &str, qualified_name: &str, message: impl Into<String>) -> Dynamic {
     let message = message.into();
     publish_sysml_warning(path, Some(qualified_name), Some(&message));
@@ -1275,6 +1275,11 @@ fn prepare_compiled_program(
     if let Some(id) = asset_id {
         ast.set_source(id);
     }
+    let own_functions = ast
+        .iter_functions()
+        .map(|function| function.name.to_owned())
+        .collect();
+    let self_called = crate::library_clash::self_called(&ast);
     let ast = prelude_ast.merge(&ast);
     let mask = ProgramMask::from_ast(&ast);
     let imports_ast = build_hoisted_ast(engine, source, &ast, asset_id)
@@ -1285,6 +1290,8 @@ fn prepare_compiled_program(
         imports_ast,
         task_ast,
         mask,
+        own_functions,
+        self_called,
     }))
 }
 
@@ -1297,6 +1304,7 @@ fn prepare_rhai_artifact(
     cached_program: Option<Arc<CompiledProgram>>,
     sources: &lunco_assets_runtime::script_source::ScriptSources,
     prepared_modules: &lunco_scripting_rhai_core::module_resolver::PreparedModuleAsts,
+    tools: &lunco_tools::ToolRegistry,
 ) -> PreparedRhaiWorkerResult {
     let (source_revision, snapshot) = sources.snapshot();
     let source_map = snapshot
@@ -1324,6 +1332,7 @@ fn prepare_rhai_artifact(
         Err,
     );
     let prepared_root = asset_id.and_then(|id| prepared_modules.get(id, source));
+    let first_load = cached_program.is_none();
     let program = match cached_program {
         Some(program) => Ok(program),
         None => prepare_compiled_program(engine, prelude_ast, source, asset_id, prepared_root),
@@ -1358,6 +1367,19 @@ fn prepare_rhai_artifact(
             Ok((id, text, ast))
         })
         .collect::<Result<Vec<_>, Diagnostic>>();
+    if let (true, Ok(modules)) = (first_load, &modules) {
+        for clash in crate::library_clash::clashes(
+            asset_id.unwrap_or("a program without a file"),
+            &program.self_called,
+            source,
+            prelude_ast,
+            modules.iter().map(|(id, _, ast)| (id.as_str(), ast)),
+            tools,
+            |text| compile_with_script_consts(engine, text).ok(),
+        ) {
+            warn!("[rhai] {clash}");
+        }
+    }
     PreparedRhaiWorkerResult {
         source_revision,
         dependencies,
@@ -1889,7 +1911,7 @@ fn build_world_engine_base(
                     let value = match dynamic_to_hook_value(&value) {
                         Ok(value) => bridge_core::build_from_value(
                             &RhaiBuilder,
-                            &bridge_core::project_script_value(value),
+                            bridge_core::project_script_value(value),
                         ),
                         Err(error) => {
                             return hook_operation_result(
@@ -1986,7 +2008,7 @@ fn build_world_engine_base(
     engine.register_fn("policy_status", || -> Dynamic {
         bridge_core::with_world(|world| policy_status_value(world))
             .map(bridge_core::project_script_value)
-            .map(|status| bridge_core::build_from_value(&RhaiBuilder, &status))
+            .map(|status| bridge_core::build_from_value(&RhaiBuilder, status))
             .unwrap_or(Dynamic::UNIT)
     });
 
@@ -2096,6 +2118,41 @@ fn build_world_engine_base(
             Ok(bridge_core::read_input_port(id as u64, name.as_str())
                 .map(Dynamic::from_float)
                 .unwrap_or(Dynamic::UNIT))
+        },
+    );
+
+    // port_map(id, names) -> #{ name: value }: `port` for several names of one
+    // entity. The map is empty when `id` is (), names no entity, may not be read
+    // by this scenario, or lacks one of the names; a port without a sample is ().
+    engine.register_fn(
+        "port_map",
+        |id: Dynamic, names: rhai::Array| -> Result<Map, Box<EvalAltResult>> {
+            if id.is_unit() {
+                return Ok(Map::new());
+            }
+            let id = id
+                .as_int()
+                .map_err(|kind| script_runtime_error(format!("port_map: entity id is {kind}")))?;
+            let names = names
+                .into_iter()
+                .map(Dynamic::into_immutable_string)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|kind| script_runtime_error(format!("port_map: port name is {kind}")))?;
+            let Some(values) =
+                bridge_core::read_port_values(id as u64, names.iter().map(|name| name.as_str()))
+            else {
+                return Ok(Map::new());
+            };
+            Ok(names
+                .iter()
+                .zip(values)
+                .map(|(name, value)| {
+                    (
+                        name.as_str().into(),
+                        value.map_or(Dynamic::UNIT, Dynamic::from_float),
+                    )
+                })
+                .collect())
         },
     );
 
@@ -2554,7 +2611,8 @@ fn build_world_engine_base(
     // providers live in their owning crates (e.g. avian-backed Raycast in
     // lunco-mobility); scripting reaches them generically here without taking a
     // physics dependency. Successful no-data is (); failures return an explicit
-    // `#{ok:false,status,code,error}` value.
+    // `#{ok:false,status,code,error}` value. A read that the program does not
+    // declare in `simulation_dependencies` is an error.
     engine.register_fn(
         "query",
         |ctx: NativeCallContext,
@@ -2567,7 +2625,8 @@ fn build_world_engine_base(
                 &ctx,
                 "query",
                 &name,
-                bridge_core::query(&RhaiBuilder, name.as_str(), params),
+                bridge_core::query(&RhaiBuilder, name.as_str(), params)
+                    .map_err(script_runtime_error)?,
             )
         },
     );
@@ -2577,7 +2636,8 @@ fn build_world_engine_base(
          name: ImmutableString|
          -> Result<Dynamic, Box<rhai::EvalAltResult>> {
             let result =
-                bridge_core::query(&RhaiBuilder, name.as_str(), HookValue::Map(Vec::new()));
+                bridge_core::query(&RhaiBuilder, name.as_str(), HookValue::Map(Vec::new()))
+                    .map_err(script_runtime_error)?;
             within_script_data_limits(&ctx, "query", &name, result)
         },
     );
@@ -2589,15 +2649,19 @@ fn build_world_engine_base(
         |name: ImmutableString, params: Map| -> Result<Dynamic, Box<rhai::EvalAltResult>> {
             let params =
                 dynamic_to_hook_value(&Dynamic::from_map(params)).map_err(value_boundary_error)?;
-            Ok(RhaiBuilder.uint(bridge_core::request_query_id(name.as_str(), params)))
+            bridge_core::request_query_id(name.as_str(), params)
+                .map(|id| RhaiBuilder.uint(id))
+                .map_err(script_runtime_error)
         },
     );
-    engine.register_fn("request_query", |name: ImmutableString| -> Dynamic {
-        RhaiBuilder.uint(bridge_core::request_query_id(
-            name.as_str(),
-            HookValue::Map(Vec::new()),
-        ))
-    });
+    engine.register_fn(
+        "request_query",
+        |name: ImmutableString| -> Result<Dynamic, Box<rhai::EvalAltResult>> {
+            bridge_core::request_query_id(name.as_str(), HookValue::Map(Vec::new()))
+                .map(|id| RhaiBuilder.uint(id))
+                .map_err(script_runtime_error)
+        },
+    );
     engine.register_fn(
         "query_answer",
         |ctx: NativeCallContext, id: Dynamic| -> Result<Dynamic, Box<rhai::EvalAltResult>> {
@@ -3243,7 +3307,15 @@ struct CompiledProgram {
     /// need a Rhai call context while lifecycle hooks need a named function.
     task_ast: AST,
     mask: ProgramMask,
+    /// Names of the functions and closures of the source itself. The merged
+    /// `ast` does not tell them from those of the prelude, whose lines are lines
+    /// of another file.
+    own_functions: OwnFunctions,
+    /// The functions of the source that it also calls itself.
+    self_called: crate::library_clash::Signatures,
 }
+
+type OwnFunctions = std::collections::BTreeSet<String>;
 
 impl CompiledProgram {
     /// The `AST` a hook call runs against, and whether rhai must evaluate that
@@ -4167,6 +4239,7 @@ impl lunco_scripting::scenario::ScenarioRuntime for RhaiScenarioRuntime {
         let prelude_files = self.prelude_files.clone();
         let sources = self.sources.clone();
         let prepared_modules = self.prepared_modules.clone();
+        let tools = self.tools.clone();
         let cached_program = match cached {
             Some(CacheEntry::Ok(program)) => Some(program),
             Some(CacheEntry::Err(_)) | None => None,
@@ -4197,6 +4270,7 @@ impl lunco_scripting::scenario::ScenarioRuntime for RhaiScenarioRuntime {
                             cached_program,
                             &sources,
                             &prepared_modules,
+                            &tools,
                         )
                     }))
                     .unwrap_or_else(|_| PreparedRhaiWorkerResult {
@@ -4347,8 +4421,16 @@ impl lunco_scripting::scenario::ScenarioRuntime for RhaiScenarioRuntime {
         {
             Ok(()) => None,
             Err(error) => {
-                error!("[rhai] entity {entity:?} top-level initialization failed: {error}");
-                Some(rhai_diagnostic(error.to_string(), error.position()))
+                let (message, position) = script_failure(
+                    &self.engine,
+                    "the top level of the program",
+                    &st.program.own_functions,
+                    true,
+                    &error,
+                    &st.this,
+                );
+                error!("[rhai] entity {entity:?}: {message}");
+                Some(rhai_diagnostic(message, position))
             }
         }
     }
@@ -4375,6 +4457,7 @@ impl lunco_scripting::scenario::ScenarioRuntime for RhaiScenarioRuntime {
                 self_gid,
                 &mut st.this,
                 &st.params,
+                &st.program.own_functions,
             )
         })
         .map(|(message, position)| rhai_diagnostic(message, position))
@@ -4426,6 +4509,7 @@ impl lunco_scripting::scenario::ScenarioRuntime for RhaiScenarioRuntime {
                     self_gid,
                     &mut st.this,
                     &st.params,
+                    &st.program.own_functions,
                 )
             })
         } else {
@@ -4497,6 +4581,7 @@ impl lunco_scripting::scenario::ScenarioRuntime for RhaiScenarioRuntime {
                     name,
                     &mut st.this,
                     args,
+                    &st.program.own_functions,
                 )
             });
             driver_err = driver_err.or(e);
@@ -4559,7 +4644,18 @@ impl lunco_scripting::scenario::ScenarioRuntime for RhaiScenarioRuntime {
                 "simulation_dependencies",
                 args,
             )
-            .map_err(|error| rhai_diagnostic(error.to_string(), error.position()))?;
+            .map_err(|error| {
+                let (message, position) = script_failure(
+                    &self.engine,
+                    "simulation_dependencies()",
+                    &st.program.own_functions,
+                    true,
+                    &error,
+                    &st.this,
+                );
+                error!("[rhai] {message}");
+                rhai_diagnostic(message, position)
+            })?;
         let mut plan = value.try_cast::<rhai::Map>().ok_or_else(|| {
             Diagnostic::error(
                 "simulation_dependencies must return a dependency plan map",
@@ -4845,6 +4941,7 @@ impl lunco_scripting::scenario::ScenarioRuntime for RhaiScenarioRuntime {
                     &mut st.this,
                     &st.params,
                     evt,
+                    &st.program.own_functions,
                 )
             })
         } else {
@@ -5058,6 +5155,7 @@ fn call_hook(
     self_id: i64,
     this: &mut Dynamic,
     params: &Dynamic,
+    own: &OwnFunctions,
 ) -> Option<(String, rhai::Position)> {
     // Presence is the caller's responsibility — the driver gates on the cached
     // `ProgramMask`, so there's no per-call AST scan here.
@@ -5069,9 +5167,9 @@ fn call_hook(
     match engine.call_fn_with_options::<Dynamic>(options, scope, ast, name, args) {
         Ok(_) => None,
         Err(e) => {
-            error!("[rhai] {name}() failed: {e}");
-            let pos = e.position();
-            Some((e.to_string(), pos))
+            let failure = script_failure(engine, &format!("{name}()"), own, true, &e, this);
+            error!("[rhai] {}", failure.0);
+            Some(failure)
         }
     }
 }
@@ -5087,6 +5185,7 @@ fn call_event_hook(
     this: &mut Dynamic,
     params: &Dynamic,
     evt: Dynamic,
+    own: &OwnFunctions,
 ) -> Option<(String, rhai::Position)> {
     // Presence is the caller's responsibility now — `deliver_event` gates this on
     // the cached `ProgramMask::event` bit, so no per-event AST scan here.
@@ -5099,10 +5198,9 @@ fn call_event_hook(
     match engine.call_fn_with_options::<Dynamic>(options, scope, ast, "on_event", args) {
         Ok(_) => None,
         Err(e) => {
-            let detail = data_size_detail(&e, this);
-            error!("[rhai] on_event() failed: {e}{detail}");
-            let pos = e.position();
-            Some((format!("{e}{detail}"), pos))
+            let failure = script_failure(engine, "on_event()", own, true, &e, this);
+            error!("[rhai] {}", failure.0);
+            Some(failure)
         }
     }
 }
@@ -5119,48 +5217,123 @@ fn within_script_data_limits(
 ) -> Result<Dynamic, Box<EvalAltResult>> {
     if let Err(error) = ctx.engine().ensure_data_size_within_limits(&value) {
         let mut members = Vec::new();
-        let total = collect_string_bytes("result", &value, 0, &mut members);
+        let total = collect_data_size("result", &value, 0, DataMeasure::StringBytes, &mut members);
         members.sort_by(|a, b| b.1.cmp(&a.1));
         members.truncate(4);
         let listed: Vec<String> = members.iter().map(|(p, b)| format!("{p}={b}B")).collect();
         return Err(script_runtime_error(format!(
-            "{verb}(\"{name}\") result is over the script data limit ({error}; {total} bytes of strings; largest: {})",
+            "{verb}(\"{name}\") result is over the script data limit ({error}; one value may hold {} bytes of strings and {} items of arrays; this one holds {total} bytes of strings; largest: {})",
+            ctx.engine().max_string_size(),
+            ctx.engine().max_array_size(),
             listed.join(", ")
         )));
     }
     Ok(value)
 }
 
-/// Explain a data-size failure by the members of `this` that hold the most
-/// data. Rhai measures a value's limit over all of its strings together, so a
-/// script state can fail with no single large string; naming the heaviest
-/// members points at the producer. Other errors get no detail.
-fn data_size_detail(error: &rhai::EvalAltResult, this: &Dynamic) -> String {
-    if !matches!(error, rhai::EvalAltResult::ErrorDataTooLarge(..)) {
-        return String::new();
-    }
-    let mut members = Vec::new();
-    collect_string_bytes("this", this, 0, &mut members);
-    members.sort_by(|a, b| b.1.cmp(&a.1));
-    members.truncate(8);
-    if members.is_empty() {
-        return String::new();
-    }
-    let listed: Vec<String> = members
-        .iter()
-        .map(|(path, bytes)| format!("{path}={bytes}B"))
-        .collect();
-    format!(
-        " (largest string data in script state: {})",
-        listed.join(", ")
+/// The message and the place in the program of a failed call. `called` names
+/// what the host called, and `in_program` tells whether that is a function of
+/// the program itself.
+fn script_failure(
+    engine: &Engine,
+    called: &str,
+    own: &OwnFunctions,
+    in_program: bool,
+    error: &EvalAltResult,
+    this: &Dynamic,
+) -> (String, rhai::Position) {
+    (
+        format!(
+            "{called} failed: {error}{}",
+            limit_detail(engine, error, this)
+        ),
+        program_position(own, in_program, error),
     )
 }
 
-/// Record the total string bytes of every map member up to three levels deep.
-fn collect_string_bytes(
+/// The deepest place of `error` inside a function of the program.
+///
+/// A call from the host has no position, and a position inside a library or the
+/// prelude is a line of another file.
+fn program_position(
+    own: &OwnFunctions,
+    mut in_program: bool,
+    mut error: &EvalAltResult,
+) -> rhai::Position {
+    let mut position = rhai::Position::NONE;
+    loop {
+        if in_program && !error.position().is_none() {
+            position = error.position();
+        }
+        let EvalAltResult::ErrorInFunctionCall(name, _, inner, _) = error else {
+            return position;
+        };
+        in_program = own.contains(name);
+        error = inner;
+    }
+}
+
+/// Name the limit that an error is about. Rhai reports neither the limit nor the
+/// place, and it measures a value over everything inside it: a script state can
+/// fail with no single large text. The heaviest members of `this` point at the
+/// producer. Other errors get no detail.
+fn limit_detail(engine: &Engine, error: &EvalAltResult, this: &Dynamic) -> String {
+    let (limit, unit, measure): (usize, &str, DataMeasure) = match error {
+        EvalAltResult::ErrorDataTooLarge(what, _) if what.contains("string") => {
+            (engine.max_string_size(), "B", DataMeasure::StringBytes)
+        }
+        EvalAltResult::ErrorDataTooLarge(what, _) if what.contains("array") => {
+            (engine.max_array_size(), " items", DataMeasure::ArrayItems)
+        }
+        EvalAltResult::ErrorTooManyOperations(_) => {
+            return format!(
+                " (one call may take {} operations)",
+                engine.max_operations()
+            );
+        }
+        EvalAltResult::ErrorStackOverflow(_) => {
+            return format!(
+                " (functions may call each other {} levels deep)",
+                engine.max_call_levels()
+            );
+        }
+        _ => return String::new(),
+    };
+    let mut members = Vec::new();
+    let total = collect_data_size("this", this, 0, measure, &mut members);
+    members.sort_by(|a, b| b.1.cmp(&a.1));
+    members.truncate(8);
+    let listed: Vec<String> = members
+        .iter()
+        .map(|(path, size)| format!("{path}={size}{unit}"))
+        .collect();
+    let mut detail = format!(
+        " (one value may hold {limit}{unit}, counted over everything inside it; `this` holds {total}{unit}"
+    );
+    if total <= limit {
+        detail.push_str(", so the value over the limit is another variable of this call");
+    }
+    if !listed.is_empty() {
+        detail.push_str("; largest: ");
+        detail.push_str(&listed.join(", "));
+    }
+    detail.push(')');
+    detail
+}
+
+/// What [`collect_data_size`] counts, as Rhai's own limits do.
+#[derive(Clone, Copy)]
+enum DataMeasure {
+    StringBytes,
+    ArrayItems,
+}
+
+/// Record the total size of every map member up to three levels deep.
+fn collect_data_size(
     path: &str,
     value: &Dynamic,
     depth: usize,
+    measure: DataMeasure,
     out: &mut Vec<(String, usize)>,
 ) -> usize {
     let value = if value.is_shared() {
@@ -5169,25 +5342,33 @@ fn collect_string_bytes(
         value.clone()
     };
     if let Some(text) = value.read_lock::<rhai::ImmutableString>() {
-        return text.len();
+        return match measure {
+            DataMeasure::StringBytes => text.len(),
+            DataMeasure::ArrayItems => 0,
+        };
     }
     if let Some(array) = value.read_lock::<rhai::Array>() {
-        return array
-            .iter()
-            .map(|item| collect_string_bytes(path, item, depth + 1, &mut Vec::new()))
-            .sum();
+        let own = match measure {
+            DataMeasure::StringBytes => 0,
+            DataMeasure::ArrayItems => array.len(),
+        };
+        return own
+            + array
+                .iter()
+                .map(|item| collect_data_size(path, item, depth + 1, measure, &mut Vec::new()))
+                .sum::<usize>();
     }
     if let Some(map) = value.read_lock::<Map>() {
         let mut total = 0;
         for (key, member) in map.iter() {
             let member_path = format!("{path}.{key}");
             let mut nested = Vec::new();
-            let bytes = collect_string_bytes(&member_path, member, depth + 1, &mut nested);
-            if depth < 3 && bytes > 0 {
-                out.push((member_path, bytes));
+            let size = collect_data_size(&member_path, member, depth + 1, measure, &mut nested);
+            if depth < 3 && size > 0 {
+                out.push((member_path, size));
                 out.extend(nested);
             }
-            total += bytes;
+            total += size;
         }
         return total;
     }
@@ -5253,9 +5434,11 @@ struct RhaiTaskCtx {
 
 impl RhaiTaskCtx {
     fn note(&mut self, e: Box<rhai::EvalAltResult>) {
-        error!("[rhai] task leaf failed: {e}");
+        let own = &self.program.own_functions;
+        let failure = script_failure(&self.engine, "task leaf", own, true, &e, &self.this);
+        error!("[rhai] {}", failure.0);
         if self.error.is_none() {
-            self.error = Some((e.to_string(), e.position()));
+            self.error = Some(failure);
         }
     }
 
@@ -5491,6 +5674,7 @@ fn call_prelude_driver(
     name: &str,
     this: &mut Dynamic,
     args: Vec<Dynamic>,
+    own: &OwnFunctions,
 ) -> Option<(String, rhai::Position)> {
     let options = rhai::CallFnOptions::new()
         .eval_ast(false)
@@ -5500,8 +5684,9 @@ fn call_prelude_driver(
         Ok(_) => None,
         Err(e) if matches!(*e, rhai::EvalAltResult::ErrorFunctionNotFound(..)) => None,
         Err(e) => {
-            error!("[rhai] {name}() failed: {e}");
-            Some((e.to_string(), e.position()))
+            let failure = script_failure(engine, &format!("{name}()"), own, false, &e, this);
+            error!("[rhai] {}", failure.0);
+            Some(failure)
         }
     }
 }
@@ -6239,7 +6424,7 @@ fn settle_awaited_commands(world: &mut World) {
             return true;
         }
         let answer = lunco_api::executor::command_result_value(call.command, outcome);
-        let answer = bridge_core::build_from_value(&RhaiBuilder, &answer);
+        let answer = bridge_core::build_from_value(&RhaiBuilder, answer);
         let result = match ToolAnswer::of(&answer) {
             ToolAnswer::Refused(error) => Err(error),
             ToolAnswer::Done | ToolAnswer::Awaits(_) => Ok(format!("{}{answer}", call.stdout)),
@@ -8082,8 +8267,11 @@ mod tests {
     use rhai::{Dynamic, Map};
 
     #[test]
-    fn data_size_failures_name_the_heaviest_state_members() {
-        use crate::world_bridge::data_size_detail;
+    fn limit_failures_name_the_limit_and_the_heaviest_state_members() {
+        use crate::world_bridge::limit_detail;
+        let mut engine = rhai::Engine::new();
+        engine.set_max_string_size(800);
+        engine.set_max_operations(50);
         let mut state = Map::new();
         state.insert(
             "sources".into(),
@@ -8094,11 +8282,39 @@ mod tests {
         this.insert("state".into(), Dynamic::from_map(state));
         let error =
             rhai::EvalAltResult::ErrorDataTooLarge("Length of string".into(), rhai::Position::NONE);
-        let detail = data_size_detail(&error, &Dynamic::from_map(this));
+        let this = Dynamic::from_map(this);
+        let detail = limit_detail(&engine, &error, &this);
+        assert!(detail.contains("one value may hold 800B"), "{detail}");
+        assert!(detail.contains("`this` holds 902B"), "{detail}");
         assert!(detail.contains("this.state=902B"), "{detail}");
         assert!(detail.contains("this.state.sources=900B"), "{detail}");
         let other = rhai::EvalAltResult::ErrorRuntime("x".into(), rhai::Position::NONE);
-        assert!(data_size_detail(&other, &Dynamic::UNIT).is_empty());
+        assert!(limit_detail(&engine, &other, &Dynamic::UNIT).is_empty());
+        let slow = rhai::EvalAltResult::ErrorTooManyOperations(rhai::Position::NONE);
+        assert!(limit_detail(&engine, &slow, &this).contains("50 operations"));
+    }
+
+    #[test]
+    fn a_failure_names_the_line_of_the_program_and_not_of_a_library() {
+        let mut engine = rhai::Engine::new();
+        let library = engine
+            .compile("\n\n\n\n\n\nfn library_read() { throw \"no data\"; }")
+            .unwrap();
+        let library = rhai::Module::eval_ast_as_new(rhai::Scope::new(), &library, &engine).unwrap();
+        engine.register_global_module(library.into());
+        let ast = engine
+            .compile("fn helper() {\n  library_read()\n}\nfn on_start() {\n  helper()\n}")
+            .unwrap();
+        let error = engine
+            .call_fn::<Dynamic>(&mut rhai::Scope::new(), &ast, "on_start", ())
+            .unwrap_err();
+        let own = ast.iter_functions().map(|f| f.name.to_owned()).collect();
+        let line = |in_program| super::program_position(&own, in_program, &error).line();
+        assert_eq!(line(true), Some(2));
+        // Called from a library: its own line does not count, `helper`'s does.
+        assert_eq!(line(false), Some(2));
+        let foreign = super::OwnFunctions::new();
+        assert!(super::program_position(&foreign, false, &error).is_none());
     }
 
     /// **H6** — a re-entrant call into the bridge must not take down the app.
@@ -8640,7 +8856,8 @@ mod tests {
                     "on_tick",
                     1,
                     &mut state,
-                    &Dynamic::UNIT
+                    &Dynamic::UNIT,
+                    &super::OwnFunctions::new()
                 )
                 .is_none()
             );
@@ -8659,7 +8876,8 @@ mod tests {
                 "on_stop",
                 1,
                 &mut state,
-                &Dynamic::UNIT
+                &Dynamic::UNIT,
+                &super::OwnFunctions::new()
             )
             .unwrap()
             .0

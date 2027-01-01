@@ -111,6 +111,11 @@ Use `seq`, `once`, `wait_until`, `check`, `sel` and named `Fn("callback")` leave
   To assert after a fault, run a presentation observer with `run_authored_scenario` or
   `wait_for_authored_verdict` from `scripts/api/runtime.py`, and require its verdict and
   assertion count.
+- **Programs that fail.** A program of the scene that does not compile, or whose function
+  or task leaf ends with an error, fails the test also after PASS. The runner names
+  program, line and message. Declare a fault the test causes with
+  `expect_script_fault(text)`; a declared fault that never comes fails too. A task tree
+  that ends in a plain failure is no fault.
 - **Asynchronous facts.** Match the exact generation or revision, never the elapsed time.
   A scenario that needs them to start declares `simulation_dependencies(...).required_inputs`.
 - **Declare reads.** Name queried bodies in `entity_reads` and queries in `query_reads`.

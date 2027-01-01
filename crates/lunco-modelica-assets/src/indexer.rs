@@ -189,7 +189,6 @@ struct SourceLibraryIndexer {
     parsed_bundle: Vec<lunco_modelica_ast::resource_uri::SourceFileSnapshot>,
     /// Where each file of `parsed_bundle` declares its classes.
     scopes: Vec<SourceScope>,
-    source_parser: lunco_modelica_ast::rumoca_adapter::SourceFileParser,
     source_errors: Vec<String>,
 }
 
@@ -246,7 +245,6 @@ impl SourceLibraryIndexer {
             last_progress_print: None,
             parsed_bundle: Vec::with_capacity(2700),
             scopes: Vec::with_capacity(2700),
-            source_parser: lunco_modelica_ast::rumoca_adapter::SourceFileParser::default(),
             source_errors: Vec::new(),
         }
     }
@@ -362,7 +360,10 @@ impl SourceLibraryIndexer {
                 .push(format!("{}: not a UTF-8 library path", path.display()));
             return;
         };
-        let parsed = match self.source_parser.parse(source_uri, source.to_owned()) {
+        let parsed = match lunco_modelica_ast::rumoca_adapter::parse_source_file(
+            source_uri,
+            source.to_owned(),
+        ) {
             Ok(document) => document,
             Err(error) => {
                 self.source_errors
@@ -1399,8 +1400,7 @@ end Facts;
     fn parsed_bundle_roundtrips_in_memory() {
         let source = "function External input Real x; output Real y; external \"C\" y = external_call(x); end External; model M Real x; equation der(x) = -x; end M;";
         let docs = vec![
-            lunco_modelica_ast::rumoca_adapter::SourceFileParser::default()
-                .parse("M.mo", source)
+            lunco_modelica_ast::rumoca_adapter::parse_source_file("M.mo", source)
                 .expect("parse sample model"),
         ];
 

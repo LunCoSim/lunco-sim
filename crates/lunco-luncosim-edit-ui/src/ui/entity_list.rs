@@ -1066,8 +1066,8 @@ fn act_on_entity(world: &mut World, key: &str, act: TreeAct) {
     };
     world.trigger(SelectEntityTarget { target, intent });
     let id = world
-        .get_resource::<lunco_api::registry::ApiEntityRegistry>()
-        .and_then(|registry| registry.api_id_for(target));
+        .get_resource::<lunco_core::GlobalEntityIndex>()
+        .and_then(|registry| registry.id_of(target));
     if let Some(id) = id.filter(|_| act == TreeAct::Open) {
         world.trigger(lunco_scene_camera::FocusEntityById {
             entity_id: id.get(),

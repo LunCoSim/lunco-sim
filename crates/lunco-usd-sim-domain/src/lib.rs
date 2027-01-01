@@ -1525,7 +1525,7 @@ pub fn project_domain_islands(
         Query<&ChildOf>,
         Query<(), With<lunco_usd_bevy_scene::UsdPreviewOnly>>,
     ),
-    prims: Query<(Entity, &UsdPrimPath, Has<DomainNetworkProjectionPending>)>,
+    prims: Query<(&UsdPrimPath, Has<DomainNetworkProjectionPending>)>,
     q_gid: Query<&lunco_core::GlobalEntityId>,
     q_provenance: Query<&lunco_core::Provenance>,
     q_instance_root: Query<(), With<lunco_usd_bevy_stage::UsdInstanceRoot>>,
@@ -1586,7 +1586,7 @@ pub fn project_domain_islands(
         admission.cancel_queued(work_key);
     }
     for entity in candidate_entities {
-        let Ok((entity, prim, projection_pending)) = prims.get(entity) else {
+        let Ok((prim, projection_pending)) = prims.get(entity) else {
             continue;
         };
         if lunco_usd_bevy_scene::is_preview_only(entity, &preview.0, &preview.1) {

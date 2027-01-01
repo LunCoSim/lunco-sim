@@ -35,7 +35,7 @@ fn requirement_result_summary(report) {
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["AnalyzeSysml", "InspectSysmlDocument", "ListOpenDocuments"],
+       query_reads: ["AnalyzeSysml", "InspectSysmlDocument", "ListOpenDocuments", "QueryUsdPrim"],
        required_inputs: [] }
 }
 

@@ -286,7 +286,7 @@ fn on_remove_graph_hud(
 #[on_command(SetGraphHud)]
 fn on_set_graph_hud(
     trigger: On<SetGraphHud>,
-    entities: Res<lunco_api::registry::ApiEntityRegistry>,
+    entities: Res<lunco_core::GlobalEntityIndex>,
     signals: Res<SignalRegistry>,
     mut plots: ResMut<VisualizationRegistry>,
     mut grids: ResMut<SignalGrids>,
@@ -362,7 +362,7 @@ fn on_set_graph_hud(
 fn configure_hud(
     request: &SetGraphHud,
     hud: &mut GraphHud,
-    entities: &lunco_api::registry::ApiEntityRegistry,
+    entities: &lunco_core::GlobalEntityIndex,
     signals: &SignalRegistry,
     plots: &mut VisualizationRegistry,
     grids: &mut SignalGrids,

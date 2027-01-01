@@ -54,6 +54,10 @@ An unknown option, a wrong value, a missing camera or an unknown attribute ends 
 
 **When it starts.** The take waits until the scene, its cameras, shaders, meshes and terrain are ready, and, for a take that shows the interface, until no loading progress is drawn. It checks again before each
 picture. `GetOfflineRecordingStatus` reports `pending`, `startup_blocker` and `failure`. A scene without a valid presentation camera fails the take.
+While it waits, the log says for what: after five seconds, then at most once a minute.
+
+**On a network client** the take also waits for the scene of the host. Until that is there the recording clock runs on the computer's time, so the client can connect; from then on only the recorder
+moves it. The connection itself stays alive on the computer's time during the whole take.
 
 **How it ends.** A failed encoder, a full disk or a lost graphics device ends the take with exit code 1; what is written is finalized. After a lost device, start the program again. A take with fewer pictures than
 requested exits with an error.

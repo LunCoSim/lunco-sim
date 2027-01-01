@@ -32,9 +32,9 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 use big_space::prelude::{CellCoord, Grid};
-use lunco_api::registry::ApiEntityRegistry;
 use lunco_camera_core::ArrivingCameraPoses;
 use lunco_core::GlobalEntityId;
+use lunco_core::GlobalEntityIndex;
 use lunco_core_runtime::SimTick;
 use lunco_render::SceneCamera;
 use lunco_spatial::ActivePhysicsFrame;
@@ -117,7 +117,7 @@ pub fn forward_live_pose_to_presentation<E: Event>(app: &mut App, pose: fn(&E) -
             let at_once = time.is_paused();
             feed.events
                 .push(super::FeedApply(Box::new(move |world: &mut World| {
-                    let camera = world.resource::<ApiEntityRegistry>().resolve(&target);
+                    let camera = world.resource::<GlobalEntityIndex>().resolve(&target);
                     if let Some(camera) =
                         camera.filter(|camera| world.get::<SceneCamera>(*camera).is_some())
                     {
@@ -201,7 +201,7 @@ fn show_presented_ticks(world: &mut World) {
 }
 
 fn show(world: &mut World, WaitingPose { target, pose, tick }: WaitingPose, ease: bool) {
-    let entity = world.resource::<ApiEntityRegistry>().resolve(&target);
+    let entity = world.resource::<GlobalEntityIndex>().resolve(&target);
     if let (Some(entity), Some(mut cameras)) =
         (entity, world.get_resource_mut::<ArrivingCameraPoses>())
     {
@@ -356,13 +356,11 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<SimTick>()
             .init_resource::<SimulationPresentationTime>()
-            .init_resource::<ApiEntityRegistry>()
+            .init_resource::<GlobalEntityIndex>()
             .init_resource::<WaitingPoses>();
         let id = GlobalEntityId::from_raw(7);
         let craft = app.world_mut().spawn((Transform::default(), id)).id();
-        app.world_mut()
-            .resource_mut::<ApiEntityRegistry>()
-            .assign(craft, id);
+        app.world_mut().entity_mut(craft).insert(id);
         for tick in 1..=40u64 {
             app.world_mut()
                 .resource_mut::<WaitingPoses>()
@@ -425,7 +423,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<SimTick>()
             .init_resource::<SimulationPresentationTime>()
-            .init_resource::<ApiEntityRegistry>()
+            .init_resource::<GlobalEntityIndex>()
             .init_resource::<WaitingPoses>();
         let grid = Grid::new(EDGE, 100.0);
         let root = app.world_mut().spawn(grid.clone()).id();
@@ -440,9 +438,7 @@ mod tests {
                     .world_mut()
                     .spawn((Transform::from_translation(offset), cell, id, ChildOf(root)))
                     .id();
-                app.world_mut()
-                    .resource_mut::<ApiEntityRegistry>()
-                    .assign(craft, id);
+                app.world_mut().entity_mut(craft).insert(id);
                 craft
             })
             .collect();
@@ -538,7 +534,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<SimTick>()
             .init_resource::<SimulationPresentationTime>()
-            .init_resource::<ApiEntityRegistry>()
+            .init_resource::<GlobalEntityIndex>()
             .init_resource::<WaitingPoses>();
         let grid = app.world_mut().spawn(Grid::new(EDGE, 100.0)).id();
         app.insert_resource(ActivePhysicsFrame(grid));
@@ -548,9 +544,7 @@ mod tests {
             .world_mut()
             .spawn((Transform::from_xyz(40.0, 0.0, 0.0), id, ChildOf(rig)))
             .id();
-        app.world_mut()
-            .resource_mut::<ApiEntityRegistry>()
-            .assign(camera, id);
+        app.world_mut().entity_mut(camera).insert(id);
         for tick in 1..=50u64 {
             app.world_mut()
                 .resource_mut::<WaitingPoses>()

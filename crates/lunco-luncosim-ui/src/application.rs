@@ -392,6 +392,24 @@ fn parse_positive_record_number(flag: &str, value: &str) -> Result<u32, String> 
 fn windowless_render_plugin() -> bevy::render::RenderPlugin {
     bevy::render::RenderPlugin {
         synchronous_pipeline_compilation: true,
+        ..render_plugin()
+    }
+}
+
+/// The renderer with graphics memory reserved in blocks of at most 64 MiB.
+///
+/// A mesh buffer that grows is replaced by a larger one. In the default blocks
+/// of 256 MiB the replaced ones leave holes that the next one does not fit in,
+/// and a scene reserves hundreds of MiB more than it uses. A buffer larger than
+/// a block has memory of its own, which goes back to the driver with it.
+fn render_plugin() -> bevy::render::RenderPlugin {
+    use bevy::render::settings::{MemoryHints, WgpuSettings};
+    bevy::render::RenderPlugin {
+        render_creation: WgpuSettings {
+            memory_hints: MemoryHints::MemoryUsage,
+            ..default()
+        }
+        .into(),
         ..default()
     }
 }
@@ -1366,7 +1384,7 @@ fn build_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> Result
                 // States that arrive before the prim is shown are followed
                 // by newer ones.
                 if let Some(entity) = world
-                    .resource::<lunco_api::ApiEntityRegistry>()
+                    .resource::<lunco_core::GlobalEntityIndex>()
                     .resolve(&id)
                 {
                     lunco_celestial_spatial::orbit_state::present_modelled_orbit(
@@ -1452,6 +1470,13 @@ fn build_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> Result
             app,
             lunco_terrain_surface::TerrainScatterSource::of,
             lunco_terrain_surface::TerrainScatterSource::apply,
+        );
+        // ...and what model outputs and scripts drive: the size, place and turn
+        // of drawn parts, and the light of lamps.
+        lunco_luncosim_runtime::mirror_component_to_presentation(
+            app,
+            |driven: &lunco_usd_bevy_scene_ports::DrivenSceneProperties, _| driven.clone(),
+            lunco_usd_bevy_scene_ports::ArrivingSceneProperties::receive,
         );
         lunco_luncosim_runtime::mirror_component_to_presentation(
             app,
@@ -1758,7 +1783,7 @@ fn present_animation_control(
 ) {
     let domain = match target {
         Some(id) => world
-            .resource::<lunco_api::ApiEntityRegistry>()
+            .resource::<lunco_core::GlobalEntityIndex>()
             .resolve(&id),
         None => world
             .get_resource::<lunco_time::AnimationPreview>()
@@ -1881,6 +1906,7 @@ fn build_split_window_app(
     app.add_plugins((
         lunco_usd_sim_shader::UsdShaderPlugin,
         lunco_usd_sim_shader::ports::ShaderLivePresentationPlugin,
+        lunco_usd_bevy_scene_ports::ScenePropertyPresentationPlugin,
         lunco_usd_sim::ScreenConstantMarkerPlugin,
     ));
     // The window draws the rocks the simulation scatters, from the same
@@ -2238,7 +2264,7 @@ fn default_plugins_with_profile(
             .disable::<bevy::winit::WinitPlugin>()
             .set(windowless_render_plugin())
     } else {
-        group.set(WindowPlugin {
+        group.set(render_plugin()).set(WindowPlugin {
             primary_window: Some(luncosim_window(
                 window_title,
                 present_mode,
@@ -2439,7 +2465,7 @@ fn apply_scene_views(world: &mut World, views: PresentedSceneViews) {
     let mut batches = Vec::with_capacity(views.batches.len());
     for (id, writes) in views.batches {
         let Some(target) = world
-            .resource::<lunco_api::ApiEntityRegistry>()
+            .resource::<lunco_core::GlobalEntityIndex>()
             .resolve(&id)
         else {
             warn!("[window] scene view target {id:?} is not presented in the window");

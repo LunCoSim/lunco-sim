@@ -231,7 +231,7 @@ fn scope_children(doc, scope) {
     result.children
 }
 
-fn discover_subject_programs(doc, scope, subject, depth) {
+fn find_subject_programs(doc, scope, subject, depth) {
     let programs = [];
     if doc == () || scope == () || scope == "" || depth > 32 { return programs; }
     let children = scope_children(doc, scope);
@@ -245,7 +245,7 @@ fn discover_subject_programs(doc, scope, subject, depth) {
             && program_subject_path(doc, child) == subject {
             programs.push(child);
         }
-        let nested = discover_subject_programs(doc, child, subject, depth + 1);
+        let nested = find_subject_programs(doc, child, subject, depth + 1);
         for program in nested {
             if !programs.contains(program) { programs.push(program); }
         }
@@ -358,7 +358,7 @@ fn route_is_selected(me) {
         }
         if programs != () && programs.len() > 1 { return false; }
     }
-    let discovered = discover_subject_programs(doc, "/", subject, 0);
+    let discovered = find_subject_programs(doc, "/", subject, 0);
     discovered.len() == 1 && discovered[0] == program
 }
 

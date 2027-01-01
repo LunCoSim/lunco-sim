@@ -11,10 +11,10 @@
 
 use bevy::prelude::*;
 use lunco_api::queries::{ApiQueryProvider, ApiQueryRegistry, SimulationQueryReadScope};
-use lunco_api::registry::ApiEntityRegistry;
 use lunco_api::{ApiQueryError, ApiQueryResult, api_param_u64};
 use lunco_api_core::{ApiErrorCode, ApiValue, api_value};
 use lunco_celestial::CelestialBody;
+use lunco_core::GlobalEntityIndex;
 use lunco_core::{CatalogEntryId, GlobalEntityId, UsdPrimKind};
 use lunco_scene_catalog::catalog::SpawnCatalog;
 use lunco_usd_bevy_scene::UsdPrimPath;
@@ -50,7 +50,7 @@ impl ApiQueryProvider for QueryEntityProvider {
             ));
         };
         let Some(entity) = world
-            .get_resource::<ApiEntityRegistry>()
+            .get_resource::<GlobalEntityIndex>()
             .and_then(|r| r.resolve(&GlobalEntityId::from_raw(raw)))
         else {
             return Err(ApiQueryError::new(

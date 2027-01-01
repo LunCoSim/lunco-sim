@@ -433,7 +433,7 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
     (
         "query",
         "value | ()",
-        "READ. Invoke a registered ApiQueryProvider by name (Raycast, Nearest, …). Successful data is returned directly; no-data is (); failures return #{ok:false,status,code,error}, where status distinguishes not_found, invalid, unauthorized, rejected, and failed. A query the other World serves is rejected; use request_query.",
+        "READ. Invoke a registered ApiQueryProvider by name (Raycast, Nearest, …). Successful data is returned directly; no-data is (); failures return #{ok:false,status,code,error}, where status distinguishes not_found, invalid, rejected, and failed. A read that simulation_dependencies does not declare is an error. A query the other World serves is rejected; use request_query.",
     ),
     (
         "request_query",
@@ -901,7 +901,7 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
     (
         "clock_snapshot",
         "map",
-        "READ. Snapshot of fixed, virtual, physics, mission, wall, clock-tree, transport, and co-simulation clocks, including active physics-hold reasons. `sim_tick` is the deterministic master; wall time is diagnostic-only. `epoch_jd` and `utc` give the simulation time in TDB and civil UTC.",
+        "READ. Snapshot of fixed, virtual, physics, mission, wall, clock-tree, transport, and co-simulation clocks, including active physics-hold reasons. `sim_tick` is the deterministic master; wall time is diagnostic-only. `epoch_jd` gives the simulation time in TDB; `utc()` gives the civil date.",
     ),
     (
         "execution_context",

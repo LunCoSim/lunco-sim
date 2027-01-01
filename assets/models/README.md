@@ -117,7 +117,13 @@ thrust, and says what really comes out: engines light in groups, fast, and burn 
 flame, so that all three flicker together; `out_n` and `lean_x_n` tell a shader what left the
 nozzles a moment ago. `grainVeil` is the light that the frozen part of a gas stops far out in
 space, one law for gas jets and engines, so that their sizes in a picture follow from their
-flows. `LunCo.GNC.GatedLandingGuidance` flies a powered landing from
+flows. `ClusterPlume` gives the shape of a cluster's flame from the gas at the nozzles and the
+air round it: width, shock diamonds, length, how far it spreads over the ground, and the free
+expansion in space. Its defaults are an example; give it your engine. `LunCo.Actuation.WrenchSum`
+adds the engines' load in the body's axes and the loads of air and contact in world axes into the
+rigid body's `force_*` and `torque_*` ports, and `LunCo.Actuation.AttitudeThrusters` opens the
+valves of twelve attitude thrusters to show a torque (gate for these three:
+`stage_flame_and_loads.usda`). `LunCo.GNC.GatedLandingGuidance` flies a powered landing from
 the braking burn through a gate to cutoff on the ground, and asks for a thrust and a
 torque in scene axes. Its defaults fit a lander of 500 kg; the landing point's height is a
 parameter, not read from the terrain. `Examples/LanderInFlight.mo` shows both together, and
@@ -179,6 +185,17 @@ commit.
 The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
+
+### 3.2.0 (2027-01-01)
+
+- Added `LunCo.Propulsion.ClusterPlume`, `LunCo.Actuation.WrenchSum` and
+  `LunCo.Actuation.AttitudeThrusters`.
+
+### 3.1.1 (2027-01-01)
+
+- `LunCo.Acoustics.RocketNoise`: a source that moves or burns as a scene starts is taken to have done so
+  before, so the start is no bang; its speed and distance follow a
+  line through the last steps, so a scene's ticks and pictures are not heard.
 
 ### 3.1.0 (2027-01-01)
 

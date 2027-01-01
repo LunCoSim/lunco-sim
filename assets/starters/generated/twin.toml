@@ -1,0 +1,20 @@
+# Starter Twin. CreateTwin copies this folder and rewrites `name`, `uuid` and
+# `[requires]` for the new Twin; everything else is yours to change.
+name = "Generated starter"
+version = "0.1.0"
+
+[usd]
+default_scene = "scenes/yard.usda"
+
+[verification]
+[[verification.cases]]
+name = "Starter::CrateRestsOnDeck"
+scene = "scenes/verify_deck.usda"
+script = "scenarios/tests/verify_crate.rhai"
+verdict_channel = "STARTER_CRATE"
+
+[[verification.cases]]
+name = "Starter::CrateFallsWithoutDeck"
+scene = "scenes/verify_no_deck.usda"
+script = "scenarios/tests/verify_crate.rhai"
+verdict_channel = "STARTER_CRATE"

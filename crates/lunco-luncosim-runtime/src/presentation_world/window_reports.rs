@@ -23,12 +23,12 @@ use crossbeam_channel::{Receiver, Sender};
 use lunco_api::queries::{
     ApiQueryProvider, ApiQueryRegistry, SimulationQueryReadScope, api_param_str, api_param_u64,
 };
-use lunco_api::registry::ApiEntityRegistry;
 use lunco_api::{ApiQueryError, ApiQueryResult};
 use lunco_api_core::{ApiErrorCode, ApiQuerySchema, ApiValue};
 use lunco_camera_core::{
     CAMERA_RIG_DIAGNOSTIC_PRODUCERS, RequestedViewportPositions, ViewportPositionRequests,
 };
+use lunco_core::GlobalEntityIndex;
 use lunco_core::{
     AppSceneExt, GlobalEntityId, PresentationFaults, RuntimeDiagnostic, RuntimeDiagnostics,
     RuntimeFault, SceneTransitionCoordinator,
@@ -496,7 +496,7 @@ fn mirror_viewport_position_requests(
 /// owner projects them after this frame's transform propagation.
 fn resolve_requested_viewport_positions(
     mut requested: ResMut<RequestedViewportPositions>,
-    registry: Res<ApiEntityRegistry>,
+    registry: Res<GlobalEntityIndex>,
 ) {
     let requested = &mut *requested;
     requested.entities.clear();
@@ -510,13 +510,13 @@ fn resolve_requested_viewport_positions(
 
 fn report_selection(
     selected: Res<SelectedEntities>,
-    registry: Res<ApiEntityRegistry>,
+    registry: Res<GlobalEntityIndex>,
     reports: Res<WindowReports>,
 ) {
     let ids: Vec<GlobalEntityId> = selected
         .entities
         .iter()
-        .filter_map(|entity| registry.api_id_for(*entity))
+        .filter_map(|entity| registry.id_of(*entity))
         .collect();
     let paths = selected.stable_paths.clone();
     let gizmo = selected.gizmo;
@@ -524,7 +524,7 @@ fn report_selection(
 }
 
 fn apply_selection(world: &mut World, ids: Vec<GlobalEntityId>, paths: Vec<String>, gizmo: bool) {
-    let registry = world.resource::<ApiEntityRegistry>();
+    let registry = world.resource::<GlobalEntityIndex>();
     let entities: Vec<Entity> = ids.iter().filter_map(|id| registry.resolve(id)).collect();
     let mut selected = world.resource_mut::<SelectedEntities>();
     if selected.entities != entities || selected.stable_paths != paths || selected.gizmo != gizmo {

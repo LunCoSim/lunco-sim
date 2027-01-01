@@ -17,6 +17,8 @@
 //! `bincode::config::standard()`. Native and browser workers publish the same current
 //! observations through ordered result messages. The response owner validates
 //! them before the shared telemetry registry retains history.
+//! The names of a model's outputs cross once; later steps send the values alone
+//! ([`crate::observation_names`]).
 //!
 //! Lifecycle
 //! ---------
@@ -48,6 +50,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
 use crate::model_homes::ModelHomes;
+use crate::observation_names::{ReceivedNames, WireObservation};
 use lunco_core_runtime::LockExt;
 use lunco_modelica_library::worker_bridge::{WorkerParseDone, WorkerParseFailed};
 use lunco_modelica_runtime::{
@@ -165,7 +168,15 @@ pub enum WireMessage {
 pub enum WireResult {
     ExperimentArtifact(lunco_experiments::artifact::ArtifactResponse),
     /// A typed worker reply carrying either participant or preparation identity.
-    Result(ModelicaWorkerResponse),
+    Result {
+        response: ModelicaWorkerResponse,
+        /// The participant's outputs, which `response` leaves empty.
+        observation: Option<WireObservation>,
+    },
+    /// The worker holds this model no more; no observation of it follows.
+    ObservationNamesRetired {
+        entity: Entity,
+    },
     /// The worker could not follow a [`WireMessage::ReplicateSourceRoot`].
     SourceRootReplicaFailed {
         error: String,
@@ -337,6 +348,9 @@ thread_local! {
     /// artifact generation.
     static SOURCE_BUNDLE_WIRE: std::cell::RefCell<Option<Vec<u8>>> =
         const { std::cell::RefCell::new(None) };
+    /// Names of the observations each worker sends as values. A respawned
+    /// worker sends the names of its models again before their first values.
+    static OBSERVATION_NAMES: std::cell::RefCell<ReceivedNames> = Default::default();
 }
 
 /// Respawned workers awaiting source library re-seed, with the instant they respawned.
@@ -768,7 +782,17 @@ fn route_wire_result(idx: usize, data: JsValue) {
                 }
             }
         }
-        Ok(WireResult::Result(result)) => {
+        Ok(WireResult::Result {
+            response: mut result,
+            observation,
+        }) => {
+            if let Some(observation) = observation
+                && let Err(error) = OBSERVATION_NAMES
+                    .with(|names| names.borrow_mut().unpack(idx, observation, &mut result))
+            {
+                fail_worker_pipeline(error);
+                return;
+            }
             if let ModelicaWorkerResponse::Preparation(preparation) = &result
                 && !PREPARATION_REQUESTS.with(|requests| {
                     requests
@@ -787,6 +811,9 @@ fn route_wire_result(idx: usize, data: JsValue) {
             if let Some(tx) = RESULT_TX.get() {
                 let _ = tx.send(result);
             }
+        }
+        Ok(WireResult::ObservationNamesRetired { entity }) => {
+            OBSERVATION_NAMES.with(|names| names.borrow_mut().retire(idx, entity));
         }
         Ok(WireResult::SourceRootReplicaFailed { error }) => {
             // The primary answers for the source root itself.
@@ -1152,7 +1179,8 @@ pub fn pump_worker_respawns() {
 
 /// Drain `ModelicaChannels.rx_cmd` and ship each command to the JS worker.
 ///
-/// Bevy system. Runs every `Update`. Cheap when the queue is empty; when it
+/// Bevy system. Runs every `Update` and right after a fixed cycle queued its
+/// steps. Cheap when the queue is empty; when it
 /// isn't, each command is bincode-encoded and posted as a `Uint8Array`. The
 /// worker's `process_worker_command` runs off the UI thread and posts results
 /// back asynchronously via `onmessage` (see [`install_worker`]).
