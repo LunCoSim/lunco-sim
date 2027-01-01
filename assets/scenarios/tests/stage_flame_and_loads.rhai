@@ -1,11 +1,11 @@
 // The sum of loads, the flame's shape and the attitude thrusters of the library, against numbers worked out by hand.
 // Negative cases: thrusters that nothing is asked of stay shut, and a flame far above the ground does not spread on it.
 const ROOT = "/StageFlameAndLoads/";
-const PROGRAMS = ["Loads", "Sea", "Space", "Push", "Touch", "Roll", "Rest"];
+fn programs() { ["Loads", "Sea", "Space", "Push", "Touch", "Roll", "Rest"] }
 const VALVES = ["up1", "up2", "up3", "up4", "low1", "low2", "low3", "low4", "roll_plus", "roll_minus"];
 
 fn simulation_dependencies(me, ctx) {
-    let models = PROGRAMS.map(|m| find_path("/StageFlameAndLoads/" + m));
+    let models = programs().map(|m| find_path("/StageFlameAndLoads/" + m));
     #{ modelica_entities: models, entity_reads: models, entity_writes: [models[1]], query_reads: ["ReadPorts"], required_inputs: [] }
 }
 fn on_start(me, ctx) { this.ticks = 0; this.checks = []; this.done = false; this.most = 0.0; this.least = 1.0; }

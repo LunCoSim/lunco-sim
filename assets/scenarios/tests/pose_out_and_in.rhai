@@ -15,7 +15,7 @@ const LIMIT_TICKS = 2400;
 const LEVEL = [0.0, 0.0, 0.0, 1.0];
 const SLAB_HOME = [-10.0, 0.5, 0.0];
 const SLAB_FAR = [2000.0, 0.5, 0.0];
-const BOX_FAR = [2000.0, 2.5, 0.0];
+const BOX_FAR = [2001.0, 2.5, 0.0];
 const BOX_HOME = [6.0, 1.5, 0.0];
 
 fn simulation_dependencies(me, ctx) {
@@ -97,9 +97,9 @@ fn on_tick(me, ctx) {
         this.since = now;
     } else if this.stage == "fall" {
         if spent < FALL_TICKS { return; }
-        // It fell one metre and lies on the slab, so both take part again.
+        // It fell one metre and lies on one shape of the slab, so both take part again.
         this.checks.push(t_true(!state(box).rigid_body_disabled, "the body must be in physics again"));
-        this.checks.push(t_max(off(box, [2000.0, 1.5, 0.0]), 0.05, "body on the far slab, m off"));
+        this.checks.push(t_max(off(box, [2001.0, 1.5, 0.0]), 0.05, "body on the far slab, m off"));
         this.checks.push(t_max(off(slab, SLAB_FAR), 1.0e-3, "far slab, m off"));
 
         let out = cmd("SetSceneParticipation", #{ bodies: [#{ target: box, active: false }] });

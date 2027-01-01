@@ -682,7 +682,6 @@ fn sysml_map_issue(report: &Map, operation: &str) -> Option<String> {
     }
 }
 
-#[cfg(feature = "sysml")]
 fn sysml_value_error(path: &str, qualified_name: &str, message: impl Into<String>) -> Dynamic {
     let message = message.into();
     publish_sysml_warning(path, Some(qualified_name), Some(&message));

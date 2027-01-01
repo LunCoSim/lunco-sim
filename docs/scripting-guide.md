@@ -751,7 +751,7 @@ Such a script has the language, the maths, the vectors and the `parse_json` and 
 `print` writes to the standard output. The exit code is 0 at the last line, 1 when the script fails and 2 when the command
 line is wrong. An error names its file, line and column, and the calls that led there.
 
-A function sees a top-level `const` of its file by its name. One element of a constant list or map needs `global::`:
+A function sees a top-level `const` of its file by its name. To index a constant list or map, or to call its methods, write `global::`:
 `global::SIZE[1]`, not `SIZE[1]`.
 
 **Files.** Paths are relative to the folder of the Twin: the nearest folder above the script with a `twin.toml`, or the
