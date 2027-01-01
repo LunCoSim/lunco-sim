@@ -20,12 +20,13 @@ use lunco_experiments::solver;
 use lunco_modelica_compiler::{ModelicaCompiler, PreparedSourceRoot};
 use lunco_modelica_runtime::{
     CompileRequested, InFlightModelicaStep, LIVE_CONDITION_SCAN_SPAN_SECS, LIVE_INTERNAL_STEP_SECS,
-    LIVE_TOLERANCE, LoadSourceRootPayload, MAX_MACRO_STEP_DT, ModelResultAdmission,
-    ModelicaCacheLimits, ModelicaChannels, ModelicaCommand, ModelicaInitializationOutcome,
-    ModelicaInterfaceOutcome, ModelicaLiveSolverRequest, ModelicaLiveSolverSnapshot, ModelicaModel,
-    ModelicaNotice, ModelicaPreparationOutcome, ModelicaPreparationResult, ModelicaResult,
-    ModelicaRuntimeProfile, ModelicaSessionStarted, ModelicaSolverCapabilities,
-    ModelicaSolverParameters, ModelicaVariables, ModelicaWorkerResponse, NoticeLevel,
+    LIVE_SAMPLED_SCAN_SPAN_SECS, LIVE_TOLERANCE, LoadSourceRootPayload, MAX_MACRO_STEP_DT,
+    ModelResultAdmission, ModelicaCacheLimits, ModelicaChannels, ModelicaCommand,
+    ModelicaInitializationOutcome, ModelicaInterfaceOutcome, ModelicaLiveSolverRequest,
+    ModelicaLiveSolverSnapshot, ModelicaModel, ModelicaNotice, ModelicaPreparationOutcome,
+    ModelicaPreparationResult, ModelicaResult, ModelicaRuntimeProfile, ModelicaSessionStarted,
+    ModelicaSolverCapabilities, ModelicaSolverParameters, ModelicaVariables,
+    ModelicaWorkerResponse, NoticeLevel,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lunco_modelica_runtime::{ModelicaPreparationId, ModelicaResponseSender};
@@ -186,20 +187,20 @@ impl LiveBuildPlan {
         &self,
         dae: &rumoca_ir_dae::Dae,
     ) -> Result<LiveStepper, rumoca_sim::SimulationDiagnosticError> {
+        let mut options = self.options.clone();
+        if lunco_modelica_solver::simulation_session::changes_only_at_events(dae) {
+            options.t_end = options.t_start + LIVE_SAMPLED_SCAN_SPAN_SECS;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(request) = &self.component_cache {
             return lunco_modelica_solver::simulation_session::live_for_solver_with(
                 dae,
                 &self.spec,
-                self.options.clone(),
+                options,
                 |dae, options| request.construct(dae, options, self.spec.id.as_str()),
             );
         }
-        lunco_modelica_solver::simulation_session::live_for_solver(
-            dae,
-            &self.spec,
-            self.options.clone(),
-        )
+        lunco_modelica_solver::simulation_session::live_for_solver(dae, &self.spec, options)
     }
 
     /// Start the session at this reading of the participant's clock.
@@ -6413,6 +6414,47 @@ mod checked_step_tests {
         };
         assert_eq!(value("count"), 1.0);
         assert!((value("seen") - 0.005).abs() < 1e-9, "{}", value("seen"));
+    }
+
+    #[test]
+    fn only_a_model_that_cannot_change_between_events_is_looked_at_less_often() {
+        let compile = |source: &str| {
+            ModelicaCompiler::new()
+                .compile_str("Probe", source, "Probe.mo")
+                .unwrap()
+        };
+        let only_at_events = |source: &str| {
+            lunco_modelica_solver::simulation_session::changes_only_at_events(&compile(source).dae)
+        };
+        let sampled = "model Probe input Real u=1; discrete Real n(start=0, fixed=true); output Real y; equation y = if n > 2.5 then u else -u; algorithm when sample(0.01, 0.01) then n := pre(n) + 1; end when; end Probe;";
+        assert!(only_at_events(sampled));
+        assert!(!only_at_events(
+            "model Probe Real x(start=0); equation der(x)=1; end Probe;"
+        ));
+        assert!(!only_at_events(
+            "model Probe output Real y; equation y = if time > 0.003 then 1 else 0; end Probe;"
+        ));
+
+        // Its samples still come at their times, and what follows from them.
+        let compiled = compile(sampled);
+        let plan = live_build_plan(
+            ModelicaLiveSolverRequest::default(),
+            &[],
+            &[("u".into(), 1.0)],
+            0,
+            &[],
+            Some(0),
+        )
+        .unwrap();
+        let mut stepper = plan.construct(&compiled.dae).unwrap();
+        for (stop, u, n, y) in [(0.025, 1.0, 2.0, -1.0), (0.035, 4.0, 3.0, 4.0)] {
+            let values = advance_checked_step(&mut stepper, &[("u".into(), u)], stop).unwrap();
+            let value = |wanted: &str| {
+                let found = values.iter().find(|(name, _)| name.as_str() == wanted);
+                found.unwrap().1
+            };
+            assert_eq!((value("n"), value("y")), (n, y));
+        }
     }
 
     #[test]

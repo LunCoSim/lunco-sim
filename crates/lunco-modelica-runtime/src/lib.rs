@@ -80,6 +80,12 @@ pub const LIVE_CONDITION_SCAN_SPAN_SECS: f64 = LIVE_CONDITION_SCAN_SECS * 64.0;
 /// Maximum interval one live worker transaction may integrate: 32 internal steps.
 pub const MAX_MACRO_STEP_DT: f64 = LIVE_INTERNAL_STEP_SECS * 32.0;
 
+/// The same span for a model whose conditions only change at events: one look at
+/// the end of each step is enough. With the looks of
+/// [`LIVE_CONDITION_SCAN_SECS`] a large model that works once a second was
+/// evaluated a thousand times a second.
+pub const LIVE_SAMPLED_SCAN_SPAN_SECS: f64 = MAX_MACRO_STEP_DT * 64.0;
+
 /// Worker cache budgets. Insert before `ModelicaExecutionPlugin` to configure them.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelicaCacheLimits {
