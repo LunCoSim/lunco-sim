@@ -38,6 +38,8 @@ The domain contract is [USD domain](../../docs/architecture/21-domain-usd.md).
 | Continuous motion | Declared joint inputs, `SetPortsBatch` |
 | Collider on or off | `SetColliderEnabled` |
 | Bodies, contacts, occluders and visuals in one transition | `SetSceneParticipation`, all movable bodies of a jointed group in one request |
+| A rigid body put at any distance | `SetSceneParticipation`: `active: false` with the pose, then `active: true` |
+| A part and what carries it, moved together | `SetSceneParticipation` `poses` in any order; `local: true` gives a pose relative to the parent |
 | Visibility, colour, text of admitted geometry | `SetSceneView`: `visibility` with a `Bool` on the subtree root; `material.base_color` or `material.emissive` with `#{LinearRgb:#{value:[r,g,b]}}`; `"Clear"` restores the authored value |
 | Generated replay objects, physical groups | `ReplaceRuntimeObjects`, `QueryRuntimeObjects`; physical groups need paused standalone transport |
 | Markers and overlap sensors | `SetRuntimeMarker`, `QueryRuntimeMarkers` |
