@@ -15,10 +15,11 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow};
 use bevy::prelude::Transform;
 use openusd::sdf::{Path as SdfPath, Value};
-use openusd::usd::{MembershipQuery, Stage};
+use openusd::usd::{MembershipQuery, ResolveInfoSource, Stage};
 use openusd_schemas::geom::{Imageable, ImageableExt, PurposeInfo};
 
 use crate::named::{Named, Names};
+use crate::read::attribute_ui_hint;
 use crate::{BoundShader, MaterialPurpose, StageView, UsdRead, UsdReadPrimFacts};
 use lunco_usd_compose::recipe::StageRecipe;
 use lunco_usd_data::metadata::AttrUiHint;
@@ -248,10 +249,21 @@ impl UsdStageProjectionPlan {
                 .collect::<Vec<_>>();
             drop(properties_span);
             let values_span = bevy::log::debug_span!("usd_projection_attribute_values").entered();
+            // Where each value comes from also says which attributes have no value
+            // and which cannot vary, so neither is looked up again below.
+            let sources = native_attributes
+                .iter()
+                .map(|attribute| attribute.resolve_info().ok())
+                .collect::<Vec<_>>();
             let attributes = attribute_names
                 .iter()
-                .zip(&native_attributes)
-                .filter_map(|(name, attribute)| {
+                .zip(native_attributes.iter().zip(&sources))
+                .filter(|(_, (_, source))| {
+                    source
+                        .as_ref()
+                        .is_none_or(|source| source.source() != ResolveInfoSource::None)
+                })
+                .filter_map(|(name, (attribute, _))| {
                     attribute
                         .get::<Value>()
                         .ok()
@@ -275,20 +287,19 @@ impl UsdStageProjectionPlan {
                 .collect::<Named<_>>();
             let authored_attributes = attribute_names
                 .iter()
-                .zip(&native_attributes)
-                .filter(|(_, attribute)| {
-                    attribute
-                        .resolve_info()
-                        .map(|info| info.has_authored_value())
-                        .unwrap_or(false)
+                .zip(&sources)
+                .filter(|(_, source)| {
+                    source
+                        .as_ref()
+                        .is_some_and(|source| source.has_authored_value())
                 })
                 .map(|(name, _)| (name.clone(), ()))
                 .collect();
             let attr_ui_hints = attribute_names
                 .iter()
-                .filter_map(|name| {
-                    reader
-                        .attr_ui_hint(&path, name)
+                .zip(&native_attributes)
+                .filter_map(|(name, attribute)| {
+                    attribute_ui_hint(&native_prim, attribute, name)
                         .map(|hint| (name.clone(), hint))
                 })
                 .collect();
@@ -318,8 +329,13 @@ impl UsdStageProjectionPlan {
             let time_span = bevy::log::debug_span!("usd_projection_time_samples").entered();
             let time_samples: Named<Vec<f64>> = attribute_names
                 .iter()
-                .zip(&native_attributes)
-                .map(|(name, attribute)| {
+                .zip(native_attributes.iter().zip(&sources))
+                .filter(|(_, (_, source))| {
+                    source
+                        .as_ref()
+                        .is_none_or(|source| source.value_source_might_be_time_varying())
+                })
+                .map(|(name, (attribute, _))| {
                     (
                         name.clone(),
                         attribute.time_sample_times().unwrap_or_default(),
@@ -1997,6 +2013,74 @@ def Xform \"World\"\n\
                 live.asset_source_layer(&child, "inputs:map", Some(time))
             );
         }
+    }
+
+    #[test]
+    fn every_value_source_reads_the_same_prepared_and_live() {
+        let recipe = StageRecipe::from_source(
+            "scene.usda",
+            r#"#usda 1.0
+def Cube "Parent"
+{
+    double weak.timeSamples = { 1: 5, 2: 6 }
+    double hidden.timeSamples = { 1: 5, 2: 6 }
+    double blocked = 3
+}
+def Cube "Part" (
+    references = </Parent>
+)
+{
+    double size.timeSamples = { 4: 1, 8: 2 }
+    double hidden = 7
+    double blocked = None
+    double both = 1
+    double both.timeSamples = { 3: 2 }
+    double emptied.timeSamples = {}
+    double valueless
+    double hinted = 1 (
+        customData = { double min = 0
+            double max = 9
+            string unit = "m" }
+    )
+}
+"#,
+        );
+        let (stage, _) = crate::compose::build_stage_with_resolver(&recipe).unwrap();
+        let live = StageView::new(&stage);
+        let plan = UsdStageProjectionPlan::from_stage(&stage).unwrap();
+        let part = SdfPath::new("/Part").unwrap();
+        let names = live.attr_names(&part);
+        for name in ["weak", "hidden", "blocked", "both", "valueless"] {
+            assert!(names.iter().any(|found| found == name), "{name}");
+        }
+        for name in &names {
+            assert_eq!(
+                plan.time_sample_times(&part, name),
+                live.time_sample_times(&part, name),
+                "{name}"
+            );
+            assert_eq!(
+                plan.attr_value(&part, name),
+                live.attr_value(&part, name),
+                "{name}"
+            );
+            assert_eq!(
+                plan.attr_ui_hint(&part, name),
+                live.attr_ui_hint(&part, name),
+                "{name}"
+            );
+            for time in std::iter::once(0.0).chain(live.time_sample_times(&part, name)) {
+                assert_eq!(
+                    plan.attr_value_at(&part, name, time),
+                    live.attr_value_at(&part, name, time),
+                    "{name} at {time}"
+                );
+            }
+        }
+        assert_eq!(plan.time_sample_times(&part, "weak"), vec![1.0, 2.0]);
+        assert_eq!(plan.time_sample_times(&part, "both"), vec![3.0]);
+        assert!(plan.time_sample_times(&part, "hidden").is_empty());
+        assert!(plan.attr_ui_hint(&part, "hinted").is_some());
     }
 
     #[test]

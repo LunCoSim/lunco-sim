@@ -8,6 +8,8 @@ description = "The bevy_pbr binding layer for LunCoSim. Domain crates state appe
 [dependencies]
 lunco-settings = { path = "../lunco-settings" }
 lunco-assets-core = { path = "../lunco-assets-core" }
+# The checksummed blob store of the shared cache folder.
+lunco-precompute = { path = "../lunco-precompute" }
 # THE ONLY `bevy_pbr` IN THE WORKSPACE'S DOMAIN GRAPH. If you find yourself adding
 # it to another crate's feature list, that crate is binding a material it should be
 # *declaring* instead — see docs/architecture/render-decoupling.md.

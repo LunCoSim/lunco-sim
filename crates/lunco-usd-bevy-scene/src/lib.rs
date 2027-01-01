@@ -500,6 +500,10 @@ pub fn is_preview_only(
     child_of: &Query<&ChildOf>,
     preview_roots: &Query<(), With<UsdPreviewOnly>>,
 ) -> bool {
+    // Passes over a whole scene ask this for every prim, mostly with no preview open.
+    if preview_roots.is_empty() {
+        return false;
+    }
     let mut current = entity;
     for _ in 0..MAX_SCENE_HIERARCHY_DEPTH {
         if preview_roots.contains(current) {

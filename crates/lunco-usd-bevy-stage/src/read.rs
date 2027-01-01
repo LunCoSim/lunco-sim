@@ -1625,6 +1625,27 @@ impl<T: UsdRead + ?Sized> UsdReadObject for T {
     }
 }
 
+/// The hint authored on `attribute`, else the one its schema property declares.
+pub(crate) fn attribute_ui_hint(
+    prim: &openusd::usd::Prim,
+    attribute: &openusd::usd::Attribute,
+    name: &str,
+) -> Option<AttrUiHint> {
+    if let Some(Value::Dictionary(dict)) = attribute.metadata::<Value>("customData").ok().flatten()
+        && let Some(hint) = AttrUiHint::from_dict(&dict)
+    {
+        return Some(hint);
+    }
+    let declared = lunco_usd_authoring::schema::SchemaMetadata::global()
+        .property(name)?
+        .ui_hint
+        .as_ref()?;
+    prim.prim_definition()
+        .ok()?
+        .has_property(&openusd::tf::Token::from(name))
+        .then(|| declared.clone())
+}
+
 impl UsdRead for StageView<'_> {
     fn native_asset_paths(&self) -> Option<&lunco_assets_core::asset_path::PreparedAssetPaths> {
         self.prepared_native_paths()
@@ -2141,24 +2162,7 @@ impl UsdRead for StageView<'_> {
 
     fn attr_ui_hint(&self, prim: &SdfPath, name: &str) -> Option<AttrUiHint> {
         let prim = self.stage().prim(prim).ok()?;
-        let attribute = prim.attribute(name);
-        if let Some(Value::Dictionary(dict)) =
-            attribute.metadata::<Value>("customData").ok().flatten()
-            && let Some(hint) = AttrUiHint::from_dict(&dict)
-        {
-            return Some(hint);
-        }
-        if !prim
-            .prim_definition()
-            .ok()?
-            .has_property(&openusd::tf::Token::from(name))
-        {
-            return None;
-        }
-        lunco_usd_authoring::schema::SchemaMetadata::global()
-            .property(name)?
-            .ui_hint
-            .clone()
+        attribute_ui_hint(&prim, &prim.attribute(name), name)
     }
 
     fn has_time_samples(&self, prim: &SdfPath, name: &str) -> bool {

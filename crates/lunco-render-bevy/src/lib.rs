@@ -32,6 +32,7 @@ mod link_markers;
 mod local_light_shadow_relevance;
 pub mod look_cache;
 mod part_merge;
+mod pipeline_store;
 mod planet_air;
 mod planet_shadow;
 mod procedural_sky;
@@ -61,6 +62,7 @@ mod world_label;
 
 #[cfg(not(target_family = "wasm"))]
 pub use backend::hardware_ray_tracing_available;
+pub use pipeline_store::save_compiled_pipelines;
 pub use scene_camera::scene_camera_format;
 pub use shader_look::ShaderLookCache;
 // The concrete custom-shader material + its render pipeline. It lived in
@@ -158,6 +160,7 @@ impl Plugin for LuncoRenderPlugin {
     fn build(&self, app: &mut App) {
         camera_image::build(app);
         failed_pipelines::build(app);
+        pipeline_store::build(app);
         gpu_memory::install(app);
         if !app.is_plugin_added::<lunco_materials::LuncoImagePlugin>() {
             app.add_plugins(lunco_materials::LuncoImagePlugin);

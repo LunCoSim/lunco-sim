@@ -37,6 +37,7 @@ pub mod force_ports;
 pub mod joint;
 mod joint_reaction;
 pub mod kinematics;
+pub mod movable;
 pub mod occlusion;
 pub mod order;
 pub mod participation;
@@ -70,6 +71,7 @@ pub use escape::{
     EscapeDiagnosticPlugin, FiniteWorldEscapeGuard, PhysicsObjectPaused, UnboundedPhysicsDomain,
     WorldBounds, pause_physics_connections, pause_physics_members,
 };
+pub use movable::{MovableBody, MovableBodyPlugin};
 pub use order::{
     PhysicsOrderError, PhysicsOrderKey, ordered_physics_entities, report_invalid_physics_order,
 };
@@ -1292,6 +1294,7 @@ impl Plugin for PhysicsGatePlugin {
         step_health::install(app);
         joint_reaction::install(app);
         pose::register_spatial_query_providers(app);
+        movable::MovableBodyPlugin::require(app);
         kinematics::install(app);
         app.register_type::<avian3d::prelude::SleepThreshold>()
             .register_type::<avian3d::prelude::JointDisabled>()

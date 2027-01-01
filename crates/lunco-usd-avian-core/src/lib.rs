@@ -337,6 +337,7 @@ impl Plugin for BigSpacePhysicsBridgePlugin {
             ..default()
         });
         app.init_resource::<lunco_core::RuntimeDiagnostics>();
+        lunco_physics::MovableBodyPlugin::require(app);
         app.init_resource::<lunco_physics::PhysicsHolds>();
         app.init_resource::<PhysicsFrameContractStatus>();
         install_physics_frame_contract_tracking(app);
@@ -1570,19 +1571,27 @@ fn position_to_pose(
     // Chain nodes that are not bodies or colliders (grids, plain group
     // nodes). Disjoint from `q_dyn`'s `&mut Transform` via the filters.
     q_plain: Query<(Option<&CellCoord>, &Transform), (Without<RigidBody>, Without<Collider>)>,
-    q_poses: Query<(Entity, Ref<Position>, Ref<Rotation>), With<RigidBody>>,
+    q_poses: Query<
+        (Entity, &Position, &Rotation),
+        (
+            With<RigidBody>,
+            Or<(Added<RigidBody>, Changed<Position>, Changed<Rotation>)>,
+        ),
+    >,
     mut removed_bodies: RemovedComponents<RigidBody>,
-    mut q_dyn: Query<(
-        Entity,
-        &Position,
-        &Rotation,
-        Option<&CellCoord>,
-        &mut Transform,
-        &mut BridgeShadow,
-        &RigidBody,
-        Has<RigidBodyDisabled>,
-        Option<&lunco_core::PhysicsPoseAuthoritative>,
-    )>,
+    mut q_dyn: Query<
+        (
+            Entity,
+            &Position,
+            &Rotation,
+            Option<&CellCoord>,
+            &mut Transform,
+            &mut BridgeShadow,
+            Has<RigidBodyDisabled>,
+            Option<&lunco_core::PhysicsPoseAuthoritative>,
+        ),
+        (With<RigidBody>, With<lunco_physics::MovableBody>),
+    >,
     q_metadata: Query<(Option<&Name>, Option<&UsdPrimPath>)>,
     mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
     mut holds: Option<ResMut<lunco_physics::PhysicsHolds>>,
@@ -1610,31 +1619,25 @@ fn position_to_pose(
     // each step and skips `Sleeping` ones, so "changed" IS avian's activity
     // state — sleeping bodies keep their retained entry (which a non-sleeping
     // jointed descendant may still demand as its anchor), and settled statics
-    // cost nothing. A body with no entry yet (first run, spawned mid-flight)
-    // is inserted unconditionally.
+    // cost nothing. A body that is new here counts as changed.
     for e in removed_bodies.read() {
         body_poses.remove(&e);
     }
     for (e, p, r) in &q_poses {
-        if (p.is_changed() || r.is_changed()) || !body_poses.contains_key(&e) {
-            body_poses.insert(e, (GridPos(p.0), GridRot(r.0.as_dquat())));
-        }
+        body_poses.insert(e, (GridPos(p.0), GridRot(r.0.as_dquat())));
     }
 
-    for (e, pos, rot, cell, mut tf, mut shadow, rb, body_disabled, pose_override) in &mut q_dyn {
+    for (e, pos, rot, cell, mut tf, mut shadow, body_disabled, pose_override) in &mut q_dyn {
         // Sync Position → Transform for every body avian moves via `Position`:
         // `Dynamic` (solver-integrated) AND `Kinematic` (externally seated — the
         // networked client pins replicated proxies `Kinematic` and drives their
         // `Position` in `drive_kinematic_proxies`; a host-side animated platform
-        // is the same shape). Only `Static` is skipped — it never moves via
+        // is the same shape). Only `Static` is left out of `q_dyn` — it never moves via
         // `Position`, so recomputing its Transform is pure churn. This replaces
         // avian's disabled `position_to_transform`, which likewise ran for all
         // non-static bodies; restricting to `Dynamic` froze every kinematic proxy
         // (Transform stuck at spawn) — visible only on a networked client, where
         // kinematic bodies exist.
-        if matches!(rb, RigidBody::Static) {
-            continue;
-        }
         if !lunco_physics::avian_backend_pose_is_valid(pos.0, rot.0.as_dquat()) {
             let (name, prim_path) = q_metadata.get(e).unwrap_or((None, None));
             report_physics_runtime_fault(

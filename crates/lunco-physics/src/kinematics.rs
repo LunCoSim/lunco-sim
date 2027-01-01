@@ -11,6 +11,8 @@ use bevy::math::DVec3;
 use bevy::prelude::*;
 use lunco_core::PhysicsStateReady;
 use lunco_core_runtime::SimTick;
+
+use crate::MovableBody;
 use lunco_spatial::ActivePhysicsFrame;
 use std::time::Duration;
 
@@ -92,10 +94,46 @@ pub struct SolvedBodyAcceleration {
     pub tick: Option<u64>,
     /// False before the first complete, finite native solver interval.
     pub valid: bool,
+    /// The body cannot move, so the sample holds at every tick until the pose or the
+    /// field changes.
+    at_rest: bool,
     #[reflect(ignore)]
     start: Option<IntervalStart>,
     #[reflect(ignore)]
     boundary: Option<VelocityBoundary>,
+}
+
+impl SolvedBodyAcceleration {
+    /// Whether the sample is valid for the completed step `tick`.
+    pub fn holds_at(&self, tick: u64) -> bool {
+        self.valid && (self.at_rest || self.tick == Some(tick))
+    }
+
+    fn set_specific_force(&mut self, gravity: Option<DVec3>, rotation: &Rotation) {
+        self.specific_force_world = gravity
+            .map(|gravity| self.linear_world - gravity)
+            .filter(|force| force.is_finite());
+        self.specific_force_body = self
+            .specific_force_world
+            .filter(|_| rotation.0.is_finite() && rotation.0.is_normalized())
+            // Native unit tolerance is f32; the widened frame rotation must be unit in f64.
+            .map(|force| rotation.0.as_dquat().normalize().inverse() * force);
+    }
+}
+
+/// Gravitational acceleration of a body. Avian applies GravityScale only to its global
+/// gravity. The environment's local field is a separate constant acceleration.
+fn gravity_of(
+    global: Option<&Gravity>,
+    scale: Option<&GravityScale>,
+    local: Option<&LocalGravity>,
+) -> Option<DVec3> {
+    global
+        .map(|global| {
+            global.0.as_dvec3() * f64::from(scale.map_or(1.0, |s| s.0))
+                + local.map_or(DVec3::ZERO, |g| g.acceleration())
+        })
+        .filter(|g| g.is_finite())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -128,6 +166,8 @@ pub(crate) fn install(app: &mut App) {
         .add_observer(retire_body_sample)
         .add_observer(invalidate_unready_sample)
         .add_observer(invalidate_disabled_sample)
+        .add_observer(retire_moving_sample)
+        .add_observer(renew_resting_sample)
         .add_systems(
             PhysicsSchedule,
             begin_interval
@@ -136,7 +176,7 @@ pub(crate) fn install(app: &mut App) {
         )
         .add_systems(
             FixedPostUpdate,
-            finish_interval
+            (finish_interval, sample_bodies_at_rest)
                 .after(PhysicsSystems::Writeback)
                 .before(PhysicsSystems::Last)
                 .in_set(BodyAccelerationSampleSet),
@@ -167,6 +207,81 @@ fn invalidate_disabled_sample(
     }
 }
 
+type RestingSample = (
+    &'static Rotation,
+    Option<&'static LocalGravity>,
+    Option<&'static GravityScale>,
+    &'static mut SolvedBodyAcceleration,
+);
+type AtRest = (
+    With<RigidBody>,
+    Without<MovableBody>,
+    Without<RigidBodyDisabled>,
+);
+
+/// The body no longer moves: its sample is taken by [`sample_bodies_at_rest`] from now on.
+fn retire_moving_sample(
+    event: On<Remove<MovableBody>>,
+    mut samples: Query<&mut SolvedBodyAcceleration>,
+) {
+    if let Ok(mut sample) = samples.get_mut(event.entity) {
+        *sample = SolvedBodyAcceleration::default();
+    }
+}
+
+/// A removed component is no change that [`sample_bodies_at_rest`] sees, but the written
+/// sample is.
+fn renew_resting_sample(
+    event: On<Remove<(RigidBodyDisabled, LocalGravity, GravityScale)>>,
+    mut samples: Query<&mut SolvedBodyAcceleration, Without<MovableBody>>,
+) {
+    if let Ok(mut sample) = samples.get_mut(event.entity) {
+        *sample = SolvedBodyAcceleration::default();
+    }
+}
+
+/// A body that cannot move reads the support load. Only the bodies whose pose, field or
+/// sample changed are visited, or all of them when the global gravity did.
+fn sample_bodies_at_rest(
+    tick: Option<Res<SimTick>>,
+    gravity: Option<Res<Gravity>>,
+    mut bodies: ParamSet<(
+        Query<
+            RestingSample,
+            (
+                AtRest,
+                Or<(
+                    Changed<Rotation>,
+                    Changed<LocalGravity>,
+                    Changed<GravityScale>,
+                    Changed<SolvedBodyAcceleration>,
+                )>,
+            ),
+        >,
+        Query<RestingSample, AtRest>,
+    )>,
+) {
+    let sample = |(rotation, local, scale, mut sample): (
+        &Rotation,
+        Option<&LocalGravity>,
+        Option<&GravityScale>,
+        Mut<SolvedBodyAcceleration>,
+    )| {
+        *sample = SolvedBodyAcceleration {
+            tick: tick.as_ref().map(|tick| tick.0),
+            valid: true,
+            at_rest: true,
+            ..default()
+        };
+        sample.set_specific_force(gravity_of(gravity.as_deref(), scale, local), rotation);
+    };
+    if gravity.as_ref().is_some_and(|gravity| gravity.is_changed()) {
+        bodies.p1().iter_mut().for_each(sample);
+    } else {
+        bodies.p0().iter_mut().for_each(sample);
+    }
+}
+
 fn begin_interval(
     gravity: Option<Res<Gravity>>,
     time: Res<Time<Physics>>,
@@ -180,7 +295,7 @@ fn begin_interval(
             Has<RigidBodyDisabled>,
             &mut SolvedBodyAcceleration,
         ),
-        With<RigidBody>,
+        With<MovableBody>,
     >,
 ) {
     for (linear, angular, local, scale, disabled, mut sample) in &mut bodies {
@@ -196,16 +311,9 @@ fn begin_interval(
             sample.start = None;
             continue;
         }
+        sample.at_rest = false;
         sample.start = {
-            // Avian applies GravityScale only to its global gravity. The
-            // environment's local field is a separate constant acceleration.
-            let field = gravity
-                .as_ref()
-                .map(|global| {
-                    global.0.as_dvec3() * f64::from(scale.map_or(1.0, |s| s.0))
-                        + local.map_or(DVec3::ZERO, |g| g.acceleration())
-                })
-                .filter(|g| g.is_finite());
+            let field = gravity_of(gravity.as_deref(), scale, local);
             // Include impulses between completed steps. New bodies, clock
             // discontinuities and frame migrations seed a local baseline.
             let previous = sample.boundary.filter(|b| {
@@ -234,7 +342,7 @@ fn finish_interval(
             &Rotation,
             &mut SolvedBodyAcceleration,
         ),
-        (With<RigidBody>, Without<RigidBodyDisabled>),
+        (With<MovableBody>, Without<RigidBodyDisabled>),
     >,
 ) {
     for (linear, angular, rotation, mut sample) in &mut bodies {
@@ -269,11 +377,80 @@ fn finish_interval(
             time: start.end_time,
             frame: start.frame,
         });
-        sample.specific_force_world = start.gravity.map(|g| a - g).filter(|f| f.is_finite());
-        sample.specific_force_body = sample
-            .specific_force_world
-            .filter(|_| rotation.0.is_finite() && rotation.0.is_normalized())
-            // Native unit tolerance is f32; the widened frame rotation must be unit in f64.
-            .map(|force| rotation.0.as_dquat().normalize().inverse() * force);
+        sample.set_specific_force(start.gravity, rotation);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::math::{Quat, Vec3};
+
+    #[test]
+    fn a_body_that_cannot_move_reads_the_support_load_without_being_visited_again() {
+        let mut app = App::new();
+        crate::MovableBodyPlugin::require(&mut app);
+        app.insert_resource(Gravity(Vec3::ZERO.into()))
+            .insert_resource(SimTick(3))
+            .add_observer(retire_moving_sample)
+            .add_observer(renew_resting_sample)
+            .add_systems(Update, sample_bodies_at_rest);
+        let turned = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        let body = app
+            .world_mut()
+            .spawn((
+                RigidBody::Static,
+                Rotation(turned.into()),
+                SolvedBodyAcceleration::default(),
+                LocalGravity::new(DVec3::new(0.0, -1.62, 0.0)),
+            ))
+            .id();
+        let sample = |app: &App| *app.world().get::<SolvedBodyAcceleration>(body).unwrap();
+        let changed = |app: &App| {
+            app.world()
+                .entity(body)
+                .get_ref::<SolvedBodyAcceleration>()
+                .unwrap()
+                .last_changed()
+        };
+
+        app.update();
+        let first = sample(&app);
+        assert!(first.holds_at(3) && first.holds_at(900));
+        assert_eq!(first.linear_world, DVec3::ZERO);
+        assert_eq!(first.specific_force_world, Some(DVec3::new(0.0, 1.62, 0.0)));
+        let along = first.specific_force_body.unwrap();
+        assert!(
+            (along - DVec3::new(0.0, 0.0, -1.62)).length() < 1e-6,
+            "{along}"
+        );
+
+        let tick = changed(&app);
+        app.update();
+        app.update();
+        assert_eq!(
+            changed(&app),
+            tick,
+            "nothing changed, so nothing is written"
+        );
+
+        app.world_mut()
+            .entity_mut(body)
+            .insert(LocalGravity::new(DVec3::new(0.0, -9.81, 0.0)));
+        app.update();
+        assert_eq!(
+            sample(&app).specific_force_world,
+            Some(DVec3::new(0.0, 9.81, 0.0))
+        );
+
+        app.world_mut().entity_mut(body).remove::<LocalGravity>();
+        app.update();
+        assert_eq!(sample(&app).specific_force_world, Some(DVec3::ZERO));
+
+        app.world_mut().entity_mut(body).insert(RigidBody::Dynamic);
+        app.update();
+        app.world_mut().entity_mut(body).insert(RigidBody::Static);
+        app.update();
+        assert!(sample(&app).holds_at(7));
     }
 }

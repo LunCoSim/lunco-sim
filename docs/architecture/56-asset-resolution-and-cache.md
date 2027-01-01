@@ -108,6 +108,12 @@ cache directory: `~/.cache/lunco` on Linux (or `$XDG_CACHE_HOME/lunco`), `~/Libr
 again; user configuration lives in `lunco_settings::user_config_dir()`. Set `LUNCOSIM_CACHE` to select
 another location.
 
+The shared cache also holds the pipelines that the Vulkan driver has compiled,
+in `render/pipelines/<graphics card>/` (`lunco-render-bevy`, `pipeline_store`).
+Drivers keep a store of their own for all applications together, and a full one
+takes nothing new, so every start would compile each pipeline again. The render
+World saves after two seconds without a new pipeline and when it closes.
+
 `lunco-assets-core` constructs the global and Twin-local cache paths (`cache_dir()` and `twin_cache_dir()`). `lunco-assets-datasets::dataset_cache_root()` selects each declaration's shared or scope-local cache; the engine scope's local base is the global cache. Twin `Assets.toml` declarations also build explicit `twin://` routes from each logical artifact path to exactly one owner. Callers pass the scope's local cache base to `entry_dest_path()` and dataset processing; they do not construct `.cache` paths or choose shared storage independently.
 
 Packaged files are ordinary files under `assets/`, not a third cache root.
