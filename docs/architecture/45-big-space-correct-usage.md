@@ -186,14 +186,18 @@ orders after that set before publishing `PhysicsStateReady`. Consumers therefore
 observe prepared geometry and COM before the first simulation tick. Collider
 insertion is provisional; presentation `GlobalTransform` is not the admitted
 source of collider scale.
-That consumer independently drains `Transform`, `RigidBody` and `ChildOf`
-removals. A removed parent invalidates the relative collider transform even
-when its local transform stays unchanged, so the next preparation pass must
-recompose it before native collision and mass consumers run.
+`PhysicsHierarchy` in `lunco-usd-avian-core` records which bodies and colliders hang
+below each node, so neither the pose pass nor the collider pass searches the scene for
+them. Observers on the components that decide the answer, including `Disabled`, are its
+only writers. A removed parent invalidates the relative collider transform even when its
+local transform stays unchanged: the collider is placed again and recomposed in the
+next preparation pass, before native collision and mass consumers run. A node between
+a body and its collider passes on its whole transform; the body and the nodes above it
+pass on only their scale, so moving them recomposes nothing. A new pass that needs the
+physics below a node reads this index.
 
 Within one preparation invocation, colliders share validated hierarchy prefixes:
-the composed native transform, complete depth from the root and ancestor dirty
-state. The queries supplying those facts remain immutable during propagation.
+the composed native transform and complete depth from the root. The queries supplying those facts remain immutable during propagation.
 The depth of a cached prefix still counts toward the hierarchy limit, and each
 new node's rotation is validated before its result can be shared. Prefix entries
 are cleared between invocations; only allocation capacity is retained. Plain
