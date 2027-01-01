@@ -44,8 +44,9 @@ use big_space::prelude::{CellCoord, Grid};
 use lunco_core::{Command, NoSelectionBounds, on_command, register_commands};
 use lunco_materials::ShaderLook;
 use lunco_render::{
-    FailedPbrLook, MergedInto, MergedPiece, PartMerge, PartMergeReport, PartMergeSettings, PbrLook,
-    PbrLookKey, PbrTextures, PbrViewColor, PendingPbrLook, SurfaceAlpha,
+    FailedPbrLook, MergedInto, MergedPiece, OfflineImageSampling, PartMerge, PartMergeReport,
+    PartMergeSettings, PbrLook, PbrLookKey, PbrTextures, PbrViewColor, PendingPbrLook,
+    SurfaceAlpha,
 };
 use lunco_usd_bevy_scene::{UsdPreviewOnly, UsdPrimPath};
 
@@ -215,6 +216,8 @@ struct Merger {
     /// New meshes, until the next pass has made their pieces.
     ready: Vec<Handle<Mesh>>,
     table: ColorTable,
+    /// Whether parts were merged in the last frame.
+    merges: bool,
     next_pass: f64,
 }
 
@@ -332,7 +335,7 @@ struct Scene<'w, 's> {
         'w,
         's,
         (
-            &'static Transform,
+            Option<&'static Transform>,
             Option<&'static ChildOf>,
             Option<&'static RigidBody>,
             Option<&'static PartMerge>,
@@ -347,9 +350,20 @@ struct Scene<'w, 's> {
     meshes: Res<'w, Assets<Mesh>>,
     settings: Res<'w, PartMergeSettings>,
     profile: Res<'w, RenderProfile>,
+    sampling: Option<Res<'w, OfflineImageSampling>>,
 }
 
 impl Scene<'_, '_> {
+    /// Merging follows the clock of the computer, and a recording has the same
+    /// pictures on every computer, so a recording draws every part by itself.
+    fn merges(&self) -> bool {
+        let recording = self
+            .sampling
+            .as_ref()
+            .is_some_and(|sampling| sampling.capture_settings.is_some());
+        self.settings.enabled && !self.profile.is_fast() && !recording
+    }
+
     /// The part as it would be merged now, or why it is drawn on its own. Nodes
     /// that are not watched yet are listed in `unknown`.
     fn part(
@@ -449,6 +463,9 @@ impl Scene<'_, '_> {
                             settling = true;
                         }
                     }
+                    let Some(transform) = transform else {
+                        return Err("is not placed in the scene");
+                    };
                     root_from_part = Affine3A::from_mat4(transform.to_matrix()) * root_from_part;
                     nodes.push(node);
                 }
@@ -661,9 +678,10 @@ fn release_disturbed(
 
     // Everything is grouped anew after a choice that concerns all parts.
     let regroup = scene.settings.is_changed()
-        || scene.profile.is_changed()
+        || scene.merges() != merger.merges
         || !choices.is_empty()
         || gone_choices.read().count() > 0;
+    merger.merges = scene.merges();
     if regroup {
         for piece in merger.pieces.keys().copied().collect::<Vec<_>>() {
             merger.release(piece, &mut commands);
@@ -931,7 +949,11 @@ fn merge_still_parts(
         });
     }
 
-    if !scene.settings.enabled || scene.profile.is_fast() || now < merger.next_pass {
+    if !merger.merges {
+        report.set_if_neq(PartMergeReport::default());
+        return;
+    }
+    if now < merger.next_pass {
         return;
     }
     merger.next_pass = now + PASS_INTERVAL;
@@ -967,7 +989,7 @@ fn merge_still_parts(
         if merger.motion.contains_key(&node) {
             continue;
         }
-        let Ok((transform, parent, ..)) = scene.nodes.get(node) else {
+        let Ok((Some(transform), parent, ..)) = scene.nodes.get(node) else {
             continue;
         };
         let motion = Motion {
@@ -1182,11 +1204,14 @@ mod tests {
                 path: "/Object/Part".into(),
             };
             let world = self.app.world_mut();
+            // The top of a scene has no place.
+            let scene = world.spawn_empty().id();
             let root = world
                 .spawn((
                     Transform::from_xyz(x, 0.0, 0.0),
                     Visibility::Inherited,
                     RigidBody::Kinematic,
+                    ChildOf(scene),
                 ))
                 .id();
             let colors = [LinearRgba::RED, LinearRgba::GREEN, LinearRgba::BLUE];
@@ -1351,6 +1376,23 @@ mod tests {
         bench.rest();
         assert!(bench.pieces().is_empty());
         bench.each_is_drawn_once(&parts);
+    }
+
+    #[test]
+    fn a_recording_draws_every_part_by_itself() {
+        let mut bench = Bench::new();
+        let (_, parts) = bench.object(0.0);
+        bench.app.init_resource::<OfflineImageSampling>();
+        bench.rest();
+        assert_eq!(bench.pieces().len(), 1);
+        let mut sampling = bench.app.world_mut().resource_mut::<OfflineImageSampling>();
+        sampling.capture_settings = Some(lunco_render::RendererSettings::default());
+        bench.pass(0.01);
+        bench.each_is_drawn_once(&parts);
+        bench.rest();
+        assert!(bench.pieces().is_empty());
+        let report = bench.app.world().resource::<PartMergeReport>();
+        assert_eq!(*report, PartMergeReport::default());
     }
 
     #[test]
