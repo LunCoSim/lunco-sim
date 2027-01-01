@@ -28,7 +28,7 @@ mod celestial_time;
 mod code_panel;
 mod data_settings;
 /// Generic consent window for missing Twin datasets.
-mod dataset_provisioning;
+pub(crate) mod dataset_provisioning;
 mod mesh_picking;
 /// Which floating viewport overlays are shown (persisted, off by default).
 mod overlays;

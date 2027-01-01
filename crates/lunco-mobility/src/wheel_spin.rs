@@ -120,8 +120,10 @@ pub(crate) fn update_wheel_spin(
         };
         // A vehicle that follows the host has no wheel loads, motor torques or
         // contacts of its own here, so there is no axle balance to solve: each
-        // wheel rolls with the speed of its own hub, from the motion the host sent.
-        if let Ok((_, _, pos, rot, center_of_mass, _, RigidBody::Kinematic, Some(motion))) =
+        // wheel rolls with the speed of its own hub. That is the speed at which the
+        // vehicle moves on THIS peer: after a late snapshot it catches up with the
+        // host, and with the host's speed the wheels would slide meanwhile.
+        if let Ok((lin, ang, pos, rot, center_of_mass, _, RigidBody::Kinematic, Some(_))) =
             q_chassis.get(mount.body)
         {
             let wheel_local_rotation = mount.local.rotation * wheel.heading_rotation;
@@ -141,8 +143,8 @@ pub(crate) fn update_wheel_spin(
                 continue;
             };
             let hub_velocity = body_point_velocity(
-                motion.lin,
-                motion.ang,
+                lin.0.as_dvec3(),
+                ang.0.as_dvec3(),
                 hub_pos,
                 GridPos(pos.0),
                 chassis_rot,
@@ -480,8 +482,9 @@ mod tests {
         run_wheel(ang, wheel_local, wheel_gtf_translation, None)
     }
 
-    /// With `followed`, the chassis is a proxy that has the host's motion and a
-    /// wheel without any load, as on a client.
+    /// With `followed`, the chassis is a proxy that moves like this on the client
+    /// and a wheel without any load. The host reports twice that motion, as while
+    /// the client catches up.
     fn run_wheel(
         ang: DVec3,
         wheel_local: Vec3,
@@ -522,9 +525,15 @@ mod tests {
             ))
             .id();
         if let Some(motion) = followed {
-            app.world_mut()
-                .entity_mut(chassis)
-                .insert((RigidBody::Kinematic, motion));
+            app.world_mut().entity_mut(chassis).insert((
+                RigidBody::Kinematic,
+                LinearVelocity(motion.lin.as_vec3()),
+                AngularVelocity(motion.ang.as_vec3()),
+                lunco_core_session::ReplicatedChassisMotion {
+                    lin: motion.lin * 2.0,
+                    ang: motion.ang * 2.0,
+                },
+            ));
         }
         app.world_mut().spawn((
             WheelRaycast {
@@ -705,8 +714,8 @@ mod tests {
         );
     }
 
-    /// A wheel of a vehicle that follows the host rolls with the host's speed,
-    /// although this peer never computes a load for it.
+    /// A wheel of a vehicle that follows the host rolls with the speed at which the
+    /// vehicle moves on this peer, although this peer never computes a load for it.
     #[test]
     fn a_wheel_of_a_followed_vehicle_rolls_with_its_hub() {
         let motion =
