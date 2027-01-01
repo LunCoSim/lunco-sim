@@ -1812,6 +1812,18 @@ fn a_picture_shows_the_surfaces_that_its_take_asks_for() {
     assert!(!shown(with_twin, false, workspace, None));
     assert!(!shown(RuntimeUiAudience::Operator, true, workspace, None));
 
+    let presentation = RuntimeUiAudience::Presentation;
+    assert!(shown(presentation, false, workspace, Some("presentation")));
+    assert!(!shown(presentation, true, workspace, None));
+    assert!(!shown(presentation, true, workspace, Some("view")));
+    assert!(!shown(
+        presentation,
+        false,
+        RuntimeUiSurfaceOwner::System,
+        None
+    ));
+    assert!(!shown(with_twin, true, workspace, Some("presentation")));
+
     let open = |audience, owner| {
         let gates = RuntimeUiGates {
             audience,

@@ -67,15 +67,24 @@ protected
   Real flow_kgs "Air that the engines' gas drives aside (kg/s)";
   discrete Real wake_kgs(start = 0, fixed = true) "Air that the body drives aside (kg/s)";
   Real along, carried;
-  SoundOnItsWay part_1(places = places, before = 0, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = sends*flow_kgs/distance_m, body = sends*wake_kgs/distance_m, noise = sends*sent_pa2/distance_m^2, distance_m = distance_m);
-  SoundOnItsWay part_2(places = places, before = 1*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = sends*flow_kgs/distance_m, body = sends*wake_kgs/distance_m, noise = sends*sent_pa2/distance_m^2, distance_m = distance_m);
-  SoundOnItsWay part_3(places = places, before = 2*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = sends*flow_kgs/distance_m, body = sends*wake_kgs/distance_m, noise = sends*sent_pa2/distance_m^2, distance_m = distance_m);
-  SoundOnItsWay part_4(places = places, before = 3*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = sends*flow_kgs/distance_m, body = sends*wake_kgs/distance_m, noise = sends*sent_pa2/distance_m^2, distance_m = distance_m);
-  SoundOnItsWay part_5(places = places, before = 4*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = along/step_s, gas = sends*flow_kgs/distance_m, body = sends*wake_kgs/distance_m, noise = sends*sent_pa2/distance_m^2, distance_m = distance_m);
+  SoundOnItsWay part_1(places = places, before = 0, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = body_steps, sends = sends, past = past, gas = flow_kgs/far_m, body = wake_kgs/far_m, noise = sent_pa2/far_m^2, distance_m = far_m);
+  SoundOnItsWay part_2(places = places, before = 1*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = body_steps, sends = sends, past = past, gas = flow_kgs/far_m, body = wake_kgs/far_m, noise = sent_pa2/far_m^2, distance_m = far_m);
+  SoundOnItsWay part_3(places = places, before = 2*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = body_steps, sends = sends, past = past, gas = flow_kgs/far_m, body = wake_kgs/far_m, noise = sent_pa2/far_m^2, distance_m = far_m);
+  SoundOnItsWay part_4(places = places, before = 3*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = body_steps, sends = sends, past = past, gas = flow_kgs/far_m, body = wake_kgs/far_m, noise = sent_pa2/far_m^2, distance_m = far_m);
+  SoundOnItsWay part_5(places = places, before = 4*places, all = 5*places, step_s = step_s, now_at = now_at, from = from, to = to, along = body_steps, sends = sends, past = past, gas = flow_kgs/far_m, body = wake_kgs/far_m, noise = sent_pa2/far_m^2, distance_m = far_m);
   discrete Real now_at(start = 0, fixed = true) "Place in the ring of the moment that is heard now";
   discrete Real filled(start = 0, fixed = true);
   discrete Real travel(start = 0, fixed = true) "In steps";
-  discrete Real sends(start = 0, fixed = true) "0 in a step in which source or listener was put elsewhere, else 1";
+  discrete Real sends(start = 0, fixed = true) "0 until the speeds are known, which is after a start and after source or listener was put elsewhere; then 1";
+  discrete Real known(start = 0, fixed = true) "Steps since then, up to 20";
+  discrete Real way(start = 0, fixed = true) "Travel without the jitter of places that come in ticks and pictures: line through the last steps";
+  discrete Real long_now(start = 0, fixed = true), body_steps(start = 0, fixed = true) "Steps that sound needs along the body; now, and as a mean of ten steps";
+  discrete Real seen(start = 0, fixed = true) "Mean travel of the last two steps";
+  discrete Real off(start = 0, fixed = true) "The last places against that line";
+  discrete Real far_m(start = 1, fixed = true) "Distance along that line (m)";
+  discrete Real past(start = 0, fixed = true) "Moments of the time before the start that arrive in each moment; 0 but for one step";
+  discrete Real closing(start = 0, fixed = true) "Speed at which the sound's way gets shorter, against that of sound";
+  discrete Real step_x(start = 0, fixed = true), step_y(start = 0, fixed = true), step_z(start = 0, fixed = true);
   discrete Real from(start = 0, fixed = true) "First arrival of what was sent since the last step, in steps from now";
   discrete Real to(start = 1, fixed = true) "Last arrival";
   discrete Real sum_push(start = 0, fixed = true), sum_noise(start = 0, fixed = true), sum_time(start = 0, fixed = true), sum_way(start = 0, fixed = true);
@@ -89,25 +98,41 @@ protected
 equation
   when sample(0, step_s) then
     now_at = if pre(now_at) > 5*places - 0.5 then 1 else pre(now_at) + 1;
-    filled = min(9, pre(filled) + 1);
-    vx = if pre(filled) < 1 then 0 else (place_x_m - pre(was_x))/step_s;
-    vy = if pre(filled) < 1 then 0 else (place_y_m - pre(was_y))/step_s;
-    vz = if pre(filled) < 1 then 0 else (place_z_m - pre(was_z))/step_s;
-    wake_kgs = if length_m > 0 then body_push*0.5*air_there[3]*sqrt(vx^2 + vy^2 + vz^2)*drag_m2 else 0;
+    filled = min(20, pre(filled) + 1);
+    step_x = if pre(filled) < 1 then 0 else (place_x_m - pre(was_x))/step_s;
+    step_y = if pre(filled) < 1 then 0 else (place_y_m - pre(was_y))/step_s;
+    step_z = if pre(filled) < 1 then 0 else (place_z_m - pre(was_z))/step_s;
     was_x = place_x_m;
     was_y = place_y_m;
     was_z = place_z_m;
     // What was sent since the last step arrives between the arrivals of its two ends, whichever comes first.
     travel = distance_m/sound_mps/step_s;
     // Nothing flies faster than 20 km/s here: a greater change is a camera or a vehicle that was put elsewhere.
-    sends = if filled < 1.5 or abs(travel - pre(travel))*sound_mps > 20000 or vx^2 + vy^2 + vz^2 > 4e8 then 0 else 1;
-    from = max(0, min(travel, pre(travel) - 1));
-    to = max(max(travel, pre(travel) - 1), from + 1e-3);
+    known = if filled < 1.5 or abs(travel - pre(travel))*sound_mps > 20000 or step_x^2 + step_y^2 + step_z^2 > 4e8 then 0 else min(20, pre(known) + 1);
+    // Means of up to ten steps: the places come in the scene's ticks, two or three of them to a step.
+    vx = if known < 0.5 then 0 else pre(vx) + (step_x - pre(vx))/min(10, known);
+    vy = if known < 0.5 then 0 else pre(vy) + (step_y - pre(vy))/min(10, known);
+    vz = if known < 0.5 then 0 else pre(vz) + (step_z - pre(vz))/min(10, known);
+    long_now = along/step_s;
+    body_steps = if known < 1.5 then long_now else pre(body_steps) + (0.5*(long_now + pre(long_now)) - pre(body_steps))/min(10, known);
+    // At 30 pictures a second a camera that a script moves is late in every other step: the mean of two has none of it.
+    seen = if known < 1.5 then travel else 0.5*(travel + pre(travel));
+    // Least squares: how much a new place moves a line through n places, and how much it turns it.
+    off = if known < 1.5 then 0 else seen - (pre(way) - pre(closing));
+    way = if known < 1.5 then travel else seen - off + off*(4*known - 2)/(known*(known + 1));
+    closing = if known < 1.5 then 0 else pre(closing) - off*6/(known*(known + 1));
+    far_m = max(1, way*step_s*sound_mps);
+    wake_kgs = if length_m > 0 then body_push*0.5*air_there[3]*sqrt(vx^2 + vy^2 + vz^2)*drag_m2 else 0;
+    sends = if known < 9.5 then 0 else 1;
+    // A scene that starts in flight does not start the flight: what it does then, it has done before.
+    past = if known > 9.5 and known < 10.5 and filled < 18 and abs(closing) < 0.8 and way + length_m/sound_mps/step_s < 5*places - 2 then 1/(1 - closing) else 0;
+    from = max(0, min(way, pre(way) - 1));
+    to = max(max(way, pre(way) - 1), from + 1e-3);
     sum_push = part_1.push_now + part_2.push_now + part_3.push_now + part_4.push_now + part_5.push_now;
     sum_noise = part_1.noise_now + part_2.noise_now + part_3.noise_now + part_4.noise_now + part_5.noise_now;
     sum_time = part_1.sent_now + part_2.sent_now + part_3.sent_now + part_4.sent_now + part_5.sent_now;
     sum_way = part_1.way_now + part_2.way_now + part_3.way_now + part_4.way_now + part_5.way_now;
-    wave = if pre(filled) < 3 then 0 else ground_gain*carried*(sum_push - pre(sum_push))/(4*pi*step_s);
+    wave = if known < 10.5 then 0 else ground_gain*carried*(sum_push - pre(sum_push))/(4*pi*step_s);
   end when;
   // Loudness and tones, from what the block above has added up.
   when sample(0, step_s) then

@@ -240,6 +240,7 @@ option. An option and its value are separate arguments: `--camera Sweep`, not
 | `--record-size <WxH>` | Set the offscreen render target size. Defaults to 1280x720. A bad value ends the run with exit code 1. |
 | `--record-preset <ultrafast\|veryfast\|medium>` | H.264 preset of a direct video take. Defaults to `ultrafast`. |
 | `--record-encoder <x264\|card>` | Who compresses a direct video take: x264 on the processor (default) or the graphics card's encoder. Without a card encoder that works, x264 does it and a warning says so. |
+| `--record-bitrate <kbit/s>` | Hold a direct video take at this rate, with a key picture every two seconds and pictures in the order of time, as a live stream needs. Such a take does not wait for finer terrain. |
 | `--record-at <T1,T2,...>` | Take one picture at each of these simulation times (seconds since the scene's start, ascending), then stop; requires `--record-offline` and excludes `--record-frames`. |
 | `--record-cameras <PRIM,PRIM,...>` | Record several cameras in one run: `out.mp4` becomes `out-CamA.mp4` and `out-CamB.mp4`, a directory gets one directory per camera, and pictures with the same number show the same simulation step. Full prim paths; the first is the camera of the run. Requires `--offscreen` and `--record-offline` and excludes `--camera`. A path without a camera ends the run before the first picture. See [Several cameras in one take](../../offline-recording.md#several-cameras-in-one-take). |
 | `--record-signals <PRIM.PORT,...>` | Write these ports to a CSV beside the film, one row per picture with its number, simulation time and wall time; requires `--record-offline`. A prim or port the scene does not have ends the take with an error that lists similar names. See [Signals beside the film](../../offline-recording.md#signals-beside-the-film). |
@@ -250,6 +251,7 @@ option. An option and its value are separate arguments: `--camera Sweep`, not
 | `--vertical` | Open the window at 540x960, for vertical output. |
 | `--fresh-session` | Start without the Twin's saved session (open documents, layout, views, runtime edits) and leave the saved one unchanged. |
 | `--datasets` | With `--no-ui` or `luncosim-server`: install dataset provisioning. A run with the GPU always has it. |
+| `--presentation` | Show only the interface surfaces of the Twin that are marked `"visible_in_perspective": "presentation"`, without any other panel. |
 | `--offscreen` | Use the GPU-backed windowless capture path; combine with `--record-offline` for a one-shot take. |
 | `--vsync` | Pace presentation to the display refresh (FIFO). Without it the window presents uncapped (Mailbox, falling back to Immediate and then FIFO). |
 | `--no-throttle` | Disable background throttling. The window will update at full rate even when unfocused. |

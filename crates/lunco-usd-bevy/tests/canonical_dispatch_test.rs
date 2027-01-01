@@ -684,3 +684,83 @@ def Xform "World"
     assert_eq!(child_count(&mut app, parent_a), 1);
     assert_eq!(child_count(&mut app, parent_b), 1);
 }
+
+/// A wheel is a hidden collision proxy with its drawn shape as a child. Hiding
+/// a vehicle and showing it again must bring the drawn shape back.
+#[test]
+fn a_drawn_child_of_a_hidden_proxy_survives_hiding_and_showing() {
+    use lunco_usd_bevy_scene::{
+        RuntimeVisibilityOverride, UsdSceneRoot, visibility::reconcile_runtime_visibility,
+    };
+    const SCENE: &str = r#"#usda 1.0
+( defaultPrim = "World" )
+def Xform "World"
+{
+    def Xform "Vehicle"
+    {
+        def Cylinder "Wheel" ( prepend apiSchemas = ["VisibilityAPI"] )
+        {
+            uniform token purpose = "proxy"
+            uniform token proxyVisibility = "invisible"
+            def Xform "Render" ( prepend apiSchemas = ["VisibilityAPI"] )
+            {
+                uniform token purpose = "render"
+                uniform token renderVisibility = "visible"
+                def Cube "Tyre"
+                {
+                }
+            }
+        }
+    }
+}
+"#;
+    const TYRE: &str = "/World/Vehicle/Wheel/Render/Tyre";
+    let mut app = app();
+    app.init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+        .add_plugins(bevy::camera::visibility::VisibilityPlugin);
+    let stage_handle = app.world_mut().resource_mut::<Assets<UsdStageAsset>>().add(
+        UsdStageAsset::from_recipe(StageRecipe::from_source("wheel.usda", SCENE))
+            .expect("prepare stage asset"),
+    );
+    let root = app
+        .world_mut()
+        .spawn((
+            Name::new("World"),
+            UsdPrimPath {
+                stage_handle,
+                path: "/World".into(),
+            },
+        ))
+        .id();
+    for _ in 0..256 {
+        app.update();
+        if entity_at(&mut app, TYRE).is_some_and(|tyre| app.world().get::<Mesh3d>(tyre).is_some()) {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    app.world_mut().entity_mut(root).insert(UsdSceneRoot);
+    app.update();
+    let vehicle = entity_at(&mut app, "/World/Vehicle").expect("vehicle");
+    let wheel = entity_at(&mut app, "/World/Vehicle/Wheel").expect("wheel");
+    let tyre = entity_at(&mut app, TYRE).expect("tyre");
+    let shown = |app: &App, entity: Entity| {
+        app.world()
+            .get::<InheritedVisibility>(entity)
+            .expect("propagated visibility")
+            .get()
+    };
+    assert!(shown(&app, tyre) && !shown(&app, wheel));
+    for visible in [false, true] {
+        app.world_mut()
+            .entity_mut(vehicle)
+            .insert(RuntimeVisibilityOverride {
+                visible,
+                script: None,
+            });
+        reconcile_runtime_visibility(app.world_mut(), &[vehicle]);
+        app.update();
+        assert_eq!(shown(&app, tyre), visible);
+        assert!(!shown(&app, wheel), "the collision shape stays hidden");
+    }
+}

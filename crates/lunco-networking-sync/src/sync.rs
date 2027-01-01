@@ -876,11 +876,14 @@ pub struct ReplicationState {
 #[derive(Resource, Default)]
 pub struct PeerInterest(pub HashMap<SessionId, HashSet<u64>>);
 
-/// Host-side latest reported world-space view center per peer, from each client's
+/// Host-side latest reported view per peer, from each client's
 /// [`crate::user_view::UserViewMsg`]. Read by [`recompute_interest`] for FREE observers (possessing
 /// peers use their vehicle position instead). Pruned when a session disconnects.
+///
+/// Kept in the frame it was reported in: a resting view is reported once a
+/// second, and by then the Moon has moved tens of kilometres in the root frame.
 #[derive(Resource, Default)]
-pub struct ViewCenters(pub HashMap<SessionId, DVec3>);
+pub struct ViewCenters(pub HashMap<SessionId, crate::user_view::WirePose>);
 
 /// short type name → its declared [`SyncChannel`].
 #[derive(Resource, Default)]
@@ -2835,6 +2838,7 @@ pub fn recompute_interest(
     registry: Res<SessionRegistry>,
     rbac: Res<lunco_core_session::SessionRbac>,
     view_centers: Res<ViewCenters>,
+    frames: crate::user_view::WireFrames,
     followers: Res<crate::user_view::ViewFollowers>,
     q: Query<(Entity, &GlobalEntityId, Option<&RigidBody>), With<NetReplicate>>,
     q_parents: Query<&ChildOf>,
@@ -2877,6 +2881,18 @@ pub fn recompute_interest(
             dynamic.insert(key);
         }
     }
+    let mut centers: HashMap<SessionId, DVec3> = HashMap::new();
+    for (&session, view) in &view_centers.0 {
+        match frames.root_position(view) {
+            Some(position) => {
+                centers.insert(session, position);
+            }
+            None => error_once!(
+                "cannot place the view of {session:?}: {:?} is missing or disconnected",
+                view.frame
+            ),
+        }
+    }
     let total = positions.len();
     let sessions: Vec<SessionId> = rbac.sessions.keys().map(|&r| SessionId(r)).collect();
     interest.0 = compute_interest_sets(
@@ -2884,7 +2900,7 @@ pub fn recompute_interest(
         &positions,
         &dynamic,
         &table,
-        &view_centers.0,
+        &centers,
         &followers,
         &interest.0,
         config.aoi_radius,
