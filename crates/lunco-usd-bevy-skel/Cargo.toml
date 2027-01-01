@@ -8,6 +8,7 @@ description = "Render-free UsdSkel projection into Bevy joints, skinned meshes a
 [dependencies]
 bevy = { workspace = true, features = ["bevy_asset", "bevy_camera", "bevy_mesh"] }
 bevy_mesh = { workspace = true, features = ["morph"] }
+lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-core = { path = "../lunco-core" }
 lunco-render = { path = "../lunco-render" }
 lunco-spatial = { path = "../lunco-spatial" }

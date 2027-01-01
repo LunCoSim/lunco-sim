@@ -4,7 +4,7 @@
 //! turns their answers into canonical Bevy transforms, joint attributes and
 //! morph targets.
 
-use bevy::math::DMat4;
+use bevy::math::{DMat4, DQuat};
 use bevy::mesh::morph::{MAX_MORPH_WEIGHTS, MorphAttributes};
 use bevy::mesh::{Mesh, VertexAttributeValues};
 use bevy::prelude::{Mat4, Transform, Vec3};
@@ -15,8 +15,8 @@ use openusd::sdf::Path as SdfPath;
 use openusd::usd::{PrimPredicate, SchemaBase, TimeCode};
 use openusd_schemas::geom::XformCache;
 use openusd_schemas::skel::{
-    BindingAPI, BlendShapeQuery, Cache, InfluenceInterpolation, Pose, Root, SkeletonQuery,
-    SkinningMethod, SkinningQuery, skinning,
+    AnimMapper, AnimQuery, Animation, BindingAPI, BlendShapeQuery, Cache, InfluenceInterpolation,
+    Pose, Root, SkeletonQuery, SkinningMethod, SkinningQuery, skinning,
 };
 
 /// Influences of one vertex the renderer blends.
@@ -37,6 +37,9 @@ pub(crate) struct RigidPart {
     query: SkinningQuery,
     /// Skeleton space to the space of the prim's parent, unless it moves.
     to_parent: Option<gf::Mat4d>,
+    /// Its influences, or the prims between it and the skeleton, have time
+    /// samples of their own.
+    follows_scene: bool,
 }
 
 /// The joints that the vertices of a prim use.
@@ -56,7 +59,8 @@ struct PointInfluences {
 /// The blend shapes of a prim that have offsets.
 pub(crate) struct Shapes {
     query: BlendShapeQuery,
-    skinning: SkinningQuery,
+    /// Where the weight of each shape is in [`Skeleton::shape_names`].
+    order: Vec<usize>,
     /// The sub-shape each morph target shows.
     targets: Vec<usize>,
 }
@@ -73,6 +77,38 @@ pub(crate) struct Skeleton {
     pub(crate) path: SdfPath,
     query: SkeletonQuery,
     pub(crate) parts: Vec<Part>,
+    /// The blend shapes of all parts.
+    shape_names: Vec<String>,
+    /// The animations read so far; the one the scene binds is the first.
+    clips: Vec<Clip>,
+    binds_clip: bool,
+}
+
+/// One `SkelAnimation` and where its channels go in a skeleton.
+struct Clip {
+    query: AnimQuery,
+    joints: AnimMapper,
+    shapes: AnimMapper,
+    /// Time codes of the first and the last key.
+    first: f64,
+    last: f64,
+}
+
+/// An animation of a [`Skeleton`] at a time code; no animation is the rest pose.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Moment {
+    clip: Option<usize>,
+    time: f64,
+}
+
+/// What one skeleton shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Frame {
+    pub(crate) now: Moment,
+    /// The moment that fades out, and the share of `now`.
+    pub(crate) before: Option<(Moment, f64)>,
+    /// The time code of the scene, for the time samples of the parts themselves.
+    pub(crate) scene: f64,
 }
 
 /// The skeletons below one `SkelRoot`.
@@ -80,8 +116,6 @@ pub(crate) struct Rig {
     pub(crate) skeletons: Vec<Skeleton>,
     /// Prims outside the `SkelRoot` that the rig was read from.
     pub(crate) sources: Vec<SdfPath>,
-    /// Nothing moves without this.
-    pub(crate) varies: bool,
     /// What the rig leaves at rest, and why.
     pub(crate) problems: Vec<String>,
 }
@@ -90,8 +124,9 @@ pub(crate) struct Rig {
 pub(crate) struct SkeletonPose {
     local: Vec<gf::Mat4d>,
     skinning: Pose,
-    weights: Option<Vec<f32>>,
-    time: TimeCode,
+    /// The weight of each of [`Skeleton::shape_names`].
+    weights: Vec<f32>,
+    scene: TimeCode,
 }
 
 impl Rig {
@@ -109,7 +144,6 @@ impl Rig {
         let mut rig = Rig {
             skeletons: Vec::new(),
             sources: Vec::new(),
-            varies: false,
             problems: Vec::new(),
         };
         for binding in cache
@@ -127,23 +161,24 @@ impl Rig {
                 ));
                 continue;
             };
-            if let Err(problem) = check_skeleton(&query, &path) {
-                rig.problems.push(problem);
-                continue;
-            }
             rig.sources.push(path.clone());
-            if let Some(anim) = query.anim_query() {
+            let bound = query.anim_query().cloned();
+            if let Some(anim) = &bound {
                 rig.sources.push(anim.animation().path().clone());
-                rig.varies |= anim
-                    .joint_transforms_might_be_time_varying()
-                    .and_then(|joints| {
-                        Ok(joints || anim.blend_shape_weights_might_be_time_varying()?)
-                    })
-                    .map_err(|error| text(&error))?;
             }
+            let clip = match check_skeleton(&query, &path)
+                .and_then(|()| bound.map(|anim| Clip::read(anim, &query)).transpose())
+            {
+                Ok(clip) => clip,
+                Err(problem) => {
+                    rig.problems.push(problem);
+                    continue;
+                }
+            };
             let mut parts = Vec::new();
+            let mut shape_names = Vec::new();
             for target in binding.skinning_targets() {
-                match rig.part(view, &query, target) {
+                match rig.part(view, &query, target, &mut shape_names) {
                     Ok(Some(part)) => parts.push(part),
                     Ok(None) => {}
                     Err(problem) => rig
@@ -151,10 +186,51 @@ impl Rig {
                         .push(format!("{}: {problem}", target.prim().path())),
                 }
             }
-            rig.skeletons.push(Skeleton { path, query, parts });
+            let mut skeleton = Skeleton {
+                path,
+                query,
+                parts,
+                shape_names,
+                binds_clip: clip.is_some(),
+                clips: Vec::new(),
+            };
+            if let Some(clip) = clip {
+                skeleton.add(clip);
+            }
+            rig.skeletons.push(skeleton);
         }
         rig.sources.retain(|path| !path.has_prefix(root));
         Ok(rig)
+    }
+
+    /// Read the `SkelAnimation` at `path` for every skeleton of the rig.
+    pub(crate) fn load_clip(&mut self, view: &StageView<'_>, path: &SdfPath) -> Result<(), String> {
+        if !self.sources.contains(path) {
+            self.sources.push(path.clone());
+        }
+        if self.skeletons.is_empty() {
+            return Err("the figure has no usable skeleton".into());
+        }
+        for skeleton in &mut self.skeletons {
+            if skeleton.clip_at(path).is_some() {
+                continue;
+            }
+            let animation = Animation::get(view.stage(), path.clone())
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| format!("{path} is not a SkelAnimation"))?;
+            let query = AnimQuery::new(animation).map_err(|error| error.to_string())?;
+            let clip = Clip::read(query, &skeleton.query)?;
+            skeleton.add(clip);
+        }
+        Ok(())
+    }
+
+    /// The first key of the animation that the scene binds.
+    pub(crate) fn first_key(&self) -> Option<f64> {
+        self.skeletons
+            .iter()
+            .find(|skeleton| skeleton.binds_clip)
+            .map(|skeleton| skeleton.clips[0].first)
     }
 
     fn part(
@@ -162,6 +238,7 @@ impl Rig {
         view: &StageView<'_>,
         skeleton: &SkeletonQuery,
         query: &SkinningQuery,
+        shape_names: &mut Vec<String>,
     ) -> Result<Option<Part>, String> {
         let path = query.prim().path().clone();
         let is_mesh = view.type_name(&path).as_deref() == Some("Mesh");
@@ -173,7 +250,7 @@ impl Rig {
                     .into(),
             );
         }
-        let shapes = self.shapes(skeleton, query, is_mesh)?;
+        let shapes = self.shapes(query, is_mesh, shape_names)?;
         let authors_influences = !query
             .time_samples()
             .map_err(|error| error.to_string())?
@@ -195,13 +272,13 @@ impl Rig {
                     view.transform_might_be_time_varying(path)
                         .unwrap_or_default()
                 });
-            self.varies |= authors_influences || moving_frames;
             let to_parent = (!moving_frames)
                 .then(|| skeleton_to_parent(skeleton, query, None))
                 .transpose()?;
             Follow::Rigid(RigidPart {
                 query: query.clone(),
                 to_parent,
+                follows_scene: authors_influences || moving_frames,
             })
         } else {
             if !is_mesh {
@@ -230,12 +307,11 @@ impl Rig {
 
     fn shapes(
         &mut self,
-        skeleton: &SkeletonQuery,
         query: &SkinningQuery,
         is_mesh: bool,
+        shape_names: &mut Vec<String>,
     ) -> Result<Option<Shapes>, String> {
-        // Without an animation no shape has a weight.
-        if !query.has_blend_shapes() || skeleton.anim_query().is_none() {
+        if !query.has_blend_shapes() {
             return Ok(None);
         }
         if !is_mesh {
@@ -251,10 +327,11 @@ impl Rig {
                 None => return Err(format!("blend shape target {index} is not a BlendShape")),
             }
         }
-        let names = query.blend_shape_order().map_or(0, <[_]>::len);
-        if names != shapes.num_blend_shapes() {
+        let names = query.blend_shape_order().unwrap_or_default();
+        if names.len() != shapes.num_blend_shapes() {
             return Err(format!(
-                "{names} names in `skel:blendShapes`, but {} in `skel:blendShapeTargets`",
+                "{} names in `skel:blendShapes`, but {} in `skel:blendShapeTargets`",
+                names.len(),
                 shapes.num_blend_shapes()
             ));
         }
@@ -272,9 +349,24 @@ impl Rig {
                 targets.len()
             ));
         }
-        Ok((!targets.is_empty()).then_some(Shapes {
+        if targets.is_empty() {
+            return Ok(None);
+        }
+        let order = names
+            .iter()
+            .map(|name| {
+                shape_names
+                    .iter()
+                    .position(|known| known == name)
+                    .unwrap_or_else(|| {
+                        shape_names.push(name.clone());
+                        shape_names.len() - 1
+                    })
+            })
+            .collect();
+        Ok(Some(Shapes {
             query: shapes,
-            skinning: query.clone(),
+            order,
             targets,
         }))
     }
@@ -287,42 +379,123 @@ fn check_skeleton(query: &SkeletonQuery, path: &SdfPath) -> Result<(), String> {
             query.joint_order().len()
         ));
     }
-    if let Some(anim) = query
-        .anim_query()
-        .filter(|anim| !anim.joint_order().is_empty())
-    {
-        let anim_path = anim.animation().path();
-        if query.mapper().is_some_and(|mapper| mapper.is_null()) {
-            return Err(format!("{anim_path} names no joint of {path}"));
-        }
-        let first = anim
-            .joint_transform_time_samples()
-            .map_err(|error| error.to_string())?
-            .first()
-            .map(|&time| TimeCode::new(time));
-        if anim
-            .joint_local_transforms(first)
-            .map_err(|error| error.to_string())?
-            .is_none()
-        {
-            return Err(format!(
-                "{anim_path}: `translations`, `rotations` and `scales` each need one value for \
-                 each of the {} joints",
-                anim.joint_order().len()
-            ));
-        }
-    }
-    if query
-        .joint_local_transforms(None)
-        .map_err(|error| error.to_string())?
-        .is_none()
-    {
+    if query.anim_query().is_none() && !query.has_rest_pose() {
         return Err(format!(
-            "{path}: `restTransforms` needs one matrix for each joint, because the animation does \
-             not move all of them"
+            "{path}: `restTransforms` needs one matrix for each joint, because no animation is \
+             bound"
         ));
     }
     Ok(())
+}
+
+impl Clip {
+    fn read(query: AnimQuery, skeleton: &SkeletonQuery) -> Result<Self, String> {
+        let text = |error: &dyn std::fmt::Display| error.to_string();
+        let path = query.animation().path().clone();
+        let skeleton_path = skeleton.skeleton().path();
+        let joints = AnimMapper::new(query.joint_order(), skeleton.joint_order());
+        if !query.joint_order().is_empty() && joints.is_null() {
+            return Err(format!("{path} names no joint of {skeleton_path}"));
+        }
+        let joint_keys = query
+            .joint_transform_time_samples()
+            .map_err(|error| text(&error))?;
+        let shape_keys = query
+            .blend_shape_weight_time_samples()
+            .map_err(|error| text(&error))?;
+        let keys = || joint_keys.iter().chain(&shape_keys).copied();
+        let first = keys().reduce(f64::min).unwrap_or(0.0);
+        let clip = Self {
+            shapes: AnimMapper::new(query.blend_shape_order(), &[]),
+            joints,
+            first,
+            last: keys().reduce(f64::max).unwrap_or(first),
+            query,
+        };
+        if !clip.query.joint_order().is_empty()
+            && clip
+                .query
+                .joint_local_transforms(TimeCode::new(first))
+                .map_err(|error| text(&error))?
+                .is_none()
+        {
+            return Err(format!(
+                "{path}: `translations`, `rotations` and `scales` each need one value for each \
+                 of the {} joints",
+                clip.query.joint_order().len()
+            ));
+        }
+        if !clip.moves_all_joints() && !skeleton.has_rest_pose() {
+            return Err(format!(
+                "{skeleton_path}: `restTransforms` needs one matrix for each joint, because \
+                 {path} does not move all of them"
+            ));
+        }
+        Ok(clip)
+    }
+
+    fn moves_all_joints(&self) -> bool {
+        !self.query.joint_order().is_empty() && !self.joints.is_sparse()
+    }
+
+    /// The joint transforms below their parents; `rest` places the joints that
+    /// the animation leaves out.
+    fn local(
+        &self,
+        rest: Option<&[gf::Mat4d]>,
+        joints: usize,
+        time: TimeCode,
+    ) -> Result<Option<Vec<gf::Mat4d>>, String> {
+        let mut local = match rest {
+            Some(rest) => rest.to_vec(),
+            None if self.moves_all_joints() => vec![gf::Mat4d::IDENTITY; joints],
+            None => return Ok(None),
+        };
+        if self.query.joint_order().is_empty() {
+            return Ok(Some(local));
+        }
+        let Some(moved) = self
+            .query
+            .joint_local_transforms(time)
+            .map_err(|error| error.to_string())?
+        else {
+            return Ok(None);
+        };
+        Ok(self.joints.remap_into(&moved, &mut local).then_some(local))
+    }
+
+    fn weights(&self, shapes: usize, time: TimeCode) -> Result<Vec<f32>, String> {
+        let weights = self
+            .query
+            .blend_shape_weights(time)
+            .map_err(|error| error.to_string())?
+            .filter(|weights| weights.len() == self.shapes.source_len());
+        Ok(match weights {
+            Some(weights) => self.shapes.remap(&weights, 0.0),
+            None => vec![0.0; shapes],
+        })
+    }
+}
+
+/// The transform `share` of the way from `a` to `b`. A turn goes the shorter way.
+fn between(a: &gf::Mat4d, b: &gf::Mat4d, share: f64) -> gf::Mat4d {
+    let parts =
+        |matrix: &gf::Mat4d| DMat4::from_cols_array(&matrix.0).to_scale_rotation_translation();
+    let ((scale_a, turn_a, place_a), (scale_b, turn_b, place_b)) = (parts(a), parts(b));
+    let turn_b = if turn_a.dot(turn_b) < 0.0 {
+        -turn_b
+    } else {
+        turn_b
+    };
+    // Interpolation along a straight line needs no function whose last bit
+    // differs between computers.
+    let turn = (turn_a * (1.0 - share) + turn_b * share).normalize();
+    let matrix = DMat4::from_scale_rotation_translation(
+        scale_a + (scale_b - scale_a) * share,
+        DQuat::from_vec4(turn.into()),
+        place_a + (place_b - place_a) * share,
+    );
+    gf::Mat4d(matrix.to_cols_array())
 }
 
 /// The prims whose own transforms place a part's parent against the skeleton.
@@ -568,15 +741,12 @@ impl Shapes {
 
     /// The weight of each morph target.
     pub(crate) fn weights(&self, pose: &SkeletonPose) -> Vec<f32> {
-        let order = self.skinning.blend_shape_mapper();
-        let weights = pose
-            .weights
-            .as_ref()
-            .zip(order)
-            .filter(|(weights, order)| weights.len() == order.source_len())
-            .map(|(weights, order)| order.remap(weights, 0.0))
-            .and_then(|weights| self.query.flattened_sub_shape_weights(&weights));
-        match weights {
+        let weights: Vec<f32> = self
+            .order
+            .iter()
+            .map(|&shape| pose.weights[shape])
+            .collect();
+        match self.query.flattened_sub_shape_weights(&weights) {
             Some(all) => self.targets.iter().map(|&target| all[target]).collect(),
             None => vec![0.0; self.targets.len()],
         }
@@ -609,12 +779,12 @@ impl RigidPart {
         let path = self.query.prim().path();
         let skinned = self
             .query
-            .skinned_transform(&pose.skinning, pose.time)
+            .skinned_transform(&pose.skinning, pose.scene)
             .map_err(|error| error.to_string())?
             .ok_or_else(|| format!("{path}: the joint influences name no joint"))?;
         let to_parent = match self.to_parent {
             Some(fixed) => fixed,
-            None => skeleton_to_parent(&skeleton.query, &self.query, Some(pose.time))?,
+            None => skeleton_to_parent(&skeleton.query, &self.query, Some(pose.scene))?,
         };
         canonical_pose(view, skinned * to_parent, path)
     }
@@ -629,29 +799,81 @@ impl Skeleton {
         self.query.topology().parent(joint)
     }
 
-    pub(crate) fn pose(&self, time: f64) -> Result<SkeletonPose, String> {
-        let time = TimeCode::new(time);
-        let no_pose = || format!("{} has no pose at time code {time:?}", self.path);
-        let local = self
-            .query
-            .joint_local_transforms(time)
-            .map_err(|error| error.to_string())?
-            .ok_or_else(no_pose)?;
+    fn add(&mut self, mut clip: Clip) {
+        clip.shapes = AnimMapper::new(clip.query.blend_shape_order(), &self.shape_names);
+        self.clips.push(clip);
+    }
+
+    fn clip_at(&self, path: &SdfPath) -> Option<usize> {
+        self.clips
+            .iter()
+            .position(|clip| clip.query.animation().path() == path)
+    }
+
+    /// The animation at `path`, or the bound one, at the time code that `time`
+    /// gives for its first and last key. `None` when `path` is not loaded.
+    pub(crate) fn moment(
+        &self,
+        path: Option<&SdfPath>,
+        time: impl FnOnce(f64, f64) -> f64,
+    ) -> Option<Moment> {
+        let clip = match path {
+            Some(path) => Some(self.clip_at(path)?),
+            None => self.binds_clip.then_some(0),
+        };
+        Some(Moment {
+            clip,
+            time: clip.map_or(0.0, |clip| {
+                let Clip { first, last, .. } = self.clips[clip];
+                time(first, last)
+            }),
+        })
+    }
+
+    /// Whether the pose depends on the time of the scene besides the animation.
+    pub(crate) fn follows_scene(&self) -> bool {
+        self.parts
+            .iter()
+            .any(|part| matches!(&part.follow, Follow::Rigid(part) if part.follows_scene))
+    }
+
+    fn at(&self, moment: Moment) -> Result<(Vec<gf::Mat4d>, Vec<f32>), String> {
+        let rest = self.query.rest_local_transforms();
+        let shapes = self.shape_names.len();
+        let time = TimeCode::new(moment.time);
+        let (local, weights) = match moment.clip.map(|clip| &self.clips[clip]) {
+            Some(clip) => (
+                clip.local(rest, self.query.joint_order().len(), time)?,
+                clip.weights(shapes, time)?,
+            ),
+            None => (rest.map(<[_]>::to_vec), vec![0.0; shapes]),
+        };
+        let local =
+            local.ok_or_else(|| format!("{} has no pose at time code {time:?}", self.path))?;
+        Ok((local, weights))
+    }
+
+    pub(crate) fn pose(&self, frame: Frame) -> Result<SkeletonPose, String> {
+        let (mut local, mut weights) = self.at(frame.now)?;
+        if let Some((before, share)) = frame.before {
+            let (old, old_weights) = self.at(before)?;
+            for (new, old) in local.iter_mut().zip(&old) {
+                *new = between(old, new, share);
+            }
+            for (new, old) in weights.iter_mut().zip(old_weights) {
+                *new = old + (*new - old) * share as f32;
+            }
+        }
+        let no_pose = || format!("{} has no bind pose", self.path);
         let inverse_bind = self.query.inverse_bind_transforms().ok_or_else(no_pose)?;
         let skinning = skinning::joint_local_to_skel_space(&local, self.query.topology(), None)
             .and_then(|joints| skinning::skinning_transforms(&joints, inverse_bind))
             .ok_or_else(no_pose)?;
-        let weights = match self.query.anim_query() {
-            Some(anim) => anim
-                .blend_shape_weights(time)
-                .map_err(|error| error.to_string())?,
-            None => None,
-        };
         Ok(SkeletonPose {
             local,
             skinning: Pose::from(skinning),
             weights,
-            time,
+            scene: TimeCode::new(frame.scene),
         })
     }
 
@@ -753,6 +975,18 @@ def SkelRoot "Arm" (prepend apiSchemas = ["SkelBindingAPI"])
         .expect("stage")
     }
 
+    /// The bound animation at a time code.
+    fn at(time: f64) -> Frame {
+        Frame {
+            now: Moment {
+                clip: Some(0),
+                time,
+            },
+            before: None,
+            scene: time,
+        }
+    }
+
     fn arm() -> SdfPath {
         SdfPath::new("/Arm").unwrap()
     }
@@ -774,7 +1008,7 @@ def SkelRoot "Arm" (prepend apiSchemas = ["SkelBindingAPI"])
         time: f64,
     ) -> Vec<Vec3> {
         let view = stage.view();
-        let pose = skeleton.pose(time).unwrap();
+        let pose = skeleton.pose(at(time)).unwrap();
         let mut joints: Vec<Affine3A> = Vec::new();
         for joint in 0..skeleton.joint_names().len() {
             let local = skeleton
@@ -824,7 +1058,6 @@ def SkelRoot "Arm" (prepend apiSchemas = ["SkelBindingAPI"])
         let view = stage.view();
         let rig = Rig::read(&view, &arm()).unwrap();
         assert!(rig.problems.is_empty(), "{:?}", rig.problems);
-        assert!(rig.varies);
         let part = part(&rig, "Skin");
         let Follow::Skinned(skin) = &part.follow else {
             panic!("skinned")
@@ -843,7 +1076,7 @@ def SkelRoot "Arm" (prepend apiSchemas = ["SkelBindingAPI"])
             vec3f(100.0, 50.0, 20.0),
         ];
         for time in [0.0, 5.0, 10.0] {
-            let pose = rig.skeletons[0].pose(time).unwrap();
+            let pose = rig.skeletons[0].pose(at(time)).unwrap();
             let expected = query
                 .skinned_points(&pose.skinning, &points, TimeCode::new(time))
                 .unwrap()
@@ -871,14 +1104,14 @@ def SkelRoot "Arm" (prepend apiSchemas = ["SkelBindingAPI"])
         let skeleton = &rig.skeletons[0];
         // `Parts` lifts its children 0.3 m; the skeleton places the cap itself.
         let (rest, _) = cap
-            .pose(&view, skeleton, &skeleton.pose(0.0).unwrap())
+            .pose(&view, skeleton, &skeleton.pose(at(0.0)).unwrap())
             .unwrap();
         assert!(
             rest.translation
                 .abs_diff_eq(Vec3::new(1.5, -0.3, 0.0), 1e-5)
         );
         let (bent, _) = cap
-            .pose(&view, skeleton, &skeleton.pose(10.0).unwrap())
+            .pose(&view, skeleton, &skeleton.pose(at(10.0)).unwrap())
             .unwrap();
         assert!(
             bent.translation
@@ -897,11 +1130,11 @@ def SkelRoot "Arm" (prepend apiSchemas = ["SkelBindingAPI"])
         let shapes = face.shapes.as_ref().unwrap();
         // The animation lists `Smile` first and the mesh `Blink`.
         assert_eq!(
-            shapes.weights(&rig.skeletons[0].pose(10.0).unwrap()),
+            shapes.weights(&rig.skeletons[0].pose(at(10.0)).unwrap()),
             [0.5, 1.0]
         );
         assert_eq!(
-            shapes.weights(&rig.skeletons[0].pose(0.0).unwrap()),
+            shapes.weights(&rig.skeletons[0].pose(at(0.0)).unwrap()),
             [0.0, 0.0]
         );
         let targets = mesh.get_morph_targets().unwrap();
@@ -912,6 +1145,52 @@ def SkelRoot "Arm" (prepend apiSchemas = ["SkelBindingAPI"])
             assert!(moved.abs_diff_eq(expected, 1e-6), "{moved} != {expected}");
         }
         assert!((Shapes::reach(&mesh) - 0.3).abs() < 1e-6);
+    }
+
+    /// Another animation of the scene plays on the same skeleton, and a change
+    /// passes through the poses between.
+    #[test]
+    fn a_chosen_animation_plays_and_fades_in() {
+        let other = ARM.replacen(
+            "def SkelRoot \"Arm\"",
+            "def SkelAnimation \"Lift\"
+{
+    uniform token[] joints = [\"Upper/Fore\"]
+    float3[] translations = [(300, 0, 0)]
+    quatf[] rotations = [(1, 0, 0, 0)]
+    half3[] scales = [(1, 1, 1)]
+    uniform token[] blendShapes = [\"Smile\"]
+    float[] blendShapeWeights = [0.5]
+}
+def SkelRoot \"Arm\"",
+            1,
+        );
+        let stage = stage(&other);
+        let view = stage.view();
+        let mut rig = Rig::read(&view, &arm()).unwrap();
+        let lift = SdfPath::new("/Lift").unwrap();
+        assert_eq!(rig.skeletons[0].moment(Some(&lift), |_, _| 0.0), None);
+        rig.load_clip(&view, &lift).unwrap();
+        assert!(rig.sources.contains(&lift));
+        let skeleton = &rig.skeletons[0];
+        let now = skeleton.moment(Some(&lift), |first, _| first).unwrap();
+        let fore = |frame: Frame| {
+            let pose = skeleton.pose(frame).unwrap();
+            let shapes = part(&rig, "Face").shapes.as_ref().unwrap().weights(&pose);
+            (pose.local[1].0[12], shapes)
+        };
+        let whole = Frame { now, ..at(0.0) };
+        let half = Frame {
+            before: Some((at(0.0).now, 0.5)),
+            ..whole
+        };
+        assert_eq!(fore(at(0.0)).0, 100.0);
+        assert_eq!(fore(whole), (300.0, vec![0.0, 0.5]));
+        assert_eq!(fore(half), (200.0, vec![0.0, 0.25]));
+
+        let skin = SdfPath::new("/Arm/Skin").unwrap();
+        let problem = rig.load_clip(&view, &skin).unwrap_err();
+        assert!(problem.contains("/Arm/Skin"), "{problem}");
     }
 
     /// The box that decides whether a bent mesh is in view holds its shapes too.

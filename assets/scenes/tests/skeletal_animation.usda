@@ -170,6 +170,58 @@ def Xform "World" (
             )
         }
     }
+    def SkelRoot "Looped" (
+        prepend apiSchemas = ["SkelBindingAPI", "LunCoSkelPlaybackAPI"]
+        doc = "The turn of `Arm`, again and again, half a second ahead. `Up` is for a script to choose."
+    )
+    {
+        rel skel:skeleton = </World/Looped/Bones>
+        bool lunco:skel:loop = true
+        double lunco:skel:offset = 0.5
+        double3 xformOp:translate = (0, 5, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Skeleton "Bones" (
+            prepend apiSchemas = ["SkelBindingAPI"]
+        )
+        {
+            uniform token[] joints = ["Upper", "Upper/Fore"]
+            uniform matrix4d[] bindTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)), ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (1, 0, 0, 1))]
+            uniform matrix4d[] restTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)), ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (1, 0, 0, 1))]
+            rel skel:animationSource = </World/Looped/Bones/Bend>
+            def SkelAnimation "Bend"
+            {
+                uniform token[] joints = ["Upper/Fore"]
+                float3[] translations = [(1, 0, 0)]
+                quatf[] rotations.timeSamples = {
+                    0: [(1, 0, 0, 0)],
+                    4: [(0.70710677, 0, 0.70710677, 0)],
+                }
+                half3[] scales = [(1, 1, 1)]
+            }
+            def SkelAnimation "Up"
+            {
+                uniform token[] joints = ["Upper/Fore"]
+                float3[] translations = [(1, 0, 0)]
+                quatf[] rotations = [(0.70710677, 0, 0, 0.70710677)]
+                half3[] scales = [(1, 1, 1)]
+            }
+        }
+        def Sphere "Hand" (
+            prepend apiSchemas = ["SkelBindingAPI"]
+        )
+        {
+            double radius = 0.25
+            int[] primvars:skel:jointIndices = [1] (
+                elementSize = 1
+                interpolation = "constant"
+            )
+            float[] primvars:skel:jointWeights = [1] (
+                elementSize = 1
+                interpolation = "constant"
+            )
+            matrix4d primvars:skel:geomBindTransform = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (2.2, 0, 0, 1))
+        }
+    }
     def Scope "Test" (
         prepend apiSchemas = ["LunCoProgramAPI"]
     )

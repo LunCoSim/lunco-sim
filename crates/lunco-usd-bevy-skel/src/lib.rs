@@ -6,9 +6,11 @@
 //! becomes a Bevy skinned mesh over joint entities below its `Skeleton`, and
 //! blend shapes become morph targets. Both are blended by the renderer.
 //!
-//! The pose follows the clock of every other USD animation: the presentation
-//! time of the simulation, or the time domain that the `SkelRoot` is bound to.
+//! The pose follows the presentation time of the simulation, as every other USD
+//! animation. `LunCoSkelPlaybackAPI` or [`PlaySkelAnimation`] give a figure a
+//! loop, a rate and an animation of its own over that time.
 
+mod play;
 mod rig;
 
 use std::collections::HashMap;
@@ -33,7 +35,8 @@ use lunco_usd_bevy_stage::{
 };
 use openusd::sdf::Path as SdfPath;
 
-use rig::{Follow, Rig, Shapes, Skeleton};
+pub use play::{PlaySkelAnimation, SkelClip, SkelPlayback};
+use rig::{Follow, Frame, Rig, Shapes, Skeleton};
 
 /// Plays UsdSkel animation. Install it after the USD projection.
 pub struct UsdSkelPlugin;
@@ -56,9 +59,12 @@ struct LiveRig {
     root: SdfPath,
     stage: AssetId<UsdStageAsset>,
     time_codes_per_second: f64,
+    /// What the scene asks for, unless the figure follows the time of the scene.
+    authored: Option<SkelClip>,
     skeletons: Vec<LiveSkeleton>,
-    /// The time code of the pose that is shown.
-    shown: Option<f64>,
+    /// The playback that could not be posed. The figure keeps its last pose until
+    /// it gets another one or its prims are edited.
+    stopped: Option<Option<SkelPlayback>>,
 }
 
 /// The entities of one skeleton, in the order of its [`Skeleton`].
@@ -66,10 +72,12 @@ struct LiveSkeleton {
     /// One for each joint, or none when no mesh bends.
     joints: Vec<Entity>,
     parts: Vec<Entity>,
+    shown: Option<Frame>,
 }
 
 impl Plugin for UsdSkelPlugin {
     fn build(&self, app: &mut App) {
+        register_all_commands(app);
         app.init_non_send::<Rigs>()
             .add_message::<UsdSceneChangeBatch>()
             .add_observer(|root: On<Insert<UsdSkelRoot>>, mut commands: Commands| {
@@ -361,8 +369,13 @@ fn bind_rigs(
             live.push(LiveSkeleton {
                 joints,
                 parts: entities,
+                shown: None,
             });
         }
+        let authored = SkelClip::authored(&view, &root_path).unwrap_or_else(|problem| {
+            problems.push(problem);
+            None
+        });
         for problem in problems {
             report(&mut commands, problem);
         }
@@ -382,8 +395,9 @@ fn bind_rigs(
                 root: root_path,
                 stage: id,
                 time_codes_per_second: stage_time_codes_per_second(&view),
+                authored,
                 skeletons: live,
-                shown: None,
+                stopped: None,
             },
         );
     }
@@ -431,45 +445,90 @@ fn spawn_joints(
     joints
 }
 
+lunco_core::register_commands!(play::on_play_skel_animation);
+
 /// Move every rig to its time.
 fn pose_rigs(
     presentation_time: Res<lunco_time::SimulationPresentationTime>,
-    resolved: Res<lunco_time::ResolvedDomains>,
     canonical: NonSend<CanonicalStages>,
     mut rigs: NonSendMut<Rigs>,
-    bindings: Query<&lunco_time::TimeBinding>,
+    playbacks: Query<&SkelPlayback>,
     mut poses: PoseQuery,
     mut weights: Query<&mut MeshMorphWeights>,
     mut commands: Commands,
 ) {
-    let mut failed = Vec::new();
     for (root, live) in &mut rigs.0 {
-        if live.shown.is_some() && !live.rig.varies {
-            continue;
-        }
-        let seconds = match bindings.get(*root) {
-            Ok(binding) => resolved.get(binding.domain),
-            Err(_) => Some(presentation_time.sim_secs),
-        };
-        let Some(time) = seconds.map(|seconds| seconds * live.time_codes_per_second) else {
-            warn_once!("[usd-skel] a bound animation domain has no resolved sample");
-            continue;
-        };
-        if live.shown == Some(time) {
-            continue;
+        let playback = playbacks.get(*root).ok();
+        if let Some(stopped) = &live.stopped {
+            if stopped.as_ref() == playback {
+                continue;
+            }
+            live.stopped = None;
         }
         let Some(stage) = canonical.get(live.stage) else {
             continue;
         };
-        match pose_rig(live, &stage.view(), time, &mut poses, &mut weights) {
-            Ok(()) => live.shown = Some(time),
-            Err(problem) => failed.push((*root, problem)),
+        let view = stage.view();
+        let posed = live
+            .frames(&view, playback, presentation_time.sim_secs)
+            .and_then(|frames| pose_rig(live, &view, frames, &mut poses, &mut weights));
+        if let Err(problem) = posed {
+            live.stopped = Some(playback.cloned());
+            report(&mut commands, problem);
         }
     }
-    // A rig that cannot be posed stays at its last pose until it is edited.
-    for (root, problem) in failed {
-        release(&mut rigs, root, &mut commands);
-        report(&mut commands, problem);
+}
+
+impl LiveRig {
+    /// What each skeleton shows at `seconds` of simulation.
+    fn frames(
+        &mut self,
+        view: &StageView<'_>,
+        playback: Option<&SkelPlayback>,
+        seconds: f64,
+    ) -> Result<Vec<Frame>, String> {
+        let per_second = self.time_codes_per_second;
+        let scene = seconds * per_second;
+        let share = playback.map_or(1.0, |playback| playback.share(seconds));
+        let (now, before) = match playback {
+            Some(playback) if share == 0.0 => (playback.before.as_ref(), None),
+            Some(playback) if share < 1.0 => (Some(&playback.clip), Some(playback.before.as_ref())),
+            Some(playback) => (Some(&playback.clip), None),
+            None => (self.authored.as_ref(), None),
+        };
+        // This World may not have read the chosen animation yet.
+        let mut path_of = |clip: Option<&SkelClip>| -> Result<Option<SdfPath>, String> {
+            let Some(animation) = clip.and_then(|clip| clip.animation.as_ref()) else {
+                return Ok(None);
+            };
+            let path = SdfPath::new(animation).map_err(|error| error.to_string())?;
+            self.rig.load_clip(view, &path)?;
+            Ok(Some(path))
+        };
+        let now_path = path_of(now)?;
+        let before_path = before.map(&mut path_of).transpose()?.flatten();
+        let moment = |skeleton: &Skeleton, clip: Option<&SkelClip>, path: Option<&SdfPath>| {
+            skeleton
+                .moment(path, |first, last| match clip {
+                    Some(clip) => clip.time_code(seconds, per_second, first, last),
+                    None => scene.clamp(first, last),
+                })
+                .ok_or_else(|| format!("{} did not load its animation", skeleton.path))
+        };
+        self.rig
+            .skeletons
+            .iter()
+            .map(|skeleton| {
+                Ok(Frame {
+                    now: moment(skeleton, now, now_path.as_ref())?,
+                    before: before
+                        .map(|before| moment(skeleton, before, before_path.as_ref()))
+                        .transpose()?
+                        .map(|before| (before, share)),
+                    scene: if skeleton.follows_scene() { scene } else { 0.0 },
+                })
+            })
+            .collect()
     }
 }
 
@@ -484,14 +543,24 @@ type PoseQuery<'w, 's> = Query<
 >;
 
 fn pose_rig(
-    live: &LiveRig,
+    live: &mut LiveRig,
     view: &StageView<'_>,
-    time: f64,
+    frames: Vec<Frame>,
     poses: &mut PoseQuery,
     weights: &mut Query<&mut MeshMorphWeights>,
 ) -> Result<(), String> {
-    for (skeleton, entities) in live.rig.skeletons.iter().zip(&live.skeletons) {
-        let pose = skeleton.pose(time)?;
+    for ((skeleton, entities), frame) in live
+        .rig
+        .skeletons
+        .iter()
+        .zip(&mut live.skeletons)
+        .zip(frames)
+    {
+        if entities.shown == Some(frame) {
+            continue;
+        }
+        let pose = skeleton.pose(frame)?;
+        entities.shown = Some(frame);
         for (joint, entity) in entities.joints.iter().enumerate() {
             if let Ok((mut transform, ..)) = poses.get_mut(*entity) {
                 transform.set_if_neq(skeleton.joint_pose(view, &pose, joint)?);

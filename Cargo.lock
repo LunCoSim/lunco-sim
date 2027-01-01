@@ -11754,6 +11754,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bevy_mesh",
+ "lunco-command-contracts",
  "lunco-core",
  "lunco-render",
  "lunco-spatial",

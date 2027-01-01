@@ -1465,6 +1465,25 @@ class "LunCoCameraPathAPI" (
     )
 }
 
+class "LunCoSkelPlaybackAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "How a figure plays its bound `SkelAnimation`, applied to the\n    `SkelRoot`. UsdSkel names the animation and its keys; it has no repeat. Without\n    this API the keys follow the time of the scene, as all `timeSamples`."
+)
+{
+    bool lunco:skel:loop = true (
+        doc = "Start again after the last key. Author the last key equal to the\n        first for a loop without a jump."
+    )
+    double lunco:skel:rate = 1.0 (
+        doc = "Seconds of animation in one second of simulation; 0 holds the pose."
+    )
+    double lunco:skel:offset = 0.0 (
+        doc = "Seconds after the first key at the start of the simulation, so that\n        two figures with one animation do not move in step."
+    )
+}
+
 class "LunCoCameraTrackAPI" (
     inherits = </APISchemaBase>
     customData = {

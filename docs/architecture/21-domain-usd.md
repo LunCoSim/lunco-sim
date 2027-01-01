@@ -662,8 +662,8 @@ follows the simulation; the editor's animation preview is another domain, driven
 
 `lunco-usd-bevy-skel` plays `UsdSkel`: `SkelRoot`, `Skeleton`, `SkelAnimation`,
 `SkelBindingAPI` and `BlendShape`. The queries of OpenUSD resolve bindings, joint orders
-and poses, and the pose follows the same clock as `timeSamples`. Without an animation, or
-for a joint the animation leaves out, the rest pose applies.
+and poses. Without an animation, or for a joint the animation leaves out, the rest pose
+applies.
 
 | Authored | Becomes |
 |---|---|
@@ -673,6 +673,19 @@ for a joint the animation leaves out, the rest pose applies.
 
 Prefer `constant` influences for a figure made of stiff parts, such as a space suit or a
 robot: they need no skinning.
+
+| What a figure plays | How |
+|---|---|
+| The keys of its bound animation at the time of the scene | nothing; the same clock as `timeSamples` |
+| Its bound animation again and again, at its own rate or offset | `LunCoSkelPlaybackAPI` on the `SkelRoot`: `lunco:skel:loop`, `rate`, `offset` |
+| Another `SkelAnimation`, a held moment, a change with a fade | `PlaySkelAnimation`, live and without an edit |
+
+`PlaySkelAnimation { target, rate: 0 }` holds a figure, `at_secs` scrubs it, and
+`animation` with `blend_secs` changes what it does. The choice is the component
+`SkelPlayback`. The pose follows from it and the simulation time alone, never from a
+counter that steps each frame, so the simulation and the window agree. A restart of the
+mission time plays the last change again. Loading the scene again forgets the choice. A
+client of a shared session does not receive it.
 
 A skeleton moves pictures, not bodies. A hinge or slide of a machine is a joint with a
 controller ([50](50-usd-driven-visuals.md)). Wrong data is reported as

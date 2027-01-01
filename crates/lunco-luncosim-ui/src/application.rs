@@ -1487,6 +1487,10 @@ fn build_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> Result
         lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
             lunco_usd_sim_shader::live_look::LiveLook,
         >(app);
+        // ...and the animation each figure plays.
+        lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+            lunco_usd_bevy_runtime::SkelPlayback,
+        >(app);
         // The window draws the labels and markers the simulation projected.
         // The window's camera policy seats the view on the authored
         // avatar the simulation's USD projection assigns the local role.
