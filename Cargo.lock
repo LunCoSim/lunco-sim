@@ -9331,6 +9331,7 @@ dependencies = [
  "lunco-usd-bevy-runtime",
  "lunco-usd-bevy-runtime-core",
  "lunco-usd-bevy-scene",
+ "lunco-usd-bevy-scene-ports",
  "lunco-usd-bevy-twin",
  "lunco-usd-core",
  "lunco-usd-document",
@@ -11693,9 +11694,12 @@ name = "lunco-usd-bevy-scene-ports"
 version = "0.1.0-dev"
 dependencies = [
  "bevy",
+ "libm",
  "lunco-core",
+ "lunco-core-runtime",
  "lunco-engineering-values",
  "lunco-port-core",
+ "lunco-time",
  "workspace-hack",
 ]
 
