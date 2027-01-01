@@ -265,6 +265,14 @@ impl Plugin for ModelicaExecutionPlugin {
                     worker_transport::pump_commands_to_worker,
                 ),
             );
+            // The steps of a cycle leave before the cycle integrates, so the
+            // models run beside it, also in a cycle outside an update.
+            app.add_systems(
+                FixedPostUpdate,
+                worker_transport::pump_commands_to_worker
+                    .in_set(ModelicaSet::SpawnRequests)
+                    .after(lunco_modelica_worker::worker::spawn_modelica_requests),
+            );
             app.add_systems(Update, |_world: &mut World| {
                 worker_transport::pump_worker_respawns();
             });
