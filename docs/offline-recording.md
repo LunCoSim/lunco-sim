@@ -36,6 +36,7 @@ luncosim --offscreen --scene scene.usda --render-quality high \
 | `--record-ui`, `--windowed-ui` | [the interface in a take](#the-interface-in-a-take) |
 | `--record-profile` | log what each picture cost |
 | `--record-encoder <x264\|card>` | compress on the processor (default) or the graphics card. Without a working card encoder x264 is used, with a warning |
+| `--record-bitrate <kbit/s>` | a constant data rate with a key frame every two seconds and no reordered pictures: a take into a pipe can then be broadcast without compressing it again. After its first picture it does not wait for finer terrain: the film goes on and the ground refines in view. Default: constant quality |
 | `--record-preset <ultrafast\|veryfast\|medium>` | H.264 preset of a video, `ultrafast` by default |
 | `--record-allow-sleep` | let the computer sleep. By default a take prevents it, because sleep loses the graphics device and the take |
 | `--offscreen` | GPU rendering without a window |
@@ -126,6 +127,7 @@ A take shows the scene alone. Labels and panels are for the operator.
 
 - `--record-ui` adds the Twin's own panels that are visible in the scene view, and the labels of prims (`lunco:billboard`). The application's own HTML surfaces are never in the picture. A take from a window also
   shows workbench panels that float over the scene.
+- `--presentation` shows only the surfaces made for it: those with `"visible_in_perspective": "presentation"`, from the application or the Twin. No menu, notice, label or panel is drawn, not even of the system layer, so a server cannot put anything over the picture. Its templates, stylesheets and manifest are read again when their files change, while the film goes on.
 - `--windowed-ui` records the whole window.
 - `CaptureScreenshot` follows the same rule offscreen; from a window it shows the window.
 - `ToggleInputOverlay` shows the key presses where the script wants them.

@@ -1,6 +1,6 @@
 // Bang and boom as they come out of RocketNoise, which knows of neither: both are the change of what arrives.
 const ROOT = "/RocketWavesTest/";
-const STAGES = ["Fast", "Silent", "Slow", "Climbing"];
+const STAGES = ["Fast", "Silent", "Slow", "Climbing", "Moved", "Beside"];
 
 fn simulation_dependencies(me, ctx) {
     let models = [];
@@ -9,7 +9,7 @@ fn simulation_dependencies(me, ctx) {
 }
 
 fn on_start(me, ctx) {
-    this.checks = []; this.high = #{}; this.low = #{}; this.at = #{}; this.after = #{}; this.early = 0.0; this.roar = 0.0; this.lit = []; this.count = 0.0; this.sum = 0.0; this.squares = 0.0;
+    this.checks = []; this.high = #{}; this.low = #{}; this.at = #{}; this.after = #{}; this.early = 0.0; this.start = 0.0; this.roar = 0.0; this.lit = []; this.count = 0.0; this.sum = 0.0; this.squares = 0.0;
     for stage in STAGES { this.high[stage] = 0.0; this.low[stage] = 0.0; this.at[stage] = 0.0; this.after[stage] = 0.0; }
 }
 
@@ -25,6 +25,8 @@ fn on_tick(me, ctx) {
         if wave < this.low[stage] { this.low[stage] = wave; }
         if now > 10.0 && wave.abs() > this.after[stage] { this.after[stage] = wave.abs(); }
     }
+    let beside = get(find_path(ROOT + "Beside"), "wave_pa");
+    if now < 5.0 && beside.abs() > this.start { this.start = beside.abs(); }
     let noise = get(find_path(ROOT + "Fast"), "noise_pa");
     if now < 7.4 && noise > this.early { this.early = noise; }
     if noise > this.roar { this.roar = noise; }
@@ -51,5 +53,11 @@ fn on_tick(me, ctx) {
     this.within(mean, 0.99, 1.01, "mean thrust against the steady one");
     // 3 % for one engine, over the root of 13 engines.
     this.within(sqrt(this.squares / this.count - mean * mean), 0.006, 0.011, "its unevenness, root mean square");
+    // Its camera is put in its place after the start: only the bang may be heard, not the way that the camera made.
+    this.within(this.high["Moved"], 20.0, 90.0, "a camera that is moved hears the bang alone, Pa");
+    this.within(this.at["Moved"], 7.0, 9.5, "after, s");
+    // It falls with the stage, 800 m beside it: the scene's start must not be heard, nor the ticks in which places come.
+    this.within(this.start, 0.0, 6.0, "a camera that falls with the stage hears nothing before the engines, Pa");
+    this.within(this.high["Beside"], 40.0, 180.0, "and then their bang, Pa");
     report_verdict(this.checks, "ROCKET WAVES", "ROCKET_WAVES");
 }

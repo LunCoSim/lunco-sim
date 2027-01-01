@@ -1,6 +1,6 @@
 within;
 package LunCo "LunCoSim's Modelica library — the math a lunar base is made of"
-  annotation(version = "3.0.0", versionDate = "2026-12-31", Documentation(info = "<html>
+  annotation(version = "3.1.1", versionDate = "2027-01-01", Documentation(info = "<html>
 <p>The equations LunCoSim simulates, as a Modelica library rather than a pile of files.</p>
 
 <p>A package, not a folder of loose models, so that a model can USE another model:

@@ -9,6 +9,8 @@ model SoundOnItsWay "Part of a ring of moments to come: what is sent now is adde
   input Real from "First arrival of what was sent since the last step, in moments from now";
   input Real to "Last arrival";
   input Real along "Moments that sound needs along the body";
+  input Real sends "1: what is sent now counts; 0: it does not";
+  input Real past "Above 0: the source has done the same for long, and this many moments of it arrive in each moment up to `to`";
   input Real gas "Push of the engines' gas over distance";
   input Real body "Push of the body over distance";
   input Real noise "Mean square of the noise at the listener";
@@ -29,8 +31,8 @@ equation
   when sample(0, step_s) then
     for k in 1:places loop
       ahead[k] = if k + before >= now_at then k + before - now_at else k + before - now_at + all;
-      gas_part[k] = max(0, min(to, ahead[k] + 1) - max(from, ahead[k]))/(to - from);
-      body_part[k] = max(0, min(to + 0.5*along, ahead[k] + 1) - max(from - 0.5*along, ahead[k]))/(to - from + along);
+      gas_part[k] = if past > 0 then past*max(0, min(1, to - ahead[k])) else sends*max(0, min(to, ahead[k] + 1) - max(from, ahead[k]))/(to - from);
+      body_part[k] = if past > 0 then past*max(0, min(1, (to + 0.5*along - ahead[k])/(1 + along))) else sends*max(0, min(to + 0.5*along, ahead[k] + 1) - max(from - 0.5*along, ahead[k]))/(to - from + along);
     end for;
     for k in 1:places loop
       // The moment that was heard last is free again and stands for the furthest one.

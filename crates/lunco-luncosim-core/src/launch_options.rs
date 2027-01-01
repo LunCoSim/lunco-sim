@@ -520,6 +520,17 @@ pub static LAUNCH_OPTIONS: &[LaunchOption] = &[
                and the log says so.",
     },
     LaunchOption {
+        names: &["--record-bitrate"],
+        arity: Arity::Value("KBIT_S"),
+        equals: true,
+        hosts: RENDERED,
+        needs: Some(Feature::Ui),
+        section: Section::Recording,
+        help: "Compress a video to a constant data rate, with a key\n\
+               frame every two seconds, so that it can be broadcast\n\
+               as it is written (default: constant quality).",
+    },
+    LaunchOption {
         names: &["--record-frames"],
         arity: Arity::Value("N"),
         equals: true,
@@ -585,6 +596,17 @@ pub static LAUNCH_OPTIONS: &[LaunchOption] = &[
         help: "Show the labels of prims and the Twin's own panels in\n\
                the pictures. Without it a take, and each picture of\n\
                --offscreen, shows the scene alone.",
+    },
+    LaunchOption {
+        names: &["--presentation"],
+        arity: Arity::Flag,
+        equals: false,
+        hosts: RENDERED,
+        needs: Some(Feature::Ui),
+        section: Section::Recording,
+        help: "Show only the surfaces made for a presentation in the\n\
+               pictures: those whose visible_in_perspective names\n\
+               `presentation`. Menus, notices and panels stay away.",
     },
     LaunchOption {
         names: &["--record-allow-sleep"],
@@ -1312,6 +1334,7 @@ mod tests {
                 "--record-preset",
                 "medium",
                 "--record-encoder=card",
+                "--record-bitrate=2800",
                 "--record-size",
                 "1920x1080",
                 "--record-signals",
@@ -1319,6 +1342,7 @@ mod tests {
                 "--fresh-session",
                 "--record-profile",
                 "--record-ui",
+                "--presentation",
                 "--record-allow-sleep",
                 "--render-quality=high",
                 "--no-load-default-scene",

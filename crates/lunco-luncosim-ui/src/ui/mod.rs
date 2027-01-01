@@ -441,6 +441,8 @@ impl PictureInterface {
         let given = |option: &str| std::env::args().any(|arg| arg == option);
         let audience = if !without_window && given("--windowed-ui") {
             runtime_ui::RuntimeUiAudience::Operator
+        } else if given("--presentation") {
+            runtime_ui::RuntimeUiAudience::Presentation
         } else if given("--record-ui") {
             runtime_ui::RuntimeUiAudience::SceneWithTwin {
                 perspective: VIEW_PERSPECTIVE_ID,

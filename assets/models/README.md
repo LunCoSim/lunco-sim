@@ -180,6 +180,17 @@ The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
 
+### 3.1.1 (2027-01-01)
+
+- `LunCo.Acoustics.RocketNoise`: a source that moves or burns as a scene starts is taken to have done so
+  before, so the start is no bang; its speed and distance follow a
+  line through the last steps, so a scene's ticks and pictures are not heard.
+
+### 3.1.0 (2027-01-01)
+
+- `LunCo.Acoustics.RocketNoise`: a source or a listener that is put elsewhere sends nothing in that
+  step, where the way it made was heard as a boom. `Examples.LandingBoom` gained `late_m`.
+
 ### 3.0.0 (2026-12-31)
 
 - Removed `LunCo.Acoustics.SonicBoom` and the function `travelTime`. `RocketNoise` gives the boom
