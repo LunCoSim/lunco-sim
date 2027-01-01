@@ -115,6 +115,14 @@ impl Plugin for LunCoScriptingRhaiRuntimePlugin {
         app.init_resource::<lunco_scripting_rhai_world::tool_libs::TwinToolLibraries>()
             .init_resource::<timelines::TimelineStore>();
         lunco_scripting_rhai_world::tool_libs::register_twin_tool_loading(app);
+        app.add_observer(commands::load_replicated_scene_libraries)
+            .add_observer(commands::retire_replicated_scene_libraries)
+            .add_systems(
+                Update,
+                commands::report_missing_script_libraries
+                    .in_set(lunco_core::RuntimeCycleSet::Repl)
+                    .run_if(resource_exists::<lunco_tools::ToolRegistry>),
+            );
         timelines::register_queries(app);
         timelines::register_twin_timeline_loading(app);
         app.add_systems(lunco_core::SceneTeardown, stop_scene_owned_scripts)

@@ -34,7 +34,7 @@ fn find_document() {
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["GetDiagnostics", "ListOpenDocuments", "QueryUsdPrim"], required_inputs: [] }
+       query_reads: ["GetDiagnostics", "InspectUsdDocument", "ListOpenDocuments", "QueryUsdPrim"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {

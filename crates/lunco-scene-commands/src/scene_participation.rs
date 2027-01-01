@@ -1,8 +1,9 @@
 //! Atomic runtime participation for admitted simulation and presentation owners.
+use avian3d::prelude::RigidBody;
 use bevy::prelude::*;
 use lunco_celestial_spatial_core::{LinkOccluder, LinkOcclusion};
 use lunco_core::{ActiveCommandId, on_command, register_commands};
-use lunco_scene_command_contracts::SetSceneParticipation;
+use lunco_scene_command_contracts::{RuntimePose, SetSceneParticipation};
 use std::collections::HashSet;
 
 #[on_command(SetSceneParticipation)]
@@ -57,41 +58,17 @@ fn on_set_scene_participation(
                 ));
             }
         }
-        let mut pose_targets = HashSet::new();
-        for pose in &command.poses {
-            if !pose_targets.insert(pose.target) {
-                return Err(format!("Repeated pose target {:?}", pose.target));
-            }
-        }
-        for pose in &command.poses {
-            if world
-                .get::<lunco_usd_bevy_scene::UsdSceneRoot>(pose.target)
-                .is_some()
-            {
-                continue;
-            }
-            let mut ancestor = world.get::<ChildOf>(pose.target).map(ChildOf::parent);
-            while let Some(parent) = ancestor {
-                if pose_targets.contains(&parent) {
-                    return Err(format!(
-                        "Pose targets {:?} and {parent:?} share a moved ancestor",
-                        pose.target
-                    ));
-                }
-                if world
-                    .get::<lunco_usd_bevy_scene::UsdSceneRoot>(parent)
-                    .is_some()
-                {
-                    break;
-                }
-                ancestor = world.get::<ChildOf>(parent).map(ChildOf::parent);
-            }
-        }
-        let poses = if command.poses.is_empty() {
+        let poses = ancestors_first(world, command.poses)?;
+        let leaving: HashSet<Entity> = bodies
+            .iter()
+            .filter(|(_, active)| !active)
+            .map(|(target, _)| *target)
+            .collect();
+        let poses = if poses.is_empty() {
             Vec::new()
         } else {
             world
-                .run_system_cached_with(crate::commands::prepare_runtime_poses, command.poses)
+                .run_system_cached_with(crate::commands::prepare_runtime_poses, (poses, leaving))
                 .map_err(|error| error.to_string())??
         };
         let physics = lunco_physics::participation::prepare(world, &bodies, &colliders)?;
@@ -104,10 +81,11 @@ fn on_set_scene_participation(
                 batches: views,
             });
         }
-        for pose in poses {
-            pose.apply(world);
-        }
-        physics.apply(world);
+        physics.apply(world, |world| {
+            for pose in poses {
+                pose.apply(world);
+            }
+        });
         for blocker in command.occluders {
             if let Some(mut state) = world.get_mut::<LinkOcclusion>(blocker.target) {
                 state.enabled = blocker.enabled;
@@ -116,6 +94,46 @@ fn on_set_scene_participation(
         Ok(lunco_command_contracts::Ack::default())
     })
 }
+
+/// Order the poses so that a target follows everything above it, whatever order
+/// the caller gave. A rigid body below a moved rigid body is refused: the upper
+/// body carries the lower one, and physics cannot hold both poses.
+fn ancestors_first(world: &World, poses: Vec<RuntimePose>) -> Result<Vec<RuntimePose>, String> {
+    let mut targets = HashSet::new();
+    for pose in &poses {
+        if !targets.insert(pose.target) {
+            return Err(format!("Repeated pose target {:?}", pose.target));
+        }
+    }
+    let is_body = |entity: Entity| world.get::<RigidBody>(entity).is_some();
+    let mut ordered = Vec::with_capacity(poses.len());
+    for pose in poses {
+        let mut depth = 0_usize;
+        let mut above = world.get::<ChildOf>(pose.target).map(ChildOf::parent);
+        while let Some(ancestor) = above {
+            if is_body(pose.target) && targets.contains(&ancestor) && is_body(ancestor) {
+                return Err(format!(
+                    "{} is a rigid body below the rigid body {}, which this command moves too; \
+                     the upper body carries the lower one, so give a pose to one of them",
+                    name_of(world, pose.target),
+                    name_of(world, ancestor)
+                ));
+            }
+            depth += 1;
+            above = world.get::<ChildOf>(ancestor).map(ChildOf::parent);
+        }
+        ordered.push((depth, pose));
+    }
+    ordered.sort_by_key(|(depth, _)| *depth);
+    Ok(ordered.into_iter().map(|(_, pose)| pose).collect())
+}
+
+fn name_of(world: &World, entity: Entity) -> String {
+    world
+        .get::<Name>(entity)
+        .map_or_else(|| format!("{entity:?}"), |name| name.as_str().to_owned())
+}
+
 register_commands!(on_set_scene_participation);
 
 pub(crate) fn install(app: &mut App) {

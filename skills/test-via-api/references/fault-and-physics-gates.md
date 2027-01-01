@@ -9,6 +9,8 @@
   in the same process.
 - The scene runner stops at a terminal fault. `expect_runtime_fault(kind)` declares an
   expected one; any other fails at once.
+- An error of a program is not a terminal fault: the scene runs on. The runner still fails
+  the test, unless `expect_script_fault(text)` declares it.
 - Do not add automatic repair, retry, restart or fault clearing.
 - A windowed negative fixture also checks the "Simulation stopped" or "Presentation
   stopped" error in Recent Events with subject, kind and cause. It appears once per scene.

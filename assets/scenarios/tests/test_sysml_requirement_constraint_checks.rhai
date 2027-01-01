@@ -18,7 +18,7 @@ const TEST_KIND = "headless";
 const PREFLIGHT_WALL_S = 60.0;
 
 fn simulation_dependencies(me, ctx) {
-    #{modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["AnalyzeSysml"], required_inputs: []}
+    #{modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["AnalyzeSysml", "QueryUsdPrim"], required_inputs: []}
 }
 fn on_start(me, ctx) {
     this.done = false; this.started = timestamp(); this.preflight = preflight::requests();
