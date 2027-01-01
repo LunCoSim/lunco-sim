@@ -80,9 +80,7 @@ fn smooth(x) { let c = if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }; c 
 fn body_pose(path) {
     let id = find_path(path);
     if id == () || id <= 0 { return (); }
-    let record = read_ports(id, ["position_x", "position_y", "position_z", "quat_x", "quat_y", "quat_z", "quat_w"]);
-    let v = #{};
-    if record.ports != () { for p in record.ports { v[p.name] = p.value; } }
+    let v = port_map(id, ["position_x", "position_y", "position_z", "quat_x", "quat_y", "quat_z", "quat_w"]);
     if v.quat_w == () || v.position_x == () { return (); }
     #{ at: [v.position_x, v.position_y, v.position_z], turn: [v.quat_x, v.quat_y, v.quat_z, v.quat_w] }
 }

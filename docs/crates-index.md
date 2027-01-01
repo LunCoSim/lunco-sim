@@ -156,7 +156,7 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-usd-bevy-runtime-core`** | Scene admission, loading and live projection: `ResetSceneRuntime`, `RestartScene`, `OpenTwinScene` start values, `UsdStageReplayPlugin` for a World without the document. |
 | **`lunco-usd-bevy-runtime-persistence`** | Opt-in save and restore of a Twin's runtime layer. |
 | **`lunco-usd-bevy-authored-runtime`** | Attaches authored control surfaces and `LunCoProgramAPI` children. Does nothing in a World without its plugin, such as the window World. |
-| **`lunco-usd-bevy-scene-ports`** | Lights and transforms as input ports. |
+| **`lunco-usd-bevy-scene-ports`** | Lights and transforms as input ports, and their drawing in a presentation World (`ScenePropertyPresentationPlugin`). |
 | **`lunco-usd-bevy-runtime`** | The plugin bundle of a full application. Features `simulation` (default) and `cosim`. |
 | **`lunco-usd-bevy`** | Projects hierarchy, transforms and material intent (`UsdProjectionPlugin`); `UsdVisualPlugin` adds meshes. |
 | **`lunco-usd-bevy-mesh`** | Meshes for USD primitives, `UsdGeomMesh`, curves and NURBS patches. Meshes without vertices are reported once by prim path and kept from the renderer. |

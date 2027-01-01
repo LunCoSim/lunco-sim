@@ -60,7 +60,13 @@ fn check_support(label) {
             label + ": axle " + corner + " rests one radius above the ground, got " + height + " m"));
         this.checks.push(t_true(state != () && state.contact_valid && state.normal_force_n > 0.0,
             label + ": wheel " + corner + " is in contact and carries load"));
-        if state != () { load += state.normal_force_n; }
+        if state != () {
+            load += state.normal_force_n;
+            let ports = port_map(wheel(corner), ["wheel_load", "suspension_compression"]);
+            this.checks.push(t_true(ports.wheel_load == state.normal_force_n
+                && ports.suspension_compression == state.suspension_compression_m,
+                label + ": the ports of wheel " + corner + " give its load and spring travel, got " + ports));
+        }
     }
     this.checks.push(t_true((load - WEIGHT_N).abs() < 0.01 * WEIGHT_N,
         label + ": the wheels carry the rover weight " + WEIGHT_N + " N, got " + load + " N"));

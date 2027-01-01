@@ -107,7 +107,9 @@ that with `CosimStatus` and Tracy. Worker spans overlap, so their sum is not ela
 step time.
 
 A host without a window (`HostAwaitsReceipts`) awaits receipts within the ordinary
-deadline instead of restarting an update for each one. Offline recording and scene
+deadline instead of restarting an update for each one. A browser thread cannot wait,
+so its runner does the same between two updates: it takes receipts from the event loop
+and runs the cycles that are still due until the same deadline. Offline recording and scene
 tests use an unpaced driver that advances the same ticks on demand.
 
 ### Execution context

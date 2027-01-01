@@ -556,11 +556,6 @@ pub fn clock_snapshot<B: ValueBuilder>(b: &B) -> B::Value {
             ("world_met_s".to_owned(), b.float(world_time.met_secs)),
             ("epoch_jd".to_owned(), b.float(world_time.epoch_jd)),
             (
-                "utc".to_owned(),
-                lunco_time::tdb_jd_to_utc_string(world_time.epoch_jd)
-                    .map_or_else(|_| b.unit(), |utc| b.string(&utc)),
-            ),
-            (
                 "celestial_time_available".to_owned(),
                 b.bool(celestial_time.is_some()),
             ),
