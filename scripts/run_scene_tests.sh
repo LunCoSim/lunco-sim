@@ -628,6 +628,48 @@ if [[ -z "$FILTER" || "twin_verification_suite" == *"$FILTER"* ]]; then
         echo "FAIL  twin_verification_suite: a passing Twin must exit 0 (log $suite_log)"
         overall=1
     fi
+    # A PASS does not count while a program of the scene is dead, and a declared
+    # program fault must come. Both cases of this copy report PASS and must fail.
+    fault_root="$(mktemp -d)"
+    cp -r assets/scenes/fixtures/twin_verification_suite "$fault_root/"
+    for case_script in passes fails; do
+        if [[ "$case_script" == passes ]]; then
+            channel=SUITE_PASSES
+            start='this.task = once(|m| { throw "suite fault"; });'
+        else
+            channel=SUITE_FAILS
+            start='expect_script_fault("a fault that never comes");'
+        fi
+        cat >"$fault_root/twin_verification_suite/$case_script.rhai" <<RHAI
+fn simulation_dependencies(me, ctx) {
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: [], required_inputs: [] }
+}
+
+fn on_start(me, ctx) {
+    this.ticks = 0;
+    $start
+}
+
+fn on_tick(me, ctx) {
+    this.ticks += 1;
+    if this.ticks == 5 { report_verdict([t_true(true, "holds")], "SUITE", "$channel"); }
+}
+RHAI
+    done
+    fault_log="$LOG_DIR/twin_script_faults.log"
+    "$BIN" test-twin --twin "$fault_root/twin_verification_suite" >"$fault_log" 2>/dev/null
+    fault_status=$?
+    if [[ $fault_status -ne 1 ]] \
+        || ! grep -q "^  FAIL  Suite::Passes" "$fault_log" \
+        || ! grep -q "program fault: .*passes.rhai:7: .*suite fault" "$fault_log" \
+        || ! grep -q "^  FAIL  Suite::Fails" "$fault_log" \
+        || ! grep -q "a fault that never comes" "$fault_log"; then
+        echo "FAIL  twin_script_faults: a dead program or a missing declared fault must fail its case (exit $fault_status, log $fault_log)"
+        overall=1
+    else
+        echo "PASS  twin_script_faults: program faults fail a case and name program and line"
+    fi
+    rm -rf "$fault_root"
 fi
 
 # Route runtime persistence is a separate two-launch boundary gate: the

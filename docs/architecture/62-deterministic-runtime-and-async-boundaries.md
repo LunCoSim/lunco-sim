@@ -265,6 +265,8 @@ stale completion cannot release a newer hold.
 - A task callback exception ends that task and emits one `TASK_FAILED`. Selectors and
   retry cannot consume it. The scenario keeps its hooks and may assign a new
   `this.task`.
+- Every error of a program, also of its compilation, is announced once as
+  `ScenarioFaulted` with program, line and message.
 - An overflow of the simulation event inbox is a scene-scoped error that holds event
   delivery until teardown.
 
@@ -412,7 +414,8 @@ World-bound REPL requests use a FIFO of 64, one request per `Update`, and at mos
   writes, targeted commands and event delivery against the calling scenario's own plan.
   Wiring or another scenario's plan does not grant it.
 - An entity-targeted query is checked per id. A broad query needs its public name in
-  `query_reads`; an unknown provider counts as broad.
+  `query_reads`; an unknown provider counts as broad. A refused read is an error in the
+  program, never an answer: as `()` it would look like missing data.
 - Participants in one dependency layer may calculate concurrently from one snapshot. A
   dependent layer starts after its inputs commit for the same point. Outputs publish in
   stable participant order.
@@ -539,6 +542,10 @@ separate records. Inside the application evidence stays a `TelemetryValue`.
 and turns into the exit code. A startup fault is terminal: it cannot become a readiness
 timeout or stand beside a pass. A test that expects a failed load declares
 `expect_scene_load_failure(path, detail_contains)`; unrelated faults still fail it.
+
+A PASS also needs every program of the scene alive: the runner collects each
+`ScenarioFaulted` and fails the run on one that no `expect_script_fault(text)` names, and
+on a declared one that never came.
 
 ### Interaction lifetime and simulation admission
 
