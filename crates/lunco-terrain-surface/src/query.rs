@@ -35,8 +35,8 @@ use lunco_api::queries::{
     ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQueryResult, api_param_array,
     api_param_f64, api_param_str, api_param_u64,
 };
-use lunco_api::registry::ApiEntityRegistry;
 use lunco_api_core::{ApiErrorCode, ApiValue, api_value};
+use lunco_core::GlobalEntityIndex;
 use lunco_spatial::coords::GridPos;
 use lunco_terrain_core::{
     AspectField, ElevationField, HeightSource, SlopeField, Square, SurfaceField, field_map,
@@ -150,8 +150,8 @@ impl TerrainHeightSample {
     /// The terrain's public API id, or `None` when it is not registered.
     pub fn api_id(&self, world: &World) -> Option<u64> {
         world
-            .get_resource::<ApiEntityRegistry>()
-            .and_then(|registry| registry.api_id_for(self.terrain))
+            .get_resource::<GlobalEntityIndex>()
+            .and_then(|registry| registry.id_of(self.terrain))
             .map(|global_id| global_id.get())
     }
 
@@ -592,8 +592,8 @@ impl ApiQueryProvider for TerrainRaycastProvider {
         match best {
             Some((dist, p, entity)) => {
                 let api_entity = world
-                    .get_resource::<ApiEntityRegistry>()
-                    .and_then(|reg| reg.api_id_for(entity))
+                    .get_resource::<GlobalEntityIndex>()
+                    .and_then(|reg| reg.id_of(entity))
                     .map(|g| g.get());
                 Ok(Some(api_value!({
                     "hit": true,

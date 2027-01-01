@@ -131,6 +131,7 @@ pub struct ModelicaCorePlugin;
 impl Plugin for ModelicaCorePlugin {
     fn build(&self, app: &mut App) {
         model_ports::install(app);
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.init_resource::<lunco_modelica_library::worker_bridge::ModelicaWorkerBridge>();
         build_modelica_core(app);
         if !app.is_plugin_added::<lunco_modelica_source_roots::ModelicaSourceRootsPlugin>() {

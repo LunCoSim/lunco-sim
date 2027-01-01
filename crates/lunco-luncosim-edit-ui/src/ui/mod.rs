@@ -13,7 +13,7 @@ use lunco_core::SceneMountState;
 use lunco_embodiment_core::roles::{Embodiment, TheLocalEmbodiment};
 use lunco_luncosim_edit_gizmo_ui as edit_gizmo;
 use lunco_port_core::InputPorts;
-use lunco_usd_bevy_scene::UsdPrimPath;
+use lunco_usd_bevy_scene::{UsdPrimPath, prim_index::UsdPrimIndex};
 use lunco_workbench::{ViewportPanel, WorkbenchAppExt};
 use lunco_workbench_core::view_model::{ViewModelAppExt, ViewModelSet};
 use lunco_workbench_core::{PerspectiveId, WorkbenchPanelAppExt};
@@ -105,11 +105,11 @@ impl LiveSceneSelection {
 fn preview_path_for_entity(
     entity: Entity,
     preview: &lunco_usd_viewport_core::UsdPreviewSession,
-    q_paths: &Query<(Entity, &UsdPrimPath)>,
+    q_paths: &Query<&UsdPrimPath>,
     q_parents: &Query<&ChildOf>,
 ) -> Option<String> {
     let stage = preview.stage_handle()?.id();
-    q_paths.get(entity).ok().and_then(|(_, path)| {
+    q_paths.get(entity).ok().and_then(|path| {
         (path.stage_handle.id() == stage
             && lunco_usd_bevy_scene::is_preview_entity(entity, preview.scene_root(), q_parents))
         .then(|| path.path.clone())
@@ -119,14 +119,14 @@ fn preview_path_for_entity(
 fn preview_entity_for_path(
     path: &str,
     preview: &lunco_usd_viewport_core::UsdPreviewSession,
-    q_paths: &Query<(Entity, &UsdPrimPath)>,
+    prims: &UsdPrimIndex,
     q_parents: &Query<&ChildOf>,
 ) -> Option<Entity> {
     crate::selection::resolve_usd_prim_in_preview(
         preview.scene_root(),
         preview.stage_handle()?.id(),
         path,
-        q_paths,
+        prims,
         q_parents,
     )
 }
@@ -137,7 +137,7 @@ impl EditorSessionSelections {
         session: &lunco_usd_viewport_core::UsdPreviewSession,
         selected: &lunco_scene_selection::SelectedEntities,
         target: &lunco_scene_selection::SelectionTarget,
-        paths: &Query<(Entity, &UsdPrimPath)>,
+        paths: &Query<&UsdPrimPath>,
         parents: &Query<&ChildOf>,
     ) {
         let entry = self.sessions.entry(session.id()).or_default();
@@ -154,7 +154,7 @@ impl EditorSessionSelection {
         session: &lunco_usd_viewport_core::UsdPreviewSession,
         selected: &lunco_scene_selection::SelectedEntities,
         target: &lunco_scene_selection::SelectionTarget,
-        paths: &Query<(Entity, &UsdPrimPath)>,
+        paths: &Query<&UsdPrimPath>,
         parents: &Query<&ChildOf>,
         explicit: bool,
     ) {
@@ -189,7 +189,8 @@ fn sync_editor_session_selection(
     viewport: Option<Res<lunco_usd_viewport_core::UsdViewportState>>,
     mut selected: ResMut<lunco_scene_selection::SelectedEntities>,
     mut inspector_target: ResMut<lunco_scene_selection::SelectionTarget>,
-    q_paths: Query<(Entity, &UsdPrimPath)>,
+    prims: Res<UsdPrimIndex>,
+    q_paths: Query<&UsdPrimPath>,
     q_parents: Query<&ChildOf>,
     mut sessions: ResMut<EditorSessionSelections>,
     mut last_preview: Local<Option<lunco_usd_viewport_core::UsdPreviewId>>,
@@ -249,12 +250,12 @@ fn sync_editor_session_selection(
                 entry.realized.entities = entry
                     .paths
                     .iter()
-                    .filter_map(|path| preview_entity_for_path(path, session, &q_paths, &q_parents))
+                    .filter_map(|path| preview_entity_for_path(path, session, &prims, &q_parents))
                     .collect();
                 entry.realized.target = entry
                     .target_path
                     .as_deref()
-                    .and_then(|path| preview_entity_for_path(path, session, &q_paths, &q_parents));
+                    .and_then(|path| preview_entity_for_path(path, session, &prims, &q_parents));
             }
         } else if !entry.realized.matches(&selected, &inspector_target) && projection.is_some() {
             entry.capture(

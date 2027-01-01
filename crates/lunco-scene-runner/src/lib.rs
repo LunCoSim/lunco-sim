@@ -1964,12 +1964,11 @@ fn log_participant_readiness_blockers(world: &mut World) {
         With<lunco_usd_avian_contracts::PendingUsdJoint>,
     >();
     let describe_target = |path: &str| {
-        let found = world.iter_entities().find(|entity| {
-            entity
-                .get::<lunco_usd_bevy_scene::UsdPrimPath>()
-                .is_some_and(|value| value.path == path)
-        });
-        let Some(entity) = found else {
+        let found = world
+            .resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
+            .at_path(path)
+            .min();
+        let Some(entity) = found.map(|entity| world.entity(entity)) else {
             return format!("{path}:<missing>");
         };
         format!(
@@ -2902,18 +2901,12 @@ pub fn run() -> u8 {
         if ticks == 10 {
             if let Some(ref target_prim) = cli.select_prim {
                 use lunco_luncosim_edit_ui::selection::{Selected, compute_selection_aabb};
-                use lunco_usd_bevy_scene::UsdPrimPath;
 
-                let target_ent = {
-                    let mut q = app.world_mut().query::<(Entity, &UsdPrimPath)>();
-                    q.iter(app.world()).find_map(|(e, p)| {
-                        if p.path == *target_prim {
-                            Some(e)
-                        } else {
-                            None
-                        }
-                    })
-                };
+                let target_ent = app
+                    .world()
+                    .resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
+                    .at_path(target_prim)
+                    .min();
 
                 if let Some(e) = target_ent {
                     app.world_mut().entity_mut(e).insert(Selected);

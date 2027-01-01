@@ -699,7 +699,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  Bevy entity by `ApiEntityRegistry`. |
+| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  Bevy entity by `GlobalEntityIndex`. |
 | `rotation` | `[f64 ; 4]` |  Target world orientation as `[x, y, z, w]`. Normalised on arrival — a  quaternion that has been interpolated or sampled is unit only to float  tolerance, and refusing it would make this fail for poses that are  perfectly usable. A degenerate (near-zero) quaternion IS refused: it  names no orientation, and silently substituting identity would spin the  body to an attitude the caller never asked for. |
 | `intent` | `lunco_core :: EditIntent` |  Live by default; Persistent explicitly authors the accepted rotation. |
 
@@ -2672,7 +2672,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  vessel by `ApiEntityRegistry`. |
+| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  vessel by `GlobalEntityIndex`. |
 
 #### `RemoveTerrainLayer`
 
@@ -4678,7 +4678,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  Bevy entity by `ApiEntityRegistry`. |
+| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  Bevy entity by `GlobalEntityIndex`. |
 | `property` | `String` |  Property name (see struct docs). |
 | `value` | `String` |  Value; comma-separated `r,g,b` for colors, a single float for params,  an asset path for `shader`, `true`/`false` for `visible`. |
 | `intent` | `EditIntent` |  `Interactive` previews in ECS. `Persistent` commits supported authored  properties to the document. |
@@ -4715,7 +4715,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  Bevy entity by `ApiEntityRegistry`. |
+| `entity_id` | `u64` |  API-stable global entity ID from `ListEntities`, resolved to the live  Bevy entity by `GlobalEntityIndex`. |
 | `distance` | `f32` |  Camera distance from the target, metres. `<= 0` → default 6. |
 
 #### `FocusEntityByPath`

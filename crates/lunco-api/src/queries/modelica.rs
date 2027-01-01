@@ -122,10 +122,10 @@ impl ApiQueryProvider for ReadModelicaStepSamplesProvider {
                 )
             })?
             .0;
-        let entities = world.get_resource::<ApiEntityRegistry>().ok_or_else(|| {
+        let entities = world.get_resource::<GlobalEntityIndex>().ok_or_else(|| {
             ApiQueryError::new(
                 ApiErrorCode::InternalError,
-                "ReadModelicaStepSamples: ApiEntityRegistry resource is not present",
+                "ReadModelicaStepSamples: GlobalEntityIndex resource is not present",
             )
         })?;
 

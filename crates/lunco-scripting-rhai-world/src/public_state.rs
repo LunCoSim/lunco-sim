@@ -1,7 +1,7 @@
 //! Typed snapshots explicitly published by a live scenario instance.
 
 use bevy::prelude::*;
-use lunco_api::registry::ApiEntityRegistry;
+use lunco_core::GlobalEntityIndex;
 use lunco_hooks::HookValue;
 use lunco_scripting::{ScriptedModel, TwinOwnedScript};
 use lunco_scripting_bridge_core as bridge;
@@ -20,7 +20,7 @@ pub fn install(app: &mut App) {
 
 fn retire_instance(
     retired: On<bridge::ScriptInstanceRetired>,
-    registry: Option<Res<ApiEntityRegistry>>,
+    registry: Option<Res<GlobalEntityIndex>>,
     mut states: Query<&mut ScenarioPublicState>,
 ) {
     if let Some(host) = registry.and_then(|registry| registry.resolve(&retired.script))

@@ -44,7 +44,7 @@ responsibility or adds, renames or removes a crate.
 
 | Crate | Responsibility |
 | :--- | :--- |
-| **`lunco-core`** | Stable ECS contracts: identity and provenance, markers, `RuntimeCycleSet` labels, `BuildIdentity`, runtime faults, `ComponentChanges` (one change signal for all readers of an immutable component), and scene teardown (`AppSceneExt::init_scene_resource`, `SceneResource`, `SceneOwned`, `run_scene_teardown_with_entities`). No BigSpace, celestial, port or pacing semantics. |
+| **`lunco-core`** | Stable ECS contracts: identity and provenance, `GlobalEntityIndex` (which entity holds each `GlobalEntityId`), markers, `RuntimeCycleSet` labels, `BuildIdentity`, runtime faults, `ComponentChanges` (one change signal for all readers of an immutable component), and scene teardown (`AppSceneExt::init_scene_resource`, `SceneResource`, `SceneOwned`, `run_scene_teardown_with_entities`). No BigSpace, celestial, port or pacing semantics. |
 | **`lunco-core-runtime`** | The Bevy mechanisms behind those contracts: `SimTick`, `TickClock`, `SimulationCompletions`, `PresentationSettle`, the `work_signal` wake-up, `AsyncWorkAdmission`, pacing and barriers, subsystem toggles, and `EngineHealthPlugin`. |
 | **`lunco-runtime-context`** | Owner, cycle, route, clock and phase values shared by the ECS cycle labels and the hook ABI. No Bevy ECS. |
 | **`lunco-command-contracts`** | Pure mutation, session, `Ack` and rejection envelopes. `Ack.data` is a `HookValue`. No ECS. |
@@ -151,7 +151,7 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-usd-geometry`** | Curve and NURBS evaluation, trimmed tessellation, curve sweeps. No stage reader. |
 | **`lunco-usd-bevy-stage`** | Composed-stage reading: `UsdRead`, `StageView`, `UsdStageAsset`, canonical stages, projection plans, materials, transforms, units. No systems. |
 | **`lunco-usd-bevy-core`** | Runtime projection mechanisms: authored animation, live edits, mounts, point instancers, executable programs. |
-| **`lunco-usd-bevy-scene`** | The ECS contract between projections: `UsdPrimPath`, `UsdPrimIndex`, `UsdSceneProjected`, change batches, `RuntimeVisibilityOverride`, `FailedSceneLoad`, primitive and mesh readers, `collision` envelopes. |
+| **`lunco-usd-bevy-scene`** | The ECS contract between projections: `UsdPrimPath`, `UsdPrimIndex` (which entities project each prim path), `UsdSceneProjected`, change batches, `RuntimeVisibilityOverride`, `FailedSceneLoad`, primitive and mesh readers, `collision` envelopes. |
 | **`lunco-usd-bevy-twin`** | Which document backs which `twin://` stage: `DocBackedTwinScenes`, source leases, `TwinProjectionWake`. |
 | **`lunco-usd-bevy-runtime-core`** | Scene admission, loading and live projection: `ResetSceneRuntime`, `RestartScene`, `OpenTwinScene` start values, `UsdStageReplayPlugin` for a World without the document. |
 | **`lunco-usd-bevy-runtime-persistence`** | Opt-in save and restore of a Twin's runtime layer. |

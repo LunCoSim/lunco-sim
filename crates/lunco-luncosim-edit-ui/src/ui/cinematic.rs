@@ -28,7 +28,6 @@ use lunco_render::SceneCamera;
 use lunco_time::{Playback, TransportMode};
 use lunco_ui::RuntimeUiForms;
 use lunco_usd_bevy_camera::camera_path::{AimMode, CameraPath};
-use lunco_usd_bevy_scene::UsdPrimPath;
 use lunco_usd_geometry::curve::{eval_curve, eval_curve_tangent};
 use lunco_viewport_core::SceneViewport;
 use lunco_workbench_core::{PanelId, WorkbenchSnapshot};
@@ -131,7 +130,8 @@ pub fn draw_camera_paths(
     resolved: Res<lunco_time::ResolvedDomains>,
     q_paths: Query<(&CameraPath, &GlobalTransform)>,
     q_playback: Query<&Playback>,
-    q_targets: Query<(Entity, &UsdPrimPath, &GlobalTransform), (With<CellCoord>, With<Transform>)>,
+    prims: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
+    q_targets: Query<&GlobalTransform, (With<CellCoord>, With<Transform>)>,
     mut gizmos: Gizmos,
 ) {
     if !camera_guides_visible(
@@ -195,11 +195,9 @@ pub fn draw_camera_paths(
                 .or_else(|| path.aim_at(0.0))
             {
                 Some(AimMode::Target(target_path)) => {
-                    let mut matches = q_targets
-                        .iter()
-                        .filter(|(_, prim, _)| prim.path.as_str() == target_path.as_str())
-                        .map(|(_, _, tgt)| tgt);
-                    let target = matches.next().filter(|_| matches.next().is_none());
+                    let target = prims
+                        .only_at_path(target_path.as_str(), |entity| q_targets.contains(*entity))
+                        .and_then(|entity| q_targets.get(entity).ok());
                     target.map(|tgt| (tgt.translation() - at_pt).normalize_or_zero())
                 }
                 Some(AimMode::Manual) | None => None, // user steers here — nothing to draw

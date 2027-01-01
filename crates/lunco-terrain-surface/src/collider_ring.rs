@@ -2993,14 +2993,14 @@ pub(crate) fn validate_initial_physics_poses(
 #[Command(default, simulation)]
 pub struct RecoverVessel {
     /// API-stable global entity ID from `ListEntities`, resolved to the live
-    /// vessel by `ApiEntityRegistry`.
+    /// vessel by `GlobalEntityIndex`.
     pub entity_id: u64,
 }
 
 #[on_command(RecoverVessel)]
 fn on_recover_vessel(
     trigger: On<RecoverVessel>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     terrains: Query<(Entity, &DemHeightField), With<TerrainColliderRing>>,
     mut bodies: Query<(
         &RigidBody,

@@ -1889,7 +1889,7 @@ fn build_world_engine_base(
                     let value = match dynamic_to_hook_value(&value) {
                         Ok(value) => bridge_core::build_from_value(
                             &RhaiBuilder,
-                            &bridge_core::project_script_value(value),
+                            bridge_core::project_script_value(value),
                         ),
                         Err(error) => {
                             return hook_operation_result(
@@ -1986,7 +1986,7 @@ fn build_world_engine_base(
     engine.register_fn("policy_status", || -> Dynamic {
         bridge_core::with_world(|world| policy_status_value(world))
             .map(bridge_core::project_script_value)
-            .map(|status| bridge_core::build_from_value(&RhaiBuilder, &status))
+            .map(|status| bridge_core::build_from_value(&RhaiBuilder, status))
             .unwrap_or(Dynamic::UNIT)
     });
 
@@ -2096,6 +2096,41 @@ fn build_world_engine_base(
             Ok(bridge_core::read_input_port(id as u64, name.as_str())
                 .map(Dynamic::from_float)
                 .unwrap_or(Dynamic::UNIT))
+        },
+    );
+
+    // port_map(id, names) -> #{ name: value }: `port` for several names of one
+    // entity. The map is empty when `id` is (), names no entity, may not be read
+    // by this scenario, or lacks one of the names; a port without a sample is ().
+    engine.register_fn(
+        "port_map",
+        |id: Dynamic, names: rhai::Array| -> Result<Map, Box<EvalAltResult>> {
+            if id.is_unit() {
+                return Ok(Map::new());
+            }
+            let id = id
+                .as_int()
+                .map_err(|kind| script_runtime_error(format!("port_map: entity id is {kind}")))?;
+            let names = names
+                .into_iter()
+                .map(Dynamic::into_immutable_string)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|kind| script_runtime_error(format!("port_map: port name is {kind}")))?;
+            let Some(values) =
+                bridge_core::read_port_values(id as u64, names.iter().map(|name| name.as_str()))
+            else {
+                return Ok(Map::new());
+            };
+            Ok(names
+                .iter()
+                .zip(values)
+                .map(|(name, value)| {
+                    (
+                        name.as_str().into(),
+                        value.map_or(Dynamic::UNIT, Dynamic::from_float),
+                    )
+                })
+                .collect())
         },
     );
 
@@ -6239,7 +6274,7 @@ fn settle_awaited_commands(world: &mut World) {
             return true;
         }
         let answer = lunco_api::executor::command_result_value(call.command, outcome);
-        let answer = bridge_core::build_from_value(&RhaiBuilder, &answer);
+        let answer = bridge_core::build_from_value(&RhaiBuilder, answer);
         let result = match ToolAnswer::of(&answer) {
             ToolAnswer::Refused(error) => Err(error),
             ToolAnswer::Done | ToolAnswer::Awaits(_) => Ok(format!("{}{answer}", call.stdout)),

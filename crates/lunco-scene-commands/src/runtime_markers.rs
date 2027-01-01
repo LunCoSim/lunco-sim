@@ -12,12 +12,11 @@ use lunco_api::{
     queries::{
         ApiQueryProvider, ApiQueryRegistry, SimulationQueryReadScope, api_param_str, api_param_u64,
     },
-    registry::ApiEntityRegistry,
 };
 use lunco_api_core::{ApiErrorCode, ApiQueryParameterSchema, ApiQuerySchema, ApiValue, api_value};
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::DeferredCommandAppExt;
-use lunco_core::{ActiveCommandId, GlobalEntityId, SceneMountState, on_command};
+use lunco_core::{ActiveCommandId, GlobalEntityId, GlobalEntityIndex, SceneMountState, on_command};
 use lunco_core_session::{NetworkRole, SkipContentStamp};
 use lunco_interaction_core::{PointerInteraction, ScenePointerPolicy};
 use lunco_render::{PbrLook, SurfaceAlpha};
@@ -79,7 +78,7 @@ pub struct DrawnRuntimeMarker {
 /// same owner and with the same identities, without physics.
 pub fn present_runtime_marker(world: &mut World, change: RuntimeMarkerChanged) {
     let resolve =
-        |world: &World, gid: &GlobalEntityId| world.resource::<ApiEntityRegistry>().resolve(gid);
+        |world: &World, gid: &GlobalEntityId| world.resource::<GlobalEntityIndex>().resolve(gid);
     match change {
         RuntimeMarkerChanged::Removed { marker } => {
             if let Some(entity) = resolve(world, &marker) {
@@ -321,7 +320,7 @@ fn set_marker(
         return Err("Native marker meshes unavailable".into());
     }
     let sequence = next_sequence(world)?;
-    let registry = world.resource::<ApiEntityRegistry>();
+    let registry = world.resource::<GlobalEntityIndex>();
     let allocate = |part: &str| {
         derived_gid(
             parent_gid.get(),
@@ -528,7 +527,7 @@ impl ApiQueryProvider for RuntimeMarkers {
         let id = api_param_u64(params, "owner")
             .ok_or_else(|| fail("QueryRuntimeMarkers requires owner".into()))?;
         let owner = world
-            .resource::<ApiEntityRegistry>()
+            .resource::<GlobalEntityIndex>()
             .resolve(&GlobalEntityId::from_raw(id))
             .ok_or_else(|| fail("Marker owner is not live".into()))?;
         validate_owner(world, owner).map_err(fail)?;

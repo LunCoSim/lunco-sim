@@ -240,7 +240,7 @@ fn apply_modelica_rows(world: &mut World, rows: Vec<(GlobalEntityId, Option<Mode
     }
     for (id, row) in rows {
         let entity = world
-            .resource::<lunco_api::ApiEntityRegistry>()
+            .resource::<lunco_core::GlobalEntityIndex>()
             .resolve(&id)
             .filter(|entity| world.get_entity(*entity).is_ok());
         let Some(row) = row else {
@@ -403,7 +403,7 @@ mod tests {
             .insert_resource(end.feed)
             .add_systems(Update, send_modelica_rows);
         let mut window = App::new();
-        window.add_plugins(lunco_api::ApiEntityRegistryPlugin);
+        window.init_resource::<lunco_core::GlobalEntityIndex>();
         (simulation, window, link.receiver)
     }
 
@@ -431,7 +431,7 @@ mod tests {
     fn resolve(window: &App, id: GlobalEntityId) -> Option<Entity> {
         window
             .world()
-            .resource::<lunco_api::ApiEntityRegistry>()
+            .resource::<lunco_core::GlobalEntityIndex>()
             .resolve(&id)
     }
 

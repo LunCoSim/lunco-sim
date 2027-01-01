@@ -1134,7 +1134,7 @@ fn query_source_root(
         )
     })?;
     let source = world
-        .get_resource::<lunco_api::registry::ApiEntityRegistry>()
+        .get_resource::<lunco_core::GlobalEntityIndex>()
         .and_then(|registry| registry.resolve(&lunco_core::GlobalEntityId::from_raw(id)))
         .ok_or_else(|| {
             ApiQueryError::new(

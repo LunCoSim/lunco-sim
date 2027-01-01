@@ -3143,20 +3143,17 @@ fn live_runtime_port_exists(
     let Some(registry) = world.get_resource::<lunco_port_core::ports::PortRegistry>() else {
         return false;
     };
-    for entity in world.iter_entities() {
-        let Some(path) = entity.get::<lunco_usd_bevy_scene::UsdPrimPath>() else {
-            continue;
-        };
-        if path.stage_handle.id() != stage_id
-            || path.path != prim.as_str()
-            || lunco_usd_bevy_scene::is_preview_only_entity(world, entity.id())
-        {
+    let projections = world
+        .resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
+        .in_stage(stage_id, prim.as_str());
+    for &entity in projections {
+        if lunco_usd_bevy_scene::is_preview_only_entity(world, entity) {
             continue;
         }
         let declared = if direction == "output" {
-            registry.has_output_port(world, entity.id(), name)
+            registry.has_output_port(world, entity, name)
         } else {
-            registry.has_input_port(world, entity.id(), name)
+            registry.has_input_port(world, entity, name)
         };
         if declared {
             return true;

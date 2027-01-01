@@ -1973,7 +1973,7 @@ impl TelemetryBrowserState {
         let view = world.resource::<TelemetryBrowserView>().clone();
         if let Some(gid) = view.target_gid {
             let owner = world
-                .get_resource::<lunco_api::registry::ApiEntityRegistry>()
+                .get_resource::<lunco_core::GlobalEntityIndex>()
                 .and_then(|registry| registry.resolve(&gid));
             let Some(owner) = owner else {
                 head.text.problem = "The source the view is pinned to is not in the scene.".into();

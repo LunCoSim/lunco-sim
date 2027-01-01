@@ -387,7 +387,7 @@ pub(crate) fn record_vehicle_trails(
     settings: Res<VehicleTrailSettings>,
     mut contacts: ResMut<WheelSupportContacts>,
     presented: Res<lunco_core_runtime::SimTick>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     mut histories: Query<&mut VehicleTrailHistory, With<MobilityRoot>>,
     mut request: ResMut<TrailProjectionRebuildRequested>,
 ) {
@@ -1132,7 +1132,7 @@ impl lunco_api::queries::ApiQueryProvider for InspectVehicleTrailProvider {
             )
         })?;
         let registry = world
-            .get_resource::<lunco_api::registry::ApiEntityRegistry>()
+            .get_resource::<lunco_core::GlobalEntityIndex>()
             .ok_or_else(|| {
                 ApiQueryError::new(ApiErrorCode::InternalError, "Entity registry unavailable")
             })?;
@@ -1148,6 +1148,14 @@ impl lunco_api::queries::ApiQueryProvider for InspectVehicleTrailProvider {
             )
         })?;
         let mut lanes = Vec::new();
+        let mut trail_visuals = world
+            .try_query::<(Entity, &VehicleTrailVisual)>()
+            .ok_or_else(|| {
+                ApiQueryError::new(
+                    ApiErrorCode::InternalError,
+                    "vehicle trail visuals are not installed",
+                )
+            })?;
         let mut ordered: Vec<_> = history.lanes.iter().collect();
         ordered.sort_by_key(|(wheel, _)| **wheel);
         for (&wheel, lane) in ordered {
@@ -1164,8 +1172,7 @@ impl lunco_api::queries::ApiQueryProvider for InspectVehicleTrailProvider {
             }
             let publication = lane.points.back().and_then(|p| p.terrain).and_then(|terrain| world.get_resource::<lunco_terrain_surface::annotations::SurfaceAnnotationImages>().and_then(|images| images.published.get(&terrain)));
             let published_revision = publication.and_then(|published| {
-                world.iter_entities().find_map(|entity| {
-                    let marker = entity.get::<VehicleTrailVisual>()?;
+                trail_visuals.iter(world).find_map(|(entity, marker)| {
                     if marker.vehicle != vehicle
                         || marker.wheel != wheel
                         || marker.terrain.is_none()
@@ -1175,17 +1182,16 @@ impl lunco_api::queries::ApiQueryProvider for InspectVehicleTrailProvider {
                     published
                         .sources
                         .iter()
-                        .find(|(source, _)| *source == entity.id())
+                        .find(|(source, _)| *source == entity)
                         .map(|(_, revision)| *revision)
                 })
             });
-            let render_width = world.iter_entities().find_map(|entity| {
-                let marker = entity.get::<VehicleTrailVisual>()?;
+            let render_width = trail_visuals.iter(world).find_map(|(entity, marker)| {
                 if marker.vehicle != vehicle || marker.wheel != wheel {
                     return None;
                 }
-                entity
-                    .get::<SurfaceCurveAnnotation>()
+                world
+                    .get::<SurfaceCurveAnnotation>(entity)
                     .map(|source| source.width_m)
                     .or_else(|| {
                         let projection = world.get_resource::<TrailVisualProjection>()?;
@@ -1205,7 +1211,7 @@ impl lunco_api::queries::ApiQueryProvider for InspectVehicleTrailProvider {
                             .map(|run| run.width)
                     })
             });
-            lanes.push(api_value!({"wheel_id": registry.api_id_for(wheel).map(|id| id.get()), "width_m": lane.width, "render_width_m": render_width, "contacting": lane.connected, "sample_count": lane.points.len(), "strokes": strokes, "projection": if lane.points.back().is_some_and(|p| p.terrain.is_some()) { "terrain" } else { "contact_mesh" }, "published_revision": published_revision, "error": lane.ground_errors.values().next().cloned().or_else(||publication.and_then(|p| p.error.clone()))}));
+            lanes.push(api_value!({"wheel_id": registry.id_of(wheel).map(|id| id.get()), "width_m": lane.width, "render_width_m": render_width, "contacting": lane.connected, "sample_count": lane.points.len(), "strokes": strokes, "projection": if lane.points.back().is_some_and(|p| p.terrain.is_some()) { "terrain" } else { "contact_mesh" }, "published_revision": published_revision, "error": lane.ground_errors.values().next().cloned().or_else(||publication.and_then(|p| p.error.clone()))}));
         }
         Ok(Some(
             api_value!({"lanes": lanes, "annotation_edits": history.annotation_edits}),
