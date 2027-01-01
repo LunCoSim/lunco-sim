@@ -83,14 +83,18 @@ pub struct CausalStateSink;
 #[reflect(Component)]
 pub struct PortSurfaceReady;
 
-/// Inputs that every placed prim takes: its translation and its scale.
-pub const TRANSFORM_INPUTS: [&str; 6] = [
+/// Inputs that every placed prim takes: its translation, its scale and its turn
+/// from the authored attitude.
+pub const TRANSFORM_INPUTS: [&str; 9] = [
     "translation_x",
     "translation_y",
     "translation_z",
     "scale_x",
     "scale_y",
     "scale_z",
+    "turn_x",
+    "turn_y",
+    "turn_z",
 ];
 
 /// Marks an entity while a deferred port backend is still being installed.

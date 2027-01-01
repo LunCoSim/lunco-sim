@@ -201,7 +201,7 @@ fn stage_lacks(
                 .or_else(|| name.strip_prefix("outputs:"))
         })
         .collect();
-    ports.extend(TRANSFORM_PORTS);
+    ports.extend(lunco_port_core::TRANSFORM_INPUTS);
     if ports.contains(&signal.port.as_str()) || !has_only_authored_ports(stage, &prim) {
         return None;
     }
@@ -250,16 +250,6 @@ fn similar_prims(stage: &UsdStageProjectionPlan, path: &str, similar: SimilarNam
     }
     found
 }
-
-/// The ports every placed prim has.
-const TRANSFORM_PORTS: [&str; 6] = [
-    "translation_x",
-    "translation_y",
-    "translation_z",
-    "scale_x",
-    "scale_y",
-    "scale_z",
-];
 
 /// Prim types that bring no ports of their own.
 const TYPES_WITHOUT_PORTS: [&str; 9] = [
@@ -476,7 +466,8 @@ def Xform "World"
                 .refused
                 .as_deref(),
             Some(
-                "/World/Rover/Mast.title: the prim has no such port; did you mean `tilt` or `translation_x` or `translation_y` or `translation_z`?"
+                "/World/Rover/Mast.title: the prim has no such port; did you mean `tilt` or `translation_x` or `translation_y` or `translation_z` or \
+             `turn_x` or `turn_y` or `turn_z`?"
             )
         );
         for known in ["/World/Rover/Mast.tilt", "/World/Rover/Mast.scale_x"] {

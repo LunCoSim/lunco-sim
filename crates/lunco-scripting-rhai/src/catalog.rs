@@ -901,7 +901,7 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
     (
         "clock_snapshot",
         "map",
-        "READ. Snapshot of fixed, virtual, physics, mission, wall, clock-tree, transport, and co-simulation clocks, including active physics-hold reasons. `sim_tick` is the deterministic master; wall time is diagnostic-only. `epoch_jd` and `utc` give the simulation time in TDB and civil UTC.",
+        "READ. Snapshot of fixed, virtual, physics, mission, wall, clock-tree, transport, and co-simulation clocks, including active physics-hold reasons. `sim_tick` is the deterministic master; wall time is diagnostic-only. `epoch_jd` gives the simulation time in TDB; `utc()` gives the civil date.",
     ),
     (
         "execution_context",

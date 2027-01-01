@@ -1471,6 +1471,13 @@ fn build_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> Result
             lunco_terrain_surface::TerrainScatterSource::of,
             lunco_terrain_surface::TerrainScatterSource::apply,
         );
+        // ...and what model outputs and scripts drive: the size, place and turn
+        // of drawn parts, and the light of lamps.
+        lunco_luncosim_runtime::mirror_component_to_presentation(
+            app,
+            |driven: &lunco_usd_bevy_scene_ports::DrivenSceneProperties, _| driven.clone(),
+            lunco_usd_bevy_scene_ports::ArrivingSceneProperties::receive,
+        );
         lunco_luncosim_runtime::mirror_component_to_presentation(
             app,
             lunco_usd_sim_shader::ports::MirroredShaderLive::of,
@@ -1899,6 +1906,7 @@ fn build_split_window_app(
     app.add_plugins((
         lunco_usd_sim_shader::UsdShaderPlugin,
         lunco_usd_sim_shader::ports::ShaderLivePresentationPlugin,
+        lunco_usd_bevy_scene_ports::ScenePropertyPresentationPlugin,
         lunco_usd_sim::ScreenConstantMarkerPlugin,
     ));
     // The window draws the rocks the simulation scatters, from the same
