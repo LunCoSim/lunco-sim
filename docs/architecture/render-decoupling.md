@@ -121,9 +121,9 @@ binder never runs it.
   differ only in colour, roughness and metallic share a piece per cell of
   `cell_m`. Those three values stand in a table of half floats that all pieces
   read. Copies of an object share the merged mesh.
-- **Waiting.** A part joins after it has been still for `still_seconds`. Each
-  disturbance doubles the wait, so a part that moves now and then does not cause a
-  new mesh each time. Meshes are built on the async compute pool, four at a time.
+- **Waiting.** A part joins after it has been still for `still_seconds`. A node that
+  moved or changed twice keeps what is below it apart for good: a standing wheel
+  turns again. Meshes are built on the async compute pool, four at a time.
 - **Handover.** The piece is drawn beside its parts until the pipelines are
   ready. Then the parts lose `ViewVisibility`, without which Bevy neither culls,
   shadows nor extracts them. Two identical opaque surfaces show one picture.

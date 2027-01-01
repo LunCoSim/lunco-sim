@@ -12,7 +12,7 @@
 //!   a mesh. Giving it back draws the part again in the same frame.
 //! - What moves is observed, not guessed from names. Simulated bodies and the
 //!   frames of BigSpace are roots from the start; any other node becomes one when
-//!   it is seen moving.
+//!   it is seen moving, and stays one when it moves again.
 //! - [`release_disturbed`] runs before the visibility checks, so a part that
 //!   changes is drawn as it is now in the frame of the change.
 //! - Copies of an object share the merged mesh, by content.
@@ -56,8 +56,9 @@ use crate::RenderProfile;
 const PASS_INTERVAL: f64 = 0.5;
 /// Merged meshes that are built at one time.
 const BUILDS_AT_ONCE: usize = 4;
-/// Doublings of the wait of a part that is disturbed again and again.
-const MAX_DOUBLINGS: u32 = 8;
+/// A node that was disturbed this often is never merged with its parent again: a
+/// wheel that stands now will turn later.
+const DISTURBANCES_TO_STAY_APART: u32 = 2;
 /// Frames in which a new piece and its parts are both drawn, so that the
 /// renderer has the piece before the parts go.
 const OVERLAP_FRAMES: u32 = 6;
@@ -148,9 +149,13 @@ impl Motion {
     }
 
     fn is_still(&self, now: f64, settings: &PartMergeSettings) -> bool {
-        let wait =
-            settings.still_seconds * f64::from(1_u32 << self.disturbances.min(MAX_DOUBLINGS));
-        now - self.still_since >= wait
+        now - self.still_since >= settings.still_seconds
+    }
+
+    /// Whether the node is the root of what is below it.
+    fn is_apart(&self, now: f64, settings: &PartMergeSettings) -> bool {
+        self.disturbances >= DISTURBANCES_TO_STAY_APART
+            || self.disturbances > 0 && !self.is_still(now, settings)
     }
 }
 
@@ -450,9 +455,7 @@ impl Scene<'_, '_> {
             if found.is_none() {
                 let body = body.is_some_and(|body| !matches!(body, RigidBody::Static));
                 let moved = motion.get(&node);
-                let moves = moved.is_some_and(|moved| {
-                    moved.disturbances > 0 && !moved.is_still(now, &self.settings)
-                });
+                let moves = moved.is_some_and(|moved| moved.is_apart(now, &self.settings));
                 if body || cell || grid || moves || parent.is_none() {
                     found = Some(node);
                 } else {
@@ -1423,6 +1426,38 @@ mod tests {
         assert!(!drawn.contains(&parts[0]));
         let parent = bench.app.world().get::<ChildOf>(pieces[0].0).unwrap();
         assert_eq!(parent.parent(), wheel);
+    }
+
+    #[test]
+    fn a_node_that_moved_again_stays_apart() {
+        let mut bench = Bench::new();
+        let (root, parts) = bench.object(0.0);
+        let world = bench.app.world_mut();
+        let wheel = world
+            .spawn((Transform::default(), Visibility::Inherited, ChildOf(root)))
+            .id();
+        for part in &parts[1..] {
+            world.entity_mut(*part).insert(ChildOf(wheel));
+        }
+        bench.rest();
+        // One motion may be an edit; after the second the wheel is on its own.
+        for expected in [3, 2] {
+            let world = bench.app.world_mut();
+            world.get_mut::<Transform>(wheel).unwrap().rotate_z(0.1);
+            bench.pass(0.1);
+            bench.each_is_drawn_once(&parts);
+            bench.rest();
+            // A new choice groups everything anew.
+            bench
+                .app
+                .world_mut()
+                .resource_mut::<PartMergeSettings>()
+                .set_changed();
+            bench.rest();
+            let pieces = bench.pieces();
+            assert_eq!(pieces.len(), 1);
+            assert_eq!(pieces[0].2.parts.len(), expected);
+        }
     }
 
     #[test]

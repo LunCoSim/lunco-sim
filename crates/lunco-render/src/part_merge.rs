@@ -62,8 +62,7 @@ impl MergedPiece {
 #[serde(default)]
 pub struct PartMergeSettings {
     pub enabled: bool,
-    /// Seconds without motion before a part is merged for the first time. Each
-    /// later disturbance doubles the wait.
+    /// Seconds without motion before a part is merged.
     pub still_seconds: f64,
     /// Edge of the cubes that split a large group, in metres, so that pieces out
     /// of view are still skipped.
