@@ -7,8 +7,12 @@
 //! variants, and inherits are resolved by the stage. (Time-sampled / animation
 //! reads live with the animation projector, not here.)
 
+use std::collections::{HashMap, HashSet};
+
 use openusd::sdf::{Path as SdfPath, Value};
-use openusd::usd::{CollectionAPI, MembershipQuery, PrimPredicate, Stage, included_paths};
+use openusd::usd::{
+    CollectionAPI, MembershipQuery, PathRule, PrimPredicate, Stage, included_paths,
+};
 
 /// A borrow of a live composed [`Stage`] offering [`UsdDataExt`]-equivalent typed
 /// reads. `!Send` — construct per-system from the runtime adapter's `NonSend`
@@ -123,7 +127,9 @@ impl<'a> StageView<'a> {
         self.expand_collection_membership(&query)
     }
 
-    pub(crate) fn collection_membership_query(
+    /// The resolved membership rules of a collection, without its members. Two
+    /// equal queries have the same members on one stage.
+    pub fn collection_membership_query(
         &self,
         prim: &SdfPath,
         instance_name: &str,
@@ -136,12 +142,59 @@ impl<'a> StageView<'a> {
         .map_err(|error| format!("could not compute collection membership: {error}"))
     }
 
-    pub(crate) fn expand_collection_membership(
+    /// The members that `query` includes on this stage.
+    pub fn expand_collection_membership(
         &self,
         query: &MembershipQuery,
     ) -> Result<Vec<SdfPath>, String> {
-        included_paths(self.stage, query, PrimPredicate::DEFAULT)
-            .map_err(|error| format!("could not expand collection membership: {error}"))
+        let lists_prims_only = query.uses_rule_map()
+            && query.rule_map().iter().all(|(path, rule)| {
+                !path.is_property() && *rule != PathRule::ExpandPrimsAndProperties
+            });
+        if lists_prims_only {
+            self.member_prims(query)
+        } else {
+            included_paths(self.stage, query, PrimPredicate::DEFAULT)
+        }
+        .map_err(|error| format!("could not expand collection membership: {error}"))
+    }
+
+    /// The members of a collection that lists prims only, in the order of
+    /// [`included_paths`]. That function visits every prim of the stage for each
+    /// collection; this walk enters only the prims that are on the way to an
+    /// included path or below one, so its cost follows the collection's size.
+    fn member_prims(&self, query: &MembershipQuery) -> openusd::Result<Vec<SdfPath>> {
+        let rules = query.rule_map();
+        let leads_to_member: HashSet<SdfPath> = rules
+            .iter()
+            .filter(|(_, rule)| **rule != PathRule::Exclude)
+            .flat_map(|(path, _)| path.ancestors().skip(1))
+            .collect();
+        let root = SdfPath::abs_root();
+        let root_rule = rules.get(&root).copied().unwrap_or(PathRule::Exclude);
+        let mut entered = HashMap::from([(root.clone(), root_rule)]);
+        let mut members = Vec::new();
+        let mut walk = self
+            .stage
+            .prim(&root)?
+            .filtered_descendants(PrimPredicate::DEFAULT)?;
+        while let Some(prim) = walk.next() {
+            let path = prim?.path().clone();
+            let parent_rule = path
+                .parent()
+                .and_then(|parent| entered.get(&parent).copied())
+                .expect("a walk reaches a prim only through its parent");
+            let (included, rule) = query.is_included_below(&path, parent_rule);
+            if rule == PathRule::ExpandPrims || leads_to_member.contains(&path) {
+                entered.insert(path.clone(), rule);
+            } else {
+                walk.prune_children();
+            }
+            if included {
+                members.push(path);
+            }
+        }
+        Ok(members)
     }
 
     /// Attribute `name` on `prim` as a 3-vector (`double3`/`float3`).

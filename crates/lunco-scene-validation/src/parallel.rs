@@ -2,8 +2,9 @@
 
 use std::num::NonZero;
 
-/// A large scene takes about 100 MB while it is checked, so the count of checks
-/// at one time also bounds the memory of a Twin validation.
+/// A usual scene takes about 100 MB while it is checked and a scene of a whole
+/// settlement about 500 MB, so the count of checks at one time also bounds the
+/// memory of a Twin validation.
 const MAX_WORKERS: usize = 16;
 
 /// A task pool has small stacks. Composition and the lint policy recurse as deep
