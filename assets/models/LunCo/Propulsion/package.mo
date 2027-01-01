@@ -14,6 +14,7 @@ These are design quantities, evaluated from their inputs — which is also why t
 math does not belong in a rhai actuator ticking 25 times a second.</p>
 
 <p><code>GimballedCluster</code> is the other kind: all of a stage's engines as one force
-while they burn, with start-up, throttle, gimbal, engines that fail, propellant and mass.</p>
+while they burn, with start-up, throttle, gimbal, engines that fail, propellant and mass.
+<code>ClusterPlume</code> is the shape of their exhaust in the air round them.</p>
 </html>"));
 end Propulsion;
