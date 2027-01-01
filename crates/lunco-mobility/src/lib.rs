@@ -342,6 +342,7 @@ fn sync_raycast_assembly_filters(
 ) {
     let graph_changed = joints.as_ref().is_some_and(Res::is_changed) || !changed_pairs.is_empty();
     let collider_topology_changed = !changed_colliders.is_empty() || !removed_colliders.is_empty();
+    let mut shapes_by_body = None;
     for (mount, mut raycaster, mut filter_snapshot) in &mut raycasters {
         let filter_added = filter_snapshot
             .as_ref()
@@ -378,14 +379,29 @@ fn sync_raycast_assembly_filters(
             .extend(members.iter().copied());
         // The ray stands for a tyre of the carrier, so the pairs that the
         // carrier is authored not to touch hold for it too.
-        let untouched = filtered_pairs.get(carrier).ok();
-        for (collider, owner) in &colliders {
-            let body = owner.map_or(collider, |owner| owner.body);
-            let untouched = untouched
-                .is_some_and(|pairs| pairs.0.contains(&collider) || pairs.0.contains(&body));
-            if members.contains(&body) || untouched {
-                raycaster.query_filter.excluded_entities.insert(collider);
+        let untouched = filtered_pairs
+            .get(carrier)
+            .into_iter()
+            .flat_map(|pairs| pairs.0.iter().copied());
+        // Shapes are grouped once for all wheels: terrain collision tiles come
+        // and go under a moving vehicle, and each one runs this for every wheel.
+        // Avian's `RigidBodyColliders` is no substitute, since it leaves out a
+        // shape that was attached before it had a `GlobalTransform`.
+        let shapes = shapes_by_body.get_or_insert_with(|| {
+            let mut shapes = bevy::ecs::entity::EntityHashMap::<Vec<Entity>>::default();
+            for (collider, owner) in &colliders {
+                let body = owner.map_or(collider, |owner| owner.body);
+                shapes.entry(body).or_default().push(collider);
             }
+            shapes
+        });
+        for named in members.into_iter().chain(untouched) {
+            let owned = shapes.get(&named).into_iter().flatten().copied();
+            let itself = colliders.contains(named).then_some(named);
+            raycaster
+                .query_filter
+                .excluded_entities
+                .extend(owned.chain(itself));
         }
 
         // Keep this allocation outside FixedUpdate. The contact publisher
@@ -4596,6 +4612,56 @@ mod mechanism_filter_tests {
     fn a_wheel_ignores_what_its_vehicle_is_authored_not_to_touch() {
         let (ignored, [.., hull]) = ignored(true);
         assert!(ignored.contains(&hull));
+    }
+
+    #[test]
+    fn a_wheel_ignores_every_shape_of_an_ignored_body_and_no_other() {
+        let mut app = App::new();
+        app.add_systems(Update, sync_raycast_assembly_filters);
+        let world = app.world_mut();
+        let [chassis, hull, ground] =
+            std::array::from_fn(|_| world.spawn((RigidBody::Static, Collider::sphere(1.0))).id());
+        let mut shape = |body| {
+            world
+                .spawn((Collider::sphere(1.0), ColliderOf { body }))
+                .id()
+        };
+        let [own, hulls, tile] = [shape(chassis), shape(hull), shape(ground)];
+        world
+            .entity_mut(chassis)
+            .insert(lunco_physics::FilteredPairs([hull].into_iter().collect()));
+        let wheel = world
+            .spawn((
+                WheelRaycast::default(),
+                WheelBodyMount {
+                    body: chassis,
+                    local: Default::default(),
+                },
+                RayCaster::new(DVec3::ZERO, Dir3::NEG_Y),
+            ))
+            .id();
+        let ignored = |app: &App| {
+            let filter = &app.world().get::<RayCaster>(wheel).unwrap().query_filter;
+            let mut ignored: Vec<_> = filter.excluded_entities.iter().copied().collect();
+            ignored.sort();
+            ignored
+        };
+        let sorted = |mut entities: Vec<Entity>| {
+            entities.sort();
+            entities
+        };
+        app.update();
+        assert_eq!(ignored(&app), sorted(vec![chassis, own, hull, hulls]));
+        assert!(!ignored(&app).contains(&tile));
+
+        // A shape that is removed or added later changes the list.
+        app.world_mut().despawn(hulls);
+        let added = app
+            .world_mut()
+            .spawn((Collider::sphere(1.0), ColliderOf { body: chassis }))
+            .id();
+        app.update();
+        assert_eq!(ignored(&app), sorted(vec![chassis, own, hull, added]));
     }
 }
 

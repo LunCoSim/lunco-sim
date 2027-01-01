@@ -154,18 +154,27 @@ fn collect_telemetry_prim_changes(
     }
 }
 
+/// Only a projected prim can declare telemetry or be measured by it. Other
+/// owners come and go while the scene runs: the collision tiles of a terrain are
+/// bodies with ports too, and they follow every moving vehicle.
 fn invalidate_usd_telemetry_projection_index_on_insert<T: Component>(
-    _: On<Insert<T>>,
+    inserted: On<Insert<T>>,
+    prims: Query<(), With<UsdPrimPath>>,
     mut index: ResMut<UsdTelemetryProjectionIndex>,
 ) {
-    index.invalidation_pending = true;
+    if prims.contains(inserted.entity) {
+        index.invalidation_pending = true;
+    }
 }
 
 fn invalidate_usd_telemetry_projection_index_on_remove<T: Component>(
-    _: On<Remove<T>>,
+    removed: On<Remove<T>>,
+    prims: Query<(), With<UsdPrimPath>>,
     mut index: ResMut<UsdTelemetryProjectionIndex>,
 ) {
-    index.invalidation_pending = true;
+    if prims.contains(removed.entity) {
+        index.invalidation_pending = true;
+    }
 }
 
 fn mark_usd_telemetry_projection_index_dirty(
@@ -1359,11 +1368,14 @@ fn project_usd_telemetry(
             index.processed_entities.insert(entity);
             continue;
         };
-        let declared = index
-            .declares
-            .fact(entity, id, generation, &prim_path.path, || {
-                read_authored_bool_strict(&reader, &path, "lunco:telemetry").map_err(|_| ())
-            });
+        let declared = index.declares.fact(
+            entity,
+            id,
+            generation,
+            &stage_asset.projection_plan,
+            &prim_path.path,
+            || read_authored_bool_strict(&reader, &path, "lunco:telemetry").map_err(|_| ()),
+        );
         let authored = match declared {
             Ok(Some(value)) => value,
             Ok(None) => false,
@@ -4117,6 +4129,16 @@ def Scope \"Script\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{\n\
             .init_resource::<TelemetryProjectionRuns>()
             .add_observer(invalidate_usd_telemetry_projection_index_on_insert::<UsdPrimPath>)
             .add_observer(invalidate_usd_telemetry_projection_index_on_remove::<UsdPrimPath>)
+            .add_observer(
+                invalidate_usd_telemetry_projection_index_on_insert::<
+                    lunco_port_core::PortSurfaceReady,
+                >,
+            )
+            .add_observer(
+                invalidate_usd_telemetry_projection_index_on_remove::<
+                    lunco_port_core::PortSurfaceReady,
+                >,
+            )
             .add_systems(
                 Update,
                 (
@@ -4156,6 +4178,38 @@ def Scope \"Script\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{\n\
         app.world_mut().entity_mut(entity).remove::<UsdPrimPath>();
         app.update();
         assert_eq!(app.world().resource::<TelemetryProjectionRuns>().0, 3);
+        app.world_mut()
+            .resource_mut::<UsdTelemetryProjectionIndex>()
+            .dirty = false;
+
+        // A body that no prim authored, such as a terrain collision tile.
+        let tile = app
+            .world_mut()
+            .spawn(lunco_port_core::PortSurfaceReady)
+            .id();
+        app.update();
+        app.world_mut().despawn(tile);
+        app.update();
+        assert_eq!(app.world().resource::<TelemetryProjectionRuns>().0, 3);
+
+        // The surface of a prim admits its declaration.
+        app.world_mut()
+            .spawn((UsdPrimPath::default(), lunco_port_core::PortSurfaceReady));
+        app.update();
+        assert_eq!(app.world().resource::<TelemetryProjectionRuns>().0, 4);
+        app.world_mut()
+            .resource_mut::<UsdTelemetryProjectionIndex>()
+            .dirty = false;
+        let measured = app
+            .world_mut()
+            .query_filtered::<Entity, With<lunco_port_core::PortSurfaceReady>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut()
+            .entity_mut(measured)
+            .remove::<lunco_port_core::PortSurfaceReady>();
+        app.update();
+        assert_eq!(app.world().resource::<TelemetryProjectionRuns>().0, 5);
     }
 
     #[test]

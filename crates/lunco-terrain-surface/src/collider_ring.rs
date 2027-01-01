@@ -2354,24 +2354,23 @@ pub(crate) fn validate_initial_physics_poses(
             }
             return;
         }
-        let incomplete_projection_count = lifecycle
-            .scene_projection
-            .iter()
-            .filter(|&entity| {
-                match lunco_usd_bevy_scene::scene_root_ancestor(
-                    entity,
-                    &lifecycle.scene_roots,
-                    &lifecycle.parents,
-                    &lifecycle.scene_entities,
-                ) {
-                    Ok(Some(root)) => root == active_root,
-                    Ok(None) => false,
-                    Err(_) => true,
-                }
-            })
-            .count();
-        if incomplete_projection_count > 0 {
+        // While a scene loads this runs on every update, so the first
+        // unfinished prim settles it; only the one log line counts them.
+        let mut incomplete_projections = lifecycle.scene_projection.iter().filter(|&entity| {
+            match lunco_usd_bevy_scene::scene_root_ancestor(
+                entity,
+                &lifecycle.scene_roots,
+                &lifecycle.parents,
+                &lifecycle.scene_entities,
+            ) {
+                Ok(Some(root)) => root == active_root,
+                Ok(None) => false,
+                Err(_) => true,
+            }
+        });
+        if incomplete_projections.next().is_some() {
             if !*lifecycle.scene_projection_wait_logged {
+                let incomplete_projection_count = 1 + incomplete_projections.count();
                 info!(
                     "[terrain] initial pose validation waiting for {incomplete_projection_count} active-scene USD prim projection(s)"
                 );
