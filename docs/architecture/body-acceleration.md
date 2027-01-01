@@ -22,6 +22,9 @@ free fall it is the reverse. Rotation changes the components, not the magnitude.
   Velocities of different frames are never subtracted.
 - `g` is the body's `LocalGravity` plus Avian's global gravity with `GravityScale`.
   Never subtract 9.81 from a magnitude.
+- A static body is not sampled in each step. It reads zero acceleration and the support
+  load, renewed when its attitude or its field changes. Ask `holds_at(tick)` whether a
+  sample is valid for a step; do not compare `tick` yourself.
 - Before the first complete interval, or without gravity or a valid attitude, the result
   is not valid. Graphs then record nothing. Raw IMU inputs start at zero, so read
   `acceleration_valid` with them.

@@ -37,6 +37,7 @@ use avian3d::prelude::{
     LinearVelocity, Position, RayHitData, RayHits, RigidBody, Rotation, Sensor, SimpleCollider,
     SpatialQueryFilter,
 };
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::ecs::system::SystemParam;
 use bevy::math::{DQuat, DVec3, Dir3};
 use bevy::prelude::*;
@@ -435,17 +436,17 @@ impl Bounds3 {
 /// physics geometry, while terrain only reads the resulting assemblies.
 #[derive(Resource, Default)]
 pub struct PhysicsSupportCache {
-    bodies: HashMap<Entity, CachedBody>,
-    colliders: HashMap<Entity, CachedCollider>,
-    colliders_by_body: HashMap<Entity, HashSet<Entity>>,
-    joint_bodies: HashMap<Entity, [Entity; 2]>,
+    bodies: EntityHashMap<CachedBody>,
+    colliders: EntityHashMap<CachedCollider>,
+    colliders_by_body: EntityHashMap<EntityHashSet>,
+    joint_bodies: EntityHashMap<[Entity; 2]>,
     assemblies: Vec<CachedAssembly>,
-    assembly_of: HashMap<Entity, usize>,
+    assembly_of: EntityHashMap<usize>,
     topology_dirty: bool,
 }
 
 impl PhysicsSupportCache {
-    fn remove_collider(&mut self, entity: Entity, changed_bodies: &mut HashSet<Entity>) {
+    fn remove_collider(&mut self, entity: Entity, changed_bodies: &mut EntityHashSet) {
         let Some(collider) = self.colliders.remove(&entity) else {
             return;
         };
@@ -463,7 +464,7 @@ impl PhysicsSupportCache {
         entity: Entity,
         owner: Entity,
         bounds: Option<Bounds3>,
-        changed_bodies: &mut HashSet<Entity>,
+        changed_bodies: &mut EntityHashSet,
     ) {
         if let Some(previous) = self
             .colliders
@@ -545,20 +546,16 @@ impl PhysicsSupportCache {
     }
 
     fn recompute_assembly(&mut self, index: usize) {
-        let Some(assembly) = self.assemblies.get(index) else {
+        let Some(assembly) = self.assemblies.get_mut(index) else {
             return;
         };
-        let members = assembly.members.clone();
-        let mut bounds = None;
-        for member in members {
-            if let Some(body) = self.bodies.get(&member) {
-                bounds = Some(bounds.unwrap_or(body.bounds).union(body.bounds));
-            }
-        }
+        let bounds = assembly
+            .members
+            .iter()
+            .filter_map(|member| Some(self.bodies.get(member)?.bounds))
+            .reduce(|bounds, body| bounds.union(body));
         if let Some(bounds) = bounds {
-            if let Some(assembly) = self.assemblies.get_mut(index) {
-                assembly.bounds = bounds;
-            }
+            assembly.bounds = bounds;
         }
     }
 }
@@ -596,26 +593,29 @@ pub(crate) struct PhysicsSupportQueries<'w, 's> {
             Option<&'static avian3d::prelude::Rotation>,
             Option<&'static lunco_physics::PhysicsSupportFootprint>,
         ),
-        Or<(
-            Added<RigidBody>,
-            Changed<RigidBody>,
-            Changed<avian3d::prelude::Position>,
-            Changed<avian3d::prelude::Rotation>,
-            // Big-space rebranching changes the stored cell/local transform
-            // before the bridge publishes the new physics pose. Treat that
-            // transform change as a body-position revision too; otherwise the
-            // support cache retains its pre-rebranch bounds and the collider
-            // ring both over-streams and eventually leaves a hole under the
-            // rover.
-            Changed<Transform>,
-            Changed<CellCoord>,
-            // Rebranching also reparents the body under the active surface
-            // grid.  That parent change is the authoritative ECS revision
-            // when the local transform itself is unchanged.
-            Changed<ChildOf>,
-            Added<lunco_physics::PhysicsSupportFootprint>,
-            Changed<lunco_physics::PhysicsSupportFootprint>,
-        )>,
+        (
+            With<lunco_physics::MovableBody>,
+            Or<(
+                Added<lunco_physics::MovableBody>,
+                Changed<RigidBody>,
+                Changed<avian3d::prelude::Position>,
+                Changed<avian3d::prelude::Rotation>,
+                // Big-space rebranching changes the stored cell/local transform
+                // before the bridge publishes the new physics pose. Treat that
+                // transform change as a body-position revision too; otherwise the
+                // support cache retains its pre-rebranch bounds and the collider
+                // ring both over-streams and eventually leaves a hole under the
+                // rover.
+                Changed<Transform>,
+                Changed<CellCoord>,
+                // Rebranching also reparents the body under the active surface
+                // grid.  That parent change is the authoritative ECS revision
+                // when the local transform itself is unchanged.
+                Changed<ChildOf>,
+                Added<lunco_physics::PhysicsSupportFootprint>,
+                Changed<lunco_physics::PhysicsSupportFootprint>,
+            )>,
+        ),
     >,
     all_bodies: Query<
         'w,
@@ -660,6 +660,7 @@ pub(crate) struct PhysicsSupportQueries<'w, 's> {
         ),
     >,
     removed_bodies: RemovedComponents<'w, 's, RigidBody>,
+    removed_movable: RemovedComponents<'w, 's, lunco_physics::MovableBody>,
     removed_colliders: RemovedComponents<'w, 's, Collider>,
     removed_footprints: RemovedComponents<'w, 's, lunco_physics::PhysicsSupportFootprint>,
     removed_collider_owners: RemovedComponents<'w, 's, ColliderOf>,
@@ -720,7 +721,7 @@ pub(crate) fn update_physics_support_cache(
     mut cache: ResMut<PhysicsSupportCache>,
     queries: PhysicsSupportQueries,
     joints: JointGraph,
-    mut changed_bodies: Local<HashSet<Entity>>,
+    mut changed_bodies: Local<EntityHashSet>,
 ) {
     let PhysicsSupportQueries {
         bodies,
@@ -728,6 +729,7 @@ pub(crate) fn update_physics_support_cache(
         colliders,
         all_colliders,
         mut removed_bodies,
+        mut removed_movable,
         mut removed_colliders,
         mut removed_footprints,
         mut removed_collider_owners,
@@ -757,6 +759,7 @@ pub(crate) fn update_physics_support_cache(
         && spherical_joints.is_empty()
         && distance_joints.is_empty()
         && removed_bodies.is_empty()
+        && removed_movable.is_empty()
         && removed_colliders.is_empty()
         && removed_footprints.is_empty()
         && removed_collider_owners.is_empty()
@@ -818,6 +821,11 @@ pub(crate) fn update_physics_support_cache(
 
     for entity in removed_colliders.read() {
         cache.remove_collider(entity, &mut changed_bodies);
+    }
+    // A body that became static keeps its colliders in the index: they do not change when it
+    // is made to move again.
+    for entity in removed_movable.read() {
+        topology_dirty |= cache.bodies.remove(&entity).is_some();
     }
     for entity in removed_bodies.read() {
         if cache.bodies.remove(&entity).is_some() {
@@ -2354,24 +2362,23 @@ pub(crate) fn validate_initial_physics_poses(
             }
             return;
         }
-        let incomplete_projection_count = lifecycle
-            .scene_projection
-            .iter()
-            .filter(|&entity| {
-                match lunco_usd_bevy_scene::scene_root_ancestor(
-                    entity,
-                    &lifecycle.scene_roots,
-                    &lifecycle.parents,
-                    &lifecycle.scene_entities,
-                ) {
-                    Ok(Some(root)) => root == active_root,
-                    Ok(None) => false,
-                    Err(_) => true,
-                }
-            })
-            .count();
-        if incomplete_projection_count > 0 {
+        // While a scene loads this runs on every update, so the first
+        // unfinished prim settles it; only the one log line counts them.
+        let mut incomplete_projections = lifecycle.scene_projection.iter().filter(|&entity| {
+            match lunco_usd_bevy_scene::scene_root_ancestor(
+                entity,
+                &lifecycle.scene_roots,
+                &lifecycle.parents,
+                &lifecycle.scene_entities,
+            ) {
+                Ok(Some(root)) => root == active_root,
+                Ok(None) => false,
+                Err(_) => true,
+            }
+        });
+        if incomplete_projections.next().is_some() {
             if !*lifecycle.scene_projection_wait_logged {
+                let incomplete_projection_count = 1 + incomplete_projections.count();
                 info!(
                     "[terrain] initial pose validation waiting for {incomplete_projection_count} active-scene USD prim projection(s)"
                 );

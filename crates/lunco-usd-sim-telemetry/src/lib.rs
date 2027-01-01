@@ -292,7 +292,7 @@ fn retain_physics_telemetry(
         }
         // Physics owns the interval, including constraints and contacts.
         // Telemetry retains the completed result at its own configured rate.
-        let acceleration = acceleration.filter(|s| s.valid && s.tick == Some(tick.0));
+        let acceleration = acceleration.filter(|s| s.holds_at(tick.0));
         let position = position
             .map(|value| value.0)
             .filter(|value| value.is_finite());

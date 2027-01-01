@@ -332,39 +332,45 @@ impl Default for UsdSimulationProjectionSettings {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct StableUsdSimWork<T> {
-    stage_source: String,
-    prim_path: String,
+struct StableUsdSimWork<'a, T> {
+    stage_source: Arc<str>,
+    prim_path: &'a str,
     item: T,
 }
 
 fn compare_stable_usd_sim_work<T>(
-    left: &StableUsdSimWork<T>,
-    right: &StableUsdSimWork<T>,
+    left: &StableUsdSimWork<'_, T>,
+    right: &StableUsdSimWork<'_, T>,
 ) -> std::cmp::Ordering {
     left.stage_source
         .cmp(&right.stage_source)
-        .then_with(|| left.prim_path.cmp(&right.prim_path))
+        .then_with(|| left.prim_path.cmp(right.prim_path))
 }
 
-fn duplicate_nonpreview_usd_sim_work_keys<T>(
-    candidates: &[StableUsdSimWork<T>],
+/// Runs over every waiting prim on every update while a scene loads, so a key is
+/// only compared; entities are gathered for the keys that repeat.
+fn duplicate_nonpreview_usd_sim_work_keys<'a, T>(
+    candidates: &[StableUsdSimWork<'a, T>],
     mut entity_of: impl FnMut(&T) -> Entity,
     mut is_preview: impl FnMut(Entity) -> bool,
     preview_cache: &mut HashMap<Entity, bool>,
-) -> HashSet<(String, String)> {
-    let mut entities_by_key = HashMap::<(String, String), Vec<Entity>>::new();
+) -> HashSet<(Arc<str>, &'a str)> {
+    let mut first_by_key = bevy::platform::collections::HashMap::with_capacity(candidates.len());
+    let mut entities_by_key = HashMap::<(Arc<str>, &'a str), Vec<Entity>>::new();
     for candidate in candidates {
-        entities_by_key
-            .entry((candidate.stage_source.clone(), candidate.prim_path.clone()))
-            .or_default()
-            .push(entity_of(&candidate.item));
+        let entity = entity_of(&candidate.item);
+        let key = (&*candidate.stage_source, candidate.prim_path);
+        if let Some(first) = first_by_key.get(&key) {
+            entities_by_key
+                .entry((candidate.stage_source.clone(), candidate.prim_path))
+                .or_insert_with(|| vec![*first])
+                .push(entity);
+        } else {
+            first_by_key.insert(key, entity);
+        }
     }
     let mut duplicates = HashSet::new();
     for (key, entities) in entities_by_key {
-        if entities.len() < 2 {
-            continue;
-        }
         let mut nonpreview_count = 0;
         for entity in entities {
             let preview = is_preview(entity);
@@ -384,14 +390,15 @@ fn stable_stage_source(
     stage_id: bevy::asset::AssetId<UsdStageAsset>,
     asset: &UsdStageAsset,
     asset_server: Option<&AssetServer>,
-) -> Result<String, String> {
+) -> Result<Arc<str>, String> {
     let source = match asset.recipe.as_deref() {
-        Some(recipe) if !recipe.root_id.is_empty() => recipe.root_id.clone(),
+        Some(recipe) if !recipe.root_id.is_empty() => Arc::from(recipe.root_id.as_str()),
         Some(_) => return Err("USD stage recipe has an empty root identifier".to_owned()),
         None => asset_server
             .and_then(|server| server.get_path(stage_id))
             .map(|path| path.to_string())
             .filter(|path| !path.is_empty())
+            .map(Arc::from)
             .ok_or_else(|| {
                 "USD stage has neither a recipe root identifier nor an AssetServer source path"
                     .to_owned()
@@ -1352,6 +1359,7 @@ fn process_usd_sim_prims(
         entities.dedup();
         let mut candidates = Vec::new();
         let mut unidentified_prims = Vec::new();
+        let mut stage_sources = bevy::platform::collections::HashMap::new();
         for entity in entities {
             let Ok(item) = query.get(entity) else {
                 continue;
@@ -1361,16 +1369,18 @@ fn process_usd_sim_prims(
                 pending.0.queue(entity);
                 continue;
             };
-            let stage_source = stable_stage_source(stage_id, stage_asset, asset_server.as_deref());
+            let stage_source = stage_sources.entry(stage_id).or_insert_with(|| {
+                stable_stage_source(stage_id, stage_asset, asset_server.as_deref())
+            });
             match stage_source {
                 Ok(stage_source) => candidates.push(StableUsdSimWork {
-                    stage_source,
-                    prim_path: item.1.path.clone(),
+                    stage_source: stage_source.clone(),
+                    prim_path: &item.1.path,
                     item,
                 }),
                 Err(error) => {
                     pending.0.queue(entity);
-                    unidentified_prims.push((item.1.path.clone(), error));
+                    unidentified_prims.push((item.1.path.clone(), error.clone()));
                 }
             }
         }
@@ -1402,7 +1412,7 @@ fn process_usd_sim_prims(
         );
         if !duplicate_keys.is_empty() {
             for candidate in &candidates {
-                let key = (candidate.stage_source.clone(), candidate.prim_path.clone());
+                let key = (candidate.stage_source.clone(), candidate.prim_path);
                 if duplicate_keys.contains(&key)
                     && !preview_cache
                         .get(&candidate.item.0)
@@ -1435,7 +1445,7 @@ fn process_usd_sim_prims(
                 );
             }
             candidates.retain(|candidate| {
-                let key = (candidate.stage_source.clone(), candidate.prim_path.clone());
+                let key = (candidate.stage_source.clone(), candidate.prim_path);
                 !duplicate_keys.contains(&key)
                     || preview_cache
                         .get(&candidate.item.0)
@@ -1543,7 +1553,7 @@ fn process_usd_sim_prims(
                 runtime_faults.raise(
                     "usd-sim-duplicate-stage-identity",
                     None,
-                    source.clone(),
+                    source.to_string(),
                     message.clone(),
                 );
                 push_usd_sim_diagnostic(
@@ -5035,13 +5045,13 @@ mod pending_sim_work_tests {
         let lower_entity = Entity::from_bits(2);
         let higher_entity = Entity::from_bits(900);
         let first_stage = StableUsdSimWork {
-            stage_source: "twin://a/scene.usda".to_owned(),
-            prim_path: "/World/Rover".to_owned(),
+            stage_source: "twin://a/scene.usda".into(),
+            prim_path: "/World/Rover",
             item: (higher_entity, "first"),
         };
         let second_stage = StableUsdSimWork {
-            stage_source: "twin://b/scene.usda".to_owned(),
-            prim_path: "/World/Rover".to_owned(),
+            stage_source: "twin://b/scene.usda".into(),
+            prim_path: "/World/Rover",
             item: (lower_entity, "second"),
         };
 
@@ -5067,8 +5077,8 @@ mod pending_sim_work_tests {
         let candidates = [1, 2]
             .into_iter()
             .map(|raw| StableUsdSimWork {
-                stage_source: "twin://mission/scene.usda".to_owned(),
-                prim_path: "/World/Rover".to_owned(),
+                stage_source: "twin://mission/scene.usda".into(),
+                prim_path: "/World/Rover",
                 item: Entity::from_bits(raw),
             })
             .collect::<Vec<_>>();
@@ -5080,10 +5090,7 @@ mod pending_sim_work_tests {
                 |_| false,
                 &mut HashMap::new(),
             ),
-            HashSet::from([(
-                "twin://mission/scene.usda".to_owned(),
-                "/World/Rover".to_owned(),
-            )])
+            HashSet::from([("twin://mission/scene.usda".into(), "/World/Rover",)])
         );
     }
 
@@ -5094,8 +5101,8 @@ mod pending_sim_work_tests {
         let candidates = [live, preview]
             .into_iter()
             .map(|entity| StableUsdSimWork {
-                stage_source: "twin://mission/scene.usda".to_owned(),
-                prim_path: "/World/Rover".to_owned(),
+                stage_source: "twin://mission/scene.usda".into(),
+                prim_path: "/World/Rover",
                 item: entity,
             })
             .collect::<Vec<_>>();
@@ -5119,13 +5126,13 @@ mod pending_sim_work_tests {
         let first_entity = Entity::from_bits(2);
         let second_entity = Entity::from_bits(900);
         let first_instance = StableUsdSimWork {
-            stage_source: "twin://mission/scene.usda".to_owned(),
-            prim_path: "/World/Instances/A/Rover".to_owned(),
+            stage_source: "twin://mission/scene.usda".into(),
+            prim_path: "/World/Instances/A/Rover",
             item: (first_entity, "first"),
         };
         let second_instance = StableUsdSimWork {
-            stage_source: "twin://mission/scene.usda".to_owned(),
-            prim_path: "/World/Instances/B/Rover".to_owned(),
+            stage_source: "twin://mission/scene.usda".into(),
+            prim_path: "/World/Instances/B/Rover",
             item: (second_entity, "second"),
         };
 
@@ -5150,8 +5157,8 @@ mod pending_sim_work_tests {
         ]
         .into_iter()
         .map(|(entity, prim_path)| StableUsdSimWork {
-            stage_source: "twin://mission/scene.usda".to_owned(),
-            prim_path: prim_path.to_owned(),
+            stage_source: "twin://mission/scene.usda".into(),
+            prim_path,
             item: entity,
         })
         .collect::<Vec<_>>();
@@ -5542,7 +5549,7 @@ fn activate_dynamic_bodies(
     let mut unidentified_bodies = Vec::new();
     let mut stage_ids_by_source = HashMap::new();
     let mut duplicate_stage_sources = Vec::new();
-    let mut admitted_identities = HashMap::<(String, String), Vec<Entity>>::new();
+    let mut admitted_identities = HashMap::<(Arc<str>, &str), Vec<Entity>>::new();
     for (entity, path) in q_admitted_bodies
         .iter()
         .filter(|(entity, ..)| !is_preview_only(*entity, &q_child_of, &q_preview_only))
@@ -5566,7 +5573,7 @@ fn activate_dynamic_bodies(
             duplicate_stage_sources.push(stage_source.clone());
         }
         admitted_identities
-            .entry((stage_source, path.path.clone()))
+            .entry((stage_source, path.path.as_str()))
             .or_default()
             .push(entity);
     }
@@ -5604,7 +5611,7 @@ fn activate_dynamic_bodies(
         }
         pending_bodies.push(StableUsdSimWork {
             stage_source,
-            prim_path: path.path.clone(),
+            prim_path: &path.path,
             item: (
                 entity,
                 body,
@@ -5635,7 +5642,7 @@ fn activate_dynamic_bodies(
         runtime_faults.raise(
             "usd-dynamic-admission-duplicate-stage",
             None,
-            stage_source.clone(),
+            stage_source.to_string(),
             format!(
                 "multiple loaded USD stages share stable root identifier `{stage_source}`; dynamic body admission requires unique stage sources"
             ),
@@ -5654,7 +5661,7 @@ fn activate_dynamic_bodies(
             .filter_map(|(identity, bodies)| (bodies.len() > 1).then_some(identity.clone())),
     );
     for candidate in &pending_bodies {
-        let identity = (candidate.stage_source.clone(), candidate.prim_path.clone());
+        let identity = (candidate.stage_source.clone(), candidate.prim_path);
         if admitted_identities.contains_key(&identity) {
             duplicate_paths.insert(identity);
         }

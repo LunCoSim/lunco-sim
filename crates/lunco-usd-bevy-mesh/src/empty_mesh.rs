@@ -55,7 +55,11 @@ pub fn withhold_empty_meshes(
             AssetEvent::Added { id } => (*id, true),
             AssetEvent::Modified { id } => (*id, false),
             AssetEvent::Removed { id } | AssetEvent::Unused { id } => {
-                empty.0.remove(id);
+                // Most meshes that go away were never held, and a write here
+                // makes the report look at every object.
+                if empty.0.contains_key(id) {
+                    empty.0.remove(id);
+                }
                 continue;
             }
             AssetEvent::LoadedWithDependencies { .. } => continue,
@@ -80,7 +84,7 @@ pub fn withhold_empty_meshes(
                     mesh.asset_usage = RenderAssetUsages::MAIN_WORLD;
                 }
             }
-            Some(false) => {
+            Some(false) if empty.0.contains_key(&id) => {
                 if let Some(held) = empty.0.remove(&id)
                     && !draws
                     && let Some(mesh) = meshes.get_mut_untracked(id)
@@ -93,24 +97,32 @@ pub fn withhold_empty_meshes(
     }
 }
 
-/// Name the USD prim that draws each withheld mesh, once per mesh.
+/// Name the USD prim that draws each withheld mesh, once per mesh. A new
+/// withheld mesh is looked up in every object, and an object that got another
+/// mesh is looked up alone.
 ///
 /// A curve whose live view is supplied at runtime is empty until its owner
 /// fills it, and an object outside every USD prim has no authored source: both
 /// are left unreported.
 pub fn report_empty_meshes(
     mut empty: ResMut<EmptyMeshes>,
-    changed: Query<(), Changed<Mesh3d>>,
+    changed: Query<(Entity, &Mesh3d), (Changed<Mesh3d>, Without<TransientUsdCurveView>)>,
     drawn: Query<(Entity, &Mesh3d), Without<TransientUsdCurveView>>,
     prims: Query<&UsdPrimPath>,
     parents: Query<&ChildOf>,
     names: Query<&Name>,
 ) {
-    if !(empty.is_changed() || !changed.is_empty()) || empty.0.values().all(|mesh| mesh.reported) {
+    if empty.0.values().all(|mesh| mesh.reported) {
         return;
     }
+    let all_objects = empty.is_changed().then(|| drawn.iter());
+    let changed_objects = all_objects.is_none().then(|| changed.iter());
     let mut found = HashMap::<AssetId<Mesh>, Vec<String>>::new();
-    for (entity, mesh) in &drawn {
+    for (entity, mesh) in all_objects
+        .into_iter()
+        .flatten()
+        .chain(changed_objects.into_iter().flatten())
+    {
         if empty.0.get(&mesh.0.id()).is_none_or(|mesh| mesh.reported) {
             continue;
         }
