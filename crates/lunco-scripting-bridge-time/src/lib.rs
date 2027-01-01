@@ -138,6 +138,12 @@ pub fn logical_sequence() -> Option<u64> {
         .or(context.sequence)
 }
 
+/// Whether this process can draw the scene. Only a server without pictures says
+/// no; outside a script scope the answer is yes, so nothing is left out by mistake.
+fn draws_pictures() -> bool {
+    with_world(|world| !world.contains_resource::<lunco_core::WithoutPictures>()).unwrap_or(true)
+}
+
 /// Project the active typed execution context into a backend-native map.
 /// Application selectors remain visible to application-scoped scripts; a
 /// Twin-scoped script receives lifecycle facts without the workspace's
@@ -201,6 +207,7 @@ pub fn execution_context_value<B: ValueBuilder>(b: &B) -> B::Value {
             "delta_seconds".to_owned(),
             optional_float(b, context.delta_seconds),
         ),
+        ("pictures".to_owned(), b.bool(draws_pictures())),
     ];
     if !route.is_some_and(|route| route.scope == lunco_core::RuntimeScope::Twin) {
         entries.push((
@@ -672,6 +679,18 @@ mod tests {
     };
     use lunco_scripting_bridge_core::ApiValueBuilder;
     use lunco_scripting_bridge_core::WorldScope;
+
+    #[test]
+    fn a_server_without_pictures_tells_its_programs() {
+        let mut world = World::new();
+        let pictures = |world: &mut World| {
+            let _scope = WorldScope::enter(world, RuntimeExecutionContext::unclassified());
+            draws_pictures()
+        };
+        assert!(pictures(&mut world));
+        world.insert_resource(lunco_core::WithoutPictures);
+        assert!(!pictures(&mut world));
+    }
 
     #[test]
     fn clock_snapshot_reports_unknown_compute_profile_and_faults_without_panicking() {

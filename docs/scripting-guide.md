@@ -261,7 +261,7 @@ path is incomplete, not that it worked.
 | `subscribe(name)`, `subscribe_from(name, source)`, `subscribe_prefix(prefix)` | | in `on_start`; without one `on_event` hears almost everything |
 | `intent_edge(target, intent, edge)`, `intent_pulse(target, intent)` | result | one semantic control edge |
 | `sim_tick()`, `dt()`, `elapsed_seconds()`, `utc()` | number, string | the fixed clock; an error outside a simulation cycle |
-| `execution_context()` | map | scope, cycle, phase and clock of this call |
+| `execution_context()` | map | scope, cycle, phase and clock of this call; `pictures` is false on a server that draws nothing |
 | `rand()`, `rand_range(lo, hi)`, `rand_int(lo, hi)` | number | seeded; a replay repeats it |
 | `param(id, key, default)` | any | a `lunco:param:<key>` attribute |
 | `detach_joint(id)` | bool | release a physics joint safely |

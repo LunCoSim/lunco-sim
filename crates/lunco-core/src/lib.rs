@@ -60,6 +60,7 @@ pub use component_changes::{ComponentChanges, ComponentChangesAppExt};
 pub use cycles::{
     RuntimeClock, RuntimeCycle, RuntimeCycleSet, RuntimeExecutionContext,
     RuntimeExecutionContextError, RuntimePhase, RuntimeProducerStamp, RuntimeRoute, RuntimeScope,
+    WithoutPictures,
 };
 pub use derived::RebuildOnChange;
 pub use entity_index::{GlobalEntityIndex, SharedEntityId};
