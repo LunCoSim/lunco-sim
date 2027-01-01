@@ -1044,7 +1044,7 @@ pub fn drive_engine_sync(
                 //
                 // Identification: the doc's `DocumentOrigin::File`
                 // path is the same key the source library bundle uses.
-                let cached_ast: Option<rumoca_compile::parsing::ast::StoredDefinition> = {
+                let cached_ast: Option<Arc<rumoca_compile::parsing::ast::StoredDefinition>> = {
                     let host = registry.host(doc_id);
                     let origin_path =
                         host.map(|h| h.document().origin().clone())
@@ -1069,7 +1069,7 @@ pub fn drive_engine_sync(
                         doc_id,
                         lunco_modelica_document::SyntaxCache {
                             generation: r#gen,
-                            ast: std::sync::Arc::new(ast),
+                            ast,
                             errors: Vec::new(),
                         },
                     );
