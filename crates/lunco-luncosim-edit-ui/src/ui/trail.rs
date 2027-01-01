@@ -1195,7 +1195,7 @@ impl lunco_api::queries::ApiQueryProvider for InspectVehicleTrailProvider {
                     .map(|source| source.width_m)
                     .or_else(|| {
                         let projection = world.get_resource::<TrailVisualProjection>()?;
-                        if entity.contains::<TrailEndVisual>() {
+                        if world.get::<TrailEndVisual>(entity).is_some() {
                             return projection.ends.get(&(vehicle, wheel)).map(|end| end.width);
                         }
                         projection
