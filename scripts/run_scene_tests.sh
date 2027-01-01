@@ -630,6 +630,37 @@ if [[ -z "$FILTER" || "twin_verification_suite" == *"$FILTER"* ]]; then
     fi
 fi
 
+# `luncosim run` starts no simulation, so no scene test can observe it. The
+# library must write the recorded text, and the starter with generated scenes
+# must write the scenes it ships and pass its own cases.
+if [[ -z "$FILTER" || "generated_scenes" == *"$FILTER"* ]]; then
+    echo
+    echo "==> generated scenes pass (luncosim run)"
+    generated_log="$LOG_DIR/generated_scenes.log"
+    starter=assets/starters/generated
+    if "$BIN" run assets/scripting/tests/command_line/test_usd_write.rhai >"$generated_log" 2>&1; then
+        echo "PASS  generated_scenes: usd_write.rhai writes the recorded text"
+    else
+        echo "FAIL  generated_scenes: usd_write.rhai writes another text (log $generated_log)"
+        overall=1
+    fi
+    fresh="$(mktemp -d)"
+    cp -R "$starter/." "$fresh/"
+    rm -rf "$fresh/scenes" "$fresh/.lunco"
+    if ! LUNCOSIM="$BIN" sh "$fresh/build.sh" >>"$generated_log" 2>&1 \
+        || ! diff -r "$starter/scenes" "$fresh/scenes" >>"$generated_log" 2>&1; then
+        echo "FAIL  generated_scenes: $starter does not write the scenes it ships (log $generated_log)."
+        echo "      After an intended change run: LUNCOSIM=$BIN sh $starter/build.sh"
+        overall=1
+    elif ! LUNCOSIM="$BIN" sh "$fresh/test.sh" >>"$generated_log" 2>&1; then
+        echo "FAIL  generated_scenes: $starter does not pass its own cases (log $generated_log)"
+        overall=1
+    else
+        echo "PASS  generated_scenes: the starter writes the scenes it ships and passes its cases"
+    fi
+    rm -rf "$fresh"
+fi
+
 # Route runtime persistence is a separate two-launch boundary gate: the
 # ordinary scene suite deliberately runs with runtime-overlay I/O disabled.
 runtime_persistence_selected=0

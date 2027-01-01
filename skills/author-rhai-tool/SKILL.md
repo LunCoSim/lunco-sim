@@ -109,7 +109,8 @@ luncosim run tools/build/scenes.rhai sim/scenes
 - Put it in a folder such as `<twin>/tools/build/`. A `.rhai` file directly in `tools/` is registered as a library of
   the running simulation.
 - `import "lunco://scripting/lib/usd_write.rhai" as usd;` has prims, materials, meshes and layers as text.
-  `write_text` checks a layer and saves it. Start from
+  `write_text` checks a layer and saves it. A new Twin starts from `CreateTwin { path, starter: "generated" }`, which
+  has the build script, the test script and two cases. A larger example is
   [`examples/summit_line`](../../assets/scripting/examples/summit_line/build.rhai).
 - `cmd`, `query` and the prelude do not exist there, and its functions do not exist in a simulation.
 - Write a referenced layer before the layer that refers to it. Name the generated files in the Twin's `AGENTS.md`.

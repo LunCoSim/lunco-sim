@@ -770,4 +770,6 @@ write_text("sim/components/crate.usda", usd::layer("Crate", usd::prim("Xform", "
 The head of the file lists the methods of a mesh. A mesh is a handle: a function that gets one adds to the same mesh.
 The text of a call never changes without a change of
 [`test_usd_write.rhai`](../assets/scripting/tests/command_line/test_usd_write.rhai), so a Twin can compare its generated
-files. [`examples/summit_line`](../assets/scripting/examples/summit_line/build.rhai) builds three layers of a power line.
+files. Start a new Twin with generated scenes from the starter
+[`generated`](../assets/starters/generated/README.md): `CreateTwin { path, starter: "generated" }`.
+[`examples/summit_line`](../assets/scripting/examples/summit_line/build.rhai) builds three layers of a power line.
