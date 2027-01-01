@@ -779,9 +779,7 @@ mod tests {
     #[test]
     fn admitted_source_sets_resolve_diagrams_and_retire_only_their_owner() {
         let file = |uri: &str, source: &str| {
-            lunco_modelica_ast::rumoca_adapter::SourceFileParser::default()
-                .parse(uri, source)
-                .unwrap()
+            lunco_modelica_ast::rumoca_adapter::parse_source_file(uri, source).unwrap()
         };
         let mut engine = ModelicaEngine::new();
         engine

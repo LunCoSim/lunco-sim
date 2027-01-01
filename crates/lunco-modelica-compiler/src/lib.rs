@@ -394,11 +394,13 @@ impl PreparedSourceRoot {
         } else {
             Vec::new()
         };
-        let mut parser = lunco_modelica_ast::rumoca_adapter::SourceFileParser::default();
         let parsed = snapshots
             .into_iter()
             .filter_map(|snapshot| {
-                match parser.parse_with_document(snapshot.source_uri, snapshot.source) {
+                match lunco_modelica_ast::rumoca_adapter::parse_source_file_with_document(
+                    snapshot.source_uri,
+                    snapshot.source,
+                ) {
                     Ok(document) => Some(document),
                     Err(error) => {
                         diagnostics.push(format!("source root `{id}`: {error}"));
@@ -438,10 +440,12 @@ impl PreparedSourceRoot {
             diagnostics.push(format!("source root `{id}` contains no Modelica files"));
         }
 
-        let mut parser = lunco_modelica_ast::rumoca_adapter::SourceFileParser::default();
         let mut parsed = Vec::with_capacity(files.len());
         for (uri, text) in &files {
-            match parser.parse_with_document(uri.clone(), text.clone()) {
+            match lunco_modelica_ast::rumoca_adapter::parse_source_file_with_document(
+                uri.clone(),
+                text.clone(),
+            ) {
                 Ok(document) => parsed.push(document),
                 Err(error) => diagnostics.push(format!("source root `{id}`: {error}")),
             }
@@ -1135,8 +1139,7 @@ impl ModelicaCompiler {
         self.session.set_structural_overrides(&root_bindings);
         let compiled = self
             .compile_loaded(&selected)
-            .map_err(|failure| self.retain_compile_failure(model_name, filename, &failure))
-            .map_err(|summary| explain_dotted_class_name(summary, source, extras));
+            .map_err(|failure| self.retain_compile_failure(model_name, filename, &failure));
         self.session.set_structural_overrides(&[]);
         let compiled = compiled?;
         Self::validate_parameter_bindings(&compiled.dae, parameter_bindings)?;
@@ -1178,7 +1181,6 @@ impl ModelicaCompiler {
         {
             return Ok(selected.clone());
         }
-        let mut parser = lunco_modelica_ast::rumoca_adapter::SourceFileParser::default();
         let mut documents = Vec::new();
         let mut seen = std::collections::HashMap::new();
         let selected = if source.is_empty() {
@@ -1190,7 +1192,9 @@ impl ModelicaCompiler {
                 .collect();
             model_name.to_owned()
         } else {
-            let primary = parser.parse_with_document(filename, source)?;
+            let primary = lunco_modelica_ast::rumoca_adapter::parse_source_file_with_document(
+                filename, source,
+            )?;
             let selected = primary
                 .snapshot
                 .definition
@@ -1219,7 +1223,10 @@ impl ModelicaCompiler {
                 }
                 continue;
             }
-            let document = parser.parse_with_document(uri.clone(), text.clone())?;
+            let document = lunco_modelica_ast::rumoca_adapter::parse_source_file_with_document(
+                uri.clone(),
+                text.clone(),
+            )?;
             self.requested_source_roots.extend(
                 lunco_modelica_ast::source_dependencies::required_source_roots(
                     &document.snapshot.definition,
@@ -1755,27 +1762,6 @@ impl ModelicaCompiler {
             }
         }
         Ok(lunco_hash::content::cid(&bytes))
-    }
-}
-
-/// Rumoca splits a class path at every dot, also inside a quoted name, and then
-/// reports the class as missing. Name the real reason when the unit has one.
-fn explain_dotted_class_name(summary: String, source: &str, extras: &[(String, String)]) -> String {
-    let mut parser = lunco_modelica_ast::rumoca_adapter::SourceFileParser::default();
-    let dotted = std::iter::once(source)
-        .chain(extras.iter().map(|(_, text)| text.as_str()))
-        .filter_map(|text| parser.parse("model.mo", text).ok())
-        .flat_map(|file| file.definition.class_paths())
-        .flat_map(|path| lunco_modelica_ast::modelica_path_parts(&path))
-        .find(|name| {
-            name.starts_with('\'') && name.contains('.') && summary.contains(name.as_str())
-        });
-    match dotted {
-        Some(name) => format!(
-            "the class name {name} has a dot inside its quotes, which the Modelica compiler \
-             does not support; rename the class without the dot ({summary})"
-        ),
-        None => summary,
     }
 }
 
@@ -2867,19 +2853,13 @@ mod compile_diagnostic_receipts {
     use super::*;
 
     #[test]
-    fn a_class_name_with_a_quoted_dot_is_refused_with_its_reason() {
+    fn a_class_name_with_a_quoted_dot_compiles() {
         let mut compiler = ModelicaCompiler::new();
         let source = "package Q model 'a.b' Real x=1; end 'a.b'; \
-            model User 'a.b' part; end User; model Plain Real y=missing; end Plain; end Q;";
+            model User 'a.b' part; end User; end Q;";
         for class in ["Q.'a.b'", "Q.User"] {
-            let error = compiler.compile_str(class, source, "q.mo").unwrap_err();
-            assert!(
-                error.contains("'a.b' has a dot inside its quotes"),
-                "{error}"
-            );
+            compiler.compile_str(class, source, "q.mo").unwrap();
         }
-        let other = compiler.compile_str("Q.Plain", source, "q.mo").unwrap_err();
-        assert!(!other.contains("inside its quotes"), "{other}");
     }
 
     #[test]

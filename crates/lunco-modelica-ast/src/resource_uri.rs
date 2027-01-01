@@ -150,24 +150,25 @@ pub struct SourceFileFacts {
 
 /// Serializable LunCo source snapshot used at worker and cache boundaries.
 /// The AST carries Rumoca source spans; `source` is the exact expanded text
-/// those spans address.
+/// those spans address. Clones share both with the compiler session that
+/// admitted the source.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SourceFileSnapshot {
     pub source_uri: String,
     pub source: String,
-    pub definition: rumoca_ir_ast::StoredDefinition,
+    pub definition: std::sync::Arc<rumoca_ir_ast::StoredDefinition>,
 }
 
 impl SourceFileSnapshot {
     pub fn new(
         source_uri: impl Into<String>,
         source: impl Into<String>,
-        definition: rumoca_ir_ast::StoredDefinition,
+        definition: impl Into<std::sync::Arc<rumoca_ir_ast::StoredDefinition>>,
     ) -> Self {
         Self {
             source_uri: source_uri.into(),
             source: source.into(),
-            definition,
+            definition: definition.into(),
         }
     }
 

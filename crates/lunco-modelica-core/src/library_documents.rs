@@ -62,15 +62,16 @@ pub async fn load_library_class(
     }
 
     #[cfg(target_arch = "wasm32")]
-    let ast: StoredDefinition = bundled_ast.ok_or_else(|| {
+    let ast: std::sync::Arc<StoredDefinition> = bundled_ast.ok_or_else(|| {
         format!(
             "parsed source library AST unavailable for `{key}`; wait for the Web Worker source library load and retry"
         )
     })?;
     #[cfg(not(target_arch = "wasm32"))]
-    let ast: StoredDefinition = match bundled_ast {
+    let ast: std::sync::Arc<StoredDefinition> = match bundled_ast {
         Some(ast) => ast,
         None => rumoca_phase_parse::parse_to_ast(&full_source, &key)
+            .map(Into::into)
             .map_err(|e| format!("parse failed `{}`: {e}", path.display()))?,
     };
 

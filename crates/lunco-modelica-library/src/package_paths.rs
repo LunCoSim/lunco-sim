@@ -119,7 +119,7 @@ pub fn package_declaration(
         for package in lunco_modelica_ast::resource_uri::source_set_package_sources(
             bundle
                 .iter()
-                .map(|document| (&document.definition, document.source_uri.as_str())),
+                .map(|document| (&*document.definition, document.source_uri.as_str())),
         )? {
             let name = package.namespace.clone();
             if packages.insert(name.clone(), package).is_some() {

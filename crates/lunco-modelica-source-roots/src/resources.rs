@@ -178,8 +178,7 @@ mod tests {
     fn asset_resolution_contract_relocation() {
         use lunco_modelica_ast::resource_uri::SourceFileFacts;
         fn facts(uri: &str, source: &str) -> SourceFileFacts {
-            lunco_modelica_ast::rumoca_adapter::SourceFileParser::default()
-                .parse(uri, source)
+            lunco_modelica_ast::rumoca_adapter::parse_source_file(uri, source)
                 .unwrap()
                 .facts()
         }
@@ -303,13 +302,16 @@ mod tests {
         let mut registry = SourceRootRegistry::default();
         registry.register_disk_root("source", PathBuf::from("/owner"));
         let uri = "/owner/A.mo";
-        let mut parser = lunco_modelica_ast::rumoca_adapter::SourceFileParser::default();
-        let old = parser
-            .parse(uri, "package A package Before end Before; end A;")
-            .unwrap();
-        let saved = parser
-            .parse(uri, "package A package After end After; end A;")
-            .unwrap();
+        let old = lunco_modelica_ast::rumoca_adapter::parse_source_file(
+            uri,
+            "package A package Before end Before; end A;",
+        )
+        .unwrap();
+        let saved = lunco_modelica_ast::rumoca_adapter::parse_source_file(
+            uri,
+            "package A package After end After; end A;",
+        )
+        .unwrap();
         let id = lunco_doc::DocumentId::new(1);
         registry
             .roots
@@ -338,19 +340,16 @@ mod tests {
     fn asset_resolution_contract() {
         let mut registry = SourceRootRegistry::default();
         registry.register_disk_root("source", PathBuf::from("/owner"));
-        let mut parser = lunco_modelica_ast::rumoca_adapter::SourceFileParser::default();
-        let document = parser
-            .parse(
-                "/owner/A/package.mo",
-                "package A package B model Child end Child; end B; end A;",
-            )
-            .unwrap();
-        let child = parser
-            .parse(
-                "/owner/A/Separate.mo",
-                "within A; model Separate end Separate;",
-            )
-            .unwrap();
+        let document = lunco_modelica_ast::rumoca_adapter::parse_source_file(
+            "/owner/A/package.mo",
+            "package A package B model Child end Child; end B; end A;",
+        )
+        .unwrap();
+        let child = lunco_modelica_ast::rumoca_adapter::parse_source_file(
+            "/owner/A/Separate.mo",
+            "within A; model Separate end Separate;",
+        )
+        .unwrap();
         let packages = vec![document.facts(), child.facts()];
         assert!(registry.complete_load("source", 0, vec!["A".into()], packages, None));
         let context = ResourceContext::capture(&registry);

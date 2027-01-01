@@ -1334,8 +1334,7 @@ mod tests {
             .reserve_source_root_operation("twin:7:models", 7)
             .unwrap();
         let update = SourceRootMirrorUpdate::Install(std::sync::Arc::new(vec![
-            lunco_modelica_ast::rumoca_adapter::SourceFileParser::default()
-                .parse("One.mo", "model One end One;")
+            lunco_modelica_ast::rumoca_adapter::parse_source_file("One.mo", "model One end One;")
                 .unwrap(),
         ]));
         assert_eq!(
