@@ -30,6 +30,10 @@ import super::volume::{VolumeLight, VolumeRay, no_light};
 //!@default ring_cos 1.0
 //!@default saddle_sin 0.0
 //!@default saddle_cos 1.0
+//!@default port_x 0.0
+//!@default swell_m 0.0
+//!@default current 0.0
+//!@default current_m 0.0
 struct Material {
     radius_m: f32,
     height_m: f32,
@@ -49,6 +53,11 @@ struct Material {
     ring_cos: f32,
     saddle_sin: f32,
     saddle_cos: f32,
+    /// Where the opening in the lower end is, from the axis.
+    port_x: f32,
+    swell_m: f32,
+    current: f32,
+    current_m: f32,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> mat: Material;
 
@@ -66,9 +75,16 @@ fn swell(q: vec2<f32>, m: Material) -> f32 {
     return m.wave_m*(0.75*ring*m.ring_cos + 0.45*saddle*m.saddle_cos) - m.radius_m*dot(q, vec2<f32>(m.tilt_x, m.tilt_z));
 }
 
+/// What the flow does to the surface: a dome over the inlet with ripples that run out from it, or a dip over the outlet.
+fn welling(at: vec2<f32>, m: Material) -> f32 {
+    if abs(m.swell_m) < 0.002 { return 0.0; }
+    let away = length(at - vec2<f32>(m.port_x, 0.0)); let wide = 0.42*m.radius_m;
+    return m.swell_m*(1.15*exp(-away*away/(wide*wide)) - 0.10) + 0.11*abs(m.swell_m)*sin(3.4*away - 2.2*sign(m.swell_m)*m.current_m)*exp(-0.35*away);
+}
+
 /// Metres to the liquid, below 0 inside it. `p.y` counts from the lower end.
 fn liquid(p: vec3<f32>, m: Material) -> f32 {
-    let r = length(p.xz); let wave = swell(p.xz/m.radius_m, m);
+    let r = length(p.xz); let wave = swell(p.xz/m.radius_m, m) + welling(p.xz, m);
     var d = 1.0e3;
     if m.lower_m > 0.002 { d = (p.y - m.lower_m - wave*min(1.0, m.lower_m))*0.8; }
     if m.upper_m > 0.002 { d = min(d, (m.height_m - p.y - m.upper_m - wave*min(1.0, m.upper_m))*0.8); }
@@ -96,6 +112,33 @@ fn liquid(p: vec3<f32>, m: Material) -> f32 {
         }
     }
     return max(d, max(r - m.radius_m, max(-p.y, p.y - m.height_m)));
+}
+
+fn hash(c: vec3<f32>) -> f32 { let q = fract(c*vec3<f32>(0.1031, 0.1030, 0.0973)); let s = q + dot(q, q.yzx + 33.33); return fract((s.x + s.y)*s.z); }
+fn cloud(p: vec3<f32>) -> f32 {
+    let i = floor(p); let f = fract(p); let u = f*f*(3.0 - 2.0*f); let e = vec2<f32>(0.0, 1.0);
+    return mix(mix(mix(hash(i), hash(i + e.yxx), u.x), mix(hash(i + e.xyx), hash(i + e.yyx), u.x), u.y),
+               mix(mix(hash(i + e.xxy), hash(i + e.yxy), u.x), mix(hash(i + e.xyy), hash(i + e.yyy), u.x), u.y), u.z);
+}
+/// Which way the liquid goes, at most about 1: up over the inlet, out along the surface and down at the wall, or to the outlet.
+fn drift(p: vec3<f32>, m: Material) -> vec3<f32> {
+    let deep = max(m.lower_m, 0.5); let x = clamp(p.x, -m.radius_m, m.radius_m);
+    if m.current < 0.0 { let d = vec3<f32>(m.port_x, 0.0, 0.0) - vec3<f32>(x, p.y, p.z); return d/(length(d) + 1.2); }
+    let w = 0.24*m.radius_m; let t = tanh((x - m.port_x)/w); let low = tanh((-m.radius_m - m.port_x)/w); let high = tanh((m.radius_m - m.port_x)/w);
+    let turn = t - mix(low, high, (x + m.radius_m)/(2.0*m.radius_m)); let y = 3.1416*clamp(p.y/deep, 0.0, 1.0);
+    return vec3<f32>(-turn*3.1416/deep*cos(y)*w, ((1.0 - t*t)/w - (high - low)/(2.0*m.radius_m))*sin(y)*w, 0.0);
+}
+/// Lighter and darker liquid that the current carries along, 0 to 1. Two patterns take turns, so that none is drawn out for long.
+fn veins(p: vec3<f32>, m: Material) -> f32 {
+    let way = drift(p, m); let far = 2.4; var sum = 0.0;
+    for (var k = 0; k < 2; k += 1) {
+        let phase = fract(m.current_m/far + 0.5*f32(k)); let turn = floor(m.current_m/far + 0.5*f32(k));
+        let q = p - way*far*(phase - 0.5) + vec3<f32>(17.3*turn + 5.1*f32(k), 3.7*turn, 0.0);
+        // Smeared along the current, which makes streaks of it.
+        var streak = 0.0; for (var i = 0; i < 11; i += 1) { streak += cloud((q + way*0.36*f32(i - 5))*vec3<f32>(2.4, 2.4, 1.0)); }
+        sum += (1.0 - abs(2.0*phase - 1.0))*(0.5 + 2.0*(streak/11.0 - 0.5));
+    }
+    return sum;
 }
 
 fn medium_at(position: vec3<f32>, m: Material) -> MediumSample {
@@ -144,6 +187,17 @@ fn light_along(ray: VolumeRay) -> VolumeLight {
     else {
         let lamp = normalize(vec3<f32>(-0.35, 0.65, 0.68)); let back = reflect(v, n);
         light += (mat.light_cd_m2*(0.7*edge + 2.5*pow(max(dot(back, lamp), 0.0), 70.0)) + sunlight*(0.05*edge + 0.6*pow(max(dot(back, toward), 0.0), 200.0)))*vec3<f32>(0.9, 0.96, 1.0);
+    }
+    let strong = min(abs(mat.current), 1.0)*smoothstep(0.0, 0.15, mat.lower_m - p.y + 0.6);
+    if strong > 0.01 {
+        // Streaks where the liquid moves, calm where it does not, and a lighter stream that rises from the inlet.
+        let go = strong*smoothstep(0.05, 0.55, length(drift(p, mat))); let vein = clamp(veins(p, mat), 0.0, 1.0);
+        light *= 1.0 + go*1.3*(vein - 0.5);
+        light += tint*mat.light_cd_m2*go*1.0*smoothstep(0.55, 0.95, vein);
+        if mat.current > 0.0 {
+            let wide = 0.35 + 0.16*p.y; let off = length(p.xz - vec2<f32>(mat.port_x, 0.0))/wide;
+            light += mix(tint, vec3<f32>(1.0), 0.35)*mat.light_cd_m2*strong*(0.35 + 0.65*vein)*1.1*exp(-off*off)*exp(-0.16*p.y);
+        }
     }
     return VolumeLight(light, clamp(0.45 + 0.5*(1.0 - exp(-0.6*deep)) + 0.3*edge, 0.0, 0.96), at);
 }
