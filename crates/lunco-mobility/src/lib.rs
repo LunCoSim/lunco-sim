@@ -885,23 +885,38 @@ pub fn fold_raycast_wheel_mass(
     changed_mounts: Query<Entity, Changed<WheelBodyMount>>,
     changed_keys: Query<Entity, Changed<lunco_physics::PhysicsOrderKey>>,
     mut removed_keys: RemovedComponents<lunco_physics::PhysicsOrderKey>,
-    mut q_body: Query<
-        (
-            Entity,
-            Option<&mut Mass>,
+    mut bodies: ParamSet<(
+        Query<(
+            Option<&Mass>,
             Option<&ComputedMass>,
             Has<NoAutoMass>,
-            Option<&mut AngularInertia>,
+            Option<&AngularInertia>,
+            Option<&ComputedAngularInertia>,
             Has<NoAutoAngularInertia>,
             Option<&CenterOfMass>,
             Option<&ComputedCenterOfMass>,
-            Option<&ComputedAngularInertia>,
             Has<NoAutoCenterOfMass>,
-            Option<&ReducedMassState>,
-            Option<&lunco_physics::body_mass::BodyMassFromColliders>,
-        ),
-        Or<(With<RigidBody>, With<Mass>, With<ComputedMass>)>,
-    >,
+            &ReducedMassState,
+            Entity,
+        )>,
+        Query<
+            (
+                Entity,
+                Option<&mut Mass>,
+                Option<&ComputedMass>,
+                Has<NoAutoMass>,
+                Option<&mut AngularInertia>,
+                Has<NoAutoAngularInertia>,
+                Option<&CenterOfMass>,
+                Option<&ComputedCenterOfMass>,
+                Option<&ComputedAngularInertia>,
+                Has<NoAutoCenterOfMass>,
+                Option<&ReducedMassState>,
+                Option<&lunco_physics::body_mass::BodyMassFromColliders>,
+            ),
+            Or<(With<RigidBody>, With<Mass>, With<ComputedMass>)>,
+        >,
+    )>,
     mut holds: Option<ResMut<lunco_physics::PhysicsHolds>>,
     mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
     mut physics_time: Option<ResMut<Time<Physics>>>,
@@ -913,41 +928,35 @@ pub fn fold_raycast_wheel_mass(
     // Compare only its physical mass to the admitted source, so settled ticks
     // do not allocate, sort identities, or reconstruct tensors.
     let source_count = q_wheels.iter().count() + q_contributions.iter().count();
-    let admitted_count: usize = q_body
-        .iter()
-        .filter_map(|(_, _, _, _, _, _, _, _, _, _, state, _)| {
-            state.map(|state| state.sources.len())
-        })
-        .sum();
-    let inputs_changed = q_body.iter().any(
+    // Only the bodies that carry a reduction, not every body of the scene.
+    let reduced = bodies.p0();
+    let admitted_count: usize = reduced.iter().map(|body| body.9.sources.len()).sum();
+    let inputs_changed = reduced.iter().any(
         |(
-            _,
             mass,
             computed_mass,
             mass_override,
             inertia,
+            computed_inertia,
             inertia_override,
             center,
             computed_center,
-            computed_inertia,
             center_override,
             state,
             _,
         )| {
-            state.is_some_and(|state| {
-                state.inputs
-                    != ReducedComputedInputs::read(
-                        mass,
-                        computed_mass,
-                        mass_override,
-                        inertia,
-                        computed_inertia,
-                        inertia_override,
-                        center,
-                        computed_center,
-                        center_override,
-                    )
-            })
+            state.inputs
+                != ReducedComputedInputs::read(
+                    mass,
+                    computed_mass,
+                    mass_override,
+                    inertia,
+                    computed_inertia,
+                    inertia_override,
+                    center,
+                    computed_center,
+                    center_override,
+                )
         },
     );
     let keys_removed = removed_keys.read().count() != 0;
@@ -958,7 +967,7 @@ pub fn fold_raycast_wheel_mass(
         || !changed_keys.is_empty()
         || keys_removed
         || q_wheels.iter().any(|(entity, wheel, mount, _)| {
-            let Ok((_, _, _, _, _, _, _, _, _, _, Some(state), _)) = q_body.get(mount.body) else {
+            let Ok((.., state, _)) = reduced.get(mount.body) else {
                 return true;
             };
             let Some((_, source)) = state.sources.iter().find(|(source, _)| *source == entity)
@@ -970,6 +979,8 @@ pub fn fold_raycast_wheel_mass(
     if !changed {
         return;
     }
+    let reduced: Vec<Entity> = reduced.iter().map(|body| body.10).collect();
+    let mut q_body = bodies.p1();
 
     let order = match lunco_physics::ordered_physics_entities(
         q_wheels
@@ -1051,8 +1062,8 @@ pub fn fold_raycast_wheel_mass(
     }
     // Sources can be deleted or reparented. Carriers with no remaining source
     // must still restore their independent baseline and native ownership.
-    for (entity, _, _, _, _, _, _, _, _, _, state, _) in q_body.iter() {
-        if state.is_some() && !carriers.contains(&entity) {
+    for entity in reduced {
+        if !carriers.contains(&entity) {
             carriers.push(entity);
         }
     }

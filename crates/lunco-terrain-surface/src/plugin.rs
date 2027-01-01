@@ -127,6 +127,7 @@ impl Plugin for TerrainSurfacePlugin {
         // API can inspect or retune the authored physics lattice live.
         app.register_type::<crate::collider_ring::TerrainColliderRing>();
         app.register_type::<avian3d::prelude::NarrowPhaseConfig>();
+        lunco_physics::MovableBodyPlugin::require(app);
         app.init_resource::<crate::collider_ring::PhysicsSupportCache>();
         app.add_systems(
             lunco_core::SceneTeardown,
