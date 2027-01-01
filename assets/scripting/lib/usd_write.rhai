@@ -141,8 +141,8 @@ fn truss(mesh, corners, y0, y1, step, leg, brace) {
             let b = corners[(i + 1) % 4];
             mesh.beam([a[0], y, a[1]], [b[0], y, b[1]], brace);
             if j < fields {
-                let p = if (i + j) % 2 == 1 { b } else { a };
-                let q = if (i + j) % 2 == 1 { a } else { b };
+                let p = if (i + j) % 2 == 1 { a } else { b };
+                let q = if (i + j) % 2 == 1 { b } else { a };
                 mesh.beam([p[0], y, p[1]], [q[0], y + field, q[1]], brace);
             }
         }

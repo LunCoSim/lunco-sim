@@ -79,7 +79,7 @@ fn cable_look(name, color, numbers) {
 
 /// One span, one metre long: the scene stretches it.
 fn span() {
-    let wire = cable_look("Wire", [0.52, 0.53, 0.55], [["count", 3], ["gap", abs(ARMS[0])], ["thick", 0.022], ["slack", SLACK], ["wave", 0], ["drop", 0.12]]);
+    let wire = cable_look("Wire", [0.52, 0.53, 0.55], [["count", 3], ["gap", abs(global::ARMS[0])], ["thick", 0.022], ["slack", SLACK], ["wave", 0], ["drop", 0.12]]);
     // An opacity below 1 makes the box see-through: otherwise it hides the ground behind it in the depth pass.
     let place = "double size = 1.0\nbool primvars:doNotCastShadows = true\nfloat[] primvars:displayOpacity = [0.99]\n"
         + usd::xform(#{ t: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1] }) + usd::bind("/LineLooks/Looks/Wire");

@@ -15,12 +15,12 @@ const CRATE_START = [0.0, 4.0, 0.0];
 
 /// A plate that carries on a lattice. Only the plate is an obstacle.
 fn deck() {
-    let under = DECK_TOP - DECK_SIZE[1];
-    let side = DECK_SIZE[0] / 2.0 - 0.2;
+    let under = DECK_TOP - global::DECK_SIZE[1];
+    let side = global::DECK_SIZE[0] / 2.0 - 0.2;
     let legs = usd::mesh();
     usd::truss(legs, [[-side, -side], [side, -side], [side, side], [-side, side]], 0.0, under, 2.0, 0.12, 0.06);
     let plate = usd::mesh();
-    plate.box([0.0, under + DECK_SIZE[1] / 2.0, 0.0], DECK_SIZE);
+    plate.box([0.0, under + global::DECK_SIZE[1] / 2.0, 0.0], DECK_SIZE);
     usd::prim("Xform", "Deck",
         usd::looks("/World/Deck", [
             usd::surface("Steel", [0.55, 0.56, 0.58], 0.8, 0.4),
