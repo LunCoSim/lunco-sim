@@ -644,7 +644,8 @@ The target design, in which a Twin also owns named scenarios and archived runs, 
 - Session state is loaded only after a Twin becomes active. A corrupt file is kept as
   `workspace.json.bad` and defaults are used. Isolated test runs read and write none.
 - `.lunco/data.sqlite` holds what a Twin's programs save with `SaveTwinData`: named
-  documents, each written whole or not at all. When the file is first made it takes
+  documents, each written whole or not at all. A document that holds `()` is refused
+  with the name of the key, because an event cannot bring it back. When the file is first made it takes
   over the `.lunco/data/<name>.json` files of earlier versions and leaves them. A file
   of a newer LunCoSim is refused, not changed. A browser keeps the documents in its
   local storage.

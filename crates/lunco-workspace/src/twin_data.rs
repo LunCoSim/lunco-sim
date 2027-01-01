@@ -5,6 +5,9 @@
 //! A script picks a name, never a path, so it cannot reach outside that file.
 //! `.lunco` is local state: a Twin keeps it out of version control, and nothing
 //! here sends it anywhere.
+//!
+//! An event has no form for `()` (JSON `null`), so a document that holds one is
+//! refused when it is saved, with the name of the key.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,7 +22,8 @@ use crate::WorkspaceResource;
 /// Largest document a script may keep.
 const MAX_BYTES: usize = 1 << 20;
 
-/// Replace the Twin's local data document `name` with `json`.
+/// Replace the Twin's local data document `name` with `json`. Refused when a
+/// value in it is `null`, which a script writes for `()`.
 #[Command(default, simulation)]
 pub struct SaveTwinData {
     /// Letters, digits, `-` and `_`.
@@ -54,8 +58,35 @@ fn save(root: &Path, name: &str, json: &str) -> Result<(), String> {
     if json.len() > MAX_BYTES {
         return Err("Twin data is limited to 1 MiB".into());
     }
-    serde_json::from_str::<serde_json::Value>(json).map_err(|e| format!("Not JSON: {e}"))?;
+    let document = serde_json::from_str(json).map_err(|e| format!("Not JSON: {e}"))?;
+    if let Some(key) = null_key("", &document) {
+        return Err(format!(
+            "Twin data `{name}`: {key} is () and would not come back as (); leave it out or save a value"
+        ));
+    }
     store::write(root, name, json)
+}
+
+/// Where the first `null` of `value` stands, such as `yard.slots[2]`.
+fn null_key(path: &str, value: &serde_json::Value) -> Option<String> {
+    use serde_json::Value;
+    match value {
+        Value::Null if path.is_empty() => Some("the whole document".to_owned()),
+        Value::Null => Some(format!("`{path}`")),
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .find_map(|(index, item)| null_key(&format!("{path}[{index}]"), item)),
+        Value::Object(members) => members.iter().find_map(|(key, member)| {
+            let inner = if path.is_empty() {
+                key.clone()
+            } else {
+                format!("{path}.{key}")
+            };
+            null_key(&inner, member)
+        }),
+        _ => None,
+    }
 }
 
 /// The stored document, or `None` when nothing was saved under this name.
@@ -137,22 +168,36 @@ mod store {
     }
 }
 
-fn value(json: serde_json::Value) -> TelemetryValue {
+/// `json` as an event value, or `None` for `null`, which an event cannot hold.
+/// A stored document may hold one in a map, where a script reads the absent
+/// member as `()`. In a list it would move the items after it, so it is an error.
+fn value(json: serde_json::Value) -> Result<Option<TelemetryValue>, String> {
     use serde_json::Value;
-    match json {
-        // Telemetry has no null; an empty string reads as "nothing" in a script.
-        Value::Null => TelemetryValue::String(String::new()),
+    Ok(Some(match json {
+        Value::Null => return Ok(None),
         Value::Bool(b) => TelemetryValue::Bool(b),
         Value::Number(n) => n
             .as_i64()
             .map(TelemetryValue::I64)
             .unwrap_or_else(|| TelemetryValue::F64(n.as_f64().unwrap_or(0.0))),
         Value::String(s) => TelemetryValue::String(s),
-        Value::Array(a) => TelemetryValue::Array(a.into_iter().map(value).collect()),
-        Value::Object(o) => {
-            TelemetryValue::Map(o.into_iter().map(|(k, v)| (k, value(v))).collect())
+        Value::Array(items) => {
+            let mut list = Vec::with_capacity(items.len());
+            for item in items {
+                list.push(value(item)?.ok_or("a list in it holds ()")?);
+            }
+            TelemetryValue::Array(list)
         }
-    }
+        Value::Object(members) => {
+            let mut map = BTreeMap::new();
+            for (key, member) in members {
+                if let Some(member) = value(member)? {
+                    map.insert(key, member);
+                }
+            }
+            TelemetryValue::Map(map)
+        }
+    }))
 }
 
 #[on_command(SaveTwinData)]
@@ -173,14 +218,18 @@ fn on_load_twin_data(
 ) -> Result<Ack, String> {
     let name = trigger.event().name.clone();
     let stored = load(&active_root(&workspace)?, &name)?;
+    let found = stored.is_some();
+    let stored = stored
+        .map(value)
+        .transpose()
+        .map_err(|e| format!("Twin data `{name}`: {e}"))?
+        .flatten();
     let data = BTreeMap::from([
         ("name".to_owned(), TelemetryValue::String(name)),
-        ("found".to_owned(), TelemetryValue::Bool(stored.is_some())),
+        ("found".to_owned(), TelemetryValue::Bool(found)),
         (
             "data".to_owned(),
-            stored
-                .map(value)
-                .unwrap_or_else(|| TelemetryValue::Map(BTreeMap::new())),
+            stored.unwrap_or_else(|| TelemetryValue::Map(BTreeMap::new())),
         ),
     ]);
     commands.trigger(TelemetryEvent {
@@ -221,6 +270,32 @@ mod tests {
         }
         assert!(save(root, "farm-log", "not json").is_err());
         assert!(load(root, "farm-log").unwrap().is_some());
+    }
+
+    #[test]
+    fn refuses_a_document_with_an_empty_value_and_names_its_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (json, key) in [
+            (r#"{"yard":{"slots":[1,null]}}"#, "`yard.slots[1]`"),
+            (r#"{"yard":null}"#, "`yard`"),
+            ("null", "the whole document"),
+        ] {
+            let error = save(root, "farm-log", json).unwrap_err();
+            assert!(error.contains(key), "{error}");
+        }
+        assert_eq!(load(root, "farm-log"), Ok(None), "nothing was written");
+
+        // Documents stored before saving refused them.
+        let old = serde_json::json!({ "kept": 1, "empty": null });
+        assert_eq!(
+            value(old),
+            Ok(Some(TelemetryValue::Map(BTreeMap::from([(
+                "kept".to_owned(),
+                TelemetryValue::I64(1)
+            )]))))
+        );
+        assert!(value(serde_json::json!({ "list": [null, 2] })).is_err());
     }
 
     #[test]
