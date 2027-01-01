@@ -1,0 +1,120 @@
+#usda 1.0
+(
+    defaultPrim = "TankLiquid"
+    doc = "Propellant in a round tank, afloat, settling, sloshing or at rest. Place it in the middle of the tank, axis on Y, outlet at the lower end. Connect inputs mass_kg and accel_x, accel_y, accel_z of Liquid: the liquid's mass and what an accelerometer on the tank reads. Take from it covered, before a valve opens, and force_x, force_y, force_z. Another size needs radius_m and height_m of Liquid and of the Shader, and the radius, height and extent of Bounds. cut 1 of the Shader draws the half with z < 0, for a tank that is shown open."
+    metersPerUnit = 1.0
+    upAxis = "Y"
+)
+
+def Xform "TankLiquid" (
+    kind = "component"
+)
+{
+    def Scope "Liquid" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Storage/TankLiquid.mo@
+        custom double parameters:radius_m = 4.4
+        custom double parameters:height_m = 18.0
+        custom double inputs:mass_kg = 100000.0
+        custom double inputs:accel_x = 0.0
+        custom double inputs:accel_y = 0.0
+        custom double inputs:accel_z = 0.0
+        custom double outputs:lower = 0.0
+        custom double outputs:upper = 0.0
+        custom double outputs:loose = 0.0
+        custom double outputs:lower_m = 0.0
+        custom double outputs:upper_m = 0.0
+        custom double outputs:film_m = 0.0
+        custom double outputs:drop_m = 0.0
+        custom double outputs:fall_mps = 0.0
+        custom double outputs:wave_m = 0.0
+        custom double outputs:tilt_x = 0.0
+        custom double outputs:tilt_z = 0.0
+        custom double outputs:ring_sin = 0.0
+        custom double outputs:ring_cos = 0.0
+        custom double outputs:saddle_sin = 0.0
+        custom double outputs:saddle_cos = 0.0
+        custom double outputs:period_s = 0.0
+        custom double outputs:bond = 0.0
+        custom double outputs:covered_m = 0.0
+        custom double outputs:covered = 0.0
+        custom double outputs:com_x_m = 0.0
+        custom double outputs:com_y_m = 0.0
+        custom double outputs:com_z_m = 0.0
+        custom double outputs:force_x = 0.0
+        custom double outputs:force_y = 0.0
+        custom double outputs:force_z = 0.0
+    }
+    def Scope "Looks"
+    {
+        def Material "Liquid"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </TankLiquid/Looks/Liquid/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tank_liquid.wesl@
+                float inputs:radius_m = 4.4
+                float inputs:height_m = 18.0
+                float inputs:cut = 0.0
+                color3f inputs:color = (0.16, 0.42, 0.95)
+                float inputs:light_cd_m2 = 0.0
+                float inputs:seed = 0.0
+                float inputs:lower_m = 0.0
+                float inputs:upper_m = 0.0
+                float inputs:loose = 0.0
+                float inputs:film_m = 0.0
+                float inputs:drop_m = 0.0
+                float inputs:wave_m = 0.0
+                float inputs:tilt_x = 0.0
+                float inputs:tilt_z = 0.0
+                float inputs:ring_sin = 0.0
+                float inputs:ring_cos = 1.0
+                float inputs:saddle_sin = 0.0
+                float inputs:saddle_cos = 1.0
+                token outputs:volume
+            }
+        }
+    }
+    def Cylinder "Bounds" (
+        prepend apiSchemas = ["MaterialBindingAPI", "LunCoSurfaceAPI"]
+    )
+    {
+        uniform token axis = "Y"
+        double radius = 4.4
+        double height = 18.0
+        float3[] extent = [(-4.4, -9.0, -4.4), (4.4, 9.0, 4.4)]
+        uniform bool doubleSided = true
+        uniform token purpose = "render"
+        bool primvars:doNotCastShadows = true
+        rel material:binding = </TankLiquid/Looks/Liquid>
+        custom double inputs:lower_m
+        double inputs:lower_m.connect = </TankLiquid/Liquid.outputs:lower_m>
+        custom double inputs:upper_m
+        double inputs:upper_m.connect = </TankLiquid/Liquid.outputs:upper_m>
+        custom double inputs:loose
+        double inputs:loose.connect = </TankLiquid/Liquid.outputs:loose>
+        custom double inputs:film_m
+        double inputs:film_m.connect = </TankLiquid/Liquid.outputs:film_m>
+        custom double inputs:drop_m
+        double inputs:drop_m.connect = </TankLiquid/Liquid.outputs:drop_m>
+        custom double inputs:wave_m
+        double inputs:wave_m.connect = </TankLiquid/Liquid.outputs:wave_m>
+        custom double inputs:tilt_x
+        double inputs:tilt_x.connect = </TankLiquid/Liquid.outputs:tilt_x>
+        custom double inputs:tilt_z
+        double inputs:tilt_z.connect = </TankLiquid/Liquid.outputs:tilt_z>
+        custom double inputs:ring_sin
+        double inputs:ring_sin.connect = </TankLiquid/Liquid.outputs:ring_sin>
+        custom double inputs:ring_cos
+        double inputs:ring_cos.connect = </TankLiquid/Liquid.outputs:ring_cos>
+        custom double inputs:saddle_sin
+        double inputs:saddle_sin.connect = </TankLiquid/Liquid.outputs:saddle_sin>
+        custom double inputs:saddle_cos
+        double inputs:saddle_cos.connect = </TankLiquid/Liquid.outputs:saddle_cos>
+    }
+}
