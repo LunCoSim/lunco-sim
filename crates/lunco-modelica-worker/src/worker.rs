@@ -3236,6 +3236,13 @@ pub fn modelica_worker(
             }
         }
         let mut to_process = take_runnable_steps(&mut step_lane, &pending_entities);
+        // The step with the shortest interval is due first. Equal intervals keep
+        // the order in which the host sent them.
+        to_process.sort_by(|left, right| {
+            step_command_interval(left)
+                .unwrap_or(f64::INFINITY)
+                .total_cmp(&step_command_interval(right).unwrap_or(f64::INFINITY))
+        });
         if let Some(cmd) = take_runnable_compile_command(
             &mut compile_lane,
             &pending_entities,
@@ -3320,8 +3327,10 @@ pub fn modelica_worker(
                 .iter()
                 .all(|command| matches!(command, ModelicaCommand::Step { .. }));
         let round_size = to_process.len();
+        let mut postponed: Vec<ModelicaCommand> = Vec::new();
         for (round_index, cmd) in to_process.into_iter().enumerate() {
             let is_step = matches!(&cmd, ModelicaCommand::Step { .. });
+            let mut shorter_arrived = false;
             // The host sends one wave's Steps one by one, so a round can begin
             // before the wave has fully arrived. Until this command's receipt
             // is ready, admit and start every Step that arrives, so no owner
@@ -3367,7 +3376,18 @@ pub fn modelica_worker(
                             return;
                         }
                     }
+                    // A step of many ticks must not hold back the receipt of a
+                    // step that the next tick needs.
+                    shorter_arrived = step_command_interval(&cmd).is_some_and(|interval| {
+                        step_lane.iter().any(|command| {
+                            step_command_entity(command)
+                                .is_some_and(|entity| !pending_entities.contains(&entity))
+                                && step_command_interval(command)
+                                    .is_some_and(|other| other + 1e-9 < interval)
+                        })
+                    });
                     if disconnected
+                        || shorter_arrived
                         || entity
                             .and_then(|entity| steppers.get(&entity))
                             .is_none_or(|(_, _, stepper)| stepper.wait_receipt_or_command(&rx))
@@ -3375,6 +3395,10 @@ pub fn modelica_worker(
                         break;
                     }
                 }
+            }
+            if shorter_arrived {
+                postponed.push(cmd);
+                continue;
             }
             let worker_backlog_count = is_step.then(|| {
                 let remaining_round = round_size.saturating_sub(round_index + 1);
@@ -4028,6 +4052,9 @@ pub fn modelica_worker(
                 }
             }
         }
+        for command in postponed.into_iter().rev() {
+            step_lane.push_front(command);
+        }
     }
 }
 
@@ -4036,6 +4063,16 @@ pub fn modelica_worker(
 fn step_command_entity(command: &ModelicaCommand) -> Option<Entity> {
     match command {
         ModelicaCommand::Step { entity, .. } => Some(*entity),
+        _ => None,
+    }
+}
+
+/// Simulated seconds that a queued `Step` covers: the time until the host needs
+/// its result, because a step is sent when its interval begins.
+#[cfg(not(target_arch = "wasm32"))]
+fn step_command_interval(command: &ModelicaCommand) -> Option<f64> {
+    match command {
+        ModelicaCommand::Step { dt, .. } => Some(*dt),
         _ => None,
     }
 }

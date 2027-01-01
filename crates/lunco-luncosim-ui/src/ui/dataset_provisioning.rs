@@ -1127,6 +1127,33 @@ pub(crate) fn install(app: &mut App) {
 mod tests {
     use super::*;
 
+    /// Earth was a plain blue ball in films and streams: without a window nobody
+    /// asked for its map. Which maps are asked for is the startup policy's choice
+    /// (`test_download_policies.rhai`).
+    #[test]
+    fn a_renderer_without_a_window_fetches_the_missing_maps_once() {
+        let mut registry = DatasetRegistry::default();
+        let map = |key: &str| {
+            serde_json::json!({ "name": key, "url": "https://example.org/map.jpg",
+                "dest": format!("no-such-folder-of-a-test/{key}.jpg") })
+        };
+        let catalog = serde_json::from_value(
+            serde_json::json!({ "earth": map("earth"), "moon": map("moon") }),
+        )
+        .expect("a catalog");
+        assert_eq!(registry.register(catalog, "celestial"), 2);
+        let asked = |registry: &DatasetRegistry| -> Vec<String> {
+            missing(&registry.entries().iter().collect::<Vec<_>>())
+                .into_iter()
+                .map(|entry| entry.key.clone())
+                .collect()
+        };
+        assert_eq!(asked(&registry), ["earth", "moon"]);
+        let earth = registry.entries()[0].id.clone();
+        assert!(registry.set_state(&earth, DatasetState::Queued));
+        assert_eq!(asked(&registry), ["moon"]);
+    }
+
     #[test]
     fn scene_lifecycle_dataset_projection_input_ticks_and_new_facts() {
         let mut app = App::new();

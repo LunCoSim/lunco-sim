@@ -15,6 +15,8 @@ struct DeferredSourceRootResult {
 #[derive(Resource, Default)]
 pub struct ModelicaResponseBacklog {
     pending_source_root: Option<DeferredSourceRootResult>,
+    /// Results of steps whose interval is still running, in arrival order.
+    early_steps: Vec<ModelicaResult>,
 }
 
 fn source_root_result_is_stale(
@@ -729,7 +731,10 @@ pub fn spawn_modelica_requests(
         if model.is_stepping
             && (model.in_flight_step.is_some() || (!model.paused && model.is_compiled))
         {
-            coupling_held |= shared_clock_participant;
+            // The solver works while the interval's ticks run; only the tick that
+            // closes the interval waits for it.
+            model.refit_in_flight_step();
+            coupling_held |= shared_clock_participant && model.in_flight_step_is_due();
             shared_clock_models += usize::from(shared_clock_participant);
             live_models += 1;
             let lag_secs = (model.target_time - model.current_time).abs();
@@ -801,7 +806,7 @@ pub fn spawn_modelica_requests(
                 continue;
             }
         };
-        if model.master_clock.elapsed_ticks() < stop_tick {
+        if !awaits_results && model.master_clock.elapsed_ticks() < stop_tick {
             continue;
         }
         if !awaits_results
@@ -817,7 +822,7 @@ pub fn spawn_modelica_requests(
         {
             continue;
         }
-        let start_time = model.master_clock.seconds_at(model.communication_tick);
+        let start_time = model.next_step_start_secs();
         let stop_time = model.master_clock.seconds_at(stop_tick);
         let dt = stop_time - start_time;
 
@@ -869,7 +874,7 @@ pub fn spawn_modelica_requests(
                 submitted_at: web_time::Instant::now(),
             });
             model.is_stepping = true;
-            coupling_held |= shared_clock_participant;
+            coupling_held |= shared_clock_participant && model.in_flight_step_is_due();
         } else {
             model.paused = true;
             model.is_compiled = false;
@@ -1041,6 +1046,7 @@ pub fn handle_modelica_responses(
     let mut step_diagnostics = step_diagnostics;
     let mut transport_failure = None;
     let mut deferred_result = response_backlog.pending_source_root.take();
+    let mut held_steps = response_backlog.early_steps.len();
     loop {
         let (mut result, mut mirror_lease, mut mirror_update) = if let Some(deferred) =
             deferred_result.take()
@@ -1085,8 +1091,31 @@ pub fn handle_modelica_responses(
             }
             (deferred.result, deferred.lease, Some(deferred.update))
         } else {
-            let result = match channels.rx.try_recv() {
-                Ok(result) => result,
+            let received = if held_steps > 0 {
+                held_steps -= 1;
+                Ok(response_backlog.early_steps.remove(0))
+            } else {
+                channels.rx.try_recv()
+            };
+            let result = match received {
+                Ok(result) => {
+                    // A result of a running interval waits for the interval's end.
+                    if *result_admission == ModelResultAdmission::BeforeNextStep
+                        && result.step_id.is_some()
+                        && q_models.get(result.entity).is_ok_and(|(_, model, ..)| {
+                            result.session_id == model.session_id
+                                && model
+                                    .in_flight_step
+                                    .as_ref()
+                                    .is_some_and(|step| result.step_id == Some(step.step_id))
+                                && !model.in_flight_step_is_due()
+                        })
+                    {
+                        response_backlog.early_steps.push(result);
+                        continue;
+                    }
+                    result
+                }
                 Err(crossbeam_channel::TryRecvError::Empty) => break,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
                     if worker_failure
@@ -2421,9 +2450,12 @@ pub fn handle_modelica_responses(
                 .is_none_or(|participants| participants.requires_barrier(entity));
             *result_admission == ModelResultAdmission::BeforeNextStep
                 && shared_clock_participant
-                && (model.in_flight_step.is_some()
+                && ((model.in_flight_step.is_some() && model.in_flight_step_is_due())
                     || model.take_over.is_some()
-                    || (!model.paused && model.is_compiled && model.is_stepping))
+                    || (!model.paused
+                        && model.is_compiled
+                        && model.is_stepping
+                        && model.in_flight_step.is_none()))
         });
         if faults
             .as_deref()
@@ -2540,6 +2572,191 @@ mod compile_fault_tests {
             shown < SHOWN_MODEL_PERIOD_SECS + 2.0 * secs_per_tick,
             "{shown}"
         );
+    }
+
+    /// A world with one running model that exchanges every `period` ticks.
+    fn world_with_slow_model(
+        period: f64,
+    ) -> (
+        App,
+        Entity,
+        crossbeam_channel::Receiver<ModelicaCommand>,
+        crossbeam_channel::Sender<ModelicaResult>,
+    ) {
+        let mut app = App::new();
+        app.add_message::<ModelicaNotice>()
+            .add_message::<ModelicaSessionStarted>()
+            .add_message::<lunco_modelica_runtime::ModelicaTakeOverFinished>()
+            .init_resource::<lunco_core_runtime::SimulationBarrier>()
+            .init_resource::<lunco_core_runtime::SimTick>()
+            .init_resource::<CosimLag>()
+            .init_resource::<ModelicaResponseBacklog>()
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
+            .init_resource::<ModelResultAdmission>()
+            .add_systems(First, handle_modelica_responses)
+            .add_systems(FixedLast, spawn_modelica_requests);
+        let (results, received) = crossbeam_channel::unbounded();
+        let (commands, requests) = crossbeam_channel::unbounded();
+        app.insert_resource(ModelicaChannels {
+            preparation_rx: crossbeam_channel::never(),
+            tx: commands,
+            rx: received,
+        });
+        let secs_per_tick = app
+            .world()
+            .resource::<lunco_core_runtime::SimulationTimeline>()
+            .secs_per_tick();
+        let entity = app
+            .world_mut()
+            .spawn((
+                ModelicaModel {
+                    session_id: 1,
+                    next_step_id: 1,
+                    is_compiled: true,
+                    communication_period_secs: Some(period * secs_per_tick),
+                    ..Default::default()
+                },
+                ModelicaVariables::default(),
+            ))
+            .id();
+        (app, entity, requests, results)
+    }
+
+    fn run_tick(app: &mut App, tick: u64) -> bool {
+        app.world_mut()
+            .resource_mut::<lunco_core_runtime::SimTick>()
+            .0 = tick;
+        app.world_mut().run_schedule(FixedLast);
+        app.world()
+            .resource::<lunco_core_runtime::SimulationBarrier>()
+            .held
+    }
+
+    #[test]
+    fn a_slow_model_is_solved_while_its_interval_runs() {
+        let (mut app, entity, requests, results) = world_with_slow_model(4.0);
+        let time = |app: &App| {
+            app.world()
+                .get::<ModelicaModel>(entity)
+                .unwrap()
+                .current_time
+        };
+        assert!(!run_tick(&mut app, 1), "only the end of the interval waits");
+        let Ok(ModelicaCommand::Step {
+            step_id, stop_time, ..
+        }) = requests.try_recv()
+        else {
+            panic!("the step leaves with the interval's first tick");
+        };
+        // The solver is early: the state must not show it before the fourth tick.
+        results
+            .send(ModelicaResult {
+                entity,
+                session_id: 1,
+                step_id: Some(step_id),
+                new_time: stop_time,
+                ..Default::default()
+            })
+            .unwrap();
+        for tick in 2..=3 {
+            app.world_mut().run_schedule(First);
+            assert_eq!(time(&app), 0.0);
+            assert!(!run_tick(&mut app, tick));
+        }
+        app.world_mut().run_schedule(First);
+        assert!(run_tick(&mut app, 4), "the fourth tick closes the interval");
+        assert_eq!(time(&app), 0.0);
+        app.world_mut().run_schedule(First);
+        assert_eq!(time(&app), stop_time);
+        assert!(
+            !app.world()
+                .resource::<lunco_core_runtime::SimulationBarrier>()
+                .held
+        );
+        assert!(requests.try_recv().is_err(), "one step for each interval");
+
+        // A late solver: the end of the next interval waits for it.
+        for tick in 5..=7 {
+            assert!(!run_tick(&mut app, tick));
+        }
+        assert!(run_tick(&mut app, 8));
+        app.world_mut().run_schedule(First);
+        assert!(
+            app.world()
+                .resource::<lunco_core_runtime::SimulationBarrier>()
+                .held
+        );
+        let Ok(ModelicaCommand::Step { start_time, dt, .. }) = requests.try_recv() else {
+            panic!("the second interval has its own step");
+        };
+        assert_eq!(start_time, stop_time);
+        assert!((dt - stop_time).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_pause_inside_an_interval_lets_the_result_in() {
+        let (mut app, entity, requests, results) = world_with_slow_model(4.0);
+        run_tick(&mut app, 1);
+        let Ok(ModelicaCommand::Step {
+            step_id, stop_time, ..
+        }) = requests.try_recv()
+        else {
+            panic!("a step is under way");
+        };
+        app.world_mut()
+            .get_mut::<ModelicaModel>(entity)
+            .unwrap()
+            .paused = true;
+        results
+            .send(ModelicaResult {
+                entity,
+                session_id: 1,
+                step_id: Some(step_id),
+                new_time: stop_time,
+                ..Default::default()
+            })
+            .unwrap();
+        app.world_mut().run_schedule(First);
+        let model = app.world().get::<ModelicaModel>(entity).unwrap();
+        assert!(model.in_flight_step.is_none() && !model.is_stepping);
+    }
+
+    #[test]
+    fn a_rate_change_inside_an_interval_moves_its_end() {
+        let (mut app, entity, requests, results) = world_with_slow_model(4.0);
+        run_tick(&mut app, 1);
+        let Ok(ModelicaCommand::Step {
+            step_id, stop_time, ..
+        }) = requests.try_recv()
+        else {
+            panic!("a step is under way");
+        };
+        // Twice as many ticks a second: three ticks of time are six ticks now.
+        let hz = app
+            .world()
+            .resource::<lunco_core_runtime::SimulationTimeline>()
+            .hz();
+        app.world_mut()
+            .resource_mut::<lunco_core_runtime::SimulationTimeline>()
+            .change_rate(lunco_core_runtime::SimTick(1), hz * 2.0)
+            .unwrap();
+        for tick in 2..=6 {
+            assert!(!run_tick(&mut app, tick), "tick {tick}");
+        }
+        assert!(run_tick(&mut app, 7));
+        results
+            .send(ModelicaResult {
+                entity,
+                session_id: 1,
+                step_id: Some(step_id),
+                new_time: stop_time,
+                ..Default::default()
+            })
+            .unwrap();
+        app.world_mut().run_schedule(First);
+        let model = app.world().get::<ModelicaModel>(entity).unwrap();
+        assert_eq!(model.current_time, stop_time);
+        assert_eq!(model.communication_tick, 7);
     }
 
     #[test]
@@ -3021,6 +3238,16 @@ mod compile_fault_tests {
                     .expect("finite admitted observation"),
             ))
             .id();
+        // The model's clock has reached every interval end that this test uses.
+        let timeline = lunco_core_runtime::SimulationTimeline::default();
+        for tick in 1..=100 {
+            app.world_mut()
+                .get_mut::<ModelicaModel>(entity)
+                .unwrap()
+                .master_clock
+                .observe(lunco_core_runtime::SimTick(tick), true, &timeline)
+                .unwrap();
+        }
         let variable_key = app
             .world()
             .get::<ModelicaVariables>(entity)
