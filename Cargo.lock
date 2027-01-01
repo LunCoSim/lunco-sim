@@ -888,10 +888,10 @@ dependencies = [
 [[package]]
 name = "avian3d"
 version = "0.8.0"
-source = "git+https://github.com/LunCoSim/avian?rev=d061cf51584d11b5165d63a7fe66ee9f88670bd2#d061cf51584d11b5165d63a7fe66ee9f88670bd2"
+source = "git+https://github.com/LunCoSim/avian?rev=e35f6a689232ee858fd6ed22ed74cfbff530586d#e35f6a689232ee858fd6ed22ed74cfbff530586d"
 dependencies = [
  "approx 0.5.1",
- "avian_derive 0.2.3 (git+https://github.com/LunCoSim/avian?rev=d061cf51584d11b5165d63a7fe66ee9f88670bd2)",
+ "avian_derive 0.2.3 (git+https://github.com/LunCoSim/avian?rev=e35f6a689232ee858fd6ed22ed74cfbff530586d)",
  "bevy",
  "bevy_curve",
  "bevy_heavy",
@@ -928,7 +928,7 @@ dependencies = [
 [[package]]
 name = "avian_derive"
 version = "0.2.3"
-source = "git+https://github.com/LunCoSim/avian?rev=d061cf51584d11b5165d63a7fe66ee9f88670bd2#d061cf51584d11b5165d63a7fe66ee9f88670bd2"
+source = "git+https://github.com/LunCoSim/avian?rev=e35f6a689232ee858fd6ed22ed74cfbff530586d#e35f6a689232ee858fd6ed22ed74cfbff530586d"
 dependencies = [
  "proc-macro-error3",
  "proc-macro2",

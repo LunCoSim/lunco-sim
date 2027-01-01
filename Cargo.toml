@@ -1149,5 +1149,5 @@ bevy_flair_css_parser = { git = "https://github.com/LunCoSim/bevy_flair", rev = 
 # of panicking. A revolute joint's armature is a rotor on its free-axis row.
 # Mechanisms that share no body are solved on separate threads. Contacts of a sprung
 # mechanism are answered joint by joint.
-avian3d = { git = "https://github.com/LunCoSim/avian", rev = "d061cf51584d11b5165d63a7fe66ee9f88670bd2" }
+avian3d = { git = "https://github.com/LunCoSim/avian", rev = "e35f6a689232ee858fd6ed22ed74cfbff530586d" }
 transform-gizmo-bevy = { git = "https://github.com/LunCoSim/mitchty-transform-gizmo", rev = "6d87d6c28ed1ad3bd134c444e8367ce8cf8d7e41" }
