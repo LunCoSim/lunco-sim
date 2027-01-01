@@ -1236,7 +1236,12 @@ impl ModelicaCompiler {
             documents.push((document, content));
         }
         self.prepare_requested_source_roots(source_roots_admitted)?;
-        if source.is_empty() && self.session.class_lookup_query(&selected).is_none() {
+        if source.is_empty()
+            && self
+                .session
+                .class_declaration_uri_query(&selected)
+                .is_none()
+        {
             return Err(format!(
                 "library class `{selected}` is not loaded from its source root"
             ));
@@ -1302,7 +1307,11 @@ impl ModelicaCompiler {
                         .is_some_and(|suffix| suffix.starts_with('.'))
             })
             .max_by_key(|root| root.len());
-        root.is_some() && self.session.class_lookup_query(qualified).is_some()
+        root.is_some()
+            && self
+                .session
+                .class_declaration_uri_query(qualified)
+                .is_some()
     }
 
     /// Compile a source-library class that is already loaded into the session
@@ -2487,6 +2496,43 @@ end Controls;"
                 .session
                 .class_lookup_query("Shared.Component")
                 .is_some()
+        );
+    }
+
+    #[test]
+    fn a_library_class_with_the_same_short_name_leaves_a_root_model_owned() {
+        let mut compiler = ModelicaCompiler::new();
+        let source =
+            "model Probe parameter Real k = 1; output Real x; equation x = 2*k; end Probe;";
+        for (id, text) in [
+            (
+                "library",
+                "package Library model Probe output Real y; equation y = 3; end Probe; end Library;",
+            ),
+            ("twin:probe", source),
+        ] {
+            let report = compiler.load_source_root_in_memory(
+                id,
+                id,
+                vec![(format!("{id}.mo"), text.into())],
+            );
+            assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+        }
+        let compiled = compiler
+            .compile_str_multi_after_source_root_admission(
+                "Probe",
+                source,
+                "program.mo",
+                &[],
+                &[("k".into(), 4.0)],
+            )
+            .expect("the root's own model compiles");
+        assert!(compiler.seated_user_uris.is_empty());
+        assert!(
+            compiled.dae.inspect(|view| view
+                .variables()
+                .any(|(_, variable)| variable.scalar_names().any(|name| name == "x"))),
+            "the top-level model was selected, not the library's"
         );
     }
 
