@@ -749,8 +749,8 @@ pub(crate) fn inspector_rows(parts: &mut EditablePartsCache, rows: &mut Rows, ct
         rows.value("path", "USD path", path);
     }
     if let Some(id) = ctx
-        .resource::<lunco_api::registry::ApiEntityRegistry>()
-        .and_then(|registry| registry.api_id_for(entity))
+        .resource::<lunco_core::GlobalEntityIndex>()
+        .and_then(|registry| registry.id_of(entity))
     {
         rows.value("api", "API entity", id.get().to_string());
     }
@@ -2736,8 +2736,8 @@ fn swap_shader_on_entity(world: &mut World, target: InspectorAppearanceTarget, p
     match target {
         InspectorAppearanceTarget::Live(part) => {
             let Some(gid) = world
-                .resource::<lunco_api::registry::ApiEntityRegistry>()
-                .api_id_for(part)
+                .resource::<lunco_core::GlobalEntityIndex>()
+                .id_of(part)
             else {
                 report_inspector_error(world, "The selected surface has no live API identity");
                 return;

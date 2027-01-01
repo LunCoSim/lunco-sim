@@ -4589,12 +4589,9 @@ mod lifecycle_readiness_tests {
             world.insert_resource(ScriptEventInbox::default());
             world.insert_resource(lunco_core_runtime::SimTick(0));
             world.init_resource::<lunco_core_runtime::SimulationProgress>();
-            world.init_resource::<lunco_api::ApiEntityRegistry>();
+            world.init_resource::<lunco_core::GlobalEntityIndex>();
             let model_id = lunco_core::GlobalEntityId::from_raw(9);
             let model = world.spawn(model_id).id();
-            world
-                .resource_mut::<lunco_api::ApiEntityRegistry>()
-                .assign(model, model_id);
             let mut participants = lunco_core_runtime::SimulationBarrierParticipants::default();
             participants.replace_modelica_entities([model]);
             world.insert_resource(participants);

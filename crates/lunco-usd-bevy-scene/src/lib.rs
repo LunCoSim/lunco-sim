@@ -38,9 +38,7 @@ pub struct UsdScenePlugin;
 
 impl Plugin for UsdScenePlugin {
     fn build(&self, app: &mut App) {
-        if !app.is_plugin_added::<prim_index::UsdPrimIndexPlugin>() {
-            app.add_plugins(prim_index::UsdPrimIndexPlugin);
-        }
+        app.init_resource::<prim_index::UsdPrimIndex>();
         app.register_type::<UsdSceneProjectionFailed>();
         app.add_message::<visibility::VisibilityProjectionChanged>()
             .add_observer(visibility::queue_visibility_projection)
@@ -87,7 +85,11 @@ fn retire_billboard_view_text(
 /// that needs to associate an ECS entity with composed USD reads uses this
 /// component and the stage asset handle it carries.
 #[derive(Component, Reflect, Debug, Clone)]
-#[component(immutable)]
+#[component(
+    immutable,
+    on_insert = prim_index::index_prim,
+    on_discard = prim_index::unindex_prim
+)]
 #[reflect(Component, Clone, ReplaceOnWrite)]
 pub struct UsdPrimPath {
     /// Handle to the loaded composed USD stage asset.

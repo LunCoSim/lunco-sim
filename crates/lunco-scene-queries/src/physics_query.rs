@@ -14,12 +14,14 @@ use avian3d::prelude::{
 };
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
-use lunco_api::queries::{ApiQueryProvider, ApiQueryRegistry, SimulationQueryReadScope};
-use lunco_api::registry::ApiEntityRegistry;
+use lunco_api::queries::{
+    ApiQueryProvider, ApiQueryRegistry, SimulationQueryReadScope, parse_selected_names,
+};
 use lunco_api::{ApiQueryError, ApiQueryResult, api_param_u64};
 use lunco_api_core::{ApiErrorCode, ApiValue, api_value};
 use lunco_core::{
-    GlobalEntityId, PhysicsPoseAuthoritative, PhysicsStatePending, PhysicsStateReady,
+    GlobalEntityId, GlobalEntityIndex, PhysicsPoseAuthoritative, PhysicsStatePending,
+    PhysicsStateReady,
 };
 use lunco_physics::{
     PhysicsInitializationInvalid, PhysicsInitializationPaused, PhysicsInitializationPending,
@@ -36,11 +38,16 @@ type WheelContactQuery<'w, 's> = Query<
     bevy::ecs::query::Allow<bevy::ecs::entity_disabling::Disabled>,
 >;
 
-/// `QueryPhysicsState { id }` → generic live body/admission state.
+/// `QueryPhysicsState { id, fields? }` → generic live body/admission state, or
+/// only its entries named in `fields`.
 pub struct QueryPhysicsStateProvider {
     // Access metadata belongs to this World's provider registration. Values,
     // ownership and entity lifetimes are read from the live contact query.
     contacts: std::sync::Mutex<SystemState<WheelContactQuery<'static, 'static>>>,
+}
+
+fn count<F: bevy::ecs::query::QueryFilter>(world: &World) -> usize {
+    QueryState::<(), F>::try_new(world).map_or(0, |mut matching| matching.iter(world).count())
 }
 
 /// `PhysicsPerformance` — read-only solver timing and topology population.
@@ -100,68 +107,43 @@ impl ApiQueryProvider for PhysicsPerformanceProvider {
         };
         let snapshot_cost = snapshots.cost();
 
-        let mut bodies = 0usize;
-        let mut dynamic = 0usize;
-        let mut sleeping = 0usize;
-        let mut colliders = 0usize;
-        let mut joints = 0usize;
-        let mut native_joint_components = 0usize;
-        let mut sensors = 0usize;
-        let mut joint_links = 0usize;
-        let mut pending_joints = 0usize;
-        let mut detach_requests = 0usize;
-        let mut detach_sets = 0usize;
-        let mut detached_joint_paths = 0usize;
-        let mut entities = 0usize;
-        for entity in world.iter_entities() {
-            entities += 1;
-            if entity.contains::<RigidBody>() {
-                bodies += 1;
-                if entity.get::<RigidBody>() == Some(&RigidBody::Dynamic) {
-                    dynamic += 1;
-                }
-                if entity.contains::<Sleeping>() {
-                    sleeping += 1;
-                }
-            }
-            if entity.contains::<avian3d::prelude::Collider>() {
-                colliders += 1;
-                if entity.contains::<avian3d::prelude::Sensor>() {
-                    sensors += 1;
-                }
-            }
-            if entity.contains::<lunco_physics::PhysicsJointLink>() {
-                joint_links += 1;
-            }
-            // JointGraphPlugin also admits custom EntityConstraint types. Count
-            // every registered native identity separately from the built-in
-            // joint types below so graph parity checks include those constraints.
-            if entity.contains::<avian3d::dynamics::joints::joint_graph::JointComponentId>() {
-                native_joint_components += 1;
-            }
-            if entity.contains::<lunco_physics::PhysicsJointPending>() {
-                pending_joints += 1;
-            }
-            if entity.contains::<lunco_physics::PhysicsJointDetachRequested>() {
-                detach_requests += 1;
-            }
-            if let Some(detached) = entity.get::<lunco_physics::PhysicsJointDetachSet>() {
-                detach_sets += 1;
-                detached_joint_paths += detached.joint_paths.len();
-            }
-            // Avian exposes each constraint as its own component rather than
-            // a common `Joint` marker. Count every shipped constraint type so
-            // the result remains useful without coupling the API to one joint
-            // implementation.
-            if entity.contains::<avian3d::prelude::FixedJoint>()
-                || entity.contains::<avian3d::prelude::PrismaticJoint>()
-                || entity.contains::<avian3d::prelude::RevoluteJoint>()
-                || entity.contains::<avian3d::prelude::SphericalJoint>()
-                || entity.contains::<avian3d::prelude::DistanceJoint>()
-            {
-                joints += 1;
-            }
-        }
+        let bodies = count::<With<RigidBody>>(world);
+        let dynamic = QueryState::<&RigidBody>::try_new(world).map_or(0, |mut bodies| {
+            bodies.iter(world).filter(|body| body.is_dynamic()).count()
+        });
+        let sleeping = count::<(With<RigidBody>, With<Sleeping>)>(world);
+        let colliders = count::<With<avian3d::prelude::Collider>>(world);
+        let sensors = count::<(
+            With<avian3d::prelude::Collider>,
+            With<avian3d::prelude::Sensor>,
+        )>(world);
+        let joint_links = count::<With<lunco_physics::PhysicsJointLink>>(world);
+        // JointGraphPlugin also admits custom EntityConstraint types. Count
+        // every registered native identity separately from the built-in
+        // joint types below so graph parity checks include those constraints.
+        let native_joint_components =
+            count::<With<avian3d::dynamics::joints::joint_graph::JointComponentId>>(world);
+        let pending_joints = count::<With<lunco_physics::PhysicsJointPending>>(world);
+        let detach_requests = count::<With<lunco_physics::PhysicsJointDetachRequested>>(world);
+        let (detach_sets, detached_joint_paths) =
+            QueryState::<&lunco_physics::PhysicsJointDetachSet>::try_new(world).map_or(
+                (0, 0),
+                |mut sets| {
+                    sets.iter(world).fold((0, 0), |(sets, paths), set| {
+                        (sets + 1, paths + set.joint_paths.len())
+                    })
+                },
+            );
+        // Avian exposes each constraint as its own component rather than
+        // a common `Joint` marker. Count every shipped constraint type so
+        // the result remains useful without coupling the API to one joint
+        // implementation.
+        let joints = count::<With<avian3d::prelude::FixedJoint>>(world)
+            + count::<With<avian3d::prelude::PrismaticJoint>>(world)
+            + count::<With<avian3d::prelude::RevoluteJoint>>(world)
+            + count::<With<avian3d::prelude::SphericalJoint>>(world)
+            + count::<With<avian3d::prelude::DistanceJoint>>(world);
+        let entities = world.entities().count_spawned() as usize;
 
         // The native component count and graph count must agree after an
         // attach/detach transaction. A mismatch is the useful signal here:
@@ -289,7 +271,7 @@ impl ApiQueryProvider for QueryPhysicsStateProvider {
             ));
         };
         let Some(entity) = world
-            .get_resource::<ApiEntityRegistry>()
+            .get_resource::<GlobalEntityIndex>()
             .and_then(|r| r.resolve(&GlobalEntityId::from_raw(raw)))
         else {
             return Err(ApiQueryError::new(
@@ -309,6 +291,17 @@ impl ApiQueryProvider for QueryPhysicsStateProvider {
                 format!("Entity {raw} not found"),
             ));
         }
+        let fields = params
+            .get("fields")
+            .map(|_| parse_selected_names(params, "fields", self.name()))
+            .transpose()?;
+        // The rows of colliders and wheels are most of the answer, and are
+        // built only for a caller that reads them.
+        let wanted = |names: &[&str]| {
+            fields
+                .as_ref()
+                .is_none_or(|fields| fields.iter().any(|field| names.contains(&field.as_str())))
+        };
         let body = world.get::<RigidBody>(entity);
         let linear = world.get::<LinearVelocity>(entity);
         let angular = world.get::<AngularVelocity>(entity);
@@ -328,7 +321,17 @@ impl ApiQueryProvider for QueryPhysicsStateProvider {
         let disabled = world
             .get::<avian3d::prelude::RigidBodyDisabled>(entity)
             .is_some();
-        let colliders = lunco_physics::collider_entities(world, entity).collect::<Vec<_>>();
+        let colliders = if wanted(&[
+            "collider_present",
+            "collider_source_paths",
+            "collider_local_bounds",
+            "colliders",
+            "collider_disabled",
+        ]) {
+            lunco_physics::collider_entities(world, entity).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         let collider = !colliders.is_empty();
         let collider_source_paths = colliders
             .iter()
@@ -463,7 +466,7 @@ impl ApiQueryProvider for QueryPhysicsStateProvider {
         // this generic query remains independent of a particular mobility
         // implementation. The result is sorted by USD wheel path to make
         // Rhai/headless evidence deterministic across ECS archetype order.
-        let registry = world.get_resource::<ApiEntityRegistry>();
+        let registry = world.get_resource::<GlobalEntityIndex>();
         let mut contacts = self.contacts.try_lock().map_err(|error| {
             ApiQueryError::new(
                 ApiErrorCode::InternalError,
@@ -482,21 +485,23 @@ impl ApiQueryProvider for QueryPhysicsStateProvider {
                 format!("QueryPhysicsState: wheel-contact query is unavailable ({error})"),
             )
         })?;
-        let mut wheel_contacts = contact_query
-            .iter()
+        let mut wheel_contacts = wanted(&["wheel_contacts"])
+            .then(|| contact_query.iter())
+            .into_iter()
+            .flatten()
             .filter_map(|(wheel_entity, contact)| {
                 if contact.owner != entity {
                     return None;
                 }
                 let wheel_id = registry
-                    .and_then(|registry| registry.api_id_for(wheel_entity))
+                    .and_then(|registry| registry.id_of(wheel_entity))
                     .map(|id| id.get());
                 let wheel_path = world
                     .get::<UsdPrimPath>(wheel_entity)
                     .map(|path| path.path.as_str().to_owned());
                 let hit_id = contact.hit_entity.and_then(|hit| {
                     registry
-                        .and_then(|registry| registry.api_id_for(hit))
+                        .and_then(|registry| registry.id_of(hit))
                         .map(|id| id.get())
                 });
                 let hit_path = contact.hit_entity.and_then(|hit| {
@@ -512,7 +517,7 @@ impl ApiQueryProvider for QueryPhysicsStateProvider {
                             .iter()
                             .map(|excluded| {
                                 let api_id = registry
-                                    .and_then(|registry| registry.api_id_for(*excluded))
+                                    .and_then(|registry| registry.id_of(*excluded))
                                     .map(|id| id.get());
                                 let usd_prim_path = world
                                     .get::<UsdPrimPath>(*excluded)
@@ -580,7 +585,7 @@ impl ApiQueryProvider for QueryPhysicsStateProvider {
                         .unwrap_or(""),
                 )
         });
-        Ok(Some(api_value!({
+        let state = api_value!({
             "api_id": raw,
             "usd_prim_path": prim_path.map(|path| path.path.as_str()),
             "body_mode": body_mode,
@@ -655,8 +660,27 @@ impl ApiQueryProvider for QueryPhysicsStateProvider {
             "support_sample_tick": support_state.map(|state| state.sample_tick),
             "support_contacts": support_contacts,
             "wheel_contacts": wheel_contacts,
-        })))
+        });
+        match fields {
+            None => Ok(Some(state)),
+            Some(fields) => select_fields(state, &fields).map(Some),
+        }
     }
+}
+
+/// Keep the named entries of `state`, and refuse a name it does not have.
+fn select_fields(state: ApiValue, fields: &[String]) -> Result<ApiValue, ApiQueryError> {
+    if let Some(unknown) = fields.iter().find(|field| state.get(field).is_none()) {
+        return Err(ApiQueryError::new(
+            ApiErrorCode::DeserializationError,
+            format!("QueryPhysicsState: `fields` names no field `{unknown}`"),
+        ));
+    }
+    let ApiValue::Map(mut entries) = state else {
+        return Ok(state);
+    };
+    entries.retain(|(name, _)| fields.contains(name));
+    Ok(ApiValue::Map(entries))
 }
 
 /// Register the provider beside `QueryEntity` and `QueryUsdPrim`.

@@ -96,8 +96,6 @@ use bevy::prelude::*;
 use lunco_settings::AppSettingsExt;
 #[cfg(feature = "ui")]
 use lunco_workbench_core::WorkbenchPanelAppExt;
-#[cfg(feature = "ui")]
-use std::collections::HashMap;
 
 /// Default sample capacity per scalar signal. ~20k samples covers
 /// roughly 5–6 minutes of 60 Hz stepping or ~3 hours at 2 Hz — long
@@ -178,7 +176,8 @@ impl Plugin for LuncoVizPlugin {
         .add_systems(Update, reconcile_persisted_plot_bindings);
         {
             use lunco_core::ComponentChangesAppExt;
-            app.track_component_changes::<lunco_core::GlobalEntityId>()
+            app.init_resource::<lunco_core::GlobalEntityIndex>()
+                .track_component_changes::<lunco_core::GlobalEntityId>()
                 .track_component_changes::<ChildOf>()
                 .track_component_changes::<lunco_usd_bevy_scene::UsdPrimPath>();
         }
@@ -205,23 +204,16 @@ impl Plugin for LuncoVizPlugin {
 /// deliberately left unresolved: the line plot renders an explicit waiting
 /// state until the scene publishes the matching identity. Bevy change
 /// detection wakes this system for registry edits and identity publication;
-/// an unchanged scene never rebuilds the lookup maps.
+/// an unchanged scene does no work.
 #[cfg(feature = "ui")]
 fn reconcile_persisted_plot_bindings(
     mut registry: ParamSet<(Res<VisualizationRegistry>, ResMut<VisualizationRegistry>)>,
     ids: Res<lunco_core::ComponentChanges<lunco_core::GlobalEntityId>>,
-    all_ids: Query<(Entity, &lunco_core::GlobalEntityId)>,
+    identities: Res<lunco_core::GlobalEntityIndex>,
 ) {
     let registry_changed = registry.p0().is_changed();
     if !registry_changed && !ids.is_changed() {
         return;
-    }
-
-    let mut gid_of = HashMap::new();
-    let mut entity_of = HashMap::new();
-    for (entity, gid) in &all_ids {
-        gid_of.insert(entity, *gid);
-        entity_of.insert(*gid, entity);
     }
 
     // `ParamSet` permits the gate to inspect the registry without making the
@@ -229,10 +221,10 @@ fn reconcile_persisted_plot_bindings(
     let mut plots = registry.p1();
     for config in plots.values_mut() {
         for binding in &mut config.inputs {
-            reconcile_persisted_binding(binding, &gid_of, &entity_of);
+            reconcile_persisted_binding(binding, &identities);
         }
         if config.kind == LINE_PLOT_KIND {
-            kinds::line_plot::reconcile_persisted_x_source(config, &gid_of, &entity_of);
+            kinds::line_plot::reconcile_persisted_x_source(config, &identities);
         }
     }
 }
@@ -240,22 +232,23 @@ fn reconcile_persisted_plot_bindings(
 #[cfg(feature = "ui")]
 fn reconcile_persisted_binding(
     binding: &mut SignalBinding,
-    gid_of: &HashMap<Entity, lunco_core::GlobalEntityId>,
-    entity_of: &HashMap<lunco_core::GlobalEntityId, Entity>,
+    identities: &lunco_core::GlobalEntityIndex,
 ) -> bool {
     let mut changed = false;
     if binding.persisted_source.is_none() {
         // A live binding captures its stable owner identity while the entity is
         // present. A stale binding without that identity stays unresolved; its
         // mnemonic is not sufficient to choose another entity.
-        let persisted = binding.source.to_persisted(|e| gid_of.get(&e).copied());
+        let persisted = binding
+            .source
+            .to_persisted(|entity| identities.id_of(entity));
         if persisted.is_some() {
             binding.persisted_source = persisted;
             changed = true;
         }
     }
     if let Some(persisted) = &binding.persisted_source {
-        if let Some(source) = persisted.resolve(|gid| entity_of.get(&gid).copied()) {
+        if let Some(source) = persisted.resolve(|gid| identities.resolve(&gid)) {
             if binding.source != source {
                 binding.source = source;
                 changed = true;
@@ -269,35 +262,32 @@ fn reconcile_persisted_binding(
 mod tests {
     use super::*;
 
+    fn identified(world: &mut World) -> Entity {
+        world.spawn(lunco_core::GlobalEntityId::from_raw(42)).id()
+    }
+
     #[test]
     fn stable_binding_retargets_a_reloaded_entity() {
-        let old = Entity::from_raw_u32(7).unwrap();
-        let replacement = Entity::from_raw_u32(9).unwrap();
-        let gid = lunco_core::GlobalEntityId::from_raw(42);
+        let mut world = World::new();
+        world.init_resource::<lunco_core::GlobalEntityIndex>();
+        let old = identified(&mut world);
         let mut binding = SignalBinding::live(SignalRef::new(old, "power.soc"), "y");
-        let mut old_ids = HashMap::new();
-        old_ids.insert(old, gid);
-        let mut entities = HashMap::new();
-        entities.insert(gid, replacement);
-        assert!(reconcile_persisted_binding(
-            &mut binding,
-            &old_ids,
-            &entities,
-        ));
+        assert!(reconcile_persisted_binding(&mut binding, world.resource()));
+
+        world.despawn(old);
+        let replacement = identified(&mut world);
+        assert!(reconcile_persisted_binding(&mut binding, world.resource()));
         assert_eq!(binding.source, SignalRef::new(replacement, "power.soc"));
     }
 
     #[test]
     fn unpersisted_binding_stays_unresolved_after_reload() {
-        let stale = Entity::from_raw_u32(7).unwrap();
-        let replacement = Entity::from_raw_u32(9).unwrap();
-        let gid = lunco_core::GlobalEntityId::from_raw(42);
+        let mut world = World::new();
+        world.init_resource::<lunco_core::GlobalEntityIndex>();
+        let stale = world.spawn_empty().id();
+        identified(&mut world);
         let mut binding = SignalBinding::live(SignalRef::new(stale, "power.soc"), "y");
-        let mut ids = HashMap::new();
-        ids.insert(replacement, gid);
-        let mut entities = HashMap::new();
-        entities.insert(gid, replacement);
-        assert!(!reconcile_persisted_binding(&mut binding, &ids, &entities));
+        assert!(!reconcile_persisted_binding(&mut binding, world.resource()));
         assert_eq!(binding.source, SignalRef::new(stale, "power.soc"));
         assert!(binding.persisted_source.is_none());
     }

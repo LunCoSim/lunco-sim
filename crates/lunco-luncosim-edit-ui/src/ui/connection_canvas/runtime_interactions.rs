@@ -83,7 +83,7 @@ pub(super) struct RuntimeInteractions {
 pub(super) fn refresh(
     state: &mut UsdCanvasSessionState,
     owner: Option<&lunco_core_runtime::SimulationBarrierParticipants>,
-    paths: &Query<(Entity, &UsdPrimPath)>,
+    paths: &Query<&UsdPrimPath>,
     parents: &Query<&ChildOf>,
     paths_changed: bool,
 ) {
@@ -108,7 +108,7 @@ pub(super) fn refresh(
         return;
     };
     let path_for = |entity| {
-        paths.get(entity).ok().and_then(|(_, path)| {
+        paths.get(entity).ok().and_then(|path| {
             (path.stage_handle.id() == stage
                 && lunco_usd_bevy_scene::is_preview_entity(entity, root, parents))
             .then_some(path.path.as_str())

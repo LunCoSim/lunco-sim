@@ -46,7 +46,7 @@ use lunco_time::{
     Clocks, ControlAnimation, Playback, ResolvedDomains, TimeBinding, TimeDomain,
     apply_control_animation, spawn_derived_domain, spawn_driven_domain,
 };
-use lunco_usd_bevy_scene::UsdPrimPath;
+use lunco_usd_bevy_scene::{UsdPrimPath, prim_index::UsdPrimIndex};
 use lunco_usd_bevy_stage::{UsdRead, UsdStageAsset, canonical::CanonicalStages};
 use lunco_usd_geometry::curve::{CurveBasis, eval_curve, eval_curve_tangent};
 use openusd::sdf::Path as SdfPath;
@@ -249,14 +249,10 @@ fn path_u(t: f64, start: f64, end: f64) -> Option<f32> {
 /// a data-side twin with the same path is also present.
 fn live_target(
     target_path: &str,
-    q_targets: &Query<'_, '_, (Entity, &UsdPrimPath), (With<Transform>, With<CellCoord>)>,
+    index: &UsdPrimIndex,
+    q_targets: &Query<(), (With<Transform>, With<CellCoord>)>,
 ) -> Option<Entity> {
-    let mut matches = q_targets
-        .iter()
-        .filter(|(_, prim)| prim.path.as_str() == target_path)
-        .map(|(entity, _)| entity);
-    let entity = matches.next()?;
-    matches.next().is_none().then_some(entity)
+    index.only_at_path(target_path, |entity| q_targets.contains(*entity))
 }
 
 /// The frozen link between a camera path's clock and the clock it really hangs on.
@@ -455,11 +451,8 @@ pub(super) fn resolve_camera_paths(
             Without<NotACameraPath>,
         ),
     >,
-    q_prims: Query<(
-        Entity,
-        &UsdPrimPath,
-        Option<&lunco_camera_core::CameraPoseMode>,
-    )>,
+    index: Res<UsdPrimIndex>,
+    q_poses: Query<&lunco_camera_core::CameraPoseMode>,
     q_parents: Query<&ChildOf>,
     q_grids: Query<&Grid>,
     q_spatial: Query<(Option<&CellCoord>, &Transform)>,
@@ -504,10 +497,15 @@ pub(super) fn resolve_camera_paths(
         scan.initialized = true;
     } else {
         if stage_generation_changed {
-            for (entity, prim, _) in &q_candidates {
-                if scan.changed_stages.contains(&prim.stage_handle.id()) {
-                    scan.queue(entity);
-                }
+            let changed: Vec<Entity> = scan
+                .changed_stages
+                .iter()
+                .flat_map(|stage| index.stage_prims(*stage))
+                .map(|(_, entity)| entity)
+                .filter(|entity| q_candidates.contains(*entity))
+                .collect();
+            for entity in changed {
+                scan.queue(entity);
             }
         }
         for entity in &q_pending {
@@ -550,15 +548,12 @@ pub(super) fn resolve_camera_paths(
             continue; // a plain curve, not a camera path
         };
         // The camera prim may not have spawned yet — retry next frame.
-        let Some((camera, _)) = q_prims
-            .iter()
-            .find(|(_, p, pose)| {
-                p.path.as_str() == cam_path.as_str()
-                    && !pose
-                        .is_some_and(|pose| *pose == lunco_camera_core::CameraPoseMode::Explicit)
+        let camera = index.at_path(cam_path.as_str()).find(|camera| {
+            q_poses.get(*camera).map_or(true, |pose| {
+                *pose != lunco_camera_core::CameraPoseMode::Explicit
             })
-            .map(|(camera, path, _)| (camera, path))
-        else {
+        });
+        let Some(camera) = camera else {
             commands.entity(entity).try_insert(CameraPathPending);
             continue;
         };
@@ -1057,7 +1052,8 @@ pub fn drive_camera_paths(
     q_parents: Query<&ChildOf>,
     q_grids: Query<&Grid>,
     q_spatial: Query<(Option<&CellCoord>, &Transform)>,
-    q_targets: Query<(Entity, &UsdPrimPath), (With<Transform>, With<CellCoord>)>,
+    index: Res<UsdPrimIndex>,
+    q_targets: Query<(), (With<Transform>, With<CellCoord>)>,
     mut q_cams: Query<&mut CameraPathDriven>,
     simulation_faults: Option<Res<lunco_core::RuntimeFaults>>,
     faults: Option<ResMut<lunco_core::PresentationFaults>>,
@@ -1163,7 +1159,7 @@ pub fn drive_camera_paths(
         };
         let look_dir = match &aim_mode {
             AimMode::Target(target_path) => {
-                let Some(entity) = live_target(target_path, &q_targets) else {
+                let Some(entity) = live_target(target_path, &index, &q_targets) else {
                     warn_once!(
                         "[camera-path] {curve_entity:?}: aim target {target_path} has no live spatial entity; sample withheld"
                     );
@@ -1251,7 +1247,7 @@ pub fn drive_camera_paths(
                     let direction_for = |mode: AimMode| -> Option<Vec3> {
                         match mode {
                             AimMode::Target(target_path) => {
-                                let entity = live_target(&target_path, &q_targets)?;
+                                let entity = live_target(&target_path, &index, &q_targets)?;
                                 let (target, _) = lunco_spatial::coords::pose_in_grid(
                                     entity,
                                     target_grid,

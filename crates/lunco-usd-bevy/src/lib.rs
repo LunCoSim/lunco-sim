@@ -3939,8 +3939,8 @@ fn refresh_standard_surface_material_intents(
     canonical: NonSend<CanonicalStages>,
     asset_server: Res<AssetServer>,
     twin_roots: Option<Res<lunco_assets_core::TwinRoots>>,
+    index: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
     prims: Query<(
-        Entity,
         &UsdPrimPath,
         Option<&UsdVisualMeshTarget>,
         Option<&UsdSurfaceDependencies>,
@@ -4035,7 +4035,20 @@ fn refresh_standard_surface_material_intents(
     // A producer value edit refreshes only actual bound consumers, including
     // texture nodes outside the material's namespace. The dependency set is
     // recorded by the same reader that resolved the material.
-    for (entity, prim_path, visual_target, dependencies, was_failed) in &prims {
+    let edited_stages: std::collections::BTreeSet<_> = edited_prims
+        .keys()
+        .chain(edited_producers.keys())
+        .chain(changed_bindings.keys())
+        .chain(resynced.keys())
+        .copied()
+        .collect();
+    let members = edited_stages
+        .iter()
+        .flat_map(|stage| index.stage_prims(*stage));
+    for (_, entity) in members {
+        let Ok((prim_path, visual_target, dependencies, was_failed)) = prims.get(entity) else {
+            continue;
+        };
         let stage_id = prim_path.stage_handle.id();
         let Some(stage_asset) = stages.get(stage_id) else {
             continue;

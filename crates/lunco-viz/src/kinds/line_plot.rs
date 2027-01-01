@@ -8,14 +8,13 @@
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 use crate::registry::VisualizationRegistry;
 use crate::signal::{PersistedSignalRef, SignalRef, SignalType};
 use crate::view::ViewKind;
 use crate::viz::{RoleSpec, Visualization, VisualizationConfig, VizKindId};
 use lunco_command_contracts::{Ack, OpId};
-use lunco_core::{Command, GlobalEntityId, on_command, register_commands};
+use lunco_core::{Command, on_command, register_commands};
 
 /// One unit a plot can present its values in. A stored value `v` is drawn as
 /// `v * scale + offset`, so `symbol` names the unit of the drawn axis. The
@@ -180,8 +179,7 @@ impl LinePlotStyle {
 /// content entity returns; it is never rebound by mnemonic alone.
 pub(crate) fn reconcile_persisted_x_source(
     config: &mut VisualizationConfig,
-    gid_of: &HashMap<Entity, GlobalEntityId>,
-    entity_of: &HashMap<GlobalEntityId, Entity>,
+    identities: &lunco_core::GlobalEntityIndex,
 ) {
     let mut style = LinePlotStyle::load(config);
     let Some(x) = style.x_signal.clone() else {
@@ -189,14 +187,14 @@ pub(crate) fn reconcile_persisted_x_source(
     };
     let mut changed = false;
     if style.x_persisted_signal.is_none() {
-        let persisted = x.to_persisted(|entity| gid_of.get(&entity).copied());
+        let persisted = x.to_persisted(|entity| identities.id_of(entity));
         if persisted.is_some() {
             style.x_persisted_signal = persisted;
             changed = true;
         }
     }
     if let Some(persisted) = &style.x_persisted_signal {
-        if let Some(source) = persisted.resolve(|gid| entity_of.get(&gid).copied()) {
+        if let Some(source) = persisted.resolve(|gid| identities.resolve(&gid)) {
             if style.x_signal.as_ref() != Some(&source) {
                 style.x_signal = Some(source);
                 changed = true;

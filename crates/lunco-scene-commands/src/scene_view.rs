@@ -77,10 +77,7 @@ pub struct SceneViewPlugin;
 
 impl Plugin for SceneViewPlugin {
     fn build(&self, app: &mut App) {
-        lunco_api::add_plugin_once::<lunco_api::registry::ApiEntityRegistryPlugin>(
-            app,
-            lunco_api::registry::ApiEntityRegistryPlugin,
-        );
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         install(app);
     }
 }
@@ -596,9 +593,7 @@ mod billboard_occlusion_tests {
         assert!(validate_billboard_occlusion(&world, target, &on).is_ok());
         assert!(validate_billboard_occlusion(&world, target, &SceneViewValue::Clear).is_ok());
         assert!(validate_billboard_occlusion(&world, plain, &on).is_err());
-        let text = SceneViewValue::Text {
-            value: "no".into(),
-        };
+        let text = SceneViewValue::Text { value: "no".into() };
         assert!(validate_billboard_occlusion(&world, target, &text).is_err());
     }
 

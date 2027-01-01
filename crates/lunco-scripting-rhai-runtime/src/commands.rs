@@ -2452,15 +2452,14 @@ mod tests {
 
     #[test]
     fn run_timeline_reflection_accepts_typed_steps_map() {
-        use bevy::prelude::{App, AppTypeRegistry};
+        use bevy::prelude::{App, AppTypeRegistry, FromWorld};
         use lunco_api_core::ApiValue;
 
         let mut app = App::new();
         super::__register_on_run_timeline(&mut app);
-        let target = app.world_mut().spawn_empty().id();
         let identity = lunco_core::GlobalEntityId::from_raw(42);
-        let mut entities = lunco_api::ApiEntityRegistry::default();
-        entities.assign(target, identity);
+        app.world_mut().spawn(identity);
+        let entities = lunco_core::GlobalEntityIndex::from_world(app.world_mut());
         let registry = app.world().resource::<AppTypeRegistry>().read();
         let registration = registry
             .get_with_short_type_path("RunTimeline")
@@ -2488,7 +2487,7 @@ mod tests {
 
     #[test]
     fn run_scenario_asset_reflection_accepts_omitted_host() {
-        use bevy::prelude::{App, AppTypeRegistry};
+        use bevy::prelude::{App, AppTypeRegistry, FromWorld};
         use lunco_api_core::api_value;
 
         let mut app = App::new();
@@ -2508,7 +2507,7 @@ mod tests {
             &params,
             registration,
             &registry,
-            &lunco_api::ApiEntityRegistry::default(),
+            &lunco_core::GlobalEntityIndex::from_world(&mut bevy::prelude::World::new()),
         )
         .expect("scenario launch may omit its default WorldRoot host");
     }

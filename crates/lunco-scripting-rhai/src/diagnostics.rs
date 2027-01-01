@@ -8,10 +8,10 @@
 
 use bevy::prelude::*;
 use lunco_api::queries::{ApiQueryProvider, ApiQueryRegistry};
-use lunco_api::registry::ApiEntityRegistry;
 use lunco_api::{ApiQueryError, ApiQueryResult, api_param_u64};
 use lunco_api_core::{ApiErrorCode, ApiValue, api_value};
 use lunco_core::GlobalEntityId;
+use lunco_core::GlobalEntityIndex;
 use lunco_doc::{DocDiagnostics, Document, DocumentId, document_status};
 use lunco_doc_bevy::DocumentDiagnostics;
 
@@ -45,7 +45,7 @@ impl ApiQueryProvider for ScriptStatusProvider {
         };
 
         let Some(entity) = world
-            .get_resource::<ApiEntityRegistry>()
+            .get_resource::<GlobalEntityIndex>()
             .and_then(|r| r.resolve(&GlobalEntityId::from_raw(gid)))
         else {
             return Err(ApiQueryError::new(
@@ -185,7 +185,7 @@ impl ApiQueryProvider for ScriptInspectProvider {
         };
 
         let Some(entity) = world
-            .get_resource::<ApiEntityRegistry>()
+            .get_resource::<GlobalEntityIndex>()
             .and_then(|r| r.resolve(&GlobalEntityId::from_raw(gid)))
         else {
             return Err(ApiQueryError::new(

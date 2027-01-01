@@ -5,7 +5,7 @@
 //! command, or authority mechanism depend on the USD runtime packages.
 
 use bevy::prelude::{Entity, World};
-use lunco_api::registry::ApiEntityRegistry;
+use lunco_core::GlobalEntityIndex;
 use lunco_scripting_bridge_core::{resolve_entity, with_world};
 use lunco_usd_bevy_scene::prim_index::{MountedUsdScope, UsdPrimIndex};
 
@@ -73,7 +73,7 @@ pub fn mounted_host_location(world: &World, gid: u64) -> Result<(String, String)
 
 /// Runtime identity must be unique, regardless of registry insertion order.
 fn unique_registered_id(
-    registry: &ApiEntityRegistry,
+    registry: &GlobalEntityIndex,
     candidates: impl Iterator<Item = Entity>,
 ) -> Option<i64> {
     let mut candidates = candidates;
@@ -84,7 +84,7 @@ fn unique_registered_id(
         );
         return None;
     }
-    registry.api_id_for(target).map(|id| id.get() as i64)
+    registry.id_of(target).map(|id| id.get() as i64)
 }
 
 /// `find_path(path)` — unique live entity gid with the exact composed USD prim path,
@@ -92,7 +92,7 @@ fn unique_registered_id(
 /// from `find`, whose name lookup is only a display convenience.
 pub fn find_path(path: &str) -> i64 {
     with_world(|world| {
-        let registry = world.get_resource::<ApiEntityRegistry>()?;
+        let registry = world.get_resource::<GlobalEntityIndex>()?;
         let index = world.get_resource::<UsdPrimIndex>()?;
         unique_registered_id(
             registry,
@@ -112,7 +112,7 @@ pub fn find_path_in_stage(source_gid: u64, path: &str) -> i64 {
     with_world(|world| {
         let source = resolve_entity(world, source_gid)?;
         let scope = MountedUsdScope::from_source(world, source).ok()?;
-        let api_entities = world.get_resource::<ApiEntityRegistry>()?;
+        let api_entities = world.get_resource::<GlobalEntityIndex>()?;
         let index = world.get_resource::<UsdPrimIndex>()?;
         let entity = match index.unique_live_prim(world, scope.stage(), Some(scope.root()), path) {
             Ok(entity) => entity?,
@@ -121,7 +121,7 @@ pub fn find_path_in_stage(source_gid: u64, path: &str) -> i64 {
                 return None;
             }
         };
-        api_entities.api_id_for(entity).map(|id| id.get() as i64)
+        api_entities.id_of(entity).map(|id| id.get() as i64)
     })
     .flatten()
     .unwrap_or(-1)
@@ -136,7 +136,7 @@ pub fn find_path_in_document(doc_id: u64, path: &str) -> i64 {
         let doc = lunco_doc::DocumentId::new(doc_id);
         let backed = world.get_resource::<lunco_usd_bevy_twin::DocBackedTwinScenes>()?;
         let stage = lunco_usd_bevy_twin::stage_asset_for_document(backed, doc)?;
-        let entities = world.get_resource::<ApiEntityRegistry>()?;
+        let entities = world.get_resource::<GlobalEntityIndex>()?;
         let index = world.get_resource::<UsdPrimIndex>()?;
         let entity = match index.unique_live_prim(world, stage, None, path) {
             Ok(entity) => entity?,
@@ -145,7 +145,7 @@ pub fn find_path_in_document(doc_id: u64, path: &str) -> i64 {
                 return None;
             }
         };
-        entities.api_id_for(entity).map(|id| id.get() as i64)
+        entities.id_of(entity).map(|id| id.get() as i64)
     })
     .flatten()
     .unwrap_or(-1)

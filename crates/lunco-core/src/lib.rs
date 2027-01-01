@@ -21,6 +21,7 @@ pub mod commands;
 pub mod component_changes;
 pub mod cycles;
 pub mod derived;
+pub mod entity_index;
 pub mod faults;
 /// M1 — deterministic identity from `Provenance`. The only place network
 /// ids are *derived*; the session identity-admission system is the only place they
@@ -61,6 +62,7 @@ pub use cycles::{
     RuntimeExecutionContextError, RuntimePhase, RuntimeProducerStamp, RuntimeRoute, RuntimeScope,
 };
 pub use derived::RebuildOnChange;
+pub use entity_index::{GlobalEntityIndex, SharedEntityId};
 pub use events::{CommandOccurred, RuntimeError, SubsystemStateChanged, trigger_runtime_error};
 pub use faults::{
     DiagnosticSeverity, PresentationFaults, RuntimeDiagnostic, RuntimeDiagnostics, RuntimeFault,
@@ -147,7 +149,11 @@ use bevy::prelude::*;
     serde::Serialize,
     serde::Deserialize,
 )]
-#[component(immutable)]
+#[component(
+    immutable,
+    on_insert = entity_index::index_id,
+    on_discard = entity_index::unindex_id
+)]
 #[reflect(Component)]
 pub struct GlobalEntityId(u64);
 

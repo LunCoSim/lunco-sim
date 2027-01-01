@@ -61,7 +61,7 @@ pub struct SetSceneViewObject {
 
 fn resolve(world: &World, id: u64) -> Result<Entity, String> {
     world
-        .get_resource::<lunco_api::registry::ApiEntityRegistry>()
+        .get_resource::<lunco_core::GlobalEntityIndex>()
         .and_then(|registry| registry.resolve(&lunco_core::GlobalEntityId::from_raw(id)))
         .ok_or_else(|| format!("Scene entity {id} is not live"))
 }

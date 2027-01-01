@@ -428,18 +428,17 @@ fn resolve_model_input_target(
         if target_gid.get() == 0 {
             return Err(SetModelInputError::InvalidTargetIdentity);
         }
-        let mut matches = world
-            .iter_entities()
-            .filter(|entity| entity.get::<GlobalEntityId>() == Some(&target_gid))
-            .map(|entity| entity.id());
-        let entity = matches.next().ok_or(SetModelInputError::TargetNotFound {
-            target: target_gid.get(),
-        })?;
-        if matches.next().is_some() {
-            return Err(SetModelInputError::AmbiguousTargetIdentity {
+        let entity = world
+            .resource::<lunco_core::GlobalEntityIndex>()
+            .resolve_unique(&target_gid)
+            .map_err(
+                |lunco_core::SharedEntityId| SetModelInputError::AmbiguousTargetIdentity {
+                    target: target_gid.get(),
+                },
+            )?
+            .ok_or(SetModelInputError::TargetNotFound {
                 target: target_gid.get(),
-            });
-        }
+            })?;
         let Some(model) = world.get::<ModelicaModel>(entity) else {
             return Err(SetModelInputError::TargetMissingModel {
                 target: target_gid.get(),

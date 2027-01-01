@@ -42,7 +42,6 @@ pub mod diagnostics;
 pub mod discovery;
 pub mod executor;
 pub mod queries;
-pub mod registry;
 pub mod route;
 pub mod session;
 pub mod subscription;
@@ -51,7 +50,6 @@ pub mod subscription;
 pub use discovery::*;
 pub use executor::*;
 pub use queries::*;
-pub use registry::*;
 pub use route::{
     CommandRoute, CommandRouteSet, QueryAnswer, QueryAnswers, QueryCaller, command_owner,
     command_route, install_command_route, publish_window_served, query_routed, request_query,
@@ -70,8 +68,8 @@ pub fn add_plugin_once<P: Plugin>(app: &mut App, plugin: P) {
 }
 
 /// Ensure the **transport-free command core** — the reflect-based command
-/// dispatcher ([`ApiExecutorPlugin`]) and entity-id registry
-/// ([`ApiEntityRegistryPlugin`]) — is present, without pulling any transport
+/// dispatcher ([`ApiExecutorPlugin`]) and entity-id index
+/// ([`lunco_core::GlobalEntityIndex`]) — is present, without pulling any transport
 /// (no HTTP server, no `LunCoApiPlugin`). This is the seam that lets the
 /// scripting substrate run `cmd()` **independently of the API**: an app can add
 /// `LunCoScriptingRhaiRuntimePlugin` alone and scripts still dispatch every
@@ -79,5 +77,5 @@ pub fn add_plugin_once<P: Plugin>(app: &mut App, plugin: P) {
 /// Idempotent — safe to call from both plugins.
 pub fn ensure_command_core(app: &mut App) {
     add_plugin_once::<ApiExecutorPlugin>(app, ApiExecutorPlugin);
-    add_plugin_once::<ApiEntityRegistryPlugin>(app, ApiEntityRegistryPlugin);
+    app.init_resource::<lunco_core::GlobalEntityIndex>();
 }

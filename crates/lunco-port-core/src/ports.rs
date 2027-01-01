@@ -2475,10 +2475,27 @@ impl PortRegistry {
     /// declared but unsampled output remains unsampled instead of exposing a
     /// lower-precedence or opposite-direction value.
     pub fn read_port(&self, world: &World, entity: Entity, name: &str) -> Option<f64> {
+        self.read_declared_port(world, entity, name).flatten()
+    }
+
+    /// The value [`Self::read_port`] reads, telling a name that is no port of
+    /// `entity` (outer `None`) from a declared port without a sample (inner
+    /// `None`).
+    pub fn read_declared_port(
+        &self,
+        world: &World,
+        entity: Entity,
+        name: &str,
+    ) -> Option<Option<f64>> {
         if let Some(owner) = self.port_owner(world, entity, name, ResolvedPortSide::Output) {
-            return (self.backends[owner.backend].read_output)(world, entity, name);
+            return Some((self.backends[owner.backend].read_output)(
+                world, entity, name,
+            ));
         }
-        self.read_input_port(world, entity, name)
+        let owner = self.port_owner(world, entity, name, ResolvedPortSide::Input)?;
+        Some((self.backends[owner.backend].read_input)(
+            world, entity, name,
+        ))
     }
 
     /// Read the **input** value of port `name` — the commanded side, skipping

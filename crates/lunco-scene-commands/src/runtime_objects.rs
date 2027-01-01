@@ -8,9 +8,9 @@ use bevy::{
 };
 use big_space::prelude::{CellCoord, Grid};
 use lunco_api::queries::{ApiQueryProvider, ApiQueryRegistry, api_param_str, api_param_u64};
-use lunco_api::registry::ApiEntityRegistry;
 use lunco_api_core::{ApiErrorCode, ApiValue, api_value};
 use lunco_command_contracts::{Ack, OpId};
+use lunco_core::GlobalEntityIndex;
 use lunco_core::{
     ActiveCommandId, AppSceneExt, GlobalEntityId, SceneMountState, SceneResource, on_command,
 };
@@ -81,7 +81,7 @@ pub fn project_runtime_objects(
 /// scene root and with the same identities, without physics.
 pub fn present_runtime_objects(world: &mut World, presented: PresentedRuntimeObjects) {
     for gid in &presented.removed {
-        if let Some(entity) = world.resource::<ApiEntityRegistry>().resolve(gid) {
+        if let Some(entity) = world.resource::<GlobalEntityIndex>().resolve(gid) {
             world.despawn(entity);
         }
     }
@@ -89,7 +89,7 @@ pub fn present_runtime_objects(world: &mut World, presented: PresentedRuntimeObj
         return;
     }
     let Some(root) = world
-        .resource::<ApiEntityRegistry>()
+        .resource::<GlobalEntityIndex>()
         .resolve(&presented.root)
     else {
         warn!(
@@ -149,7 +149,7 @@ pub(super) fn commit_sequence(world: &mut World, sequence: u64) {
 pub(super) fn derived_gid(
     parent: u64,
     role: String,
-    registry: &ApiEntityRegistry,
+    registry: &GlobalEntityIndex,
 ) -> Result<GlobalEntityId, String> {
     let provenance = lunco_core::identity::Provenance::Derived { parent, role };
     let gid = GlobalEntityId::from_raw(
@@ -286,7 +286,7 @@ fn prepare(
     let groups = world
         .get_resource::<lunco_usd_avian_filters::collision_groups::CollisionGroupTables>()
         .and_then(|tables| tables.get(stage));
-    let ids = world.resource::<ApiEntityRegistry>();
+    let ids = world.resource::<GlobalEntityIndex>();
     let mut keys = HashSet::new();
     let mut identities = HashSet::new();
     let mut result = Vec::with_capacity(command.objects.len());

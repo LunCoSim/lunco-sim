@@ -163,7 +163,7 @@ fn signal_owner(
 ) -> Result<Option<Entity>, String> {
     if let Some(target) = target {
         return world
-            .get_resource::<lunco_api::registry::ApiEntityRegistry>()
+            .get_resource::<lunco_core::GlobalEntityIndex>()
             .and_then(|registry| registry.resolve(&target))
             .filter(|entity| {
                 world

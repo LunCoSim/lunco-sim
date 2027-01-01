@@ -202,6 +202,7 @@ fn camera_distances<F: bevy::ecs::query::QueryFilter>(
 }
 
 pub(crate) fn build(app: &mut App) {
+    app.init_resource::<lunco_core::GlobalEntityIndex>();
     // TWO cadences, because the driver does two jobs that do not change together.
     //
     // Which beams should exist changes only when a link connects, drops, or is
@@ -374,7 +375,7 @@ fn reconcile_link_beams(
     q_state: Query<&LinkState>,
     q_nodes: Query<(&LinkNode, Option<&Name>)>,
     q_names: Query<&Name>,
-    q_ids: Query<(Entity, &GlobalEntityId)>,
+    identities: Res<lunco_core::GlobalEntityIndex>,
     q_beams: Query<(Entity, &ChildOf, &LinkBeamInstance)>,
     q_parents: Query<&ChildOf>,
     q_grids: Query<&Grid>,
@@ -382,10 +383,6 @@ fn reconcile_link_beams(
     q_cam: Query<&Camera, (With<Camera3d>, With<SceneCamera>)>,
     viewport: Option<Res<SceneViewport>>,
 ) {
-    // GID → entity, so a peer (named by identity in `LinkState`) resolves to something
-    // `world_pose` can place.
-    let ent_of: HashMap<u64, Entity> = q_ids.iter().map(|(e, g)| (g.get(), e)).collect();
-
     // Pass 1: gather the Up/Down templates + tuning per node.
     let mut nodes: HashMap<Entity, NodeBeams> = HashMap::new();
     let mut invalid_sources = HashSet::new();
@@ -508,7 +505,7 @@ fn reconcile_link_beams(
         // nearest connected peer; `all` draws every connected peer, plus severed ones as
         // red when `showDown` is on.
         let is_earth_peer = |peer_gid: u64| -> bool {
-            let Some(&pe) = ent_of.get(&peer_gid) else {
+            let Some(pe) = identities.resolve(&GlobalEntityId::from_raw(peer_gid)) else {
                 return false;
             };
             if let Ok((node_info, name)) = q_nodes.get(pe) {
@@ -585,7 +582,7 @@ fn reconcile_link_beams(
             .collect();
 
         for (peer_gid, is_up) in wanted {
-            let Some(&pe) = ent_of.get(&peer_gid) else {
+            let Some(pe) = identities.resolve(&GlobalEntityId::from_raw(peer_gid)) else {
                 continue;
             };
             let Some((ppos, _)) = world_pose(pe, &q_parents, &q_grids, &q_spatial).ok() else {

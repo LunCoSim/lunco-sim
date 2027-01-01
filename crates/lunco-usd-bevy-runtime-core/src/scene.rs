@@ -793,7 +793,7 @@ pub(crate) fn execute_admitted_runtime_reset(
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
     mut coordinator: ResMut<SceneTransitionCoordinator>,
     mut commands: Commands,
-    q_usd: Query<(Entity, &UsdPrimPath, Has<UsdSceneRoot>)>,
+    q_scene_roots: Query<&UsdPrimPath, With<UsdSceneRoot>>,
     scene: SceneEntities,
     mut mount_state: Option<ResMut<lunco_core::SceneMountState>>,
 ) {
@@ -804,9 +804,8 @@ pub(crate) fn execute_admitted_runtime_reset(
     let active_root = mount_state
         .as_deref()
         .and_then(lunco_core::SceneMountState::active_root)
-        .and_then(|root| q_usd.get(root).ok())
-        .filter(|(_, _, is_root)| *is_root);
-    let Some((_root, prim, _)) = active_root else {
+        .and_then(|root| q_scene_roots.get(root).ok());
+    let Some(prim) = active_root else {
         coordinator.finish_noop();
         lunco_core::trigger_runtime_error(
             &mut commands,
@@ -1092,7 +1091,7 @@ pub struct SceneEntities<'w, 's> {
     /// under the persistent grid, so hierarchy alone is not sufficient to find
     /// all of these on teardown.
     scene_roots: Query<'w, 's, &'static UsdPrimPath, With<UsdSceneRoot>>,
-    prims: Query<'w, 's, (Entity, &'static UsdPrimPath)>,
+    prims: Res<'w, lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
     parents: Query<'w, 's, &'static ChildOf>,
     wires: Query<'w, 's, Entity, With<SimConnection>>,
     /// Physics-created joint entities and world-anchor bodies have no USD prim
@@ -1139,7 +1138,10 @@ pub fn clear_scene_entities(commands: &mut Commands, scene: &SceneEntities) {
         .map(|root| root.stage_handle.id())
         .collect();
     let mut stage_prim_despawns = 0usize;
-    for (entity, prim) in q_prims.iter() {
+    let stage_prims = active_stage_ids
+        .iter()
+        .flat_map(|stage| q_prims.stage_prims(*stage));
+    for (_, entity) in stage_prims {
         let already_covered_by_grid = grid_entity.is_some_and(|grid| {
             let mut current = entity;
             for _ in 0..1024 {
@@ -1153,7 +1155,7 @@ pub fn clear_scene_entities(commands: &mut Commands, scene: &SceneEntities) {
             }
             false
         });
-        if active_stage_ids.contains(&prim.stage_handle.id()) && !already_covered_by_grid {
+        if !already_covered_by_grid {
             retired_entities.push(entity);
             stage_prim_despawns += 1;
         }
@@ -1573,6 +1575,7 @@ mod tests {
             let stage_handle = Handle::<UsdStageAsset>::default();
             let stage_id = stage_handle.id();
             let mut app = App::new();
+            app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
             app.init_resource::<SceneTransitionCoordinator>()
                 .init_resource::<lunco_hooks::HookRegistry>()
                 .init_resource::<lunco_core::RuntimeFaults>()
@@ -1716,6 +1719,7 @@ mod tests {
             let stage_handle = Handle::<UsdStageAsset>::default();
             let stage_id = stage_handle.id();
             let mut app = App::new();
+            app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
             app.init_resource::<SceneTransitionCoordinator>()
                 .init_resource::<lunco_hooks::HookRegistry>()
                 .init_resource::<lunco_core::RuntimeFaults>()
@@ -1827,6 +1831,7 @@ mod tests {
         let mut stages = Assets::<UsdStageAsset>::default();
         let stage_id = stages.add(UsdStageAsset::from_recipe(recipe).unwrap()).id();
         let mut app = App::new();
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         app.init_resource::<SceneTransitionCoordinator>()
             .init_resource::<lunco_hooks::HookRegistry>()
             .init_resource::<CompletedTransitions>()
@@ -1873,6 +1878,7 @@ mod tests {
         let transition = SceneTransition::load("scene.usda", "/World");
         let stage_id = Handle::<UsdStageAsset>::default().id();
         let mut app = App::new();
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         app.init_resource::<SceneTransitionCoordinator>()
             .init_resource::<lunco_hooks::HookRegistry>();
         install_scene_lifecycle(&mut app);
@@ -1928,6 +1934,7 @@ mod tests {
         let transition = SceneTransition::load("scene.usda", "/World");
         let stage_id = Handle::<UsdStageAsset>::default().id();
         let mut app = App::new();
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         app.init_resource::<SceneTransitionCoordinator>()
             .init_resource::<lunco_hooks::HookRegistry>();
         install_scene_lifecycle(&mut app);
@@ -2104,6 +2111,7 @@ mod tests {
         let first_id = SceneTransitionCoordinator::default().start(first.clone());
         let second = SceneTransitionRequest::load("second.usda", "/World");
         let mut app = App::new();
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         app.init_resource::<SceneTransitionCoordinator>()
             .init_resource::<lunco_hooks::HookRegistry>();
         install_scene_lifecycle(&mut app);

@@ -15,10 +15,10 @@ use bevy::ecs::query::QueryState;
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use lunco_api::queries::{ApiQueryProvider, ApiQueryRegistry, SimulationQueryReadScope};
-use lunco_api::registry::ApiEntityRegistry;
 use lunco_api::{ApiQueryError, ApiQueryResult, api_param_f64, api_param_u64};
 use lunco_api_core::{ApiErrorCode, ApiValue, api_value};
 use lunco_core::GlobalEntityId;
+use lunco_core::GlobalEntityIndex;
 use lunco_time::CelestialTime;
 
 use crate::link::node_label;
@@ -226,7 +226,7 @@ impl ApiQueryProvider for SolarPoseProvider {
         };
         let not_found = || Ok(Some(api_value!({ "found": false })));
         let Some(target) = world
-            .get_resource::<ApiEntityRegistry>()
+            .get_resource::<GlobalEntityIndex>()
             .and_then(|r| r.resolve(&GlobalEntityId::from_raw(gid)))
         else {
             return not_found();

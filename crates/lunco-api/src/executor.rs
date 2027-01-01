@@ -15,7 +15,6 @@ use crate::{
         find_api_command,
     },
     queries::ApiVisibility,
-    registry::ApiEntityRegistry,
     subscription::TelemetrySubscriptions,
 };
 use bevy::prelude::*;
@@ -25,6 +24,7 @@ use lunco_api_core::{
     api_value_from_serializable, api_value_from_u64, validate_reflection_value,
 };
 use lunco_celestial::CelestialBody;
+use lunco_core::GlobalEntityIndex;
 use lunco_core::{CommandSettled, DeferredCommands, PendingApiRequest};
 use std::collections::HashMap;
 
@@ -97,7 +97,7 @@ pub fn api_request_observer(
     trigger: On<ApiRequestEvent>,
     mut commands: Commands,
     mut id_counter: ResMut<ApiIdCounter>,
-    registry: Res<ApiEntityRegistry>,
+    registry: Res<GlobalEntityIndex>,
     query_registry: Res<ApiQueryRegistry>,
     visibility: Res<ApiVisibility>,
     hooks: Res<lunco_hooks::HookRegistry>,
@@ -155,7 +155,7 @@ pub fn validate_command_params_value(
     params: &ApiValue,
     registration: &bevy::reflect::TypeRegistration,
     type_reg: &TypeRegistry,
-    entities: &ApiEntityRegistry,
+    entities: &GlobalEntityIndex,
 ) -> Result<(), String> {
     let mut resolved = params.clone();
     if matches!(resolved, ApiValue::Unit) {
@@ -545,7 +545,7 @@ pub fn api_command_dispatcher(
     trigger: On<ApiCommandEvent>,
     mut commands: Commands,
     type_registry: Res<AppTypeRegistry>,
-    registry: Res<ApiEntityRegistry>,
+    registry: Res<GlobalEntityIndex>,
     route: Option<Res<crate::route::CommandRoute>>,
 ) {
     let event = trigger.event();
@@ -628,8 +628,8 @@ pub fn api_command_dispatcher(
     }
 
     // 3. Deserialize the typed value into the reflected struct.
-    match deserialize_command_params_value(resolved_params.clone(), registration, &type_reg) {
-        Ok(_reflected) => {
+    match deserialize_command_params_value(resolved_params, registration, &type_reg) {
+        Ok(reflected) => {
             // 4. Trigger the event dynamically via commands.queue to access World
             let cmd_name = event.command.clone();
             let cmd_id = event.id;
@@ -658,20 +658,6 @@ pub fn api_command_dispatcher(
                     return;
                 };
 
-                // Re-deserialize inside the world queue where we have access to everything
-                let reflected = match deserialize_command_params_value(
-                    resolved_params,
-                    registration,
-                    &type_reg,
-                ) {
-                    Ok(r) => r,
-                    Err(e) => {
-                        let msg = format!("command '{cmd_name}': invalid params: {e}");
-                        warn!("[lunco-api] {msg}; dropped");
-                        record_rejected_command(world, cmd_id, msg, correlation_id);
-                        return;
-                    }
-                };
                 {
                     let mut active = lunco_core::ActiveCommandId::default();
                     active.set_with_origin(cmd_id, origin);
@@ -733,7 +719,7 @@ pub fn resolve_command_ids_value(
     value: &mut ApiValue,
     type_id: std::any::TypeId,
     reg: &bevy::reflect::TypeRegistry,
-    entities: &ApiEntityRegistry,
+    entities: &GlobalEntityIndex,
 ) -> Result<(), String> {
     convert_value_node(
         value,
@@ -752,7 +738,7 @@ pub fn resolve_peer_command_ids_value(
     value: &mut ApiValue,
     type_id: std::any::TypeId,
     reg: &bevy::reflect::TypeRegistry,
-    entities: &ApiEntityRegistry,
+    entities: &GlobalEntityIndex,
 ) -> Result<(), String> {
     convert_value_node(
         value,
@@ -769,7 +755,7 @@ pub fn globalize_command_ids_value(
     value: &mut ApiValue,
     type_id: std::any::TypeId,
     reg: &bevy::reflect::TypeRegistry,
-    entities: &ApiEntityRegistry,
+    entities: &GlobalEntityIndex,
 ) -> Result<(), String> {
     convert_value_node(
         value,
@@ -917,7 +903,7 @@ fn convert_value_node(
     value: &mut ApiValue,
     type_id: std::any::TypeId,
     reg: &bevy::reflect::TypeRegistry,
-    entities: &ApiEntityRegistry,
+    entities: &GlobalEntityIndex,
     direction: EntityIdDirection,
     sync_local: bool,
 ) -> Result<(), String> {
@@ -948,7 +934,7 @@ fn convert_value_node(
                 let entity = Entity::try_from_bits(bits)
                     .ok_or_else(|| format!("invalid local entity bits {bits}"))?;
                 let gid = entities
-                    .api_id_for(entity)
+                    .id_of(entity)
                     .ok_or_else(|| format!("entity {entity:?} has no global identity"))?;
                 *value = api_value_from_u64(gid.get());
             }
@@ -1204,7 +1190,7 @@ fn execute_request(
     request: &ApiRequest,
     commands: &mut Commands,
     id_counter: &mut ApiIdCounter,
-    registry: &ApiEntityRegistry,
+    registry: &GlobalEntityIndex,
     query_registry: &ApiQueryRegistry,
     visibility: &ApiVisibility,
     hooks: &lunco_hooks::HookRegistry,
@@ -1666,7 +1652,7 @@ mod tests {
 
         let mut app = App::new();
         app.add_plugins(ApiExecutorPlugin)
-            .init_resource::<ApiEntityRegistry>()
+            .init_resource::<GlobalEntityIndex>()
             .init_resource::<ApiQueryRegistry>()
             .init_resource::<ApiVisibility>()
             .init_resource::<DeferredAdmissions>()
@@ -1797,7 +1783,7 @@ mod tests {
 
         let mut app = App::new();
         app.add_plugins(ApiExecutorPlugin)
-            .init_resource::<ApiEntityRegistry>()
+            .init_resource::<GlobalEntityIndex>()
             .init_resource::<ApiQueryRegistry>()
             .init_resource::<ApiVisibility>();
         __register_on_test_echo(&mut app);
@@ -1849,7 +1835,7 @@ mod tests {
 
         let mut app = App::new();
         app.add_plugins(ApiExecutorPlugin)
-            .init_resource::<ApiEntityRegistry>()
+            .init_resource::<GlobalEntityIndex>()
             .init_resource::<ApiQueryRegistry>()
             .init_resource::<ApiVisibility>();
         __register_on_test_later(&mut app);
@@ -1907,7 +1893,7 @@ mod tests {
 
         let mut app = App::new();
         app.add_plugins((ApiExecutorPlugin, crate::queries::ApiQueryRegistryPlugin))
-            .init_resource::<ApiEntityRegistry>()
+            .init_resource::<GlobalEntityIndex>()
             .init_resource::<ApiVisibility>();
         let doc_id = lunco_doc::DocumentId::new(42);
         app.world_mut()
@@ -2020,7 +2006,7 @@ mod tests {
 
         let mut app = App::new();
         app.add_plugins((ApiExecutorPlugin, crate::queries::ApiQueryRegistryPlugin))
-            .init_resource::<ApiEntityRegistry>()
+            .init_resource::<GlobalEntityIndex>()
             .init_resource::<ApiVisibility>();
 
         let responses = Arc::new(Mutex::new(Vec::<ApiResponse>::new()));
@@ -2169,7 +2155,7 @@ mod tests {
             &api_value!({ "fail": true }),
             registration,
             &reg,
-            &ApiEntityRegistry::default(),
+            &GlobalEntityIndex::from_world(&mut World::new()),
         )
         .expect_err("a reflected command without a constructor must be rejected");
         assert!(err.contains("not constructible"), "unexpected error: {err}");
@@ -2185,7 +2171,7 @@ mod tests {
                 &api_value!({ "fail": true }),
                 registration,
                 &reg,
-                &ApiEntityRegistry::default(),
+                &GlobalEntityIndex::from_world(&mut World::new()),
             )
             .is_ok()
         );
@@ -2203,7 +2189,7 @@ mod tests {
                 &ApiValue::Unit,
                 registration,
                 &reg,
-                &ApiEntityRegistry::default(),
+                &GlobalEntityIndex::from_world(&mut World::new()),
             )
             .is_ok()
         );
@@ -2218,7 +2204,7 @@ mod tests {
             &api_value!({ "fail": "not-a-bool" }),
             registration,
             &reg,
-            &ApiEntityRegistry::default(),
+            &GlobalEntityIndex::from_world(&mut World::new()),
         )
         .unwrap_err();
         assert!(err.contains("TestEcho"), "error names the command: {err}");
@@ -2235,7 +2221,7 @@ mod tests {
                 &api_value!({ "nope": true }),
                 registration,
                 &reg,
-                &ApiEntityRegistry::default(),
+                &GlobalEntityIndex::from_world(&mut World::new()),
             )
             .is_err()
         );
@@ -2258,7 +2244,7 @@ mod tests {
             &valid,
             registration,
             &reg,
-            &ApiEntityRegistry::default(),
+            &GlobalEntityIndex::from_world(&mut World::new()),
         )
         .unwrap();
         let reflected = bevy::reflect::serde::TypedReflectDeserializer::new(registration, &reg)
@@ -2280,7 +2266,7 @@ mod tests {
                     &invalid,
                     registration,
                     &reg,
-                    &ApiEntityRegistry::default(),
+                    &GlobalEntityIndex::from_world(&mut World::new()),
                 )
                 .is_err()
             );
@@ -2306,7 +2292,7 @@ mod tests {
                 &params(x, font, position),
                 registration,
                 &reg,
-                &ApiEntityRegistry::default(),
+                &GlobalEntityIndex::from_world(&mut World::new()),
             )
             .unwrap();
         }
@@ -2317,7 +2303,7 @@ mod tests {
                     &params(x, font, position),
                     registration,
                     &reg,
-                    &ApiEntityRegistry::default()
+                    &GlobalEntityIndex::from_world(&mut World::new())
                 )
                 .is_err()
             );
@@ -2331,11 +2317,11 @@ mod id_codec_tests {
         authz_target_gids_value, globalize_command_ids_value, resolve_command_ids_value,
         resolve_peer_command_ids_value,
     };
-    use crate::registry::ApiEntityRegistry;
     use bevy::prelude::*;
     use bevy::reflect::TypeRegistry;
     use lunco_api_core::{ApiValue, api_value_from_u64};
     use lunco_core::GlobalEntityId;
+    use lunco_core::GlobalEntityIndex;
     use std::any::TypeId;
 
     // Test command shapes. `#[reflect(@..)]` is exactly what the `#[Command]`
@@ -2364,13 +2350,12 @@ mod id_codec_tests {
         #[reflect(@lunco_core::AuthzTarget)]
         target: Entity,
     }
-    fn setup() -> (TypeRegistry, ApiEntityRegistry, Entity, GlobalEntityId) {
+    fn setup() -> (TypeRegistry, GlobalEntityIndex, Entity, GlobalEntityId) {
         // A real Entity (valid index+generation bits) we control the mapping of.
         let mut world = World::new();
-        let e = world.spawn_empty().id();
         let gid = GlobalEntityId::from_raw(7000);
-        let mut entities = ApiEntityRegistry::default();
-        entities.assign(e, gid);
+        let e = world.spawn(gid).id();
+        let entities = GlobalEntityIndex::from_world(&mut world);
 
         let mut reg = TypeRegistry::new();
         reg.register::<TDrive>();
@@ -2454,7 +2439,7 @@ mod id_codec_tests {
                 &mut value,
                 TypeId::of::<TDrive>(),
                 &reg,
-                &ApiEntityRegistry::default()
+                &GlobalEntityIndex::from_world(&mut World::new())
             )
             .unwrap_err()
             .contains("no global identity")

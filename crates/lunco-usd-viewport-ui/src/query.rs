@@ -40,12 +40,8 @@ impl ApiQueryProvider for InspectUsdViewportProvider {
 
         let mut sessions: Vec<_> = viewport.sessions().collect();
         sessions.sort_by_key(|session| session.id().0);
-        let scale_factor = world.iter_entities().find_map(|entity| {
-            entity
-                .get::<PrimaryWindow>()
-                .and_then(|_| entity.get::<Window>())
-                .map(Window::scale_factor)
-        });
+        let scale_factor = QueryState::<&Window, With<PrimaryWindow>>::try_new(world)
+            .and_then(|mut windows| windows.iter(world).next().map(Window::scale_factor));
         let previews: Vec<ApiValue> = sessions
             .into_iter()
             .map(|session| {

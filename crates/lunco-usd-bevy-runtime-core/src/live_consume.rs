@@ -1880,7 +1880,7 @@ mod tests {
                 path: "/World/Marker".into(),
             })
             .id();
-        app.add_plugins(lunco_usd_bevy_scene::prim_index::UsdPrimIndexPlugin);
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         let preview = app
             .world_mut()
             .spawn((
@@ -1997,7 +1997,7 @@ mod tests {
         app.add_plugins(bevy::asset::AssetPlugin::default())
             .init_asset::<UsdStageAsset>()
             .init_non_send::<CanonicalStages>();
-        app.add_plugins(lunco_usd_bevy_scene::prim_index::UsdPrimIndexPlugin);
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
 
         let recipe = StageRecipe::from_source("scene.usda", TINY);
         let handle = app
@@ -2082,7 +2082,7 @@ mod tests {
         app.add_plugins(bevy::asset::AssetPlugin::default())
             .init_asset::<UsdStageAsset>()
             .init_non_send::<CanonicalStages>();
-        app.add_plugins(lunco_usd_bevy_scene::prim_index::UsdPrimIndexPlugin);
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
 
         let recipe = StageRecipe::from_source("scene.usda", TINY);
         let handle = app
@@ -2211,7 +2211,7 @@ mod tests {
         app.add_plugins(bevy::asset::AssetPlugin::default())
             .init_asset::<UsdStageAsset>()
             .init_non_send::<CanonicalStages>();
-        app.add_plugins(lunco_usd_bevy_scene::prim_index::UsdPrimIndexPlugin);
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         let recipe = StageRecipe::from_source("scene.usda", SCENE);
         let handle = app
             .world_mut()
@@ -2281,7 +2281,7 @@ mod tests {
         app.add_plugins(bevy::asset::AssetPlugin::default())
             .init_asset::<UsdStageAsset>()
             .init_non_send::<CanonicalStages>();
-        app.add_plugins(lunco_usd_bevy_scene::prim_index::UsdPrimIndexPlugin);
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         let recipe = StageRecipe::from_source("vehicle.usda", SCENE);
         let handle = app
             .world_mut()
@@ -2347,7 +2347,7 @@ mod tests {
         app.add_plugins(bevy::asset::AssetPlugin::default())
             .init_asset::<UsdStageAsset>()
             .init_non_send::<CanonicalStages>();
-        app.add_plugins(lunco_usd_bevy_scene::prim_index::UsdPrimIndexPlugin);
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
 
         // An asset carrying the ref-less in-memory scene + its build recipe.
         let recipe = StageRecipe::from_source("scene.usda", SCENE);
@@ -2436,7 +2436,7 @@ mod tests {
             .init_asset::<UsdStageAsset>()
             .init_non_send::<CanonicalStages>()
             .add_message::<UsdSceneChangeBatch>();
-        app.add_plugins(lunco_usd_bevy_scene::prim_index::UsdPrimIndexPlugin);
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
 
         let recipe = StageRecipe::from_source("scene.usda", TINY);
         let handle = app

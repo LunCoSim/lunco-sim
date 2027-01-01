@@ -889,8 +889,8 @@ impl ApiQueryProvider for TerrainImageryProvider {
                     })
                 });
                 let entity = world
-                    .get_resource::<lunco_api::registry::ApiEntityRegistry>()
-                    .and_then(|registry| registry.api_id_for(entity))
+                    .get_resource::<lunco_core::GlobalEntityIndex>()
+                    .and_then(|registry| registry.id_of(entity))
                     .map(|id| id.get());
                 let (state, error) = match &imagery.state {
                     ImageryState::Loading => ("loading", None),

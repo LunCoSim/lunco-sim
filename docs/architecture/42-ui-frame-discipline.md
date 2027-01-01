@@ -54,6 +54,12 @@ that observers mark on those edges. Read it with `is_changed()` or `resource_cha
 the question is only whether anything changed. `ChildOf`, `UsdPrimPath` and
 `GlobalEntityId` are immutable.
 
+An identity component also keeps its own index, through its component hooks:
+`GlobalEntityIndex` (`lunco-core`) finds the entity of a `GlobalEntityId`, and
+`UsdPrimIndex` (`lunco-usd-bevy-scene`) finds the entities of a prim path or of a stage.
+Take the entity from the index and read the rest with `query.get(entity)`.
+`scripts/check_entity_indexes.sh` rejects a query that searches for an identity.
+
 ### Rules for owners
 
 - **Startup and Twin discovery run on workers**: dataset manifests, recent files, asset

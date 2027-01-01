@@ -4,52 +4,25 @@ use super::*;
 use lunco_command_contracts::SessionId;
 use lunco_core_session::{InputFrame, PortControlAction, PortControlCommitted};
 
-/// The entity of every stable identity; `None` for one that several entities carry.
-#[derive(Resource, Default)]
-pub(super) struct ControlTargetIdentities {
-    valid: bool,
-    identities: std::collections::HashMap<GlobalEntityId, Option<Entity>>,
-}
-impl lunco_core::SceneResource for ControlTargetIdentities {}
-
-pub(super) fn invalidate_control_targets<E: bevy::ecs::event::EventPattern>(
-    _trigger: On<E>,
-    mut cache: ResMut<ControlTargetIdentities>,
-) {
-    cache.valid = false;
-}
-
 fn stable_target_id(
-    world: &mut World,
+    world: &World,
     target: Entity,
     operation: &str,
 ) -> Result<GlobalEntityId, String> {
-    world.resource_scope(|world, mut cache: Mut<ControlTargetIdentities>| {
-        if !cache.valid {
-            cache.identities.clear();
-            for entity in world.iter_entities() {
-                if let Some(&gid) = entity.get::<GlobalEntityId>() {
-                    cache
-                        .identities
-                        .entry(gid)
-                        .and_modify(|entry| *entry = None)
-                        .or_insert(Some(entity.id()));
-                }
-            }
-            cache.valid = true;
-        }
-        let gid = world
-            .get::<GlobalEntityId>(target)
-            .copied()
-            .filter(|gid| gid.get() != 0)
-            .ok_or_else(|| format!("{operation} requires a stable nonzero target identity"))?;
-        if cache.identities.get(&gid) != Some(&Some(target)) {
-            return Err(format!(
-                "{operation} target identity {gid} does not resolve uniquely"
-            ));
-        }
-        Ok(gid)
-    })
+    let gid = world
+        .get::<GlobalEntityId>(target)
+        .copied()
+        .filter(|gid| gid.get() != 0)
+        .ok_or_else(|| format!("{operation} requires a stable nonzero target identity"))?;
+    if !world
+        .resource::<lunco_core::GlobalEntityIndex>()
+        .is_unique_holder(target, &gid)
+    {
+        return Err(format!(
+            "{operation} target identity {gid} does not resolve uniquely"
+        ));
+    }
+    Ok(gid)
 }
 
 enum PreparedControlAction {
@@ -344,7 +317,7 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<PortHolds>();
         world.init_resource::<CosimDiagnostics>();
-        world.init_resource::<ControlTargetIdentities>();
+        world.init_resource::<lunco_core::GlobalEntityIndex>();
         world.init_resource::<lunco_port_core::ports::PortTopologyRevision>();
         world.init_resource::<lunco_core_session::OwnedInputLog>();
         world.init_resource::<lunco_core_session::SessionRegistry>();
@@ -430,7 +403,7 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<PortHolds>();
         world.init_resource::<CosimDiagnostics>();
-        world.init_resource::<ControlTargetIdentities>();
+        world.init_resource::<lunco_core::GlobalEntityIndex>();
         world.init_resource::<lunco_port_core::ports::PortTopologyRevision>();
         world.init_resource::<lunco_core_session::OwnedInputLog>();
         world.init_resource::<lunco_core_session::SessionRegistry>();

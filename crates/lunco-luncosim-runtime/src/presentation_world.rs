@@ -1097,7 +1097,7 @@ fn apply_mirrored_signals(world: &mut World, batch: MirroredSignalBatch) {
                     None => {}
                 }
             }
-            let api = world.resource::<lunco_api::ApiEntityRegistry>();
+            let api = world.resource::<lunco_core::GlobalEntityIndex>();
             for descriptor in batch.descriptors {
                 let MirroredSignalDescriptor {
                     slot,
@@ -1389,7 +1389,7 @@ fn apply_mirrored_rows<P: Clone + Send + Sync + 'static>(
             held.rows.insert(id, row.clone());
         }
         let entity = world
-            .resource::<lunco_api::ApiEntityRegistry>()
+            .resource::<lunco_core::GlobalEntityIndex>()
             .resolve(&id);
         if let Some(mut entity) = entity.and_then(|entity| world.get_entity_mut(entity).ok()) {
             apply(&mut entity, row.value());
@@ -2143,11 +2143,13 @@ fn stage_identities(
     world: &mut World,
     stage: AssetId<UsdStageAsset>,
 ) -> Vec<(IdentityKey, GlobalEntityId)> {
-    let mut prims = world.query::<(&GlobalEntityId, &UsdPrimPath)>();
-    let mut rows: Vec<(IdentityKey, GlobalEntityId)> = prims
-        .iter(world)
-        .filter(|(_, prim)| prim.stage_handle.id() == stage)
-        .map(|(id, prim)| (IdentityKey::Prim(prim.path.clone()), *id))
+    let mut rows: Vec<(IdentityKey, GlobalEntityId)> = world
+        .resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
+        .stage_prims(stage)
+        .filter_map(|(path, entity)| {
+            let id = world.get::<GlobalEntityId>(entity)?;
+            Some((IdentityKey::Prim(path.to_owned()), *id))
+        })
         .collect();
     let mut content =
         world.query_filtered::<(&GlobalEntityId, &Provenance), Without<UsdPrimPath>>();
@@ -2444,7 +2446,7 @@ fn presentation_frame(
             .single(world)
             .map_err(|error| format!("the presentation World has no single WorldGrid: {error}")),
         SnapshotFrame::Identified(id) => world
-            .resource::<lunco_api::ApiEntityRegistry>()
+            .resource::<lunco_core::GlobalEntityIndex>()
             .resolve(&id)
             .ok_or_else(|| {
                 format!("the simulation physics frame {id:?} has no presentation entity")
@@ -2624,7 +2626,9 @@ fn present_snapshot(
     // The presented tick: this World's time spine derives its clocks from it.
     world.resource_mut::<lunco_core_runtime::SimTick>().0 = snapshot.tick;
     let by_id = |world: &World, id: &GlobalEntityId| {
-        world.resource::<lunco_api::ApiEntityRegistry>().resolve(id)
+        world
+            .resource::<lunco_core::GlobalEntityIndex>()
+            .resolve(id)
     };
     let mut mirrored = 0;
     for body in snapshot.bodies() {
@@ -2979,10 +2983,7 @@ impl Plugin for PresentationPlugin {
         register_all_commands(app);
         // Mirrored bodies, frames and replicas resolve the identities this
         // World binds through the indexed entity registry.
-        lunco_api::add_plugin_once::<lunco_api::ApiEntityRegistryPlugin>(
-            app,
-            lunco_api::ApiEntityRegistryPlugin,
-        );
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.init_resource::<lunco_api::ApiQueryRegistry>();
         app.world_mut()
             .resource_mut::<lunco_api::ApiQueryRegistry>()
@@ -3322,8 +3323,7 @@ struct CountedPrims {
 #[allow(clippy::type_complexity)]
 struct StatusQueries {
     roots: QueryState<(), With<UsdSceneRoot>>,
-    prims: QueryState<(&'static UsdPrimPath, Has<GlobalEntityId>)>,
-    /// The last count of `prims`, and what it was made for.
+    /// The last count of the projected prims, and what it was made for.
     counted: Option<CountedPrims>,
     easing: QueryState<
         (
@@ -3580,15 +3580,15 @@ impl FeedFollower {
             }
         }
         if !self.pending.is_empty() {
-            let mut prims = world.query::<(Entity, &UsdPrimPath)>();
-            bound.extend(
-                prims
-                    .iter(world)
-                    .filter(|(_, prim)| prim.stage_handle.id() == stage)
-                    .filter_map(|(entity, prim)| {
-                        self.pending.remove(&prim.path).map(|id| (entity, id))
-                    }),
-            );
+            let prims = world.resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
+            self.pending
+                .retain(|path, id| match prims.in_stage(stage, path).first() {
+                    Some(entity) => {
+                        bound.push((*entity, *id));
+                        false
+                    }
+                    None => true,
+                });
         }
         if !self.pending_content.is_empty() {
             // A content entity can outlive a scene, so a later generation
@@ -3622,7 +3622,6 @@ impl FeedFollower {
             .map(Handle::id);
         let queries = self.status_queries.get_or_insert_with(|| StatusQueries {
             roots: world.query_filtered(),
-            prims: world.query(),
             counted: None,
             easing: world.query_filtered(),
         });
@@ -3638,12 +3637,16 @@ impl FeedFollower {
         let counted = match queries.counted {
             Some(counted) if (counted.stage, counted.changes) == (stage, changes) => counted,
             _ => {
-                let (projected, identified) = queries
-                    .prims
-                    .iter(world)
-                    .filter(|(prim, _)| Some(prim.stage_handle.id()) == stage)
-                    .fold((0, 0), |(projected, bound), (_, has_id)| {
-                        (projected + 1, bound + usize::from(has_id))
+                let (projected, identified) = stage
+                    .into_iter()
+                    .flat_map(|stage| {
+                        world
+                            .resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>()
+                            .stage_prims(stage)
+                    })
+                    .fold((0, 0), |(projected, bound), (_, entity)| {
+                        let identified = world.get::<GlobalEntityId>(entity).is_some();
+                        (projected + 1, bound + usize::from(identified))
                     });
                 *queries.counted.insert(CountedPrims {
                     stage,
@@ -4253,7 +4256,7 @@ mod signal_mirror_tests {
         let mut registry = SignalRegistry::default();
         registry.track_history_reads();
         window.insert_resource(registry);
-        window.init_resource::<lunco_api::ApiEntityRegistry>();
+        window.init_resource::<lunco_core::GlobalEntityIndex>();
         window.init_resource::<SignalDemandSettings>();
         window.insert_resource(MirroredSignalDemand {
             cell: link.signal_demand,
@@ -4546,7 +4549,7 @@ mod component_mirror_tests {
         simulation.insert_resource(end.feed);
         mirror_component_copy_to_presentation::<Label>(&mut simulation);
         let mut window = World::new();
-        window.init_resource::<lunco_api::ApiEntityRegistry>();
+        window.init_resource::<lunco_core::GlobalEntityIndex>();
         let receiver = link.receiver;
         let publish = |simulation: &mut App, window: &mut World| {
             simulation.update();
@@ -4601,7 +4604,7 @@ mod physics_frame_tests {
 
         let mut window = App::new();
         window
-            .add_plugins(lunco_api::ApiEntityRegistryPlugin)
+            .init_resource::<lunco_core::GlobalEntityIndex>()
             .insert_resource(SnapshotMirror::new(link.snapshots))
             .init_resource::<SimSnapshots>()
             .init_resource::<MirroredFrameError>()
