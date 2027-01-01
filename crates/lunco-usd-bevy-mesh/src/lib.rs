@@ -1439,7 +1439,8 @@ fn build_usd_nurbs_patch_mesh_with_tessellation(
 struct SharedVertices {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
-    uvs: Vec<[f32; 2]>,
+    /// `None` for a mesh without texture coordinates.
+    uvs: Option<Vec<[f32; 2]>>,
     indices: Vec<u32>,
     newest: Vec<u32>,
     older: Vec<u32>,
@@ -1447,23 +1448,22 @@ struct SharedVertices {
 
 impl SharedVertices {
     const NONE: u32 = u32::MAX;
-    /// Position, normal and UV.
-    const VERTEX_BYTES: usize = 32;
     /// Vertices of one point that are compared. The tip of a finely divided
     /// cone has one normal per triangle; its search must not grow with them.
     const COMPARED: usize = 32;
 
-    fn new(points: usize, corners: usize) -> Self {
+    fn new(points: usize, corners: usize, with_uvs: bool) -> Self {
         Self {
             positions: Vec::with_capacity(points),
             normals: Vec::with_capacity(points),
-            uvs: Vec::with_capacity(points),
+            uvs: with_uvs.then(|| Vec::with_capacity(points)),
             indices: Vec::with_capacity(corners),
             newest: vec![Self::NONE; points],
             older: Vec::with_capacity(points),
         }
     }
 
+    /// Adds one corner. `uv` is read only by a mesh with texture coordinates.
     fn push(&mut self, point: usize, position: [f32; 3], normal: [f32; 3], uv: [f32; 2]) {
         let mut vertex = self.newest[point];
         for _ in 0..Self::COMPARED {
@@ -1471,7 +1471,7 @@ impl SharedVertices {
                 break;
             }
             let at = vertex as usize;
-            if self.normals[at] == normal && self.uvs[at] == uv {
+            if self.normals[at] == normal && self.uvs.as_ref().is_none_or(|uvs| uvs[at] == uv) {
                 self.indices.push(vertex);
                 return;
             }
@@ -1480,7 +1480,9 @@ impl SharedVertices {
         let vertex = self.positions.len() as u32;
         self.positions.push(position);
         self.normals.push(normal);
-        self.uvs.push(uv);
+        if let Some(uvs) = &mut self.uvs {
+            uvs.push(uv);
+        }
         self.older
             .push(std::mem::replace(&mut self.newest[point], vertex));
         self.indices.push(vertex);
@@ -1505,18 +1507,24 @@ impl SharedVertices {
         };
         // Flat-shaded parts share few vertices; there the index list would take
         // more memory than the repeated vertices do.
-        let indexed = (corners - vertices) * Self::VERTEX_BYTES > corners * index_bytes;
+        // Position, normal and, if there is one, UV.
+        let vertex_bytes = if self.uvs.is_some() { 32 } else { 24 };
+        let indexed = (corners - vertices) * vertex_bytes > corners * index_bytes;
         if indexed {
             self.positions.shrink_to_fit();
             self.normals.shrink_to_fit();
-            self.uvs.shrink_to_fit();
+            if let Some(uvs) = &mut self.uvs {
+                uvs.shrink_to_fit();
+            }
         } else if vertices < corners {
             fn per_corner<T: Copy>(values: &mut Vec<T>, indices: &[u32]) {
                 *values = indices.iter().map(|&i| values[i as usize]).collect();
             }
             per_corner(&mut self.positions, &self.indices);
             per_corner(&mut self.normals, &self.indices);
-            per_corner(&mut self.uvs, &self.indices);
+            if let Some(uvs) = &mut self.uvs {
+                per_corner(uvs, &self.indices);
+            }
         }
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
@@ -1524,7 +1532,9 @@ impl SharedVertices {
         );
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs);
+        if let Some(uvs) = self.uvs {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+        }
         if indexed {
             mesh.insert_indices(if index_bytes == 2 {
                 Indices::U16(self.indices.iter().map(|&index| index as u16).collect())
@@ -1548,8 +1558,8 @@ impl SharedVertices {
 /// faceVertexIndices.len()` → per-face-varying (indexed by corner); any other
 /// length is ignored. `orientation = "leftHanded"` flips the winding (USD
 /// default is right-handed = CCW, which matches Bevy). Missing `normals` are
-/// computed flat; missing `primvars:st` get a zeroed UV set so the standard /
-/// shader material paths don't choke. `primvars:st` follows USD: `t = 0` is the
+/// computed flat; a mesh without `primvars:st` has no UVs.
+/// `primvars:st` follows USD: `t = 0` is the
 /// bottom row of a picture. The mesh's UV is the GPU's, `v = 1 - t`.
 ///
 /// Returns `None` if the required topology attributes are absent/empty or the
@@ -1572,11 +1582,8 @@ pub fn build_usd_mesh(reader: &impl UsdRead, path: &SdfPath) -> Option<Mesh> {
     let normals = read_mesh_normals(reader, path).map(|(values, _source)| values);
     // `points2`, NOT `scalar::<Vec<[f32; 2]>>`: Maya and Houdini export
     // `texCoord2d[]`, Blender exports `texCoord2f[]`. A strict `2f` read of a `2d` UV
-    // set yields "no UVs", and the documented response to that is a ZEROED UV set —
-    // so the mesh samples its texture entirely at (0,0) and renders as one flat
-    // colour. That misreads as a material/texture bug, which is the wrong place to
-    // look. `None` (rather than empty) keeps the `uvs_per_vertex`/`per_corner` logic
-    // below unchanged.
+    // set yields "no UVs", and a mesh without UVs draws no picture: it gets no UV
+    // attribute, so no memory is spent on coordinates that nobody authored.
     //
     // USD puts `st = (0, 0)` at the lower left of a picture (UsdUVTexture); a
     // GPU texture has its origin at the upper left. The mesh carries the GPU's
@@ -1599,7 +1606,11 @@ pub fn build_usd_mesh(reader: &impl UsdRead, path: &SdfPath) -> Option<Mesh> {
 
     let left_handed = reader.text(path, "orientation").as_deref() == Some("leftHanded");
 
-    let mut vertices = SharedVertices::new(points.len(), n_corners);
+    let mut vertices = SharedVertices::new(
+        points.len(),
+        n_corners,
+        uvs_per_vertex || uvs_per_corner,
+    );
 
     // Walk faces; `base` is the running offset of the face's first corner into
     // the flat `indices` (and per-corner attribute) arrays.
@@ -1633,7 +1644,6 @@ pub fn build_usd_mesh(reader: &impl UsdRead, path: &SdfPath) -> Option<Mesh> {
                         (Some(normals), None) => normals[corner],
                         (None, None) => unreachable!("a mesh without normals gets flat ones"),
                     };
-                    // ShaderMaterial and StandardMaterial both expect a UV channel.
                     let uv = match &uvs {
                         Some(uvs) if uvs_per_vertex => uvs[point],
                         Some(uvs) if uvs_per_corner => uvs[corner],

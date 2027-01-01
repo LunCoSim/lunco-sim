@@ -441,8 +441,25 @@ pub fn load_library_index_from_assets() -> Result<LibraryIndex, String> {
 pub fn decode_library_index(bytes: &[u8]) -> Result<LibraryIndex, String> {
     let text = std::str::from_utf8(bytes)
         .map_err(|error| format!("source library editor index is not UTF-8: {error}"))?;
-    serde_json::from_str(text)
-        .map_err(|error| format!("source library editor index has an invalid format: {error}"))
+    let mut index: LibraryIndex = serde_json::from_str(text)
+        .map_err(|error| format!("source library editor index has an invalid format: {error}"))?;
+    // The index stays for the life of the process. Drop the room its lists
+    // grew into while their length was not known.
+    index.components.shrink_to_fit();
+    index.bundled.shrink_to_fit();
+    for class in &mut index.components {
+        class.children.shrink_to_fit();
+        class.extends.shrink_to_fit();
+        class.ports.shrink_to_fit();
+        class.parameters.shrink_to_fit();
+        if let Some(icon) = &mut class.icon {
+            icon.graphics.shrink_to_fit();
+        }
+        if let Some(diagram) = &mut class.diagram_graphics {
+            diagram.graphics.shrink_to_fit();
+        }
+    }
+    Ok(index)
 }
 
 /// Returns the source library component definitions available in the palette.

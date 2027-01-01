@@ -402,10 +402,10 @@ mod mesh_tests {
         assert_eq!(uvs, &[[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]]);
     }
 
-    /// Two triangles in one plane, no optional attrs → 4 verts, a zeroed UV set,
-    /// flat normals.
+    /// Two triangles in one plane, no optional attrs → 4 verts, flat normals and no
+    /// memory for texture coordinates.
     #[test]
-    fn bare_triangles_get_default_uvs() {
+    fn bare_triangles_get_no_uvs() {
         let __cs = parse(
             "#usda 1.0\n\
              def Mesh \"Tris\"\n{\n\
@@ -417,8 +417,8 @@ mod mesh_tests {
         let mesh = build_usd_mesh(&reader, &SdfPath::new("/Tris").unwrap()).expect("mesh built");
         assert_eq!(mesh.count_vertices(), 4);
         assert!(
-            mesh.attribute(Mesh::ATTRIBUTE_UV_0).is_some(),
-            "zeroed UVs inserted"
+            mesh.attribute(Mesh::ATTRIBUTE_UV_0).is_none(),
+            "no UVs were authored"
         );
     }
 
