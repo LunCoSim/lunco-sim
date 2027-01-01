@@ -9609,6 +9609,7 @@ dependencies = [
  "lunco-worker-transport",
  "lunco-workspace",
  "rumoca-compile",
+ "rumoca-core",
  "rumoca-phase-parse",
  "rumoca-sim",
  "serde",
