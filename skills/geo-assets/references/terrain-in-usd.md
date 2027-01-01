@@ -73,5 +73,4 @@ int64 lunco:layer:seed = 7
 
 One function gives picture, mesh and contacts. Contacts hold a crater fully from a radius of six contact
 spacings. The log says when drawn craters are missing there and how far to raise `colliderDepth`. Change
-`fine_craters.rs` and `fine_craters.wesl` together. The renderer keeps the drawn craters in textures around
-the cameras (`crater_page.wesl`) and fills them again after `ReloadShader`. Gate: `scenes/tests/fine_craters.usda`.
+`fine_craters.rs` and `fine_craters.wesl` together. Gate: `scenes/tests/fine_craters.usda`.

@@ -20,7 +20,6 @@ pub mod appearance;
 pub mod backend;
 pub mod camera;
 pub mod camera_image;
-pub mod crater_pages;
 pub mod data_texture;
 pub mod quality;
 mod quality_policy;

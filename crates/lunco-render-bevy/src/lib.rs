@@ -15,7 +15,6 @@
 mod annotations;
 mod backend;
 mod camera_image;
-mod crater_pages;
 mod data_texture;
 mod draw_order;
 mod environment_filter;
@@ -254,7 +253,6 @@ impl Plugin for LuncoRenderPlugin {
         gpu_culling::build(app);
         data_texture::build(app);
         horizon_cache::build(app);
-        crater_pages::build(app);
         draw_order::build(app);
         volume_grid::build(app);
         volume_resolution::build(app);
