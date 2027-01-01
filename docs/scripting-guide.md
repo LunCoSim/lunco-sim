@@ -175,12 +175,17 @@ Define any subset. Stop actuators and release claims in `on_stop`.
 
 **State is copied.** A helper that changes a map must return it, and the caller assigns it to `this`.
 
+**An error stops the function and is reported** with the program, the line and the message. In a scene test it also fails the test
+([`author-rhai-tests`](../skills/author-rhai-tests/SKILL.md)). A program on the simulation clock must name each broad query in
+`query_reads`, also those that prelude functions make: `terrain_height` needs `TerrainHeight`, `session_value` needs `SessionValue`
+([admission](../skills/author-scenario/references/admission-and-dependencies.md)).
+
 ## 4. The everyday verbs
 
 | Verb | Purpose |
 |---|---|
 | `cmd(name, #{params})` | run any command. Returns `#{ id, ok, data, error }` |
-| `query(name, #{params})` | read: data, `()` for no data, or `#{ ok: false, error }` |
+| `query(name, #{params})` | read: data, `()` for no data, or `#{ ok: false, error }`. A query that the program did not declare is an error |
 | `get(id, "Comp.field")`, `set(id, "Comp.field", v)` | read or tune a component field |
 | `port(id, "name")`, `input_port(id, "name")` | read a scalar port, `()` when absent |
 | `find(name)`, `world_pos(id)` | find an entity; read its position |
@@ -454,12 +459,34 @@ fn task(me, ctx) {
 }
 ```
 
+## Limits and reserved words
+
+Every script runs under the same limits. They cannot be changed by a setting.
+
+| Limit | Value | Counted over |
+|---|---|---|
+| Text | 64 KiB (65,536 bytes) | all texts inside one value together. `this` is one value, so the whole state of a program counts |
+| List | 10,000 items | all lists inside one value together |
+| Operations | 1,000,000 | one call of a hook or of a task leaf; 100,000 for a one-shot snippet on the world |
+| Calls | 64 levels | functions that call each other |
+| Expression | 64 levels outside, 32 inside a function | nested brackets and operators. Give parts a name |
+
+An error about a limit names the function, the limit and the members of `this` that hold the most. Rhai gives no line for it and `try` cannot catch
+it. Keep long texts and tables out of `this`: split a document, or read it again when it is needed.
+
+Rhai reserves some words that it does not use. None can be the name of a variable or a function: `match`, `shared`, `use`, `with`, `is`, `module`,
+`package`, `static`, `var`, `new`, `case`, `default`, `void`, `null`, `nil`, `spawn`, `thread`, `go`, `sync`, `async`, `await`, `yield`, `goto`,
+`super`, `public`, `protected`.
+
 ## E. Tools (shared libraries)
 
 A tool library is a named set of functions, called as `libname::fn(...)`. Put a file in [`assets/scripting/tools/`](../assets/scripting/tools) or in
 `<twin>/tools/`, or send `RegisterToolLibrary { name, source }`. A library may `import "other_tool" as other_tool`. A scenario that needs a tool before its first
 hook imports the `lunco://` address
 ([rules](architecture/56-asset-resolution-and-cache.md#rhai-imports-use-the-shared-asset-identity)).
+
+A program and a library must not both define and call a function of the same name and argument count: Rhai may run one for the other. Loading
+the program logs a warning that names both. Rename the function in one of them, and give private helpers of a library a prefix.
 
 `ListToolLibraries` and `GetToolLibrary { name }` show what is installed and from which scope. The active Twin wins over the application, and the application over the
 engine.

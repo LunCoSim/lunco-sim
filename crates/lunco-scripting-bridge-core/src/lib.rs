@@ -1367,6 +1367,9 @@ pub struct ScriptQueryError {
     pub message: String,
 }
 
+/// Code [`ApiErrorCode::Unauthorized`] is a read that the calling program does
+/// not declare in `simulation_dependencies`; nothing else has it.
+///
 /// A query the other World serves is rejected here: its answer arrives on a
 /// later update, so it is requested with [`request_query_id`] instead.
 pub fn query_value(name: &str, params: ApiValue) -> Result<Option<ApiValue>, ScriptQueryError> {
@@ -1405,9 +1408,11 @@ pub fn query_value(name: &str, params: ApiValue) -> Result<Option<ApiValue>, Scr
         match provider.simulation_read_scope(&params) {
             SimulationQueryReadScope::EntityTargets => {}
             SimulationQueryReadScope::SceneGeneration => {
+                // A scene between two generations is a state that passes, not
+                // a fault of the program.
                 validate_simulation_scene_query_access(world, name).map_err(|message| {
                     ScriptQueryError {
-                        code: ApiErrorCode::Unauthorized,
+                        code: ApiErrorCode::CommandRejected,
                         message,
                     }
                 })?;
@@ -1438,7 +1443,7 @@ pub fn query_value(name: &str, params: ApiValue) -> Result<Option<ApiValue>, Scr
     if let Some(Err(error)) = access {
         return Err(ScriptQueryError {
             code: error.code,
-            message: format!("query '{name}' denied: {}", error.message),
+            message: format!("query refused: {}", error.message),
         });
     }
     with_world(|world| execute_query_value(world, name, &params))
@@ -1476,22 +1481,31 @@ fn script_query_error_value(error: &ScriptQueryError) -> ApiValue {
 }
 
 /// `query` as a native value. Successful data remains the provider's native
-/// value; a successful no-data response is unit. Errors become an explicit
-/// `#{ ok: false, status, code, error }` value so a script can branch on the
-/// typed failure category without parsing the provider's diagnostic.
-pub fn query<B: ValueBuilder>(b: &B, name: &str, params: ApiValue) -> B::Value {
+/// value; a successful no-data response is unit. Errors of the provider become
+/// an explicit `#{ ok: false, status, code, error }` value so a script can branch
+/// on the typed failure category without parsing the provider's diagnostic.
+///
+/// A read that the program's `simulation_dependencies` does not declare is `Err`
+/// with the message: it fails the same way on every call, and as a value a script
+/// that reads one field of the answer would take it for "no data".
+pub fn query<B: ValueBuilder>(b: &B, name: &str, params: ApiValue) -> Result<B::Value, String> {
     match query_value(name, params) {
-        Ok(Some(data)) => build_from_value(b, data),
-        Ok(None) => b.unit(),
-        Err(error) => build_from_value(b, project_script_value(script_query_error_value(&error))),
+        Ok(Some(data)) => Ok(build_from_value(b, data)),
+        Ok(None) => Ok(b.unit()),
+        Err(error) if error.code == ApiErrorCode::Unauthorized => Err(error.message),
+        Err(error) => Ok(build_from_value(
+            b,
+            project_script_value(script_query_error_value(&error)),
+        )),
     }
 }
 
 /// Request query `name` and return the id its answer is read under with
 /// [`query_answer_value`]. A query this World serves is answered at once,
 /// with the access checks of [`query_value`]; one the other World serves is
-/// pending until that World answers.
-pub fn request_query_id(name: &str, params: ApiValue) -> u64 {
+/// pending until that World answers. A read that the program does not declare is
+/// `Err`, as in [`query`].
+pub fn request_query_id(name: &str, params: ApiValue) -> Result<u64, String> {
     let id = OpId::new().0;
     let answer = |result: lunco_api::ApiQueryResult| {
         with_world(|world| {
@@ -1506,17 +1520,19 @@ pub fn request_query_id(name: &str, params: ApiValue) -> u64 {
                 lunco_api::route_query(world, name, params, lunco_api::QueryCaller::InProcess(id))
             });
         }
-        Some(Ok(false)) => answer(
-            query_value(name, params)
-                .map_err(|error| lunco_api::ApiQueryError::new(error.code, error.message)),
-        ),
+        Some(Ok(false)) => match query_value(name, params) {
+            Err(error) if error.code == ApiErrorCode::Unauthorized => return Err(error.message),
+            result => answer(
+                result.map_err(|error| lunco_api::ApiQueryError::new(error.code, error.message)),
+            ),
+        },
         Some(Err(message)) => answer(Err(lunco_api::ApiQueryError::new(
             ApiErrorCode::CommandRejected,
             message,
         ))),
         None => {}
     }
-    id
+    Ok(id)
 }
 
 /// The answer of a [`request_query_id`] request: `#{ ok: false, status:
@@ -1658,7 +1674,7 @@ fn validate_simulation_query_read(world: &World, operation: &str) -> Result<(), 
         return Ok(());
     }
     Err(format!(
-        "{operation} denied: broad simulation query is not declared; add its public name to simulation_dependencies `query_reads`"
+        "the program did not declare the query '{operation}'; add \"{operation}\" to `query_reads` of simulation_dependencies"
     ))
 }
 

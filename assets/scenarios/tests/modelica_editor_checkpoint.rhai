@@ -4,7 +4,8 @@ import "lunco://scripting/tools/authoring_session" as authoring;
 
 fn simulation_dependencies(me, params) {
     #{modelica_entities: [], entity_reads: [], entity_writes: [],
-      query_reads: ["GetDocumentSource", "CompileStatus"], required_inputs: []}
+      query_reads: ["GetDocumentSource", "CompileStatus", "GetDiagnostics", "InspectScriptDocument",
+                    "InspectSysmlDocument", "InspectUsdDocument"], required_inputs: []}
 }
 fn ack(value) {
     if value != () && value.status == "pending" && value.id != () { return command_result(value.id); }

@@ -34,6 +34,9 @@ fn simulation_dependencies(me, ctx) {
 | `required_inputs` | nothing; the program waits until the owner reports Ready |
 
 - All five lists are required. A missing one is a source error.
+- A query outside the plan stops the function with an error that names the query. It does
+  not answer `()`. Name also what prelude functions read: `terrain_height` needs
+  `TerrainHeight`, `session_value` needs `SessionValue`, `raycast` needs `Raycast`.
 - A USD connection or another script's plan gives this script no access.
 - An entity you find or spawn later: call `track_entity_read(id)` or
   `track_entity_write(id)` before the first access.
