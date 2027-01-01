@@ -243,12 +243,6 @@ jobs:
           LUNCO_ASSET_ROOT: ${{ github.workspace }}/assets
           LUNCOSIM_BIN: ${{ github.workspace }}/target/nightly/squashfs-root/usr/bin/luncosim
         run: ./scripts/check_same_bits.sh 8
-      - name: USD text of the Rhai scene library
-        if: ${{ !cancelled() && matrix.part == 1 }}
-        env:
-          LUNCO_ASSET_ROOT: ${{ github.workspace }}/assets
-          LUNCOSIM_BIN: ${{ github.workspace }}/target/nightly/squashfs-root/usr/bin/luncosim
-        run: '"$LUNCOSIM_BIN" run assets/scripting/tests/command_line/test_usd_write.rhai'
       - name: Keep the logs of a failed run
         if: failure()
         uses: actions/upload-artifact@v4

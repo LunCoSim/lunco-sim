@@ -344,7 +344,9 @@ rewrites the copied `twin.toml`: this Twin's name, a new uuid, and the
 dashboard) is the starter's own content; the engine lists starter folders for
 **File → New** and never names their files. A starter's `twin.toml` must
 declare `[verification]` cases that pass under `luncosim test-twin`, including
-a negative case. `assets/starters/tank/` is the shipped starter.
+a negative case. Two starters ship in `assets/starters/`: `tank` is an
+application with a model and a dashboard, and `generated` writes its scenes with
+[a Rhai tool](../scripting-guide.md#p-command-line-tools).
 
 #### Sharing a Twin
 
