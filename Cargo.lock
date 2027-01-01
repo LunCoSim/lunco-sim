@@ -10178,9 +10178,11 @@ dependencies = [
 name = "lunco-render-bevy"
 version = "0.1.0"
 dependencies = [
+ "avian3d",
  "bevy",
  "big_space",
  "bytemuck",
+ "half",
  "lunco-assets-core",
  "lunco-celestial",
  "lunco-celestial-spatial-core",

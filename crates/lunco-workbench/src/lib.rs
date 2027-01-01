@@ -866,6 +866,7 @@ impl Plugin for WorkbenchPlugin {
                 .before(bevy_egui::EguiPreUpdateSet::BeginPass),
         );
         app.register_settings_section::<lunco_render::CommunicationLineSettings>();
+        app.register_settings_section::<lunco_render::PartMergeSettings>();
         // The mission-time spine (doc 19): `TimeTransport` is the single
         // play/pause + rate authority and `WorldTime` the derived view. Guarded so
         // contexts that also add it via `CelestialPlugin` / `UsdAnimationPlugin` are

@@ -1530,6 +1530,20 @@ class "LunCoSurfaceAPI" (
     )
 }
 
+class "LunCoDrawAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "How the renderer may draw a prim and everything below it. It changes\n    the speed of drawing only, never the picture or the simulation."
+)
+{
+    uniform token lunco:draw:merge = "auto" (
+        allowedTokens = ["auto", "never", "together"]
+        doc = "Whether parts that do not move against each other are drawn as one\n        piece. `auto` waits until the parts have been still for a while, `together`\n        does not wait, `never` draws every part on its own. The nearest choice\n        above a part applies, its own included."
+    )
+}
+
 class "LunCoDomainSynthesisAPI" (
     inherits = </APISchemaBase>
     customData = {

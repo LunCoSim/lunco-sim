@@ -44,6 +44,7 @@
 //!                connected_attributes[], connections[], reals, epoch_jd } ],
 //!   stand_in_lights: [ #{ path, targets: [ #{ path, exists, volume } ] } ],
 //!   volume_lights: [ #{ path, volume, authored_inputs[] } ],
+//!   draw_choices: [ #{ path, merge, schema } ],
 //!   atmospheres: [ #{ path, enabled, body_id, body_has_air } ],
 //!   flat_domes: [ path ],
 //!   site_gravity_anchors: [ #{ path, body_id, body_valid } ],
@@ -1137,6 +1138,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
     let mut connector_programs: Vec<H> = Vec::new();
     let mut stand_in_lights: Vec<H> = Vec::new();
     let mut volume_lights: Vec<H> = Vec::new();
+    let mut draw_choices: Vec<H> = Vec::new();
     let mut atmospheres: Vec<H> = Vec::new();
     let mut flat_domes: Vec<H> = Vec::new();
     let is_volume = |prim: &SdfPath| {
@@ -1158,6 +1160,16 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
                 ("path", H::str(p.to_string())),
                 ("volume", H::Bool(is_volume(p))),
                 ("authored_inputs", H::Array(authored_inputs)),
+            ]));
+        }
+        if reader.has_authored_attribute(p, "lunco:draw:merge") {
+            draw_choices.push(H::map([
+                ("path", H::str(p.to_string())),
+                (
+                    "merge",
+                    H::str(reader.text(p, "lunco:draw:merge").unwrap_or_default()),
+                ),
+                ("schema", H::Bool(reader.has_api_schema(p, "LunCoDrawAPI"))),
             ]));
         }
         if reader.has_api_schema(p, "LunCoAtmosphereAPI") {
@@ -1769,6 +1781,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
         ("prims", H::Array(prims)),
         ("stand_in_lights", H::Array(stand_in_lights)),
         ("volume_lights", H::Array(volume_lights)),
+        ("draw_choices", H::Array(draw_choices)),
         ("atmospheres", H::Array(atmospheres)),
         ("flat_domes", H::Array(flat_domes)),
         ("site_gravity_anchors", H::Array(site_gravity_anchors)),

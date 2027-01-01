@@ -107,6 +107,47 @@ its current identities. A missing render projection invalidates the inventory
 so recovery admits the live bindings. None of these caches alters the
 rendering quality settings or simulation cadence.
 
+### Parts that are drawn together
+
+Every drawn mesh costs time in culling, shadow views and extraction of each
+frame, and a vehicle has many more parts than moving groups. `part_merge` in
+`lunco-render-bevy` draws the plain parts below one moving node with one mesh.
+It changes how parts are drawn and nothing else: the entity, `Mesh3d`,
+`Transform`, name and colliders of a part stay, and a World without the render
+binder never runs it.
+
+- **Group.** The root is the nearest ancestor that is a body which is not static, a
+  BigSpace cell or grid, or a node that was seen moving. Parts below it that
+  differ only in colour, roughness and metallic share a piece per cell of
+  `cell_m`. Those three values stand in a table of half floats that all pieces
+  read. Copies of an object share the merged mesh.
+- **Waiting.** A part joins after it has been still for `still_seconds`. A node that
+  moved or changed twice keeps what is below it apart for good: a standing wheel
+  turns again. Meshes are built on the async compute pool, four at a time.
+- **Handover.** The piece is drawn beside its parts until the pipelines are
+  ready. Then the parts lose `ViewVisibility`, without which Bevy neither culls,
+  shadows nor extracts them. Two identical opaque surfaces show one picture.
+- **Leaving.** `release_disturbed` runs after transform and visibility propagation
+  and before the visibility checks. A part that moves, is hidden or gets
+  another look, mesh, parent or material dissolves its piece, and all its parts are
+  drawn by themselves in the same frame.
+- **Kept separate:** see-through, textured, shader-driven and
+  animated looks, skinned meshes, previews, terrain, rocks and trails.
+
+A reader that asks whether a merged part is on the screen follows
+`MergedInto` to its piece. A ray hit on a `MergedPiece` names the part through
+`part_at(triangle_index)`.
+
+A recording merges nothing: merging follows the clock of the computer, and each
+take of a scene has the same pictures. The path tracer traces the parts and ignores
+the pieces.
+
+The Graphics setting "Draw still parts together" and the command
+`SetPartMerging` switch merging for one viewer. An author decides with
+[`lunco:draw:merge`](50-usd-driven-visuals.md#parts-drawn-together--luncodrawmerge).
+`RenderInventory.merging` reports the merged parts, the pieces, their distinct
+meshes and why each other part is separate.
+
 ## Initial scene presentation
 
 The interactive application keeps the workbench progress backdrop visible
@@ -802,6 +843,7 @@ surface, but neither recovery nor the workbench is reachable from the headless s
 | **`ProceduralSkybox`** | `lunco-render` | fullscreen background pass | a scene-owned marker that tells the render binder to use the accompanying shader look as a camera background without projecting a finite mesh |
 | **`ShaderLook`** | `lunco-materials` | `MeshMaterial3d<ShaderMaterial>` | a custom `.wesl` with an **open, user-defined parameter set** and typed `ShaderTexture` native/prepared sources; live inputs use predeclared `lunco-port-core` slots — see [shader-layers-and-params.md](shader-layers-and-params.md) |
 | **`SceneCamera`** | `lunco-render` | `Camera3d` + tonemapping + MSAA + bloom + Bevy `ClusterConfig` | the query filter for "which camera is the scene one?", so domain crates need no GPU stack to ask it; the render binder uses Bevy's single-cluster topology when no clusterable object exists and follows light lifecycle events |
+| **`PartMerge`** | `lunco-render` | one mesh for several parts | the author's choice whether parts are [drawn together](#parts-that-are-drawn-together) |
 | **`WorldLabel`** | `lunco-render` | `Text2d` + font + colour | a spacecraft's *name* is simulation data; the glyphs are not |
 
 `PbrLook` states the **physics**, not one backend's parameterisation of it. IOR is the

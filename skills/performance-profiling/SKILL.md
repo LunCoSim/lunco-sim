@@ -52,7 +52,7 @@ These queries need no profiler build. Read them in your own settled session.
 | `SimulationTimingProfile` | service time of the last 240 ticks and fixed loops, steps per update, pending time, requested and achieved rate |
 | `PhysicsPerformance` | `step_time_samples_ms`, one per completed physics step; contact graph audit; solver settings |
 | `CosimStatus` | per Modelica participant: `worker_step_mean_ns`, variables, construction profile |
-| `RenderInventory` | meshes, shadow casters, lights, cameras, shadow maps drawn and kept |
+| `RenderInventory` | meshes, shadow casters, lights, cameras, shadow maps drawn and kept; `merging`: parts drawn together and why others are not (`SetPartMerging` compares) |
 | `ScheduleInventory` | exclusive, main-thread-only and sync-point systems per schedule, most-written resources |
 | `InterfaceTimings` (after `ResetInterfaceTimings`) | window frame work, egui passes, each panel, slowest passes |
 | `TerrainLodStatus` | terrain cover, streaming and derived-map preparation |

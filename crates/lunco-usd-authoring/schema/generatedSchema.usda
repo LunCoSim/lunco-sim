@@ -587,6 +587,13 @@ class "LunCoSurfaceAPI"
     double lunco:surface:volumeResolution = 1.0
 }
 
+class "LunCoDrawAPI"
+{
+    uniform token lunco:draw:merge = "auto" (
+        allowedTokens = ["auto", "never", "together"]
+    )
+}
+
 class "LunCoDomainSynthesisAPI"
 {
     uniform token lunco:synthesizer = ""

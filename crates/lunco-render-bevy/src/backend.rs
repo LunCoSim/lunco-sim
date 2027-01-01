@@ -572,15 +572,19 @@ fn bind_backend(
     mut meshes: ResMut<Assets<Mesh>>,
     materials: Res<Assets<StandardMaterial>>,
     custom_materials: Res<Assets<crate::ShaderMaterial>>,
-    instances: Query<(
-        Entity,
-        (&Mesh3d, &GlobalTransform),
-        Option<&MeshMaterial3d<StandardMaterial>>,
-        Option<&MeshMaterial3d<crate::ShaderMaterial>>,
-        Option<&InheritedVisibility>,
-        Option<&RaytracingMesh3d>,
-        Option<&RenderLayers>,
-    )>,
+    // A merged piece repeats parts that are traced themselves.
+    instances: Query<
+        (
+            Entity,
+            (&Mesh3d, &GlobalTransform),
+            Option<&MeshMaterial3d<StandardMaterial>>,
+            Option<&MeshMaterial3d<crate::ShaderMaterial>>,
+            Option<&InheritedVisibility>,
+            Option<&RaytracingMesh3d>,
+            Option<&RenderLayers>,
+        ),
+        Without<lunco_render::MergedPiece>,
+    >,
     (
         subjects,
         parents,
