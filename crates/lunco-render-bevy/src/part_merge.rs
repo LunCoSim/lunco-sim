@@ -41,7 +41,10 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use bevy::time::Real;
 use big_space::prelude::{CellCoord, Grid};
-use lunco_core::{Command, NoSelectionBounds, on_command, register_commands};
+use lunco_core::{
+    Command, DiagnosticSeverity, NoSelectionBounds, RuntimeDiagnostic, RuntimeDiagnostics,
+    on_command, register_commands,
+};
 use lunco_materials::ShaderLook;
 use lunco_render::{
     FailedPbrLook, MergedInto, MergedPiece, OfflineImageSampling, PartMerge, PartMergeReport,
@@ -52,6 +55,8 @@ use lunco_usd_bevy_scene::{UsdPreviewOnly, UsdPrimPath};
 
 use crate::RenderProfile;
 
+/// Owner of the findings in `RuntimeDiagnostics`.
+const PRODUCER: &str = "part-merge";
 /// Seconds between two searches for parts to merge.
 const PASS_INTERVAL: f64 = 0.5;
 /// Merged meshes that are built at one time.
@@ -179,15 +184,80 @@ struct Part {
 }
 
 /// Why a part is drawn on its own now.
-type Reason = &'static str;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Reason {
+    NoPlainLook,
+    Loading,
+    OwnLook,
+    Highlighted,
+    SpecialDraw,
+    AnimatedLook,
+    SeeThrough,
+    Images,
+    Hidden,
+    NoPlace,
+    Preview,
+    Author,
+    NotStill,
+    NotAuthored,
+    OtherGeometry,
+    Large,
+    NoNeighbour,
+    TableFull,
+    Waiting,
+}
+
+impl Reason {
+    const fn text(self) -> &'static str {
+        match self {
+            Self::NoPlainLook => "has no plain look",
+            Self::Loading => "is still loading",
+            Self::OwnLook => "has a look of its own",
+            Self::Highlighted => "is highlighted",
+            Self::SpecialDraw => "is drawn in a special way",
+            Self::AnimatedLook => "has an animated look",
+            Self::SeeThrough => "is see-through",
+            Self::Images => "has images",
+            Self::Hidden => "is hidden",
+            Self::NoPlace => "is not placed in the scene",
+            Self::Preview => "is in a preview",
+            Self::Author => "is kept separate by its author",
+            Self::NotStill => "has not been still for long enough",
+            Self::NotAuthored => "is not a part of the scene file",
+            Self::OtherGeometry => "has geometry of another kind",
+            Self::Large => "is large enough to be drawn on its own",
+            Self::NoNeighbour => "has no neighbour to merge with",
+            Self::TableFull => "has no room in the colour table",
+            Self::Waiting => "waits for its piece",
+        }
+    }
+
+    /// Whether the part stays separate for as long as the scene is as it is.
+    const fn lasts(self) -> bool {
+        !matches!(
+            self,
+            Self::Loading
+                | Self::Highlighted
+                | Self::Hidden
+                | Self::NoPlace
+                | Self::Preview
+                | Self::Author
+                | Self::NotStill
+                | Self::Waiting
+        )
+    }
+}
 
 type ContentKey = Vec<(AssetId<Mesh>, [u32; 12], u32)>;
 
+/// The parts that one piece may hold: the same node, place and shadows.
+type GroupKey = (Entity, IVec3, Style);
+
 struct Group {
-    root: Entity,
+    key: GroupKey,
     center: Vec3,
     look: PbrLook,
-    receives: bool,
+    vertices: usize,
     parts: Vec<(Entity, Part)>,
 }
 
@@ -204,6 +274,8 @@ struct Shared {
 }
 
 struct Piece {
+    key: GroupKey,
+    vertices: usize,
     parts: Vec<(Entity, Part)>,
     frames: u32,
     /// The parts are no longer drawn beside the piece.
@@ -313,12 +385,7 @@ type PartData = (
     Has<NotShadowReceiver>,
 );
 
-type HasLookOfItsOwn = Or<(
-    With<ShaderLook>,
-    With<PbrViewColor>,
-    With<PendingPbrLook>,
-    With<FailedPbrLook>,
-)>;
+type HasLookOfItsOwn = Or<(With<ShaderLook>, With<FailedPbrLook>)>;
 
 type IsDrawnSpecially = Or<(
     With<SkinnedMesh>,
@@ -335,6 +402,10 @@ type IsDrawnSpecially = Or<(
 struct Scene<'w, 's> {
     parts: Query<'w, 's, PartData, Without<MergedPiece>>,
     own_looks: Query<'w, 's, (), HasLookOfItsOwn>,
+    highlighted: Query<'w, 's, (), With<PbrViewColor>>,
+    pending: Query<'w, 's, (), With<PendingPbrLook>>,
+    choices: Query<'w, 's, (&'static PartMerge, Option<&'static UsdPrimPath>)>,
+    parents: Query<'w, 's, &'static ChildOf>,
     special: Query<'w, 's, (), IsDrawnSpecially>,
     nodes: Query<
         'w,
@@ -379,28 +450,34 @@ impl Scene<'_, '_> {
         unknown: &mut Vec<Entity>,
     ) -> Result<Part, Reason> {
         let (mesh, look, visible, bound, not_caster, not_receiver) =
-            self.parts.get(entity).map_err(|_| "has no plain look")?;
-        if !bound || self.own_looks.contains(entity) {
-            return Err("has a look of its own");
+            self.parts.get(entity).map_err(|_| Reason::NoPlainLook)?;
+        if self.own_looks.contains(entity) {
+            return Err(Reason::OwnLook);
+        }
+        if self.highlighted.contains(entity) {
+            return Err(Reason::Highlighted);
+        }
+        if !bound || self.pending.contains(entity) {
+            return Err(Reason::Loading);
         }
         if self.special.contains(entity) {
-            return Err("is drawn in a special way");
+            return Err(Reason::SpecialDraw);
         }
         if look.unshared {
-            return Err("has an animated look");
+            return Err(Reason::AnimatedLook);
         }
         if look.alpha != SurfaceAlpha::Opaque {
-            return Err("is see-through");
+            return Err(Reason::SeeThrough);
         }
         if look.textures != PbrTextures::default() {
-            return Err("has images");
+            return Err(Reason::Images);
         }
         if !visible.get() {
-            return Err("is hidden");
+            return Err(Reason::Hidden);
         }
         let (root, root_from_part, nodes) = self.place(entity, motion, now, unknown)?;
         if self.visible.get(root).is_ok_and(|root| !root.get()) {
-            return Err("is hidden");
+            return Err(Reason::Hidden);
         }
         Ok(Part {
             mesh: mesh.0.id(),
@@ -424,6 +501,60 @@ impl Scene<'_, '_> {
         })
     }
 
+    /// The prim whose author asked for `entity` to be drawn together with others.
+    fn joined_by_author(&self, entity: Entity) -> Option<Entity> {
+        std::iter::once(entity)
+            .chain(self.parents.iter_ancestors(entity))
+            .find_map(|node| Some((node, self.choices.get(node).ok()?.0)))
+            .and_then(|(node, choice)| (*choice == PartMerge::Together).then_some(node))
+    }
+
+    /// The parts that stay separate although their author asked for the
+    /// opposite, as one finding for each prim with that choice.
+    fn refusals(&self, refused: &[(Entity, Reason)]) -> Vec<RuntimeDiagnostic> {
+        if !self
+            .choices
+            .iter()
+            .any(|(choice, _)| *choice == PartMerge::Together)
+        {
+            return Vec::new();
+        }
+        let mut by_subject: BTreeMap<String, BTreeMap<Reason, usize>> = BTreeMap::new();
+        for (entity, reason) in refused.iter().filter(|(_, reason)| reason.lasts()) {
+            let Some(chosen) = self.joined_by_author(*entity) else {
+                continue;
+            };
+            let prim = self.choices.get(chosen).ok().and_then(|(_, prim)| prim);
+            let subject = prim.map_or_else(|| chosen.to_string(), |prim| prim.path.clone());
+            *by_subject
+                .entry(subject)
+                .or_default()
+                .entry(*reason)
+                .or_default() += 1;
+        }
+        by_subject
+            .into_iter()
+            .map(|(subject, reasons)| {
+                let parts: usize = reasons.values().sum();
+                let reasons: Vec<_> = reasons
+                    .iter()
+                    .map(|(reason, parts)| format!("{parts} x {}", reason.text()))
+                    .collect();
+                RuntimeDiagnostic {
+                    code: "draw-merge-together-refused".into(),
+                    severity: DiagnosticSeverity::Warning,
+                    producer: PRODUCER.into(),
+                    message: format!(
+                        "`{} = together`, but {parts} part(s) below are drawn by themselves: {}",
+                        PartMerge::PROPERTY,
+                        reasons.join(", ")
+                    ),
+                    subject,
+                }
+            })
+            .collect()
+    }
+
     /// The nearest node at or above `entity` that moves, with the nodes below it.
     fn place(
         &self,
@@ -443,10 +574,10 @@ impl Scene<'_, '_> {
             let Ok((transform, parent, body, merge, cell, grid, prim, preview)) =
                 self.nodes.get(node)
             else {
-                return Err("is not placed in the scene");
+                return Err(Reason::NoPlace);
             };
             if preview {
-                return Err("is in a preview");
+                return Err(Reason::Preview);
             }
             choice = choice.or(merge.copied());
             // A mesh of a prim is on the prim or in a node that the projection
@@ -467,7 +598,7 @@ impl Scene<'_, '_> {
                         }
                     }
                     let Some(transform) = transform else {
-                        return Err("is not placed in the scene");
+                        return Err(Reason::NoPlace);
                     };
                     root_from_part = Affine3A::from_mat4(transform.to_matrix()) * root_from_part;
                     nodes.push(node);
@@ -479,17 +610,17 @@ impl Scene<'_, '_> {
             }
         }
         match choice.unwrap_or_default() {
-            PartMerge::Never => return Err("is kept separate by its author"),
+            PartMerge::Never => return Err(Reason::Author),
             PartMerge::Together => {}
-            PartMerge::Auto if settling => return Err("has not been still for long enough"),
+            PartMerge::Auto if settling => return Err(Reason::NotStill),
             PartMerge::Auto => {}
         }
         if !authored {
-            return Err("is not a part of the scene file");
+            return Err(Reason::NotAuthored);
         }
         found
             .map(|root| (root, root_from_part, nodes))
-            .ok_or("is not placed in the scene")
+            .ok_or(Reason::NoPlace)
     }
 }
 
@@ -543,10 +674,10 @@ impl Merger {
                         .map(|(first, (entity, _))| (*first, *entity))
                         .collect(),
                 },
-                ChildOf(group.root),
+                ChildOf(group.key.0),
             ))
             .id();
-        if !group.receives {
+        if !group.key.2.receives {
             commands.entity(piece).insert(NotShadowReceiver);
         }
         for (entity, part) in &group.parts {
@@ -559,6 +690,8 @@ impl Merger {
             }
         }
         let piece_state = Piece {
+            key: group.key,
+            vertices: group.vertices,
             parts: group.parts,
             frames: 0,
             alone: false,
@@ -804,11 +937,10 @@ struct Geometry {
 }
 
 fn vertex_count(mesh: &Mesh, most: usize) -> Result<usize, Reason> {
-    const OTHER: Reason = "has geometry of another kind";
     if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
-        return Err(OTHER);
+        return Err(Reason::OtherGeometry);
     }
-    let attributes = mesh.try_attributes().map_err(|_| OTHER)?;
+    let attributes = mesh.try_attributes().map_err(|_| Reason::OtherGeometry)?;
     let plain = [
         Mesh::ATTRIBUTE_POSITION.id,
         Mesh::ATTRIBUTE_NORMAL.id,
@@ -822,11 +954,11 @@ fn vertex_count(mesh: &Mesh, most: usize) -> Result<usize, Reason> {
         || mesh.try_has_morph_targets().unwrap_or(true)
         || vectors(mesh, Mesh::ATTRIBUTE_NORMAL).is_none()
     {
-        return Err(OTHER);
+        return Err(Reason::OtherGeometry);
     }
     match vectors(mesh, Mesh::ATTRIBUTE_POSITION) {
-        Some([]) | None => Err(OTHER),
-        Some(positions) if positions.len() > most => Err("is large enough to be drawn on its own"),
+        Some([]) | None => Err(Reason::OtherGeometry),
+        Some(positions) if positions.len() > most => Err(Reason::Large),
         Some(positions) => Ok(positions.len()),
     }
 }
@@ -907,6 +1039,20 @@ type Loose = (
     Without<MergedPiece>,
 );
 
+/// Recent Events shows the findings until they no longer apply.
+fn publish(diagnostics: &mut Option<ResMut<RuntimeDiagnostics>>, findings: Vec<RuntimeDiagnostic>) {
+    let Some(diagnostics) = diagnostics else {
+        return;
+    };
+    let known = diagnostics
+        .findings
+        .iter()
+        .filter(|finding| finding.producer == PRODUCER);
+    if !known.eq(&findings) {
+        diagnostics.replace_producer(PRODUCER, findings);
+    }
+}
+
 /// Looks for parts that have been still, builds their meshes in the background
 /// and spawns the pieces.
 #[allow(clippy::too_many_arguments)]
@@ -915,6 +1061,7 @@ fn merge_still_parts(
     scene: Scene,
     mut merger: ResMut<Merger>,
     mut report: ResMut<PartMergeReport>,
+    mut diagnostics: Option<ResMut<RuntimeDiagnostics>>,
     loose: Query<Entity, Loose>,
     roots: Query<&GlobalTransform>,
     piece_materials: Query<&MeshMaterial3d<StandardMaterial>, With<MergedPiece>>,
@@ -954,6 +1101,7 @@ fn merge_still_parts(
 
     if !merger.merges {
         report.set_if_neq(PartMergeReport::default());
+        publish(&mut diagnostics, Vec::new());
         return;
     }
     if now < merger.next_pass {
@@ -963,15 +1111,14 @@ fn merge_still_parts(
 
     let most = scene.settings.max_vertices;
     let cell_m = scene.settings.cell_m.max(1.0);
-    let mut separate: BTreeMap<Reason, usize> = BTreeMap::new();
-    let mut groups: HashMap<(Entity, IVec3, Style), Vec<(Entity, Part, usize)>> =
-        HashMap::default();
+    let mut refused: Vec<(Entity, Reason)> = Vec::new();
+    let mut groups: HashMap<GroupKey, Vec<(Entity, Part, usize)>> = HashMap::default();
     let mut unknown = Vec::new();
     for entity in &loose {
         let part = scene
             .part(entity, &merger.motion, now, &mut unknown)
             .and_then(|part| {
-                let mesh = scene.meshes.get(part.mesh).ok_or("is still loading")?;
+                let mesh = scene.meshes.get(part.mesh).ok_or(Reason::Loading)?;
                 let vertices = vertex_count(mesh, most)?;
                 Ok((part, vertices))
             });
@@ -985,7 +1132,7 @@ fn merge_still_parts(
                     .or_default()
                     .push((entity, part, vertices));
             }
-            Err(reason) => *separate.entry(reason).or_default() += 1,
+            Err(reason) => refused.push((entity, reason)),
         }
     }
     for node in unknown {
@@ -1006,11 +1153,28 @@ fn merge_still_parts(
     }
 
     let mut table_grew = false;
-    for ((root, cell, style), mut parts) in groups {
-        if parts.len() < 2 {
-            *separate
-                .entry("has no neighbour to merge with")
-                .or_default() += parts.len();
+    for (group_key, mut parts) in groups {
+        let (root, cell, style) = group_key;
+        if let [(entity, part, count)] = parts.as_slice() {
+            // A part that comes late, or fits again, joins a piece with room for
+            // it. The next pass builds that piece anew, with the part.
+            let with_room = merger
+                .pieces
+                .iter()
+                .find(|(_, piece)| piece.key == group_key && piece.vertices + count <= most)
+                .map(|(piece, _)| *piece);
+            let reason = match with_room {
+                None => Reason::NoNeighbour,
+                Some(piece) => match merger.table.admit(&part.look, &mut assets.p0()) {
+                    None => Reason::TableFull,
+                    Some((_, grew)) => {
+                        table_grew |= grew;
+                        merger.release(piece, &mut commands);
+                        Reason::Waiting
+                    }
+                },
+            };
+            refused.push((*entity, reason));
             continue;
         }
         let center = cell.as_vec3() * cell_m;
@@ -1024,24 +1188,18 @@ fn merge_still_parts(
         parts.sort_by_cached_key(|(_, part, _)| {
             (bits(part), part.mesh, ColorTable::entry_of(&part.look))
         });
-        let mut pending: Vec<Vec<(Entity, Part)>> = vec![Vec::new()];
-        let mut vertices = 0;
+        let mut pending: Vec<(usize, Vec<(Entity, Part)>)> = vec![(0, Vec::new())];
         for (entity, part, count) in parts {
-            if vertices + count > most {
-                pending.push(Vec::new());
-                vertices = 0;
+            if pending.last().is_some_and(|(sum, _)| sum + count > most) {
+                pending.push((0, Vec::new()));
             }
-            vertices += count;
-            pending
-                .last_mut()
-                .expect("starts with one")
-                .push((entity, part));
+            let (vertices, parts) = pending.last_mut().expect("starts with one");
+            *vertices += count;
+            parts.push((entity, part));
         }
-        for parts in pending {
+        for (vertices, parts) in pending {
             if parts.len() < 2 {
-                *separate
-                    .entry("has no neighbour to merge with")
-                    .or_default() += parts.len();
+                refused.extend(parts.iter().map(|part| (part.0, Reason::NoNeighbour)));
                 continue;
             }
             let mut key: ContentKey = Vec::with_capacity(parts.len());
@@ -1053,12 +1211,9 @@ fn merge_still_parts(
                 key.push((part.mesh, bits(part), entry));
             }
             if key.len() < parts.len() {
-                *separate
-                    .entry("has no room in the colour table")
-                    .or_default() += parts.len();
+                refused.extend(parts.iter().map(|part| (part.0, Reason::TableFull)));
                 continue;
             }
-            let count = parts.len();
             let mut look = rest_of(&parts[0].1.look);
             look.no_shadow_cast = !style.casts;
             let images = merger
@@ -1069,10 +1224,10 @@ fn merge_still_parts(
             look.textures.base_color = Some(images[0].clone());
             look.textures.metallic_roughness = Some(images[1].clone());
             let group = Group {
-                root,
+                key: group_key,
                 center,
                 look,
-                receives: style.receives,
+                vertices,
                 parts,
             };
             let shared = merger.shared.get(&key).and_then(|shared| {
@@ -1084,7 +1239,7 @@ fn merge_still_parts(
                 merger.spawn(group, mesh, &first_triangles, root_transform, &mut commands);
                 continue;
             }
-            *separate.entry("waits for its piece").or_default() += count;
+            refused.extend(group.parts.iter().map(|part| (part.0, Reason::Waiting)));
             if merger.builds.len() >= BUILDS_AT_ONCE
                 || merger.builds.iter().any(|build| build.key == key)
             {
@@ -1129,6 +1284,17 @@ fn merge_still_parts(
         }
     }
 
+    let mut separate = BTreeMap::new();
+    for (_, reason) in &refused {
+        *separate.entry(reason.text()).or_default() += 1;
+    }
+    // A part may still get a neighbour while others load.
+    let complete = !refused
+        .iter()
+        .any(|(_, reason)| matches!(reason, Reason::Loading | Reason::Waiting));
+    if complete {
+        publish(&mut diagnostics, scene.refusals(&refused));
+    }
     report.set_if_neq(PartMergeReport {
         merged_parts: merger.pieces.values().map(|piece| piece.parts.len()).sum(),
         pieces: merger.pieces.len(),
@@ -1396,6 +1562,92 @@ mod tests {
         assert!(bench.pieces().is_empty());
         let report = bench.app.world().resource::<PartMergeReport>();
         assert_eq!(*report, PartMergeReport::default());
+    }
+
+    #[test]
+    fn parts_that_cannot_join_as_their_author_wishes_are_reported() {
+        let findings = |bench: &Bench| {
+            bench
+                .app
+                .world()
+                .resource::<RuntimeDiagnostics>()
+                .findings
+                .clone()
+        };
+        let mut bench = Bench::new();
+        bench.app.init_resource::<RuntimeDiagnostics>();
+        let (root, parts) = bench.object(0.0);
+        let (_, others) = bench.object(50.0);
+        let world = bench.app.world_mut();
+        world.entity_mut(root).insert((
+            PartMerge::Together,
+            UsdPrimPath {
+                stage_handle: Handle::default(),
+                path: "/Rover".into(),
+            },
+        ));
+        bench.rest();
+        assert!(findings(&bench).is_empty(), "every part joined");
+
+        // The second object has the same glass, but nobody asked there.
+        for part in [parts[0], others[0]] {
+            let mut look = bench.app.world_mut().get_mut::<PbrLook>(part).unwrap();
+            look.alpha = SurfaceAlpha::Blend;
+        }
+        bench.rest();
+        let found = findings(&bench);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].subject, "/Rover");
+        assert_eq!(found[0].code, "draw-merge-together-refused");
+        assert!(found[0].message.contains("1 x is see-through"), "{found:?}");
+
+        let mut look = bench.app.world_mut().get_mut::<PbrLook>(parts[0]).unwrap();
+        look.alpha = SurfaceAlpha::Opaque;
+        bench.rest();
+        assert!(findings(&bench).is_empty(), "repaired");
+        bench.each_is_drawn_once(&parts);
+        let mut sizes: Vec<_> = bench
+            .pieces()
+            .iter()
+            .map(|piece| piece.2.parts.len())
+            .collect();
+        sizes.sort_unstable();
+        assert_eq!(sizes, [2, 3], "the repaired part joined the piece again");
+    }
+
+    #[test]
+    fn a_late_part_joins_only_a_piece_with_room() {
+        let mut bench = Bench::new();
+        let (root, parts) = bench.object(0.0);
+        bench.rest();
+        // The triangle has three vertices, so three of them fill a piece.
+        let mut settings = bench.app.world_mut().resource_mut::<PartMergeSettings>();
+        settings.max_vertices = 9;
+        bench.rest();
+        let full = bench.pieces()[0].0;
+        let late = |bench: &mut Bench, root| {
+            let part = bench.object(50.0).1[0];
+            let world = bench.app.world_mut();
+            world.entity_mut(part).insert(ChildOf(root));
+            part
+        };
+        let part = late(&mut bench, root);
+        bench.rest();
+        assert!(bench.has::<ViewVisibility>(part));
+        assert!(bench.has::<MergedPiece>(full), "the full piece stays");
+
+        let mut settings = bench.app.world_mut().resource_mut::<PartMergeSettings>();
+        settings.max_vertices = 15;
+        bench.rest();
+        let another = late(&mut bench, root);
+        bench.rest();
+        let all = [parts[0], parts[1], parts[2], part, another];
+        bench.each_is_drawn_once(&all);
+        let pieces = bench.pieces();
+        assert!(
+            pieces.iter().any(|piece| piece.2.parts.len() == 5),
+            "the last part joined the other four"
+        );
     }
 
     #[test]

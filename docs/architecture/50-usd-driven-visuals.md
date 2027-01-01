@@ -1099,6 +1099,9 @@ The choice changes the speed of drawing, never the picture or the simulation. It
 cannot join parts of different bodies or parts with see-through, textured or
 shader-driven looks. The linter reports another value (`draw-merge-unknown`) and a
 value without the schema (`draw-merge-without-schema`). Test: `draw_merge_lint`.
+Recent Events warns (`draw-merge-together-refused`) when parts below a prim with
+`together` stay separate, with their number and the reasons. A part that arrives late
+or fits again after a change joins a piece that is there, if it has room.
 
 ## Unlit is a USD-authored geometry intent
 
