@@ -469,6 +469,17 @@ runtime also receives a terminal `RuntimeFaults` record and a
 `render-light-transform-safety` diagnostic. This keeps malformed simulation
 state visible while preventing a renderer system from panicking on it.
 
+### Blocks of graphics memory
+
+The hosts ask wgpu for `MemoryHints::MemoryUsage`, which reserves graphics memory
+in blocks of at most 64 MiB. Mesh buffers grow by replacement: in blocks of
+256 MiB the replaced buffers leave holes too small for the next one, and another
+block is reserved. A buffer larger than a block gets memory of its own, and the
+driver has it back as soon as the buffer is replaced.
+
+A mesh whose USD prim authors no `primvars:st` has no UV attribute. A shader reads
+`in.uv` only under `@if(VERTEX_UVS_A)`.
+
 ### Immutable mesh assets
 
 `lunco-usd-bevy-mesh::UsdMeshAssets` owns content-keyed CPU preparation

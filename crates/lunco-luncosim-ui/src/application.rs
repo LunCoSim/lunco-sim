@@ -392,6 +392,24 @@ fn parse_positive_record_number(flag: &str, value: &str) -> Result<u32, String> 
 fn windowless_render_plugin() -> bevy::render::RenderPlugin {
     bevy::render::RenderPlugin {
         synchronous_pipeline_compilation: true,
+        ..render_plugin()
+    }
+}
+
+/// The renderer with graphics memory reserved in blocks of at most 64 MiB.
+///
+/// A mesh buffer that grows is replaced by a larger one. In the default blocks
+/// of 256 MiB the replaced ones leave holes that the next one does not fit in,
+/// and a scene reserves hundreds of MiB more than it uses. A buffer larger than
+/// a block has memory of its own, which goes back to the driver with it.
+fn render_plugin() -> bevy::render::RenderPlugin {
+    use bevy::render::settings::{MemoryHints, WgpuSettings};
+    bevy::render::RenderPlugin {
+        render_creation: WgpuSettings {
+            memory_hints: MemoryHints::MemoryUsage,
+            ..default()
+        }
+        .into(),
         ..default()
     }
 }
@@ -2238,7 +2256,7 @@ fn default_plugins_with_profile(
             .disable::<bevy::winit::WinitPlugin>()
             .set(windowless_render_plugin())
     } else {
-        group.set(WindowPlugin {
+        group.set(render_plugin()).set(WindowPlugin {
             primary_window: Some(luncosim_window(
                 window_title,
                 present_mode,
