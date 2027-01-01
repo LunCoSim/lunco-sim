@@ -8748,6 +8748,7 @@ dependencies = [
  "lunco-networking-sync",
  "lunco-port-core",
  "lunco-rhai-repl",
+ "lunco-rhai-run",
  "lunco-scene-runner",
  "lunco-scene-validation",
  "lunco-scripting-bridge-core",
@@ -10201,6 +10202,23 @@ dependencies = [
  "lunco-api-contracts",
  "lunco-storage",
  "serde_json",
+ "workspace-hack",
+]
+
+[[package]]
+name = "lunco-rhai-run"
+version = "0.1.0-dev"
+dependencies = [
+ "libm",
+ "lunco-assets-core",
+ "lunco-assets-path",
+ "lunco-assets-runtime",
+ "lunco-hooks-rhai",
+ "lunco-scripting-rhai-core",
+ "lunco-storage",
+ "lunco-workspace",
+ "rhai",
+ "tempfile",
  "workspace-hack",
 ]
 
