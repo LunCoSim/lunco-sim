@@ -199,7 +199,7 @@ fn set_vehicle_property(
 #[Command(default, simulation)]
 pub struct SetObjectProperty {
     /// API-stable global entity ID from `ListEntities`, resolved to the live
-    /// Bevy entity by `ApiEntityRegistry`.
+    /// Bevy entity by `GlobalEntityIndex`.
     pub entity_id: u64,
     /// Property name (see struct docs).
     pub property: String,
@@ -531,7 +531,7 @@ fn apply_object_property(
     cmd: &SetObjectProperty,
 ) -> Result<Option<PropertyCommand>, String> {
     let target = world
-        .resource::<lunco_api::registry::ApiEntityRegistry>()
+        .resource::<lunco_core::GlobalEntityIndex>()
         .resolve(&lunco_core::GlobalEntityId::from_raw(cmd.entity_id))
         .ok_or_else(|| format!("no entity with API id {}", cmd.entity_id))?;
     let key = cmd.property.as_str();
@@ -947,7 +947,7 @@ fn install_shader(
     asset_server: &AssetServer,
     pending: &mut crate::shader_sources::PendingShaderSources,
     catalog: &mut lunco_materials::ShaderCatalog,
-    registry: &lunco_api::registry::ApiEntityRegistry,
+    registry: &lunco_core::GlobalEntityIndex,
     live: &Query<()>,
     commands: &mut Commands,
 ) -> Result<String, String> {
@@ -1071,7 +1071,7 @@ pub fn on_create_shader(
     asset_server: Res<AssetServer>,
     mut pending: ResMut<crate::shader_sources::PendingShaderSources>,
     mut catalog: ResMut<lunco_materials::ShaderCatalog>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     live: Query<()>,
     mut commands: Commands,
 ) -> Result<lunco_command_contracts::Ack, String> {
@@ -1134,7 +1134,7 @@ pub fn on_import_shader(
         crate::shader_sources::PendingShaderSources,
     >,
     #[cfg(not(target_arch = "wasm32"))] mut catalog: ResMut<lunco_materials::ShaderCatalog>,
-    #[cfg(not(target_arch = "wasm32"))] registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    #[cfg(not(target_arch = "wasm32"))] registry: Res<lunco_core::GlobalEntityIndex>,
     #[cfg(not(target_arch = "wasm32"))] live: Query<()>,
     #[cfg(not(target_arch = "wasm32"))] mut commands: Commands,
 ) -> Result<lunco_command_contracts::Ack, String> {

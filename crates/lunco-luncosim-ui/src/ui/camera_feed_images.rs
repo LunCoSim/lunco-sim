@@ -54,7 +54,8 @@ fn position_camera_markers(
     mut commands: Commands,
     feeds: Res<CameraFeeds>,
     cameras: Query<(&Camera, &GlobalTransform)>,
-    subjects: Query<(Entity, &lunco_usd_bevy_scene::UsdPrimPath, &GlobalTransform)>,
+    prims: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
+    subjects: Query<&GlobalTransform, With<lunco_usd_bevy_scene::UsdPrimPath>>,
     parents: Query<&ChildOf>,
     roots: Query<(), With<RuntimeUiSurface>>,
     mut markers: Query<(
@@ -98,18 +99,14 @@ fn position_camera_markers(
             .filter(|old| old.path == *path)
             .and_then(|old| subjects.get(old.subject).ok());
         let subject = subject.or_else(|| {
-            let mut matches = subjects.iter().filter(|(_, prim, _)| prim.path == *path);
-            let selected = matches.next()?;
-            if matches.next().is_some() {
-                return None;
-            }
+            let selected = prims.only_at_path(path, |subject| subjects.contains(*subject))?;
             commands.entity(entity).insert(BoundCameraMarker {
                 path: path.clone(),
-                subject: selected.0,
+                subject: selected,
             });
-            Some(selected)
+            subjects.get(selected).ok()
         });
-        let pixel = if let Some((_, _, subject)) = subject {
+        let pixel = if let Some(subject) = subject {
             projection.and_then(|(camera, transform)| {
                 let size = camera.logical_viewport_size()?;
                 let pixel = camera

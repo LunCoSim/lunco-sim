@@ -4,7 +4,7 @@ use avian3d::prelude::{Collider, Friction, RevoluteJoint};
 use bevy::asset::AssetId;
 use bevy::log::{error, info};
 use bevy::math::DVec3;
-use bevy::prelude::{Entity, Quat, World};
+use bevy::prelude::{Entity, Has, Or, Quat, With, World};
 use lunco_mobility::wheel_axle::WheelPartRig;
 use lunco_mobility::{JointedWheelTire, RaycastSupportGeometryDirty, Suspension, WheelRaycast};
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdVisualMeshTarget, read_geometry_orientation};
@@ -173,17 +173,14 @@ pub(crate) fn resync_wheels_for_stage(
 ) {
     let mut rows: Vec<(Entity, String, bool)> = Vec::new();
     {
-        let mut q = world.query::<(
-            Entity,
-            &UsdPrimPath,
-            Option<&WheelRaycast>,
-            Option<&PhysicalWheel>,
-        )>();
-        for (e, prim, rc, pw) in q.iter(world) {
-            if prim.stage_handle.id() != id || (rc.is_none() && pw.is_none()) {
-                continue;
+        let mut wheels = world.query_filtered::<(Entity, &UsdPrimPath, Has<PhysicalWheel>), Or<(
+            With<WheelRaycast>,
+            With<PhysicalWheel>,
+        )>>();
+        for (entity, prim, physical) in wheels.iter(world) {
+            if prim.stage_handle.id() == id {
+                rows.push((entity, prim.path.clone(), physical));
             }
-            rows.push((e, prim.path.clone(), pw.is_some()));
         }
     }
     if rows.is_empty() {

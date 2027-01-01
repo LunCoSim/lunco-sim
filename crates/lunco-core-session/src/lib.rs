@@ -28,6 +28,7 @@ pub struct LunCoCoreSessionPlugin;
 impl Plugin for LunCoCoreSessionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<NetworkRole>()
+            .init_resource::<lunco_core::GlobalEntityIndex>()
             .init_resource::<LocalSession>()
             .init_resource::<ClientConnection>()
             .init_resource::<ReplicatedScene>()

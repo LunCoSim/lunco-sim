@@ -1346,7 +1346,7 @@ fn client_drop_final_write(
 /// Client-side snapshot apply for this stand-in rover. The production path is
 /// `lunco_networking_core::prediction::apply_incoming_snapshots`.
 fn test_apply_snapshots(
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     mut snaps: ResMut<lunco_networking_core::session::IncomingSnapshots>,
     mut q: Query<(&mut Transform, &mut avian3d::prelude::Position)>,
     mut proof: ResMut<ReleaseProof>,

@@ -223,9 +223,9 @@ its wasm bridge is selected automatically by the target.
 ## Entity IDs
 
 The API addresses entities by **numeric** `GlobalEntityId` (a `u64`, defined in
-`lunco-core`). The `ApiEntityRegistry` resource maintains a
-bidirectional `GlobalEntityId ↔ Bevy Entity` map. Component lifecycle observers
-update it immediately on identity insertion, replacement, and removal.
+`lunco-core`). `lunco_core::GlobalEntityIndex` is the bidirectional
+`GlobalEntityId ↔ Bevy Entity` map. The component keeps it through its own hooks on
+insertion, replacement and removal.
 Entity fields in command params use the global entity ID returned by the API:
 
 ```json

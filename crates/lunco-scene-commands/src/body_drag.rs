@@ -126,10 +126,7 @@ type SpatialRead<'w, 's> = (
 );
 type SpatialWrite<'w, 's> = Query<'w, 's, &'static mut Transform>;
 
-fn resolve(
-    registry: &lunco_api::registry::ApiEntityRegistry,
-    entity_id: u64,
-) -> Result<Entity, Reject> {
+fn resolve(registry: &lunco_core::GlobalEntityIndex, entity_id: u64) -> Result<Entity, Reject> {
     registry
         .resolve(&GlobalEntityId::from_raw(entity_id))
         .ok_or_else(|| Reject::InvalidOp("unknown scene entity".into()))
@@ -179,7 +176,7 @@ fn seat_pose(
 #[on_command(BeginBodyDrag)]
 fn on_begin_body_drag(
     trigger: On<BeginBodyDrag>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     active_frame: Res<lunco_spatial::ActivePhysicsFrame>,
     simulation_pose: lunco_physics::SimulationPoseQuery,
     q_state: Query<(
@@ -241,7 +238,7 @@ fn on_begin_body_drag(
 #[on_command(UpdateBodyDrag)]
 fn on_update_body_drag(
     trigger: On<UpdateBodyDrag>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     active_frame: Res<lunco_spatial::ActivePhysicsFrame>,
     mut q_drag: Query<(&mut BodyDrag, Option<&mut lunco_physics::KinematicDrive>)>,
     mut spatial: ParamSet<(SpatialRead, SpatialWrite)>,
@@ -267,13 +264,7 @@ fn on_update_body_drag(
             "the active physics frame changed during the drag".into(),
         ));
     }
-    if !seat_pose(
-        entity,
-        position,
-        rotation,
-        &mut spatial,
-        &mut commands,
-    ) {
+    if !seat_pose(entity, position, rotation, &mut spatial, &mut commands) {
         return Err(Reject::InvalidOp(
             "drag pose cannot be expressed in the entity hierarchy".into(),
         ));
@@ -289,7 +280,7 @@ fn on_update_body_drag(
 #[on_command(EndBodyDrag)]
 fn on_end_body_drag(
     trigger: On<EndBodyDrag>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     active_frame: Res<lunco_spatial::ActivePhysicsFrame>,
     q_drag: Query<&BodyDrag>,
     hooks: Res<lunco_hooks::HookRegistry>,

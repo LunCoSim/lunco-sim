@@ -931,7 +931,7 @@ fn on_guided_stop_requested(
     _trigger: On<lunco_workbench_guided_ui::GuidedStopRequested>,
     mut commands: Commands,
     mut overlay: ResMut<lunco_workbench_guided_ui::GuidedOverlay>,
-    entities: Option<Res<lunco_api::registry::ApiEntityRegistry>>,
+    entities: Option<Res<lunco_core::GlobalEntityIndex>>,
     scenarios: Query<(), With<lunco_scripting::ScriptedModel>>,
 ) {
     let Some(owner) = overlay.owner_script else {
@@ -1935,11 +1935,9 @@ mod tests {
         let owner = lunco_core::GlobalEntityId::from_raw(120);
         let target = app
             .world_mut()
-            .spawn(lunco_scripting::ScriptedModel::default())
+            .spawn((lunco_scripting::ScriptedModel::default(), owner))
             .id();
-        let mut entities = lunco_api::registry::ApiEntityRegistry::default();
-        entities.assign(target, owner);
-        app.insert_resource(entities)
+        app.init_resource::<lunco_core::GlobalEntityIndex>()
             .insert_resource(GuidedStopTarget::default())
             .insert_resource(lunco_workbench_guided_ui::GuidedOverlay {
                 owner_script: Some(owner),

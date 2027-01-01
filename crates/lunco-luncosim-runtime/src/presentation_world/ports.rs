@@ -551,7 +551,7 @@ fn apply_connections(world: &mut World, rows: Vec<(Entity, Option<ConnectionLink
 
 fn resolve(world: &World, id: GlobalEntityId) -> Option<Entity> {
     world
-        .resource::<lunco_api::ApiEntityRegistry>()
+        .resource::<lunco_core::GlobalEntityIndex>()
         .resolve(&id)
         .filter(|entity| world.get_entity(*entity).is_ok())
 }
@@ -685,7 +685,7 @@ mod tests {
             .init_resource::<PortTopologyRevision>()
             .add_systems(Update, send_mirrored_ports);
         let mut window = App::new();
-        window.add_plugins(lunco_api::ApiEntityRegistryPlugin);
+        window.init_resource::<lunco_core::GlobalEntityIndex>();
         window.init_resource::<Time<Real>>();
         install_port_replicas(&mut window, Arc::clone(&link.port_demand));
 
@@ -728,7 +728,7 @@ mod tests {
             .insert_resource(end.feed)
             .add_systems(Update, send_mirrored_connections);
         let mut window = App::new();
-        window.add_plugins(lunco_api::ApiEntityRegistryPlugin);
+        window.init_resource::<lunco_core::GlobalEntityIndex>();
         let [start, end] = [1, 2].map(GlobalEntityId::from_raw);
         let world = simulation.world_mut();
         let (start_element, end_element) = (world.spawn(start).id(), world.spawn(end).id());
@@ -775,7 +775,7 @@ mod tests {
             .init_resource::<PortTopologyRevision>()
             .add_systems(Update, send_mirrored_ports);
         let mut window = App::new();
-        window.add_plugins(lunco_api::ApiEntityRegistryPlugin);
+        window.init_resource::<lunco_core::GlobalEntityIndex>();
         window.init_resource::<Time<Real>>();
         install_port_replicas(&mut window, Arc::clone(&link.port_demand));
         let source = simulation

@@ -33,9 +33,7 @@ impl Plugin for UsdStageReplayPlugin {
             .init_resource::<crate::live_consume::PendingStageProjections>()
             .init_resource::<crate::native_assets::PendingNativeAssetPaths>()
             .init_scene_resource::<crate::UsdProjectionVisuals>();
-        if !app.is_plugin_added::<lunco_usd_bevy_scene::prim_index::UsdPrimIndexPlugin>() {
-            app.add_plugins(lunco_usd_bevy_scene::prim_index::UsdPrimIndexPlugin);
-        }
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         app.add_systems(Last, crate::live_consume::settle_projection_visuals)
             .add_systems(
                 PreUpdate,

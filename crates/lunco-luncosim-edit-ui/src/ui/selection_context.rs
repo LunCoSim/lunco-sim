@@ -271,17 +271,15 @@ impl ApiQueryProvider for InspectUsdSelectionProvider {
             )
         };
 
-        let query = QueryState::<(
-            Entity,
-            &UsdPrimPath,
-            Option<&Name>,
-            Option<&Callsign>,
-            Option<&CatalogEntryId>,
-        )>::try_new(world);
-        let Some(mut q_paths) = query else {
+        let index = world.resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
+        let query =
+            QueryState::<(Option<&Name>, Option<&Callsign>, Option<&CatalogEntryId>)>::try_new(
+                world,
+            );
+        let Some(mut q_labels) = query else {
             return Err(ApiQueryError::new(
                 ApiErrorCode::InternalError,
-                "InspectUsdSelection: USD prim query is unavailable",
+                "InspectUsdSelection: entity label query is unavailable",
             ));
         };
         let Some(mut q_parents) = QueryState::<&ChildOf>::try_new(world) else {
@@ -292,10 +290,10 @@ impl ApiQueryProvider for InspectUsdSelectionProvider {
         };
 
         let (paths, mut stale_selection_count) =
-            selected_paths.resolve(world, stage_id, scene_root, &mut q_paths, &mut q_parents);
+            selected_paths.resolve(world, index, stage_id, scene_root, &mut q_parents);
         let (target_path, mut stale_target) = if fresh_selection {
             let target = inspector_target.part.and_then(|entity| {
-                q_paths.get(world, entity).ok().and_then(|(_, prim, ..)| {
+                world.get::<UsdPrimPath>(entity).and_then(|prim| {
                     (prim.stage_handle.id() == stage_id
                         && entity_in_preview(world, entity, scene_root, &mut q_parents))
                     .then(|| prim.path.clone())
@@ -305,11 +303,10 @@ impl ApiQueryProvider for InspectUsdSelectionProvider {
             (target, stale)
         } else {
             let stale = target_path.as_ref().is_some_and(|path| {
-                !q_paths.iter(world).any(|(entity, prim, ..)| {
-                    prim.stage_handle.id() == stage_id
-                        && prim.path == *path
-                        && entity_in_preview(world, entity, scene_root, &mut q_parents)
-                })
+                !index
+                    .in_stage(stage_id, path)
+                    .iter()
+                    .any(|entity| entity_in_preview(world, *entity, scene_root, &mut q_parents))
             });
             (target_path, stale)
         };
@@ -318,17 +315,18 @@ impl ApiQueryProvider for InspectUsdSelectionProvider {
         // borrowing the non-Send canonical stage. This also makes duplicate
         // prim projections visible instead of letting a `find` choose one.
         let mut entities_by_path = std::collections::HashMap::<String, Vec<SelectionEntity>>::new();
-        for (entity, prim, name, callsign, catalog) in q_paths.iter(world) {
-            if prim.stage_handle.id() != stage_id
-                || !entity_in_preview(world, entity, scene_root, &mut q_parents)
-            {
+        for (path, entity) in index.stage_prims(stage_id) {
+            let Ok((name, callsign, catalog)) = q_labels.get(world, entity) else {
+                continue;
+            };
+            if !entity_in_preview(world, entity, scene_root, &mut q_parents) {
                 continue;
             }
             entities_by_path
-                .entry(prim.path.clone())
+                .entry(path.to_owned())
                 .or_default()
                 .push(SelectionEntity {
-                    path: prim.path.clone(),
+                    path: path.to_owned(),
                     display_name: entity_display_name(name, callsign, catalog),
                     assembly_path: None,
                 });
@@ -469,15 +467,9 @@ impl SelectedPaths {
     fn resolve(
         self,
         world: &World,
+        index: &lunco_usd_bevy_scene::prim_index::UsdPrimIndex,
         stage_id: AssetId<UsdStageAsset>,
         scene_root: Entity,
-        q_paths: &mut QueryState<(
-            Entity,
-            &UsdPrimPath,
-            Option<&Name>,
-            Option<&Callsign>,
-            Option<&CatalogEntryId>,
-        )>,
         q_parents: &mut QueryState<&ChildOf>,
     ) -> (Vec<String>, usize) {
         let candidates = match self {
@@ -485,7 +477,7 @@ impl SelectedPaths {
                 let mut candidates = Vec::with_capacity(entities.len());
                 let mut stale = 0;
                 for entity in entities {
-                    let Some(path) = q_paths.get(world, entity).ok().and_then(|(_, prim, ..)| {
+                    let Some(path) = world.get::<UsdPrimPath>(entity).and_then(|prim| {
                         (prim.stage_handle.id() == stage_id
                             && entity_in_preview(world, entity, scene_root, q_parents))
                         .then(|| prim.path.clone())
@@ -510,11 +502,10 @@ impl SelectedPaths {
             if !seen.insert(path.clone()) {
                 continue;
             }
-            let valid = q_paths.iter(world).any(|(entity, prim, ..)| {
-                prim.stage_handle.id() == stage_id
-                    && prim.path == path
-                    && entity_in_preview(world, entity, scene_root, q_parents)
-            });
+            let valid = index
+                .in_stage(stage_id, &path)
+                .iter()
+                .any(|entity| entity_in_preview(world, *entity, scene_root, q_parents));
             if valid {
                 paths.push(path);
             } else {

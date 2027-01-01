@@ -15,7 +15,6 @@ use lunco_camera_core::{CameraPoseMode, SetCameraLookAt};
 use lunco_core::{Command, on_command, register_commands};
 use lunco_render::SceneCamera;
 use lunco_scene_selection::SelectedEntities;
-use lunco_usd_bevy_scene::UsdPrimPath;
 
 /// Point the active presentation camera at an entity (by API id), from a fixed
 /// side-on-and-above angle at `distance` metres. Lets API clients (MCP tools,
@@ -25,7 +24,7 @@ use lunco_usd_bevy_scene::UsdPrimPath;
 #[Command(default, window)]
 pub struct FocusEntityById {
     /// API-stable global entity ID from `ListEntities`, resolved to the live
-    /// Bevy entity by `ApiEntityRegistry`.
+    /// Bevy entity by `GlobalEntityIndex`.
     pub entity_id: u64,
     /// Camera distance from the target, metres. `<= 0` → default 6.
     pub distance: f32,
@@ -46,15 +45,11 @@ pub struct FocusEntityByPath {
 #[on_command(FocusEntityByPath)]
 pub fn on_focus_entity_by_path(
     trigger: On<FocusEntityByPath>,
-    q_paths: Query<(Entity, &UsdPrimPath)>,
+    prims: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
     mut selected: ResMut<SelectedEntities>,
 ) {
     let cmd = trigger.event();
-    let Some(target) = q_paths
-        .iter()
-        .find(|(_, prim)| prim.path == cmd.path)
-        .map(|(entity, _)| entity)
-    else {
+    let Some(target) = prims.at_path(&cmd.path).min() else {
         warn!("FOCUS_ENTITY_BY_PATH: no composed prim at `{}`", cmd.path);
         return;
     };
@@ -72,7 +67,7 @@ pub fn on_focus_entity_by_path(
 #[on_command(FocusEntityById)]
 pub fn on_focus_entity_by_id(
     trigger: On<FocusEntityById>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     mut commands: Commands,
 ) {
     let cmd = trigger.event();

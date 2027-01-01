@@ -588,7 +588,8 @@ fn sort_graph(nodes: &mut [PrimNode], wires: &mut [Wire]) {
 pub fn produce_usd_canvas(
     server: Res<AssetServer>,
     asset_roots: Option<Res<lunco_assets_core::TwinRoots>>,
-    q: Query<(Entity, &UsdPrimPath)>,
+    prims: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
+    q: Query<&UsdPrimPath>,
     path_changes: Query<(Entity, &UsdPrimPath), Changed<UsdPrimPath>>,
     q_parents: Query<&ChildOf>,
     stages: Res<Assets<UsdStageAsset>>,
@@ -609,7 +610,7 @@ pub fn produce_usd_canvas(
     views.sessions.retain(|preview, _| open.contains(preview));
     let live = mounts
         .active_root()
-        .and_then(|root| q.get(root).ok().map(|(_, path)| (root, path)));
+        .and_then(|root| q.get(root).ok().map(|path| (root, path)));
     if live.is_none() && views.scene.source_root.is_some() {
         views.scene.clear();
     }
@@ -638,6 +639,7 @@ pub fn produce_usd_canvas(
             None,
             0,
             true,
+            &prims,
             &q,
             &path_changes,
             &q_parents,
@@ -669,6 +671,7 @@ pub fn produce_usd_canvas(
             Some(session.edit_target().clone()),
             session.projected_generation(),
             session.projection_ready(),
+            &prims,
             &q,
             &path_changes,
             &q_parents,
@@ -689,7 +692,8 @@ fn produce_usd_canvas_session(
     edit_target: Option<LayerId>,
     generation: u64,
     ready: bool,
-    q: &Query<(Entity, &UsdPrimPath)>,
+    prims: &lunco_usd_bevy_scene::prim_index::UsdPrimIndex,
+    q: &Query<&UsdPrimPath>,
     path_changes: &Query<(Entity, &UsdPrimPath), Changed<UsdPrimPath>>,
     q_parents: &Query<&ChildOf>,
     stages: &Assets<UsdStageAsset>,
@@ -720,7 +724,7 @@ fn produce_usd_canvas_session(
     }
     // The mount publishes its root entity before USD projection assigns the
     // root path. Admit the view only after that authoritative identity exists.
-    let Ok((_, root_prim)) = q.get(preview_root) else {
+    let Ok(root_prim) = q.get(preview_root) else {
         state.pending_changes = accumulated_changes;
         return;
     };
@@ -801,10 +805,10 @@ fn produce_usd_canvas_session(
     let view = cs.view();
     let prim_paths_for_log;
     if full_rebuild {
-        state.entities = q
-            .iter()
-            .filter(|(entity, p)| p.stage_handle.id() == stage_id && is_preview_entity(*entity))
-            .map(|(entity, p)| (p.path.clone(), entity))
+        state.entities = prims
+            .stage_prims(stage_id)
+            .filter(|(_, entity)| is_preview_entity(*entity))
+            .map(|(path, entity)| (path.to_owned(), entity))
             .collect();
         let prim_paths: Vec<String> = view
             .prim_paths()

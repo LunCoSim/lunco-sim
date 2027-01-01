@@ -11,9 +11,9 @@ use bevy::prelude::*;
 use lunco_api::queries::{
     ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQueryResult, api_param_u64,
 };
-use lunco_api::registry::ApiEntityRegistry;
 use lunco_api::{api_param_array, api_param_bool, api_param_f64};
 use lunco_api_core::{ApiErrorCode, ApiValue, api_value, api_value_from_u64};
+use lunco_core::GlobalEntityIndex;
 use lunco_core::{GlobalEntityId, TriggerZone};
 use lunco_spatial::coords::GridPos;
 use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue};
@@ -77,10 +77,9 @@ impl ApiQueryProvider for RaycastProvider {
         };
         let filter = if exclude_sensors {
             SpatialQueryFilter::from_excluded_entities(
-                world
-                    .iter_entities()
-                    .filter(|entity| entity.contains::<Sensor>())
-                    .map(|entity| entity.id()),
+                QueryState::<Entity, With<Sensor>>::try_new(world)
+                    .into_iter()
+                    .flat_map(|mut sensors| sensors.iter(world).collect::<Vec<_>>()),
             )
         } else {
             SpatialQueryFilter::default()
@@ -167,7 +166,7 @@ impl ApiQueryProvider for SensorOccupantsProvider {
                     "SensorOccupants: `sensor` stable entity id is required",
                 )
             })?;
-        let registry = world.get_resource::<ApiEntityRegistry>().ok_or_else(|| {
+        let registry = world.get_resource::<GlobalEntityIndex>().ok_or_else(|| {
             ApiQueryError::new(
                 ApiErrorCode::InternalError,
                 "SensorOccupants: stable entity registry is unavailable",
@@ -224,7 +223,7 @@ fn cast_ray_response(
 ) -> ApiQueryResult {
     let query_state = world.resource::<lunco_physics::GridSpatialQueryState>();
     let result = query_state.with_query(world, |spatial| {
-        let registry = world.resource::<ApiEntityRegistry>();
+        let registry = world.resource::<GlobalEntityIndex>();
         let hit = spatial.cast_ray_grid(origin, dir, max, solid, filter);
         (hit, registry)
     });
@@ -237,7 +236,7 @@ fn cast_ray_response(
     match hit {
         Some(hit) => {
             let point = origin.0 + (*dir).as_dvec3() * f64::from(hit.distance);
-            let entity = registry.api_id_for(hit.entity).map(|g| g.get());
+            let entity = registry.id_of(hit.entity).map(|g| g.get());
             Ok(Some(api_value!({
                 "hit": true,
                 "entity": entity,
@@ -306,9 +305,9 @@ fn initialize_grid_spatial_query_state(world: &mut World) {
 /// The `GlobalEntityId` (as `u64`) for a contact side: the collider's own id if
 /// it's registered, else its rigid body's id. `None` when neither is registered
 /// (nothing a script could name).
-fn contact_gid(reg: &ApiEntityRegistry, collider: Entity, body: Option<Entity>) -> Option<u64> {
-    reg.api_id_for(collider)
-        .or_else(|| body.and_then(|b| reg.api_id_for(b)))
+fn contact_gid(reg: &GlobalEntityIndex, collider: Entity, body: Option<Entity>) -> Option<u64> {
+    reg.id_of(collider)
+        .or_else(|| body.and_then(|b| reg.id_of(b)))
         .map(|g| g.get())
         // `0` is the wire sentinel used by contact_pair for an unregistered
         // side. Never turn an invalid/reserved zero identity into a named
@@ -320,7 +319,7 @@ fn contact_gid(reg: &ApiEntityRegistry, collider: Entity, body: Option<Entity>) 
 /// entity. An unregistered side is reported as `0` (e.g. rover hits unregistered
 /// terrain → `"42:0"`), so a script still learns it touched *something*.
 fn contact_pair(
-    reg: &ApiEntityRegistry,
+    reg: &GlobalEntityIndex,
     c1: Entity,
     b1: Option<Entity>,
     c2: Entity,
@@ -349,7 +348,7 @@ fn contact_pair(
 /// registered appears once per collider under the body's identity.
 fn touching_entrants(
     graph: &ContactGraph,
-    reg: &ApiEntityRegistry,
+    reg: &GlobalEntityIndex,
     sensor: Entity,
     is_moving_body: impl Fn(Option<Entity>) -> bool,
 ) -> Vec<u64> {
@@ -429,7 +428,7 @@ fn zone_events(
     c2: Entity,
     b2: Option<Entity>,
     zone_name: impl Fn(Entity) -> Option<String>,
-    reg: &ApiEntityRegistry,
+    reg: &GlobalEntityIndex,
     is_moving_body: impl Fn(Option<Entity>) -> bool,
 ) -> Vec<(String, i64, u64, Entity)> {
     // (event name, entrant gid → payload, ZONE gid → event source)
@@ -461,7 +460,7 @@ fn sensor_events(
     c2: Entity,
     b2: Option<Entity>,
     is_sensor: impl Fn(Entity) -> bool,
-    reg: &ApiEntityRegistry,
+    reg: &GlobalEntityIndex,
     is_moving_body: impl Fn(Option<Entity>) -> bool,
 ) -> Vec<(i64, u64, Entity)> {
     let mut out = Vec::new();
@@ -498,7 +497,7 @@ fn sensor_events(
 fn bridge_collision_events(
     mut starts: MessageReader<CollisionStart>,
     mut ends: MessageReader<CollisionEnd>,
-    registry: Res<ApiEntityRegistry>,
+    registry: Res<GlobalEntityIndex>,
     graph: Res<ContactGraph>,
     zones: Query<Option<&TriggerZone>, With<Sensor>>,
     sensors: Query<Entity, With<Sensor>>,
@@ -690,7 +689,7 @@ mod tests {
             LunCoMobilityPlugin,
         ));
         app.init_asset::<Mesh>()
-            .init_resource::<ApiEntityRegistry>()
+            .init_resource::<GlobalEntityIndex>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_micros(
                 15_625,
             )));
@@ -735,9 +734,11 @@ mod tests {
         let obstacle = world.spawn_empty().id();
         let unreg = world.spawn_empty().id();
 
-        let mut reg = ApiEntityRegistry::default();
-        reg.assign(rover, GlobalEntityId::from_raw(42));
-        reg.assign(obstacle, GlobalEntityId::from_raw(7));
+        world.entity_mut(rover).insert(GlobalEntityId::from_raw(42));
+        world
+            .entity_mut(obstacle)
+            .insert(GlobalEntityId::from_raw(7));
+        let reg = GlobalEntityIndex::from_world(&mut world);
 
         // collider1 is the unregistered wheel, but its authored physics owner is
         // the registered rover → the pair is identified as 42:7.
@@ -761,9 +762,9 @@ mod tests {
         let pad = world.spawn_empty().id(); // the named sensor (trigger volume)
         let plain = world.spawn_empty().id(); // a sensor with no name
 
-        let mut reg = ApiEntityRegistry::default();
-        reg.assign(rover, GlobalEntityId::from_raw(42));
-        reg.assign(pad, GlobalEntityId::from_raw(7));
+        world.entity_mut(rover).insert(GlobalEntityId::from_raw(42));
+        world.entity_mut(pad).insert(GlobalEntityId::from_raw(7));
+        let reg = GlobalEntityIndex::from_world(&mut world);
 
         // Only `pad` is a named zone.
         let zone_name = |e: Entity| (e == pad).then(|| "pad_2".to_string());
@@ -814,9 +815,9 @@ mod tests {
         let rover = world.spawn_empty().id();
         let sensor = world.spawn_empty().id();
         let plain = world.spawn_empty().id();
-        let mut reg = ApiEntityRegistry::default();
-        reg.assign(rover, GlobalEntityId::from_raw(42));
-        reg.assign(sensor, GlobalEntityId::from_raw(7));
+        world.entity_mut(rover).insert(GlobalEntityId::from_raw(42));
+        world.entity_mut(sensor).insert(GlobalEntityId::from_raw(7));
+        let reg = GlobalEntityIndex::from_world(&mut world);
 
         let is_sensor = |entity| entity == sensor;
         assert_eq!(

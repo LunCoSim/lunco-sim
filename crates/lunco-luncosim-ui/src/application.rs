@@ -1340,7 +1340,7 @@ fn build_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> Result
                 // States that arrive before the prim is shown are followed
                 // by newer ones.
                 if let Some(entity) = world
-                    .resource::<lunco_api::ApiEntityRegistry>()
+                    .resource::<lunco_core::GlobalEntityIndex>()
                     .resolve(&id)
                 {
                     lunco_celestial_spatial::orbit_state::present_modelled_orbit(
@@ -1732,7 +1732,7 @@ fn present_animation_control(
 ) {
     let domain = match target {
         Some(id) => world
-            .resource::<lunco_api::ApiEntityRegistry>()
+            .resource::<lunco_core::GlobalEntityIndex>()
             .resolve(&id),
         None => world
             .get_resource::<lunco_time::AnimationPreview>()
@@ -2409,7 +2409,7 @@ fn apply_scene_views(world: &mut World, views: PresentedSceneViews) {
     let mut batches = Vec::with_capacity(views.batches.len());
     for (id, writes) in views.batches {
         let Some(target) = world
-            .resource::<lunco_api::ApiEntityRegistry>()
+            .resource::<lunco_core::GlobalEntityIndex>()
             .resolve(&id)
         else {
             warn!("[window] scene view target {id:?} is not presented in the window");

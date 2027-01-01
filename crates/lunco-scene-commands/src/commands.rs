@@ -55,7 +55,7 @@ pub struct SelectEntities {
 #[on_command(SelectEntities)]
 pub fn on_select_entities(
     trigger: On<SelectEntities>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     selected: Option<ResMut<SelectedEntities>>,
     q_paths: Query<&UsdPrimPath>,
 ) -> Result<Ack, Reject> {
@@ -100,7 +100,7 @@ pub fn on_select_entities(
 fn reconcile_stable_scene_selection(
     mut selected: ResMut<SelectedEntities>,
     stage_revision: Res<lunco_usd_bevy_scene::UsdStageRevision>,
-    q_paths: Query<(Entity, &UsdPrimPath)>,
+    prims: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
 ) {
     if !selected.is_changed() && !stage_revision.is_changed() {
         return;
@@ -109,13 +109,10 @@ fn reconcile_stable_scene_selection(
     if requested.is_empty() {
         return;
     }
-    let mut resolved = Vec::with_capacity(requested.len());
-    for path in requested {
-        if let Some((entity, _)) = q_paths.iter().find(|(_, prim)| prim.path == path) {
-            resolved.push(entity);
-        }
-    }
-    selected.entities = resolved;
+    selected.entities = requested
+        .iter()
+        .filter_map(|path| prims.at_path(path).min())
+        .collect();
 }
 
 /// Release an admitted physics joint through its solver-safe retirement owner.
@@ -264,7 +261,7 @@ struct SpawnCommandAdmission<'w, 's> {
     q_grids: Query<'w, 's, &'static Grid>,
     poses: lunco_physics::SimulationPoseQuery<'w, 's>,
     q_ids: Query<'w, 's, &'static lunco_core::GlobalEntityId>,
-    entity_registry: Res<'w, lunco_api::registry::ApiEntityRegistry>,
+    entity_registry: Res<'w, lunco_core::GlobalEntityIndex>,
     role: Res<'w, lunco_core_session::NetworkRole>,
     backed: Res<'w, lunco_usd_bevy_twin::DocBackedTwinScenes>,
     documents: Option<Res<'w, DocumentRegistry<UsdDocument>>>,
@@ -521,7 +518,7 @@ fn commit_runtime_spawn(
     asset_server: Res<AssetServer>,
     active_frame: Res<lunco_spatial::ActivePhysicsFrame>,
     role: Res<lunco_core_session::NetworkRole>,
-    entity_registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    entity_registry: Res<lunco_core::GlobalEntityIndex>,
     q_scene_root: Query<(), (With<UsdSceneRoot>, With<UsdPrimPath>)>,
     q_ids: Query<&lunco_core::GlobalEntityId>,
     q_grids: Query<&Grid>,
@@ -842,7 +839,7 @@ fn shortest_angular_delta(previous: DQuat, target: DQuat) -> DVec3 {
 #[on_command(MoveEntity)]
 pub(crate) fn on_move_entity_command(
     trigger: On<MoveEntity>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     preparation: RuntimePosePreparation,
     persistence: TransformPersistence,
     mut commands: Commands,
@@ -897,7 +894,7 @@ pub(crate) fn on_move_entity_command(
 #[Command(default, simulation)]
 pub struct RotateEntity {
     /// API-stable global entity ID from `ListEntities`, resolved to the live
-    /// Bevy entity by `ApiEntityRegistry`.
+    /// Bevy entity by `GlobalEntityIndex`.
     pub entity_id: u64,
     /// Target world orientation as `[x, y, z, w]`. Normalised on arrival — a
     /// quaternion that has been interpolated or sampled is unit only to float
@@ -916,7 +913,7 @@ pub struct RotateEntity {
 #[on_command(RotateEntity)]
 pub(crate) fn on_rotate_entity_command(
     trigger: On<RotateEntity>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     preparation: RuntimePosePreparation,
     persistence: TransformPersistence,
     mut commands: Commands,
@@ -961,7 +958,7 @@ pub struct RotateEntityLocal {
 #[on_command(RotateEntityLocal)]
 pub(crate) fn on_rotate_entity_local_command(
     trigger: On<RotateEntityLocal>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     mut commands: Commands,
     reply: CommandReply,
 ) -> Result<CommandOutcome, Reject> {
@@ -1420,7 +1417,7 @@ pub struct RuntimePoseApplied {
 #[on_command(TransformEntity)]
 pub(crate) fn on_transform_entity_command(
     trigger: On<TransformEntity>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     preparation: RuntimePosePreparation,
     persistence: TransformPersistence,
     mut commands: Commands,
@@ -1834,10 +1831,7 @@ impl Plugin for SpawnCommandPlugin {
     fn build(&self, app: &mut App) {
         // Runtime spawn IDs must be checked through the same maintained index
         // used by API entity lookup, not by walking every live identity.
-        lunco_api::add_plugin_once::<lunco_api::registry::ApiEntityRegistryPlugin>(
-            app,
-            lunco_api::registry::ApiEntityRegistryPlugin,
-        );
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         // Catalog discovery is a separate production package. Its plugin is
         // added here because every scene command host needs SpawnEntity's
         // authoritative catalog, but its systems/resources remain owned there.
@@ -2068,7 +2062,7 @@ mod tests {
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
             .init_resource::<lunco_core::PendingApiRequest>();
-        app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.add_observer(on_move_entity_command);
 
         let grid = app
@@ -2092,9 +2086,7 @@ mod tests {
             ))
             .id();
         let gid = lunco_core::GlobalEntityId::from_raw(7);
-        app.world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
-            .assign(body, gid);
+        app.world_mut().entity_mut(body).insert(gid);
 
         // Move it 100 m up, in grid-absolute terms: 3947 → 4047.
         app.world_mut().trigger(MoveEntity {
@@ -2134,7 +2126,7 @@ mod tests {
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
             .init_resource::<lunco_core::PendingApiRequest>();
-        app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.add_observer(on_move_entity_command);
 
         let grid = app
@@ -2155,8 +2147,8 @@ mod tests {
             ))
             .id();
         app.world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
-            .assign(loose, lunco_core::GlobalEntityId::from_raw(9));
+            .entity_mut(loose)
+            .insert(lunco_core::GlobalEntityId::from_raw(9));
 
         app.world_mut().trigger(MoveEntity {
             intent: lunco_core::EditIntent::Interactive,
@@ -2181,7 +2173,7 @@ mod tests {
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
             .init_resource::<lunco_core::PendingApiRequest>();
-        app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.add_observer(on_move_entity_command);
 
         let grid = app
@@ -2206,8 +2198,8 @@ mod tests {
             ))
             .id();
         app.world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
-            .assign(body, lunco_core::GlobalEntityId::from_raw(10));
+            .entity_mut(body)
+            .insert(lunco_core::GlobalEntityId::from_raw(10));
 
         app.world_mut().trigger(MoveEntity {
             intent: lunco_core::EditIntent::Interactive,
@@ -2232,7 +2224,7 @@ mod tests {
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
             .init_resource::<lunco_core::PendingApiRequest>();
-        app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.insert_resource(lunco_physics::WorldBounds::Some {
             min: DVec3::splat(-100.0),
             max: DVec3::splat(100.0),
@@ -2261,8 +2253,8 @@ mod tests {
             ))
             .id();
         app.world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
-            .assign(body, lunco_core::GlobalEntityId::from_raw(11));
+            .entity_mut(body)
+            .insert(lunco_core::GlobalEntityId::from_raw(11));
 
         app.world_mut().trigger(MoveEntity {
             intent: lunco_core::EditIntent::Interactive,
@@ -2289,7 +2281,7 @@ mod tests {
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
             .init_resource::<lunco_core::PendingApiRequest>();
-        app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.add_observer(on_rotate_entity_command);
 
         let active = app
@@ -2310,8 +2302,8 @@ mod tests {
             .spawn((Transform::default(), ChildOf(parent)))
             .id();
         app.world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
-            .assign(body, lunco_core::GlobalEntityId::from_raw(12));
+            .entity_mut(body)
+            .insert(lunco_core::GlobalEntityId::from_raw(12));
         let desired = DQuat::from_rotation_x(-0.35);
 
         app.world_mut().trigger(RotateEntity {
@@ -2346,7 +2338,7 @@ mod tests {
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
             .init_resource::<lunco_core::PendingApiRequest>();
-        app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.add_observer(on_rotate_entity_command);
 
         let active = app
@@ -2371,8 +2363,8 @@ mod tests {
             ))
             .id();
         app.world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
-            .assign(body, lunco_core::GlobalEntityId::from_raw(13));
+            .entity_mut(body)
+            .insert(lunco_core::GlobalEntityId::from_raw(13));
 
         // The negative quaternion names the same quarter-turn as the positive
         // one. The pulse must follow the short +Y arc, not a nearly full turn.
@@ -2409,7 +2401,7 @@ mod tests {
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
             .init_resource::<lunco_core::PendingApiRequest>();
-        app.init_resource::<lunco_api::registry::ApiEntityRegistry>();
+        app.init_resource::<lunco_core::GlobalEntityIndex>();
         app.add_observer(on_rotate_entity_command);
         app.add_observer(on_rotate_entity_local_command);
 
@@ -2442,11 +2434,12 @@ mod tests {
         // pose one step behind afterwards.
         let drawn = Transform::from_xyz(1.0, 0.0, 0.0);
         app.world_mut().entity_mut(body).insert(drawn);
-        let mut registry = app
-            .world_mut()
-            .resource_mut::<lunco_api::registry::ApiEntityRegistry>();
-        registry.assign(body, lunco_core::GlobalEntityId::from_raw(20));
-        registry.assign(mount, lunco_core::GlobalEntityId::from_raw(21));
+        app.world_mut()
+            .entity_mut(body)
+            .insert(lunco_core::GlobalEntityId::from_raw(20));
+        app.world_mut()
+            .entity_mut(mount)
+            .insert(lunco_core::GlobalEntityId::from_raw(21));
 
         let offset = Quat::from_rotation_y(0.3);
         app.world_mut().trigger(RotateEntity {

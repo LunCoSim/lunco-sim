@@ -176,11 +176,10 @@ fn on_tick(me, ctx) {
     if this.phase == 2 {
         let prepared = preview_record(viewport, PREVIEW);
         if prepared == () || !prepared.projection_ready { return; }
+        // The simulation loads the document stage on its own; the preview in the
+        // window can be ready first.
         let description = assembly_edit::describe(this.doc);
-        if description == () || description.ok == false {
-            this = finish(this, false, "Editor preview document became unavailable");
-            return;
-        }
+        if description == () || description.ok == false { return; }
         this.generation = description.generation;
         if !preview_ready(viewport, PREVIEW, this.doc, this.generation) {
             return;

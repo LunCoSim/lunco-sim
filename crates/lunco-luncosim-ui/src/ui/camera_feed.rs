@@ -352,7 +352,7 @@ fn restore_camera_views(world: &mut World, views: &[WorkspaceCameraViewState]) {
         let source = view.source.map(GlobalEntityId::from_raw);
         if source.is_some_and(|source| {
             !world
-                .get_resource::<lunco_api::registry::ApiEntityRegistry>()
+                .get_resource::<lunco_core::GlobalEntityIndex>()
                 .is_some_and(|registry| registry.resolve(&source).is_some())
         }) {
             warn!(
@@ -468,7 +468,7 @@ fn camera_view_sources_readiness(
     if views.is_empty() {
         return CameraViewSourcesReadiness::Ready;
     }
-    let Some(entities) = world.get_resource::<lunco_api::registry::ApiEntityRegistry>() else {
+    let Some(entities) = world.get_resource::<lunco_core::GlobalEntityIndex>() else {
         return CameraViewSourcesReadiness::Waiting;
     };
     let scene_committed = world
@@ -510,7 +510,7 @@ fn graph_view_sources_readiness(
     world: &World,
     view: &WorkspaceGraphViewState,
 ) -> GraphViewSourcesReadiness {
-    let Some(entities) = world.get_resource::<lunco_api::registry::ApiEntityRegistry>() else {
+    let Some(entities) = world.get_resource::<lunco_core::GlobalEntityIndex>() else {
         return GraphViewSourcesReadiness::Waiting;
     };
     let Some(signals) = world.get_resource::<lunco_viz::SignalRegistry>() else {
@@ -587,7 +587,7 @@ fn restore_graph_view(world: &mut World, view: &WorkspaceGraphViewState) {
 #[on_command(ShowCameraImageSettings)]
 fn show_image_settings(
     trigger: On<ShowCameraImageSettings>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     cameras: Query<&Projection>,
     feeds: Res<CameraFeeds>,
     mut state: ResMut<CameraFeedUiState>,
@@ -995,15 +995,12 @@ mod tests {
     #[test]
     fn graph_restore_accepts_an_admitted_empty_scalar_and_waits_while_it_is_inactive() {
         let mut world = World::new();
-        let owner = world.spawn_empty().id();
-        let owner_gid = GlobalEntityId::from_raw(42);
+        let owner = world.spawn(GlobalEntityId::from_raw(42)).id();
         let signal = lunco_viz::SignalRef::new(owner, "late_sensor");
-        let mut entities = lunco_api::registry::ApiEntityRegistry::default();
-        entities.assign(owner, owner_gid);
         let mut signals = lunco_viz::SignalRegistry::default();
         signals.admit_scalar(&signal, 8, 1).unwrap();
         assert_eq!(signals.scalar_history(&signal).unwrap().len(), 0);
-        world.insert_resource(entities);
+        world.init_resource::<lunco_core::GlobalEntityIndex>();
         world.insert_resource(signals);
 
         assert!(matches!(
@@ -1023,11 +1020,8 @@ mod tests {
     #[test]
     fn graph_restore_waits_for_unpublished_signals_and_reports_missing_owners() {
         let mut world = World::new();
-        let owner = world.spawn_empty().id();
-        let owner_gid = GlobalEntityId::from_raw(42);
-        let mut entities = lunco_api::registry::ApiEntityRegistry::default();
-        entities.assign(owner, owner_gid);
-        world.insert_resource(entities);
+        world.spawn(GlobalEntityId::from_raw(42));
+        world.init_resource::<lunco_core::GlobalEntityIndex>();
         world.insert_resource(lunco_viz::SignalRegistry::default());
 
         assert!(matches!(

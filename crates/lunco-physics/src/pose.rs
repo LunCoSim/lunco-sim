@@ -20,9 +20,9 @@ use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use big_space::prelude::{CellCoord, Grid};
 use lunco_api::queries::{ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQueryResult};
-use lunco_api::registry::ApiEntityRegistry;
 use lunco_api::{api_param_array, api_param_f64, api_param_u64};
 use lunco_api_core::{ApiErrorCode, ApiValue, api_value};
+use lunco_core::GlobalEntityIndex;
 use lunco_spatial::MountFollower;
 use lunco_spatial::coords::{
     GridPos, GridRot, MAX_SPATIAL_HIERARCHY_DEPTH, grid_relative_pose, pose_in_grid,
@@ -343,7 +343,7 @@ impl ApiQueryProvider for NearestProvider {
         };
         let max = optional_f64(params, "max", "Nearest")?;
         let exclude = optional_u64(params, "exclude", "Nearest")?;
-        let entities = world.resource::<ApiEntityRegistry>().entities_unordered();
+        let entities = world.resource::<GlobalEntityIndex>().entities_unordered();
         let Some(mut poses) = SimulationPoseReadState::try_new(world) else {
             return Err(ApiQueryError::new(
                 ApiErrorCode::InternalError,
@@ -400,7 +400,7 @@ impl ApiQueryProvider for EntitiesInRadiusProvider {
         };
         let radius = optional_f64(params, "radius", "EntitiesInRadius")?.unwrap_or(0.0);
         let exclude = optional_u64(params, "exclude", "EntitiesInRadius")?;
-        let entities = world.resource::<ApiEntityRegistry>().entities_unordered();
+        let entities = world.resource::<GlobalEntityIndex>().entities_unordered();
         let Some(mut poses) = SimulationPoseReadState::try_new(world) else {
             return Err(ApiQueryError::new(
                 ApiErrorCode::InternalError,
@@ -814,7 +814,7 @@ mod tests {
         world.insert_resource(lunco_spatial::ActivePhysicsFrame(frame));
         world.register_component::<CellCoord>();
         world.register_component::<PrescribedSimulationPose>();
-        world.init_resource::<ApiEntityRegistry>();
+        world.init_resource::<GlobalEntityIndex>();
         let exact = DVec3::new(12.123_456_789, -1_900.987_654_321, -4.0);
         let body = world
             .spawn((
@@ -827,8 +827,8 @@ mod tests {
             ))
             .id();
         world
-            .resource_mut::<ApiEntityRegistry>()
-            .assign(body, lunco_core::GlobalEntityId::from_raw(42));
+            .entity_mut(body)
+            .insert(lunco_core::GlobalEntityId::from_raw(42));
         world.init_resource::<SimulationPoseReadCache>();
 
         let data = NearestProvider

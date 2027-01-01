@@ -51,10 +51,10 @@ use lunco_spatial::ActivePhysicsFrame;
 use lunco_api::executor::{
     authz_target_gids_value, globalize_command_ids_value, resolve_peer_command_ids_value,
 };
-use lunco_api::registry::ApiEntityRegistry;
 use lunco_api_codec::{value_from_json, value_to_json};
 use lunco_api_core::{ApiValue, api_value_from_serializable};
 use lunco_celestial::ReferenceFrame;
+use lunco_core::GlobalEntityIndex;
 use lunco_doc_bevy::JournalResource;
 use lunco_settings::{AppSettingsExt, SettingsSection};
 
@@ -1080,7 +1080,7 @@ fn capture_port_control(
     trigger: On<lunco_core_session::PortControlCommitted>,
     role: Res<NetworkRole>,
     local: Res<LocalSession>,
-    entities: Res<ApiEntityRegistry>,
+    entities: Res<GlobalEntityIndex>,
     channels: Res<SyncChannelRegistry>,
     connection: Res<lunco_core_session::ClientConnection>,
     real: Res<Time<Real>>,
@@ -1096,7 +1096,7 @@ fn capture_port_control(
     if receipt.frame.producer != local.0 {
         return;
     }
-    let Some(gid) = entities.api_id_for(receipt.target) else {
+    let Some(gid) = entities.id_of(receipt.target) else {
         warn!("[sync] committed control target has no stable API identity");
         return;
     };
@@ -1173,7 +1173,7 @@ fn capture_command<C: Event + Reflect + TypePath>(
     guard: Res<SyncApplyGuard>,
     local: Res<LocalSession>,
     type_registry: Res<AppTypeRegistry>,
-    entity_registry: Res<ApiEntityRegistry>,
+    entity_registry: Res<GlobalEntityIndex>,
     channels: Res<SyncChannelRegistry>,
     mut outbox: ResMut<SyncOutbox>,
 ) {
@@ -1516,7 +1516,7 @@ fn trigger_wire_command(
         &mut params,
         registration.type_id(),
         &type_reg,
-        world.resource::<ApiEntityRegistry>(),
+        world.resource::<GlobalEntityIndex>(),
     )
     .map_err(|error| format!("entity identities do not resolve: {error}"))?;
     let reflected = lunco_api::deserialize_command_params_value(params, registration, &type_reg)
@@ -1599,7 +1599,7 @@ pub fn drain_sync_inbox(
     rbac: Res<lunco_core_session::SessionRbac>,
     mut profiles: ResMut<SessionProfiles>,
     // Resolves a replicated `Despawn`'s gid back to its local proxy entity (O(1)).
-    entities: Res<ApiEntityRegistry>,
+    entities: Res<GlobalEntityIndex>,
 ) {
     if *role == NetworkRole::Standalone
         || (*role == NetworkRole::Client
@@ -2924,7 +2924,7 @@ pub fn broadcast_despawns(
     // no longer be queried for its gid, so it must be cached from when it was alive.
     // Driven by `Added<GlobalEntityId>` — the same trigger `track_spawn_info`
     // uses — so a Spawn and its later Despawn are emitted symmetrically. Kept
-    // self-contained (vs reusing ApiEntityRegistry) to avoid coupling to that
+    // self-contained (vs reusing GlobalEntityIndex) to avoid coupling to that
     // registry's removal-cleanup ordering.
     for (entity, gid) in q_added.iter() {
         if let Some(scope) = owner.scope.host_scene_scope() {
@@ -3461,7 +3461,7 @@ mod codec_roundtrip {
             .resource::<AppTypeRegistry>()
             .write()
             .register::<SettlingProbe>();
-        world.init_resource::<ApiEntityRegistry>();
+        world.init_resource::<GlobalEntityIndex>();
         world.init_resource::<ActiveCommandId>();
         world.init_resource::<CommandResults>();
         world.init_resource::<SyncApplyGuard>();

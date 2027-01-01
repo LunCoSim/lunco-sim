@@ -597,7 +597,8 @@ pub(crate) fn execute_admitted_load_scene(
     mut backed: Option<ResMut<lunco_usd_bevy_twin::DocBackedTwinScenes>>,
     roots: Option<Res<lunco_assets_core::twin_source::TwinRoots>>,
     mut commands: Commands,
-    q_usd: Query<(Entity, &UsdPrimPath, Has<UsdSceneRoot>)>,
+    prims: Res<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>,
+    scene_roots: Query<(Entity, &UsdPrimPath), With<UsdSceneRoot>>,
     scene: SceneEntities,
     mut coordinator: ResMut<lunco_core::SceneTransitionCoordinator>,
     // A real scene is mounting — clear any empty-viewport reason recorded by a
@@ -711,23 +712,25 @@ pub(crate) fn execute_admitted_load_scene(
         .zip(doc)
         .is_some_and(|(backed, doc)| backed.take_start_reload(doc));
     let stage_already_loaded = !start_changed && asset_server.load_state(new_id).is_loaded();
-    if !start_changed
-        && q_usd.iter().any(|(entity, upp, is_scene_root)| {
-            let current_mount_is_live = mount_state.as_deref().is_none_or(|state| {
-                // A replacement invalidates the old root synchronously, while its
-                // deferred despawn is still visible to this query. Never let that
-                // stale entity satisfy the idempotent-load guard.
-                state.contains_root(entity)
-            });
-            upp.stage_handle.id() == new_id
-                && current_mount_is_live
-                && if root_prim.is_empty() {
-                    is_scene_root
-                } else {
-                    upp.path == root_prim
-                }
-        })
-    {
+    let mount_is_live = |entity: Entity| {
+        // A replacement invalidates the old root synchronously, while its
+        // deferred despawn is still visible to this query. Never let that
+        // stale entity satisfy the idempotent-load guard.
+        mount_state
+            .as_deref()
+            .is_none_or(|state| state.contains_root(entity))
+    };
+    let already_mounted = if root_prim.is_empty() {
+        scene_roots
+            .iter()
+            .any(|(entity, prim)| prim.stage_handle.id() == new_id && mount_is_live(entity))
+    } else {
+        prims
+            .in_stage(new_id, &root_prim)
+            .iter()
+            .any(|entity| mount_is_live(*entity))
+    };
+    if !start_changed && already_mounted {
         info!(
             "[load-scene] `{}` @ `{}` already loaded — no-op",
             display_path, root_prim
@@ -858,7 +861,7 @@ pub(crate) fn execute_admitted_restart_scene(
     twins: Option<Res<lunco_assets_core::TwinRoots>>,
     mut coordinator: ResMut<lunco_core::SceneTransitionCoordinator>,
     mut pending: ResMut<PendingSceneRestart>,
-    q_usd: Query<(Entity, &UsdPrimPath, Has<UsdSceneRoot>)>,
+    q_scene_roots: Query<&UsdPrimPath, With<UsdSceneRoot>>,
     mount_state: Option<Res<lunco_core::SceneMountState>>,
     role: Option<Res<lunco_core_session::NetworkRole>>,
     mut commands: Commands,
@@ -882,9 +885,8 @@ pub(crate) fn execute_admitted_restart_scene(
     let root = mount_state
         .as_deref()
         .and_then(lunco_core::SceneMountState::active_root)
-        .and_then(|root| q_usd.get(root).ok())
-        .filter(|(_, _, is_root)| *is_root);
-    let Some((root, prim, _)) = root else {
+        .and_then(|root| Some((root, q_scene_roots.get(root).ok()?)));
+    let Some((root, prim)) = root else {
         coordinator.finish_noop();
         fail_restart_before_start(
             &mut commands,
@@ -1357,7 +1359,7 @@ pub(crate) fn drain_pending_scene_restart(
     mut backed: Option<ResMut<lunco_usd_bevy_twin::DocBackedTwinScenes>>,
     twins: Option<Res<lunco_assets_core::TwinRoots>>,
     mut canonical: Option<NonSendMut<CanonicalStages>>,
-    q_usd: Query<(Entity, &UsdPrimPath, Has<UsdSceneRoot>)>,
+    q_scene_roots: Query<&UsdPrimPath, With<UsdSceneRoot>>,
     scene: SceneEntities,
     mut mount_state: Option<ResMut<lunco_core::SceneMountState>>,
     mut commands: Commands,
@@ -1389,8 +1391,8 @@ pub(crate) fn drain_pending_scene_restart(
             .as_deref()
             .and_then(lunco_core::SceneMountState::active_root)
             != Some(work.root)
-        || !q_usd.get(work.root).is_ok_and(|(_, prim, is_root)| {
-            is_root && prim.stage_handle.id() == work.stage.id() && prim.path == work.root_prim
+        || !q_scene_roots.get(work.root).is_ok_and(|prim| {
+            prim.stage_handle.id() == work.stage.id() && prim.path == work.root_prim
         })
     {
         reject_active_restart(
@@ -1898,6 +1900,7 @@ mod restart_overlay_tests {
         #[derive(Resource, Default)]
         struct Failures(Vec<String>);
         let mut app = App::new();
+        app.init_resource::<lunco_usd_bevy_scene::prim_index::UsdPrimIndex>();
         app.add_plugins(bevy::asset::AssetPlugin::default())
             .init_resource::<DocumentRegistry<UsdDocument>>()
             .init_resource::<lunco_usd_bevy_twin::DocBackedTwinScenes>()

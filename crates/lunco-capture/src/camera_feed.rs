@@ -270,7 +270,7 @@ fn remove_camera_feed(
 #[on_command(SetCameraFeed)]
 fn set_camera_feed(
     trigger: On<SetCameraFeed>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     sources: Query<(
         &Projection,
         Option<&Exposure>,
@@ -463,7 +463,7 @@ fn inspect_camera_feeds(
 fn project_camera_feed_subject(
     trigger: On<ProjectCameraFeedSubject>,
     feeds: Res<CameraFeeds>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     presentation: Query<&lunco_render::camera_image::CameraImagePresentation>,
     cameras: Query<(&Camera, &GlobalTransform)>,
     subjects: Query<&GlobalTransform>,
@@ -504,7 +504,7 @@ fn project_camera_feed_subject(
 fn source_entity(
     source: Option<GlobalEntityId>,
     feed: Option<u64>,
-    registry: &lunco_api::registry::ApiEntityRegistry,
+    registry: &lunco_core::GlobalEntityIndex,
     cameras: &Query<&Projection>,
 ) -> Result<Option<Entity>, Reject> {
     match (source, feed) {
@@ -526,7 +526,7 @@ fn source_entity(
 #[on_command(SetCameraImageEffects)]
 fn set_camera_image_effects(
     trigger: On<SetCameraImageEffects>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     cameras: Query<&Projection>,
     mut feeds: ResMut<CameraFeeds>,
     mut commands: Commands,
@@ -549,7 +549,7 @@ fn set_camera_image_effects(
 #[on_command(InspectCameraImageEffects)]
 fn inspect_camera_image_effects(
     trigger: On<InspectCameraImageEffects>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    registry: Res<lunco_core::GlobalEntityIndex>,
     cameras: Query<&Projection>,
     effects: Query<&CameraImageEffects>,
     feeds: Res<CameraFeeds>,

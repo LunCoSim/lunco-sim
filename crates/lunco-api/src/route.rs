@@ -650,7 +650,7 @@ fn forward_local_command(
                     &mut params,
                     type_id,
                     &registry,
-                    world.resource::<crate::ApiEntityRegistry>(),
+                    world.resource::<lunco_core::GlobalEntityIndex>(),
                 )?;
                 Ok(params)
             })
@@ -1004,9 +1004,10 @@ fn close_route(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ApiEntityRegistry, ApiExecutorPlugin};
+    use crate::ApiExecutorPlugin;
     use lunco_api_core::api_value;
     use lunco_command_contracts::{Ack, Reject};
+    use lunco_core::GlobalEntityIndex;
     use lunco_core::{Command, on_command};
 
     /// Window-owned, served by the window World.
@@ -1079,7 +1080,7 @@ mod tests {
     fn host(route: CommandRoute) -> App {
         let mut app = App::new();
         app.add_plugins(ApiExecutorPlugin)
-            .init_resource::<ApiEntityRegistry>()
+            .init_resource::<GlobalEntityIndex>()
             .register_type::<RoutedProbe>()
             .register_type::<LocalProbe>()
             .register_type::<TickProbe>()

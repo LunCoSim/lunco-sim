@@ -54,14 +54,12 @@
 //! settle. Like a mounted camera, an aimed camera is a grid-direct follower, so
 //! it keeps its precision far from the scene origin.
 
-use std::collections::HashMap;
-
 use bevy::math::{DMat3, DQuat, DVec3};
 use bevy::prelude::*;
 use big_space::prelude::{CellCoord, Grid};
 use lunco_camera_core::CameraPoseMode;
 use lunco_render::SceneCamera;
-use lunco_usd_bevy_scene::UsdPrimPath;
+use lunco_usd_bevy_scene::prim_index::UsdPrimIndex;
 use lunco_usd_data::units::ConventionTransform;
 use openusd::sdf::{Path as SdfPath, Value};
 
@@ -399,32 +397,21 @@ pub fn resolve_aimed_cameras(
 /// else is ambiguous and names nothing.
 fn live_prim(
     path: &str,
-    cache: &mut HashMap<String, Entity>,
-    q_prims: &Query<(Entity, &UsdPrimPath, Has<CellCoord>), With<Transform>>,
+    index: &UsdPrimIndex,
+    q_prims: &Query<Has<CellCoord>, With<Transform>>,
 ) -> Option<Entity> {
-    if let Some(&entity) = cache.get(path) {
-        if q_prims
-            .get(entity)
-            .is_ok_and(|(_, prim, _)| prim.path == path)
-        {
-            return Some(entity);
-        }
-        cache.remove(path);
-    }
     let (mut anchored, mut plain) = ((None, 0_u32), (None, 0_u32));
-    for (entity, prim, has_cell) in q_prims {
-        if prim.path == path {
+    for entity in index.at_path(path) {
+        if let Ok(has_cell) = q_prims.get(entity) {
             let slot = if has_cell { &mut anchored } else { &mut plain };
             *slot = (Some(entity), slot.1 + 1);
         }
     }
-    let found = match (anchored.1, plain.1) {
+    match (anchored.1, plain.1) {
         (1, _) => anchored.0,
         (0, 1) => plain.0,
         _ => None,
-    }?;
-    cache.insert(path.to_owned(), found);
-    Some(found)
+    }
 }
 
 /// The entity whose pose stands for a prim path: the prim's live entity, or
@@ -432,11 +419,11 @@ fn live_prim(
 /// declaration and the body placed from the ephemeris).
 fn posed_prim(
     path: &str,
-    cache: &mut HashMap<String, Entity>,
-    q_prims: &Query<(Entity, &UsdPrimPath, Has<CellCoord>), With<Transform>>,
+    index: &UsdPrimIndex,
+    q_prims: &Query<Has<CellCoord>, With<Transform>>,
     q_presence: &Query<&lunco_environment::PhysicalPresence>,
 ) -> Option<Entity> {
-    let entity = live_prim(path, cache, q_prims)?;
+    let entity = live_prim(path, index, q_prims)?;
     Some(q_presence.get(entity).map_or(entity, |link| link.0))
 }
 
@@ -477,12 +464,12 @@ pub fn aim_cameras(
         ),
         With<SceneCamera>,
     >,
-    q_prims: Query<(Entity, &UsdPrimPath, Has<CellCoord>), With<Transform>>,
+    index: Res<UsdPrimIndex>,
+    q_prims: Query<Has<CellCoord>, With<Transform>>,
     q_presence: Query<&lunco_environment::PhysicalPresence>,
     q_spatial: Query<(Option<&CellCoord>, &Transform), Without<AimedCameraRig>>,
     q_parents: Query<&ChildOf>,
     q_grids: Query<&Grid>,
-    mut cache: Local<HashMap<String, Entity>>,
     mut commands: Commands,
 ) {
     for (camera, aim, rig, pose, mut cell, mut transform, child_of, projection, lens) in
@@ -494,7 +481,7 @@ pub fn aim_cameras(
 
         // The prim the eye is taken from, its offset and that offset's axes.
         let anchor = match (&aim.anchor, rig.rides) {
-            (Some(path), _) => match posed_prim(path, &mut cache, &q_prims, &q_presence) {
+            (Some(path), _) => match posed_prim(path, &index, &q_prims, &q_presence) {
                 Some(entity) => Some((entity, aim.offset, aim.offset_axes)),
                 None => {
                     warn_once!(
@@ -513,7 +500,7 @@ pub fn aim_cameras(
             let body = aim
                 .body
                 .as_deref()
-                .and_then(|path| posed_prim(path, &mut cache, &q_prims, &q_presence));
+                .and_then(|path| posed_prim(path, &index, &q_prims, &q_presence));
             if body.is_none() {
                 warn_once!(
                     "[camera] aimed camera {camera:?}: body {:?} has no live spatial entity; the local vertical is unknown",
@@ -574,16 +561,15 @@ pub fn aim_cameras(
             continue;
         }
 
-        let target =
-            posed_prim(&aim.target, &mut cache, &q_prims, &q_presence).and_then(|entity| {
-                lunco_spatial::coords::pose_in_grid(
-                    entity,
-                    grid_entity,
-                    &q_parents,
-                    &q_grids,
-                    &q_spatial,
-                )
-            });
+        let target = posed_prim(&aim.target, &index, &q_prims, &q_presence).and_then(|entity| {
+            lunco_spatial::coords::pose_in_grid(
+                entity,
+                grid_entity,
+                &q_parents,
+                &q_grids,
+                &q_spatial,
+            )
+        });
         let rotation = match target {
             Some((target_position, target_rotation)) => {
                 // An unknown vertical holds the rotation, as a missing target does.
@@ -822,7 +808,7 @@ mod tests {
     fn prim(app: &mut App, parent: Entity, path: &str, transform: Transform) -> Entity {
         app.world_mut()
             .spawn((
-                UsdPrimPath {
+                lunco_usd_bevy_scene::UsdPrimPath {
                     stage_handle: Handle::default(),
                     path: path.to_owned(),
                 },
@@ -848,6 +834,7 @@ mod tests {
 
     fn app() -> (App, Entity) {
         let mut app = App::new();
+        app.init_resource::<UsdPrimIndex>();
         app.add_systems(Update, (resolve_aimed_cameras, aim_cameras).chain());
         let grid = app.world_mut().spawn(Grid::new(2_000.0, 100.0)).id();
         (app, grid)
@@ -1123,6 +1110,7 @@ mod tests {
     #[test]
     fn a_declared_body_is_aimed_at_where_its_physical_entity_is() {
         let mut app = App::new();
+        app.init_resource::<UsdPrimIndex>();
         app.add_systems(Update, (resolve_aimed_cameras, aim_cameras).chain());
         let root = app.world_mut().spawn(Grid::new(2_000.0, 100.0)).id();
         // The scene's grid and the body's grid are branches of the root, each
