@@ -6,7 +6,7 @@
 //! argument the list does not know, and [`help`] prints the list. The value of
 //! an option is parsed by the crate that owns that value.
 //!
-//! The `test`, `test-component`, `test-twin` and `rhai` subcommands and
+//! The `run`, `test`, `test-component`, `test-twin` and `rhai` subcommands and
 //! `--validate` have their own arguments; the launcher dispatches them before
 //! it checks the launch options.
 
@@ -1087,6 +1087,7 @@ fn usage(command: Command, build: &Build) -> String {
             }
             text.push_str(
                 "    luncosim --validate PATH…\n    \
+                 luncosim run FILE.rhai [ARGS…]\n    \
                  luncosim rhai [--api PORT] [-e SNIPPET | -f FILE]\n    \
                  luncosim sun --lat DEG --lon DEG --utc TIME [--body moon|earth]\n    \
                  luncosim twin add|status|override [ARGS…]\n    \
@@ -1109,6 +1110,10 @@ OTHER MODES (each has its own arguments):
                          or a Twin folder (its namespaces and every loadable
                          scene), without a window or a GPU. Compiles the
                          shaders that a scene uses. Prints a report and exits 0 (all ok) or 1 (any failed).
+    run FILE.rhai        Run a Rhai tool without a simulation, for example one that
+                         builds the scenes of a Twin. It reads and writes files
+                         below its Twin's folder. Exits 0, 1 when it fails, or
+                         with the code of exit(code).
     rhai                 REPL client against a RUNNING instance's --api port.
                          Reads stdin, or -e SNIPPET / -f FILE for one-shot.
     sun                  Print the Sun's azimuth and elevation over a place

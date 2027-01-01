@@ -41,7 +41,7 @@ fn on_write_usd_layer(
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use std::collections::{BTreeSet, VecDeque};
+    use std::collections::VecDeque;
     use std::path::{Path, PathBuf};
 
     use bevy::prelude::*;
@@ -51,10 +51,9 @@ mod native {
     use lunco_doc::{DocumentId, DocumentOrigin};
     use lunco_doc_bevy::DocumentRegistry;
     use lunco_storage::Storage as _;
-    use lunco_usd_compose::canonicalize_at;
+    use lunco_usd_compose::layer_text::LayerText;
     use lunco_usd_document::document::{PreparedUsdSource, UsdDocument};
     use lunco_workspace::WorkspaceResource;
-    use openusd::pcp::CompositionDiagnostic;
 
     use super::WriteUsdLayer;
 
@@ -326,93 +325,16 @@ mod native {
         scope: Option<&lunco_assets_core::TwinReadScope>,
         roots: Option<&lunco_assets_core::TwinRoots>,
     ) -> Result<CheckedLayer, String> {
-        let data = lunco_usd_compose::parse_usda(&text).map_err(|error| error.to_string())?;
-        let references =
-            lunco_usd_compose::layer_dependency_paths(&data).map_err(|error| error.to_string())?;
-        crate::validate_portable_references(&references, roots)?;
-        let source = PreparedUsdSource::from_bytes(text.clone().into_bytes())?;
-        let recipe = lunco_usd_compose::recipe_from_bytes_with_roots(
-            root_id,
-            text.clone().into_bytes(),
-            assets,
-            scope,
-            Default::default(),
-        )
-        .map_err(|error| error.to_string())?;
-        // The recipe names the root layer by its canonical identity.
-        let root_id = recipe.root_id.clone();
-        let anchor = openusd::ar::ResolvedPath::new(&root_id);
-        let spelling = |layer: &str| {
-            references
-                .iter()
-                .find(|written| canonicalize_at(written, Some(&anchor)).is_ok_and(|id| id == layer))
-                .map(|written| format!("@{written}@"))
-        };
-        let mut errors = BTreeSet::new();
-        let mut warnings = BTreeSet::new();
-        for missing in &recipe.dependency_diagnostics {
-            if missing.referring_layer == root_id {
-                let written = spelling(&missing.dependency)
-                    .unwrap_or_else(|| format!("@{}@", missing.dependency));
-                errors.insert(at_line(
-                    &text,
-                    &written,
-                    format!("the referenced layer {written} was not found"),
-                ));
-            } else {
-                warnings.insert(missing.to_string());
-            }
-        }
-        let (stage, _) =
-            lunco_usd_compose::open_recipe(recipe, lunco_usd_authoring::schema::native_registry())
-                .map_err(|error| error.to_string())?;
-        // Composition reports a prim's broken arcs once the prim is visited.
-        stage
-            .traverse(openusd::usd::PrimPredicate::ALL, |_| {})
-            .map_err(|error| error.to_string())?;
-        for diagnostic in stage.composition_errors() {
-            match &diagnostic {
-                // The dependency scan above already reported missing layers.
-                CompositionDiagnostic::UnresolvedLayer { .. } => {}
-                CompositionDiagnostic::UnresolvedPrimPath {
-                    target_layer,
-                    prim_path,
-                    introduced_by,
-                    site_path,
-                    ..
-                } if *introduced_by == root_id => {
-                    let layer = spelling(target_layer).unwrap_or_default();
-                    let written = format!("{layer}<{prim_path}>");
-                    errors.insert(at_line(
-                        &text,
-                        &written,
-                        format!("{written}, referenced by {site_path}, has no such prim"),
-                    ));
-                }
-                CompositionDiagnostic::UnresolvedDefaultPrim {
-                    layer_id,
-                    site_path,
-                    ..
-                } if data.spec(site_path).is_some() && spelling(layer_id).is_some() => {
-                    let written = spelling(layer_id).unwrap_or_default();
-                    errors.insert(at_line(
-                        &text,
-                        &written,
-                        format!(
-                            "{written}, referenced by {site_path}, has no default prim; \
-                             name a prim, as in {written}</Name>"
-                        ),
-                    ));
-                }
-                other => {
-                    warnings.insert(other.to_string());
-                }
-            }
-        }
-        if !errors.is_empty() {
-            return Err(errors.into_iter().collect::<Vec<_>>().join("; "));
-        }
-        let warnings = warnings
+        let layer = LayerText::parse(text.clone())?;
+        crate::validate_portable_references(layer.references(), roots)?;
+        let source = PreparedUsdSource::from_bytes(text.into_bytes())?;
+        let warnings = layer
+            .check(
+                root_id,
+                assets,
+                scope,
+                lunco_usd_authoring::schema::native_registry(),
+            )?
             .into_iter()
             .map(|warning| match roots {
                 Some(roots) => roots
@@ -422,18 +344,6 @@ mod native {
             })
             .collect::<Result<_, _>>()?;
         Ok(CheckedLayer { source, warnings })
-    }
-
-    /// Prefix `message` with the first line of `text` that writes `needle`
-    /// outside a comment line.
-    pub(super) fn at_line(text: &str, needle: &str, message: String) -> String {
-        let line = text
-            .lines()
-            .position(|line| !line.trim_start().starts_with('#') && line.contains(needle));
-        match line {
-            Some(index) => format!("line {}: {message}", index + 1),
-            None => message,
-        }
     }
 
     /// Write the checked layer and hand it to the document that has it open.
@@ -504,21 +414,5 @@ mod native {
             OpId::new(),
             lunco_api_core::ApiValue::Map(answer),
         ))
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
-    #[test]
-    fn an_error_names_the_line_that_writes_the_reference() {
-        let text = "#usda 1.0\n# @./a.usda@ is described here\ndef \"A\" (\n    references = @./a.usda@\n) {}\n";
-        assert_eq!(
-            super::native::at_line(text, "@./a.usda@", "missing".into()),
-            "line 4: missing"
-        );
-        assert_eq!(
-            super::native::at_line(text, "@./b.usda@", "missing".into()),
-            "missing"
-        );
     }
 }

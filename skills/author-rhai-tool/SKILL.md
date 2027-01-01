@@ -1,6 +1,6 @@
 ---
 name: author-rhai-tool
-description: Create, extend, register or debug a reusable Rhai tool library in LunCoSim, called as name::function(...) from any script. Use for "make a reusable function", "add a tool to my Twin", "share this between scenarios", RegisterToolLibrary, "Module not found", a USD plan builder, a component lint or a measurement report. Not for a mission sequence (use author-scenario), a decision that the engine asks for (use author-hook-policy), a test verdict (use author-rhai-tests) or using the existing assembly tools (use edit-usd-assembly).
+description: Create, extend, register or debug a reusable Rhai tool library in LunCoSim, called as name::function(...) from any script. Use for "make a reusable function", "add a tool to my Twin", "share this between scenarios", RegisterToolLibrary, "Module not found", a USD plan builder, a component lint, a measurement report, or a script that builds scenes without a simulation (`luncosim run`). Not for a mission sequence (use author-scenario), a decision that the engine asks for (use author-hook-policy), a test verdict (use author-rhai-tests) or using the existing assembly tools (use edit-usd-assembly).
 ---
 
 # Author a reusable Rhai tool library
@@ -99,6 +99,25 @@ Verify in this order:
 3. A small call works from where it will run: `RunRhai` for one shot, `RunScenario` for a lasting hook.
 
 A listed name does not prove that it can be called.
+
+## Command-line tools
+
+A script that generates files, such as the scenes of a Twin, needs no simulation. Write it in Rhai, not in Python:
+
+```sh
+luncosim run tools/build/scenes.rhai sim/scenes
+```
+
+- Put it in a folder such as `<twin>/tools/build/`. A `.rhai` file directly in `tools/` is registered as a library of
+  the running simulation.
+- `import "lunco://scripting/lib/usd_write.rhai" as usd;` has prims, materials, meshes and layers as text.
+  `write_text` checks a layer and saves it. Start from
+  [`examples/summit_line`](../../assets/scripting/examples/summit_line/build.rhai).
+- `cmd`, `query` and the prelude do not exist there, and its functions do not exist in a simulation.
+- Write a referenced layer before the layer that refers to it. Name the generated files in the Twin's `AGENTS.md`.
+- Check the exit code: 0, 1 for an error with its file and line, or the code of `exit(code)`.
+
+Functions and limits: [scripting guide, Command-line tools](../../docs/scripting-guide.md#p-command-line-tools).
 
 ## Traps
 

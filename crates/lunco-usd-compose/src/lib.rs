@@ -8,6 +8,8 @@
 
 mod resolver;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod layer_text;
 pub mod recipe;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scene_export;

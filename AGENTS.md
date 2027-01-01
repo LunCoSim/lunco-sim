@@ -104,8 +104,9 @@ State which layer owns each model when you hand off a task.
   `ApplyUsdOp`/`ApplyUsdOps`, `SaveDocument`, then read the result back. If an
   edit cannot be expressed, add the smallest typed operation at the USD layer.
   A Twin may generate whole layers from parameters when the generator is their only
-  source and saves them through `ReplaceSource` and `SaveDocument`; the Twin's
-  `AGENTS.md` names those files.
+  source. It saves them through `ReplaceSource` and `SaveDocument`, or without a
+  simulation through `write_text` of `luncosim run`, which checks each layer. The
+  Twin's `AGENTS.md` names those files.
 - **Live interaction is not authoring.** Use ports, `TransformEntity` with
   `Interactive` intent, `SetColliderEnabled` and `SetSceneView`. Do not touch a
   layer or advance the document for motion, switches or visibility.
