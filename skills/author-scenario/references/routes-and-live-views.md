@@ -30,7 +30,7 @@ assume `/Route`. The `program_editor` tool lists, switches and attaches programs
 | Move its curve | `UpdateUsdCurveView` |
 | Text, visibility and colour of an owned view | `SetSceneView` |
 | Marker or sensor of a live route | `SetRuntimeMarker` |
-| Take an object out of the running scene | `SetSceneParticipation` |
+| Take an object out of the running scene, put it anywhere, let it in again | `SetSceneParticipation` |
 
 Put the view below the scope it belongs to, so it keeps that frame. For a group, target its
 root once. Send changed values only.
