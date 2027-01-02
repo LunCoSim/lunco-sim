@@ -9952,6 +9952,7 @@ dependencies = [
  "lightyear_aeronet",
  "lunco-api-transport",
  "lunco-assets-core",
+ "lunco-assets-datasets",
  "lunco-assets-path",
  "lunco-command-contracts",
  "lunco-control-core",

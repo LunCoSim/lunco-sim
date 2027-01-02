@@ -733,6 +733,66 @@ fn commit_engine_manifest_scan(
     });
 }
 
+/// A page downloads and prepares no datasets: the files of a Twin that it can
+/// read are the ones its source delivers. Every mounted Twin is therefore a
+/// discovered scope that declares none, so its consumers read the files directly.
+#[cfg(any(target_arch = "wasm32", test))]
+fn admit_delivered_twins(
+    roots: Option<Res<lunco_assets_core::TwinRoots>>,
+    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+    mut registry: ResMut<DatasetRegistry>,
+    mut revision: Local<Option<u64>>,
+    mut commands: Commands,
+) {
+    let Some(roots) = roots else {
+        return;
+    };
+    let current = roots.revision().ok();
+    if *revision == current && !workspace.as_ref().is_some_and(|open| open.is_changed()) {
+        return;
+    }
+    *revision = current;
+    let live = match live_dataset_scopes(&roots, workspace.as_deref()) {
+        Ok(live) => live,
+        Err(error) => {
+            lunco_core::trigger_runtime_error(
+                &mut commands,
+                "twin-dataset-registry-unavailable",
+                error,
+            );
+            return;
+        }
+    };
+    let retired: Vec<_> = registry
+        .scanned_scopes()
+        .iter()
+        .filter(|scope| matches!(scope, DatasetScope::Twin { .. }) && !live.contains(scope))
+        .cloned()
+        .collect();
+    for scope in retired {
+        commands.trigger(crate::RetireDatasetScope { scope });
+    }
+    for scope in live {
+        if registry.is_scope_scanned(&scope) {
+            continue;
+        }
+        let DatasetScope::Twin {
+            authority: Some(authority),
+            ..
+        } = &scope
+        else {
+            continue;
+        };
+        if let Err(error) = roots.replace_asset_routes(authority, Vec::new()) {
+            registry.mark_scope_scanned(scope);
+            registry.record_failure(error.to_string());
+            continue;
+        }
+        registry.register_discovered_scope(scope.clone(), Ok(Vec::new()));
+        commands.trigger(DatasetScopeReady { scope });
+    }
+}
+
 /// Request every installed dataset of a scope that is due for a refresh.
 /// The installed artifact then reaches its consumers through the usual reload.
 fn refresh_stale_datasets(
@@ -792,6 +852,52 @@ impl Plugin for DatasetRegistryPlugin {
             )
                 .chain()
                 .run_if(dataset_scopes_changed),
+        );
+        #[cfg(target_arch = "wasm32")]
+        app.add_systems(Update, admit_delivered_twins);
+    }
+}
+
+#[cfg(test)]
+mod delivered_twin_tests {
+    use super::*;
+
+    #[test]
+    fn a_mounted_twin_is_discovered_without_a_catalog_and_retired_with_its_mount() {
+        #[derive(Resource, Default)]
+        struct Ready(usize);
+        let folder = std::env::temp_dir();
+        let roots = lunco_assets_core::TwinRoots::default();
+        let authority = roots.register_authority("delivered", &folder).unwrap();
+        let mut app = App::new();
+        app.insert_resource(roots.clone())
+            .init_resource::<DatasetRegistry>()
+            .init_resource::<Ready>()
+            .add_observer(|_: On<DatasetScopeReady>, mut ready: ResMut<Ready>| ready.0 += 1)
+            .add_observer(retire_registry_scope)
+            .add_systems(Update, admit_delivered_twins);
+        app.update();
+        app.update();
+        let scopes = live_dataset_scopes(&roots, None).unwrap();
+        assert_eq!(scopes.len(), 1);
+        assert!(
+            app.world()
+                .resource::<DatasetRegistry>()
+                .is_scope_scanned(&scopes[0])
+        );
+        assert_eq!(app.world().resource::<Ready>().0, 1);
+        // Readers of the Twin find no route that only a download could fill.
+        assert!(
+            !roots
+                .has_asset_route(&authority, std::path::Path::new("terrain/site"))
+                .unwrap()
+        );
+        roots.unregister_authority(&authority).unwrap();
+        app.update();
+        assert!(
+            !app.world()
+                .resource::<DatasetRegistry>()
+                .is_scope_scanned(&scopes[0])
         );
     }
 }

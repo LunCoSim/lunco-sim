@@ -530,7 +530,9 @@ pub(crate) fn setup_host(app: &mut App, prepared: PreparedHost) {
             // a finished experiment result) sets `RequestManifestRebuild`; this
             // services it so already-connected peers pull the bytes now. Ordered
             // before the drive/broadcast pair so the build kicks off same frame.
-            service_manifest_rebuild_request.before(drive_scenario_manifest),
+            (follow_scene_datasets, service_manifest_rebuild_request)
+                .chain()
+                .before(drive_scenario_manifest),
             // `assemble_and_send_snapshots` shares `ServerMultiMessageSender` with
             // `host_send_outbox`, so chain (not parallel) to avoid the param conflict;
             // it edge-detects `ReplicationState.generation` to fire once per gather.
@@ -1668,6 +1670,8 @@ struct ScenarioBuildInput {
     name: String,
     default_scene: Option<String>,
     descriptors: Vec<AssetDescriptor>,
+    /// Prepared files outside the folder, by their address inside the Twin.
+    prepared: Vec<(PathBuf, PathBuf)>,
     /// The host's journal head at build time — the base the asset snapshot
     /// corresponds to (journal-plane Layer B). Captured on the main thread by
     /// the caller (the build task has no World access).
@@ -1693,6 +1697,7 @@ fn collect_scenario_input(
     selected_scene: Option<&str>,
     journal_head: Option<lunco_twin_journal::EntryId>,
     limits: &lunco_assets_core::FileClosureLimits,
+    prepared: Vec<(PathBuf, PathBuf)>,
 ) -> Result<Option<ScenarioBuildInput>, String> {
     limits.validate().map_err(|error| error.to_string())?;
     let Some(manifest) = twin.manifest.as_ref() else {
@@ -1750,6 +1755,7 @@ fn collect_scenario_input(
                 media_type,
             })
             .collect(),
+        prepared,
         journal_head: journal_head
             .as_ref()
             .map(lunco_networking_sync::scenario_sync::scenario_journal_head),
@@ -1804,6 +1810,7 @@ fn build_manifest_from_input(input: ScenarioBuildInput) -> Result<ScenarioBuildO
         name,
         default_scene: default_scene_raw,
         descriptors,
+        prepared,
         journal_head,
     } = input;
     let mut by_abs: BTreeMap<_, _> = descriptors
@@ -1862,6 +1869,36 @@ fn build_manifest_from_input(input: ScenarioBuildInput) -> Result<ScenarioBuildO
             )
         })?;
         let rel_path = lunco_assets_path::slashed(rel);
+        descriptors.push((
+            AssetDescriptor {
+                abs_path,
+                media_type,
+            },
+            rel_path,
+        ));
+    }
+
+    // Prepared datasets live in a cache of this computer. Clients get them under
+    // the address that the scene uses, unless the folder has a file there.
+    for (logical, abs_path) in prepared {
+        let address = root.join(&logical);
+        let rel = address.strip_prefix(&manifest_root).map_err(|error| {
+            format!(
+                "cannot address prepared file {}: {error}",
+                logical.display()
+            )
+        })?;
+        let rel_path = lunco_assets_path::slashed(rel);
+        if descriptors.iter().any(|(_, known)| *known == rel_path) {
+            continue;
+        }
+        if descriptors.len() >= limits.max_files {
+            return Err(format!(
+                "scenario exceeds {} admitted files",
+                limits.max_files
+            ));
+        }
+        let media_type = media_type_for(&abs_path);
         descriptors.push((
             AssetDescriptor {
                 abs_path,
@@ -1949,6 +1986,9 @@ pub(crate) struct PendingScenarioManifest {
     // messages from this mount still need an explicit retirement on close.
     owner: Option<lunco_workspace::TwinId>,
     task: Option<Task<Result<ScenarioBuildOutput, String>>>,
+    /// Prepared dataset files that the active scene reads, kept by
+    /// [`follow_scene_datasets`] for every build.
+    prepared: Vec<(PathBuf, PathBuf)>,
     preparation_error: Option<PreparationError>,
 }
 
@@ -2118,7 +2158,14 @@ fn spawn_manifest_build(
         )));
         return;
     }
-    let input = match collect_scenario_input(owner, twin, selected_scene, journal_head, limits) {
+    let input = match collect_scenario_input(
+        owner,
+        twin,
+        selected_scene,
+        journal_head,
+        limits,
+        pending.prepared.clone(),
+    ) {
         Ok(Some(input)) => input,
         Ok(None) => {
             pending.preparation_error = Some(PreparationError::MissingUuid(format!(
@@ -2381,6 +2428,43 @@ fn ingest_asset_offers(
     }
 }
 
+/// Rebuild the manifest when the prepared dataset files that the active scene
+/// reads become available or change, so that clients which cannot prepare
+/// datasets themselves, such as a page, get them with the scene. Host-only.
+fn follow_scene_datasets(
+    role: Res<lunco_core_session::NetworkRole>,
+    workspace: Option<Res<WorkspaceResource>>,
+    registry: Option<Res<lunco_assets_datasets::DatasetRegistry>>,
+    scene: Option<Res<lunco_assets_datasets::SceneDatasetRequirements>>,
+    mut pending: ResMut<PendingScenarioManifest>,
+    mut rebuild: ResMut<lunco_networking_sync::sync::RequestManifestRebuild>,
+) {
+    let (Some(workspace), Some(registry), Some(scene)) = (workspace, registry, scene) else {
+        return;
+    };
+    if !role.is_host() || !(workspace.is_changed() || registry.is_changed() || scene.is_changed()) {
+        return;
+    }
+    let root = workspace
+        .active_twin
+        .and_then(|active| workspace.twin(active))
+        .map(|twin| &twin.root);
+    let prepared: Vec<_> = scene
+        .artifacts
+        .keys()
+        .filter_map(|id| registry.entry(id))
+        .filter(|entry| {
+            matches!(&entry.scope,
+                lunco_assets_datasets::DatasetScope::Twin { root: owner, .. } if Some(owner) == root)
+        })
+        .flat_map(|entry| entry.prepared_files())
+        .collect();
+    if pending.prepared != prepared {
+        pending.prepared = prepared;
+        rebuild.0 = true;
+    }
+}
+
 /// Service the public [`RequestManifestRebuild`](lunco_networking_sync::sync::RequestManifestRebuild)
 /// seam: when a subsystem wrote new twin content mid-session (e.g. the assembly
 /// crate's finished-experiment-result writer) and flipped the flag, kick off an
@@ -2538,6 +2622,7 @@ mod tests {
             name: "generic".into(),
             default_scene: Some("missing.usda".into()),
             descriptors: Vec::new(),
+            prepared: Vec::new(),
             journal_head: None,
         };
         let error =
@@ -2587,6 +2672,51 @@ mod tests {
         let (manifest, _) = bevy::tasks::block_on(task).unwrap();
         assert_eq!(manifest.name, "Polar Works");
         assert_eq!(manifest.scenario_id[..4], [0x7b, 0x4d, 0xba, 0x35]);
+    }
+
+    /// A page prepares no datasets: it gets the prepared files with the scene,
+    /// under the address that the scene uses.
+    #[test]
+    fn prepared_files_travel_under_their_address_in_the_twin() {
+        let folder = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("notes.txt"), "notes").unwrap();
+        std::fs::write(folder.path().join("own.tif"), "own").unwrap();
+        let heights = cache.path().join("heightmap.tif");
+        std::fs::write(&heights, "heights").unwrap();
+        let file = |name: &str| AssetDescriptor {
+            abs_path: folder.path().join(name),
+            media_type: None,
+        };
+        let (manifest, paths) = build_manifest_from_input(ScenarioBuildInput {
+            owner: lunco_workspace::TwinId::new(1),
+            root: folder.path().to_path_buf(),
+            limits: lunco_assets_core::FileClosureLimits::default(),
+            scenario_id: [1; 16],
+            name: "generic".into(),
+            default_scene: None,
+            descriptors: vec![file("notes.txt"), file("own.tif")],
+            prepared: vec![
+                (PathBuf::from("terrain/site/heightmap.tif"), heights.clone()),
+                (PathBuf::from("own.tif"), heights.clone()),
+            ],
+            journal_head: None,
+        })
+        .unwrap();
+        let listed: Vec<_> = manifest
+            .assets
+            .iter()
+            .map(|asset| (asset.path.as_str(), asset.size))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("notes.txt", 5),
+                ("own.tif", 3),
+                ("terrain/site/heightmap.tif", 7)
+            ]
+        );
+        assert!(paths.iter().any(|(_, path)| *path == heights));
     }
 
     /// The content plane assumes a path's bytes are immutable between manifest

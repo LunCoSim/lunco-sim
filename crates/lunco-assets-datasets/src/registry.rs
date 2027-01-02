@@ -357,6 +357,38 @@ impl DatasetEntry {
         self.available
     }
 
+    /// The prepared files of an available dataset that lie outside the folder of
+    /// its Twin: the address of each inside the Twin and the file on this
+    /// computer. Plain downloads are left out, because whoever needs one can get
+    /// it from its publisher.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn prepared_files(&self) -> Vec<(PathBuf, PathBuf)> {
+        let Some(process) = self.spec.process.as_ref().filter(|_| self.available) else {
+            return Vec::new();
+        };
+        if let DatasetScope::Twin { root, .. } = &self.scope
+            && process.output_root == "twin"
+            && self.artifact_path.starts_with(root)
+        {
+            return Vec::new();
+        }
+        let relative = PathBuf::from(&self.artifact_rel);
+        match &process.pipeline {
+            Some(pipeline) => pipeline
+                .artifacts
+                .iter()
+                .map(|artifact| {
+                    (
+                        relative.join(&artifact.path),
+                        self.artifact_path.join(&artifact.path),
+                    )
+                })
+                .collect(),
+            None if self.artifact_path.is_file() => vec![(relative, self.artifact_path.clone())],
+            None => Vec::new(),
+        }
+    }
+
     /// Resolve an exact source ID from the admitted declaration.
     pub fn source_spec(&self, id: &str) -> Option<&AssetEntry> {
         if id == "source" {
