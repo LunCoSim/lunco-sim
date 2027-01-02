@@ -19,8 +19,14 @@ equation
   assert(noEvent(requested_power_w >= 0.0), "RegulatedLoad requires nonnegative input demand");
   // Latch at voltage crossings: disconnecting a load can rebound the bus
   // above the off threshold without reaching the distinct restart threshold.
-  when {initial(), p.v <= voltage_off_v, p.v >= voltage_on_v} then
+  // Each crossing sets a fixed state: the load's own current moves p.v, so a
+  // state read back from p.v at the crossing could contradict itself.
+  when initial() then
     operating = p.v >= voltage_on_v;
+  elsewhen p.v <= voltage_off_v then
+    operating = false;
+  elsewhen p.v >= voltage_on_v then
+    operating = true;
   end when;
   powered = if operating then 1.0 else 0.0;
   // The hysteresis equation owns switching. The denominator regularization

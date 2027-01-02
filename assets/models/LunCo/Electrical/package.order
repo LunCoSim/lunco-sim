@@ -9,3 +9,5 @@ HeadlightController
 RegulatedLoad
 BatteryUnit
 BatteryUnitCharge
+ComputeLoad
+Examples
