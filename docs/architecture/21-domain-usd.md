@@ -667,7 +667,7 @@ applies.
 
 | Authored | Becomes |
 |---|---|
-| Joint influences with `constant` interpolation, on any drawable prim | The transform of that prim. It is drawn as any other prim. |
+| Joint influences with `constant` interpolation, on any drawable prim | The transform of that prim. It is drawn as any other prim. Where all shapes directly below an `Xform` follow alike and have no transform of their own, the `Xform` moves once instead: author the influences on it. |
 | Joint influences with `vertex` interpolation, on a `Mesh` | A skinned mesh over joint entities (`UsdSkelJoint`) below the `Skeleton`. The four strongest influences of a point count. |
 | `skel:blendShapes` with inbetweens, on a `Mesh` | Morph targets of the mesh, at most 256 |
 
