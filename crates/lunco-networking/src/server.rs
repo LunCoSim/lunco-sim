@@ -356,6 +356,23 @@ pub(crate) struct PreparedHost {
     digest: String,
     netcode_key: [u8; 32],
     address: SocketAddr,
+    max_users: usize,
+}
+
+/// Users a host admits at once unless `LUNCO_MAX_USERS` says otherwise, and the
+/// most that the transport can carry.
+const MOST_USERS: usize = 256;
+
+fn resolve_max_users(value: Option<&str>) -> Result<usize, String> {
+    let Some(value) = value else {
+        return Ok(MOST_USERS);
+    };
+    value
+        .trim()
+        .parse()
+        .ok()
+        .filter(|count| (1..=MOST_USERS).contains(count))
+        .ok_or_else(|| format!("LUNCO_MAX_USERS={value}: it must be 1..={MOST_USERS}"))
 }
 
 fn resolve_host_bind(value: Option<&str>, key: &[u8; 32]) -> Result<IpAddr, String> {
@@ -389,12 +406,14 @@ pub(crate) fn prepare_host(port: u16) -> Result<PreparedHost, String> {
         })
         .transpose()?;
     let bind_ip = resolve_host_bind(bind_host.as_deref(), &netcode_key)?;
+    let max_users = resolve_max_users(std::env::var("LUNCO_MAX_USERS").ok().as_deref())?;
     let (identity, digest) = resolve_identity()?;
     Ok(PreparedHost {
         identity,
         digest,
         netcode_key,
         address: SocketAddr::new(bind_ip, port),
+        max_users,
     })
 }
 
@@ -405,6 +424,7 @@ pub(crate) fn setup_host(app: &mut App, prepared: PreparedHost) {
         digest,
         netcode_key,
         address: server_addr,
+        max_users,
     } = prepared;
     let port = server_addr.port();
 
@@ -433,6 +453,8 @@ pub(crate) fn setup_host(app: &mut App, prepared: PreparedHost) {
                 // its loop resumes. Without this the netcode layer dropped clients
                 // ("Disconnection from netcode client …") seconds after connect.
                 client_timeout_secs: 30,
+                // Whoever comes when the host is full is told so and not admitted.
+                max_clients: max_users,
                 ..default()
             }),
             LocalAddr(server_addr),
@@ -2791,6 +2813,15 @@ mod configuration_tests {
             .unwrap(),
             Some(("fullchain.PEM".into(), "explicit key.pem".into()))
         );
+    }
+
+    #[test]
+    fn a_host_admits_as_many_users_as_it_is_told() {
+        assert_eq!(resolve_max_users(None), Ok(MOST_USERS));
+        assert_eq!(resolve_max_users(Some(" 24 ")), Ok(24));
+        for wrong in ["0", "257", "-1", "many", ""] {
+            assert!(resolve_max_users(Some(wrong)).is_err(), "{wrong}");
+        }
     }
 
     #[test]

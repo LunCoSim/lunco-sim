@@ -1534,7 +1534,7 @@ fn command_refusal(
 
 /// Ask the Twin's `rbac.authorize` rule once more when a remote session reaches
 /// beyond the authored controls of a vehicle (its [`ControlBinding`]): it wants to
-/// control something without any, or to write a port that they do not name. The
+/// control something without any, or to write or release a port that they do not name. The
 /// rule sees `capability::CONTROL_ANYTHING` or `capability::WRITE_ANY_PORT`; without
 /// a rule everything stays allowed, as before.
 ///
@@ -1559,7 +1559,12 @@ fn authorize_beyond_controls(
         } else if type_name == lunco_cosim_core::commands::SetPorts::short_type_path() {
             let command = lunco_cosim_core::commands::SetPorts::from_reflect(command)
                 .ok_or_else(unreadable)?;
-            (command.target, command.writes, WRITE_ANY_PORT)
+            let names = command.writes.into_iter().map(|(name, _)| name).collect();
+            (command.target, names, WRITE_ANY_PORT)
+        } else if type_name == lunco_cosim_core::commands::ReleasePort::short_type_path() {
+            let command = lunco_cosim_core::commands::ReleasePort::from_reflect(command)
+                .ok_or_else(unreadable)?;
+            (command.target, vec![command.name], WRITE_ANY_PORT)
         } else {
             return Ok(());
         };
@@ -1567,7 +1572,7 @@ fn authorize_beyond_controls(
     if controls.is_some_and(|controls| {
         written
             .iter()
-            .all(|(name, _)| controls.ports().any(|port| port == name))
+            .all(|name| controls.ports().any(|port| port == name))
     }) {
         return Ok(());
     }
@@ -3927,6 +3932,14 @@ mod codec_roundtrip {
         assert!(asked(&world, &acquire(rover), "AcquireControl"));
         assert!(asked(&world, &write(rover, "throttle"), "SetPorts"));
         assert!(!asked(&world, &write(rover, "dig_x"), "SetPorts"));
+        let release = lunco_cosim_core::commands::ReleasePort {
+            target: rover,
+            name: "dig_x".into(),
+            seq: 1,
+            tick: 0,
+            producer_id: None,
+        };
+        assert!(!asked(&world, &release, "ReleasePort"));
         assert!(!asked(&world, &acquire(company), "AcquireControl"));
         assert!(!asked(&world, &write(company, "cash"), "SetPorts"));
         let claim = lunco_core_session::commands::ClaimControl { target: company };

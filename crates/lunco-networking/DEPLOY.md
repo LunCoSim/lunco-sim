@@ -251,6 +251,10 @@ environment. `LUNCO_NETCODE_KEY` is 64 hex characters, or
 only with that real key. With no key, the host uses a
 development key and automatically binds `127.0.0.1`.
 
+`LUNCO_MAX_USERS` is the number of users that the host admits at once, 1 to 256
+(the default). Set it on a public server to what the machine can carry; whoever
+comes later is refused until somebody leaves.
+
 `sandbox.lunco.space` is the public server: **File → Network → Connect to the
 global server** dials it from every LunCoSim, with the key published in
 [`keys/public-server.key`](keys/public-server.key) and normal certificate
