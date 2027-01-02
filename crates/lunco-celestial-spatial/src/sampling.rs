@@ -302,6 +302,21 @@ pub(crate) fn publish_endpoint(mut sampling: CelestialSampling) {
     }
 }
 
+/// Sample again when the tick moved after the last boundary of this frame.
+///
+/// A joined peer that lags adopts the host's tick while it reads its messages in
+/// `Update`. Every sample then names an older tick and counts as stale until the
+/// next boundary, so this frame would be drawn without a Sun for the terrain.
+pub(crate) fn publish_adopted_tick(mut sampling: CelestialSampling) {
+    let tick = *sampling.tick;
+    let stale = sampling.bodies.iter().any(|(_, _, pose)| {
+        matches!(pose, PrescribedSimulationPose::Sample { tick: sampled, .. } if *sampled != tick)
+    });
+    if stale {
+        sampling.publish(Ok(tick));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -465,6 +480,24 @@ mod tests {
                 .get_ref::<PrescribedSimulationPose>()
                 .unwrap()
                 .is_changed()
+        );
+        // A peer adopts the host's tick in the middle of its frame.
+        world.insert_resource(SimTick(7));
+        world.run_system_once(publish_adopted_tick).unwrap();
+        for body in [moon, sun] {
+            assert!(matches!(
+                *world.get::<PrescribedSimulationPose>(body).unwrap(),
+                PrescribedSimulationPose::Sample {
+                    tick: SimTick(7),
+                    ..
+                }
+            ));
+        }
+        calls.lock().unwrap().clear();
+        world.run_system_once(publish_adopted_tick).unwrap();
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "nothing is stale any more"
         );
         world.get_mut::<TimeDomain>(celestial).unwrap().parent = Some(real);
         world.run_system_once(publish_endpoint).unwrap();

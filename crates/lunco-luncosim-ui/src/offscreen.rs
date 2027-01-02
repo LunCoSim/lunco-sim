@@ -227,8 +227,10 @@ fn setup_offscreen_target(
     mut commands: Commands,
 ) {
     let args: Vec<String> = std::env::args().collect();
-    let (width, height) = match parse_record_size(&args) {
-        Ok(size) => size,
+    let (width, height, scale) = match parse_record_size(&args)
+        .and_then(|(width, height)| Ok((width, height, parse_record_scale(&args)?)))
+    {
+        Ok(asked) => asked,
         Err(error) => {
             error!("[offscreen] {error}");
             exit.write(bevy::app::AppExit::error());
@@ -246,6 +248,8 @@ fn setup_offscreen_target(
     image.texture_descriptor.usage |= bevy::render::render_resource::TextureUsages::COPY_SRC;
     let handle = images.add(image);
     info!("[offscreen] render target {width}x{height} (override with --record-size WxH)");
+    // This host has no operator whose interface scale would set it.
+    commands.insert_resource(bevy::ui::UiScale(scale));
     commands.insert_resource(lunco_capture::screenshot::OfflineCaptureTarget(handle));
 }
 
@@ -302,6 +306,23 @@ fn retarget_cameras_to_offscreen(
     }
 }
 
+/// Parse `--record-scale F`: how large the interface is drawn, 1 without the
+/// option. Anything but a positive number is an error.
+#[cfg(feature = "api-transport")]
+pub(crate) fn parse_record_scale(args: &[String]) -> Result<f32, String> {
+    let Some(at) = args.iter().rposition(|arg| arg == "--record-scale") else {
+        return Ok(1.0);
+    };
+    let value = args.get(at + 1).map(String::as_str).unwrap_or_default();
+    value
+        .parse::<f32>()
+        .ok()
+        .filter(|scale| scale.is_finite() && *scale > 0.0)
+        .ok_or_else(|| {
+            format!("`--record-scale` needs a positive number, such as 1.5, got `{value}`")
+        })
+}
+
 /// Parse `--record-size WxH`: the size of the offscreen target in pixels.
 /// Without the option it is 1280x720, the resolution the windowed luncosim
 /// authors for its window (see `default_plugins`), so offscreen recordings
@@ -339,7 +360,7 @@ pub(crate) fn parse_record_size(args: &[String]) -> Result<(u32, u32), String> {
 
 #[cfg(all(test, feature = "api-transport"))]
 mod tests {
-    use super::{parse_record_size, retarget_cameras_to_offscreen};
+    use super::{parse_record_scale, parse_record_size, retarget_cameras_to_offscreen};
     use bevy::camera::{Camera3d, Hdr, RenderTarget};
     use bevy::post_process::bloom::Bloom;
     use bevy::prelude::*;
@@ -378,6 +399,20 @@ mod tests {
 
     fn args(args: &[&str]) -> Vec<String> {
         args.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    #[test]
+    fn record_scale_is_parsed_or_refused() {
+        assert_eq!(parse_record_scale(&args(&["luncosim"])), Ok(1.0));
+        assert_eq!(
+            parse_record_scale(&args(&["luncosim", "--record-scale", "1.5"])),
+            Ok(1.5)
+        );
+        for bad in ["0", "-1", "NaN", "wide", ""] {
+            let error = parse_record_scale(&args(&["luncosim", "--record-scale", bad]))
+                .expect_err("a bad scale is refused");
+            assert!(error.contains("--record-scale"), "{bad:?}: {error}");
+        }
     }
 
     #[test]

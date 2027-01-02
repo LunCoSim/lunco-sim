@@ -41,6 +41,7 @@ luncosim --offscreen --scene scene.usda --render-quality high \
 | `--record-allow-sleep` | let the computer sleep. By default a take prevents it, because sleep loses the graphics device and the take |
 | `--offscreen` | GPU rendering without a window |
 | `--record-size WxH` | offscreen size, 1280x720 by default |
+| `--record-scale F` | size of the interface in an offscreen take, 1 by default |
 | `--camera NAME` | the camera by prim path or leaf name. It is the operator's choice, so the scene's script and camera track do not take it back; only `SetUserCamera` does |
 | `--set PRIM.ATTRIBUTE=VALUE` | another start value for this run, as USD text: `--set /World/Rig/Chase.focalLength=85`. Repeatable. The Twin is not changed |
 | `--fresh-session` | ignore the Twin's saved session and leave it unchanged |

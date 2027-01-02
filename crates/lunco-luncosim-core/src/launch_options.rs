@@ -642,6 +642,16 @@ pub static LAUNCH_OPTIONS: &[LaunchOption] = &[
                the windowed default).",
     },
     LaunchOption {
+        names: &["--record-scale"],
+        arity: Arity::Value("F"),
+        equals: false,
+        hosts: OFFSCREEN,
+        needs: Some(Feature::Offscreen),
+        section: Section::Recording,
+        help: "Size of the interface in an offscreen take (default 1).\n\
+               A layout made for 720x1280 fills 1080x1920 at 1.5.",
+    },
+    LaunchOption {
         names: &["--windowed-ui"],
         arity: Arity::Flag,
         equals: false,

@@ -103,7 +103,10 @@ profile name is only display data.
 capabilities `JournalEdit` and `AssetOffer`, which role is needed and whether the caller
 must own the target. A command without an entry is open to every authenticated peer. A
 deployment tightens one with `CommandPolicyRegistry::set_override`, and the Rhai hook
-`rbac.authorize` can restrict further but never allow more. Only declared channel types
+`rbac.authorize` can restrict further but never allow more. It is also asked
+when a peer reaches beyond the authored `Controls` of a vehicle: `ControlAnything` for
+taking control of an endpoint without them, `WriteAnyPort` for writing a port they do not
+name. A public server refuses both. Only declared channel types
 are accepted from a peer.
 
 A user can prove that they own a Solana wallet. The host then knows its address for that

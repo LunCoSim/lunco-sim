@@ -856,9 +856,12 @@ impl GuiOptions {
             if !launch.0.is_empty() && options.startup_scene.is_none() {
                 return Err("`--set` needs a startup scene (`--scene` or `--twin`)".to_string());
             }
-            // The offscreen host reads the size when it creates its target.
+            // The offscreen host reads these when it creates its target.
             #[cfg(feature = "api-transport")]
-            crate::offscreen::parse_record_size(args)?;
+            {
+                crate::offscreen::parse_record_size(args)?;
+                crate::offscreen::parse_record_scale(args)?;
+            }
             lunco_luncosim_runtime::add_startup_twin_uuid(args)?;
             Ok(options)
         })

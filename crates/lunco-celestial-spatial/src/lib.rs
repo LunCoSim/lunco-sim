@@ -553,6 +553,12 @@ impl Plugin for CelestialPlugin {
                     .run_if(lunco_time::scene_time_ready),
             )
             .add_systems(
+                PostUpdate,
+                sampling::publish_adopted_tick
+                    .before(lunco_environment::project_environment_sun_to_light)
+                    .run_if(lunco_time::scene_time_ready),
+            )
+            .add_systems(
                 lunco_cosim_core::schedule::InitializationSampling,
                 sampling::publish_endpoint.before(lunco_environment::EnvironmentSet::Compute),
             );

@@ -526,7 +526,16 @@ impl Encoder {
         let rate = format!("{kbit_s}k");
         self.quality = effort;
         match self.name {
-            "h264_nvenc" => self.quality.extend(owned(&["-rc", "cbr"])),
+            // Detailed ground spends the rate. A first look at each picture and
+            // more bits for its even parts keep the light steady at key frames.
+            "h264_nvenc" => self.quality.extend(owned(&[
+                "-rc",
+                "cbr",
+                "-multipass",
+                "qres",
+                "-spatial-aq",
+                "1",
+            ])),
             "libx264" => self.quality.extend(owned(&[
                 "-x264-params",
                 "nal-hrd=cbr",

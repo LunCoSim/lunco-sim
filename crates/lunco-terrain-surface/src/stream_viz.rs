@@ -1936,6 +1936,24 @@ struct LodView {
 }
 
 impl LodView {
+    /// Keep the loaded ground for another camera and forget what was asked or
+    /// decided for the one before.
+    fn pass_to_layer(&mut self, render_layer: usize) {
+        self.render_layer = render_layer;
+        self.selection_clip = None;
+        self.transition_budget_floor = None;
+        self.last_sig = None;
+        self.requested_signature = None;
+        self.last_admission_sig = None;
+        self.camera_patches = CameraPatchRetention::default();
+        self.pending_cover = None;
+        self.failed_cover_signature = None;
+        self.preparation_refused_nodes.clear();
+        self.preparation_signature = None;
+        self.held_preparation = None;
+        self.settled_sig = None;
+    }
+
     fn preparation_refusal_count(&self, input: Option<u64>, admission: u64) -> usize {
         let Some(held) = self.held_preparation.as_ref() else {
             return 0;
@@ -6248,20 +6266,48 @@ pub fn update_lod_tiles(
                 .map(|demand| demand.entity)
                 .collect();
             live_view_count = live_view_count.saturating_add(live.len());
-            terrain_tiles.views.retain(|camera, view| {
-                if live.contains(camera) {
-                    return true;
-                }
-                for entity in view.tile_entities() {
-                    commands.entity(entity).try_despawn();
-                }
+            // A camera that ends leaves its ground to one that begins in the same
+            // frame: after a cut from camera to camera the picture starts from
+            // loaded tiles, as it does after a cut of one camera.
+            let begins = demands
+                .visual
+                .iter()
+                .filter(|demand| {
+                    live.contains(&demand.entity)
+                        && !terrain_tiles.views.contains_key(&demand.entity)
+                })
+                .map(|demand| (demand.entity, demand.render_layer));
+            let mut begins: Vec<_> = begins.collect();
+            let mut ended: Vec<_> = terrain_tiles
+                .views
+                .keys()
+                .filter(|camera| !live.contains(*camera))
+                .copied()
+                .collect();
+            ended.sort_unstable();
+            for camera in ended {
                 cover_work.admission.cancel_owner(
                     lunco_core_runtime::AsyncWorkKind::VisualizationPreparation,
                     0,
-                    view_owner(terrain, *camera),
+                    view_owner(terrain, camera),
                 );
-                false
-            });
+                let Some(mut view) = terrain_tiles.views.remove(&camera) else {
+                    continue;
+                };
+                if let Some((next, render_layer)) = begins.pop() {
+                    view.pass_to_layer(render_layer);
+                    for entity in view.tile_entities() {
+                        commands.entity(entity).try_insert(
+                            bevy::camera::visibility::RenderLayers::none().with(render_layer),
+                        );
+                    }
+                    terrain_tiles.views.insert(next, view);
+                } else {
+                    for entity in view.tile_entities() {
+                        commands.entity(entity).try_despawn();
+                    }
+                }
+            }
             for demand in demands
                 .visual
                 .iter()
@@ -8355,6 +8401,33 @@ mod draw_partition_tests {
         assert_eq!(view.tiles[&child].entity, new_hidden);
         assert!(!view.tiles[&child].drawn);
         assert!(view.tiles[&QuadCoord::ROOT].drawn);
+    }
+
+    #[test]
+    fn a_view_passed_to_another_camera_keeps_its_ground_and_asks_anew() {
+        let (_, _, _, _, mut view) = ready_view_fixture();
+        let ground: Vec<_> = view.tile_entities().collect();
+        let cover = view.cover.clone();
+        view.last_sig = Some(7);
+        view.requested_signature = Some(7);
+        view.last_admission_sig = Some(8);
+        view.settled_sig = Some(7);
+        view.failed_cover_signature = Some(7);
+        view.pending_cover = Some((0, 7, 0, 0, 9));
+
+        view.pass_to_layer(41);
+
+        assert_eq!(view.render_layer, 41);
+        assert!(!ground.is_empty());
+        assert_eq!(view.tile_entities().collect::<Vec<_>>(), ground);
+        assert_eq!(view.cover, cover);
+        assert!(
+            view.last_sig.is_none() && view.last_admission_sig.is_none(),
+            "the new camera selects its own cover at once"
+        );
+        assert!(view.pending_cover.is_none() && view.settled_sig.is_none());
+        assert!(view.failed_cover_signature.is_none());
+        assert!(!view.latest_ready());
     }
 
     #[test]

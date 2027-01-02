@@ -277,6 +277,9 @@ pub struct InboundClientCtx<'w, 's> {
     scope: crate::scope::SceneScopeFacts<'w, 's>,
     application_journal: Res<'w, crate::scope::ApplicationJournalBinding>,
     command_policies: Res<'w, lunco_core_session::CommandPolicyRegistry>,
+    // The Twin's own authorization rule, and the facts it is given.
+    hooks: Res<'w, lunco_hooks::HookRegistry>,
+    control_paths: Res<'w, lunco_core_session::ControlPathRegistry>,
     // What the users see: interest on the host, and the followed view.
     views: crate::user_view::UserViewInbox<'w, 's>,
     // Client-side stash of the host's scenario manifest (filled by the
@@ -1529,6 +1532,59 @@ fn command_refusal(
     )
 }
 
+/// Ask the Twin's `rbac.authorize` rule once more when a remote session reaches
+/// beyond the authored controls of a vehicle (its [`ControlBinding`]): it wants to
+/// control something without any, or to write a port that they do not name. The
+/// rule sees `capability::CONTROL_ANYTHING` or `capability::WRITE_ANY_PORT`; without
+/// a rule everything stays allowed, as before.
+///
+/// [`ControlBinding`]: lunco_control_core::ControlBinding
+fn authorize_beyond_controls(
+    world: &World,
+    command: &dyn PartialReflect,
+    type_name: &str,
+    origin: SessionId,
+) -> Result<(), String> {
+    use lunco_core_session::capability::{CONTROL_ANYTHING, WRITE_ANY_PORT};
+    let unreadable = || format!("the target of {type_name} cannot be read");
+    let (target, written, capability) =
+        if type_name == lunco_control_core::AcquireControl::short_type_path() {
+            let command =
+                lunco_control_core::AcquireControl::from_reflect(command).ok_or_else(unreadable)?;
+            (command.target, Vec::new(), CONTROL_ANYTHING)
+        } else if type_name == lunco_core_session::commands::ClaimControl::short_type_path() {
+            let command = lunco_core_session::commands::ClaimControl::from_reflect(command)
+                .ok_or_else(unreadable)?;
+            (command.target, Vec::new(), CONTROL_ANYTHING)
+        } else if type_name == lunco_cosim_core::commands::SetPorts::short_type_path() {
+            let command = lunco_cosim_core::commands::SetPorts::from_reflect(command)
+                .ok_or_else(unreadable)?;
+            (command.target, command.writes, WRITE_ANY_PORT)
+        } else {
+            return Ok(());
+        };
+    let controls = world.get::<lunco_control_core::ControlBinding>(target);
+    if controls.is_some_and(|controls| {
+        written
+            .iter()
+            .all(|(name, _)| controls.ports().any(|port| port == name))
+    }) {
+        return Ok(());
+    }
+    let gid = world.get::<GlobalEntityId>(target).map(|gid| gid.get());
+    let owns = gid.is_some_and(|gid| world.resource::<SessionRegistry>().owns(origin, gid));
+    lunco_core_session::authorize_policy(
+        world.resource::<lunco_hooks::HookRegistry>(),
+        world.resource::<lunco_core_session::SessionRbac>(),
+        world.resource::<lunco_core_session::ControlPathRegistry>(),
+        origin,
+        capability,
+        gid,
+        owns,
+    )
+    .map_err(|reject| reject.to_string())
+}
+
 /// Trigger one admitted wire command through the reflect path of a local
 /// command, under the network origin. `Err` says why it was not applied: it
 /// could not be built, or its handler rejected or failed it.
@@ -1557,6 +1613,9 @@ fn trigger_wire_command(
     .map_err(|error| format!("entity identities do not resolve: {error}"))?;
     let reflected = lunco_api::deserialize_command_params_value(params, registration, &type_reg)
         .map_err(|error| format!("invalid parameters: {error}"))?;
+    if world.resource::<NetworkRole>().is_host() {
+        authorize_beyond_controls(world, reflected.as_ref(), type_name, origin)?;
+    }
     let command_id = world
         .get_resource_or_init::<lunco_api::executor::ApiIdCounter>()
         .next_id();
@@ -1608,12 +1667,15 @@ fn trigger_wire_command(
 /// The required role comes from the shared [`CommandPolicyRegistry`], exactly like
 /// that of a reflected command in [`authorize`]. A capability absent from it
 /// resolves to [`CommandPolicy::OPEN`], so any authenticated peer passes; a
-/// deployment tightens one by registering or overriding its policy.
+/// deployment tightens one by registering or overriding its policy, or with the
+/// Twin's `rbac.authorize` rule, which is asked here as it is for a command.
 #[inline]
 fn authed_for_capability(
     role: &NetworkRole,
     rbac: &lunco_core_session::SessionRbac,
     policies: &lunco_core_session::CommandPolicyRegistry,
+    hooks: &lunco_hooks::HookRegistry,
+    paths: &lunco_core_session::ControlPathRegistry,
     sender: SessionId,
     capability: &str,
 ) -> bool {
@@ -1621,6 +1683,8 @@ fn authed_for_capability(
         return true;
     }
     rbac.is_authorized(sender, policies.policy_for(capability).min_role)
+        && lunco_core_session::authorize_policy(hooks, rbac, paths, sender, capability, None, false)
+            .is_ok()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2178,6 +2242,8 @@ pub fn drain_sync_inbox(
                         &role,
                         &rbac,
                         &ctx.command_policies,
+                        &ctx.hooks,
+                        &ctx.control_paths,
                         sender,
                         lunco_core_session::capability::ASSET_OFFER,
                     ) {
@@ -2212,6 +2278,8 @@ pub fn drain_sync_inbox(
                     &role,
                     &rbac,
                     &ctx.command_policies,
+                    &ctx.hooks,
+                    &ctx.control_paths,
                     sender,
                     lunco_core_session::capability::JOURNAL_EDIT,
                 ) {
@@ -2302,6 +2370,8 @@ pub fn drain_sync_inbox(
                     &role,
                     &rbac,
                     &ctx.command_policies,
+                    &ctx.hooks,
+                    &ctx.control_paths,
                     sender,
                     lunco_core_session::capability::JOURNAL_EDIT,
                 ) {
@@ -3535,6 +3605,7 @@ mod codec_roundtrip {
     fn network_commands_leave_no_outcome_in_the_result_store() {
         use lunco_core::{ActiveCommandId, CommandOutcome, CommandResults};
         let mut world = World::new();
+        world.insert_resource(NetworkRole::Client);
         world.init_resource::<AppTypeRegistry>();
         world
             .resource::<AppTypeRegistry>()
@@ -3790,6 +3861,76 @@ mod codec_roundtrip {
             rate: 1.0,
         });
         assert_eq!(discriminant_of(&env), discriminant_of(&transport) + 1);
+    }
+
+    /// A Twin's rule can keep remote sessions to the authored controls of vehicles.
+    #[test]
+    fn a_rule_keeps_remote_sessions_to_the_controls_of_a_vehicle() {
+        struct ControlsOnly;
+        impl lunco_hooks::ScriptHook for ControlsOnly {
+            fn invoke(
+                &self,
+                invocation: &lunco_hooks::HookInvocation<'_>,
+            ) -> lunco_hooks::HookResult {
+                use lunco_core_session::capability::{CONTROL_ANYTHING, WRITE_ANY_PORT};
+                let asked = invocation.args[0]
+                    .get("capability")
+                    .and_then(lunco_hooks::HookValue::as_str)
+                    .unwrap_or("");
+                Ok(lunco_hooks::HookValue::Bool(
+                    asked != CONTROL_ANYTHING && asked != WRITE_ANY_PORT,
+                ))
+            }
+        }
+        let mut world = World::new();
+        world.init_resource::<lunco_hooks::HookRegistry>();
+        world.init_resource::<lunco_core_session::SessionRbac>();
+        world.init_resource::<lunco_core_session::ControlPathRegistry>();
+        world.init_resource::<SessionRegistry>();
+        let controls = lunco_control_core::ControlBinding::from_intent_entries(&[(
+            "forward".into(),
+            "throttle".into(),
+            1.0,
+        )])
+        .unwrap();
+        let rover = world.spawn((GlobalEntityId::from_raw(4), controls)).id();
+        let company = world.spawn(GlobalEntityId::from_raw(5)).id();
+        let acquire = |target| lunco_control_core::AcquireControl {
+            source: None,
+            target,
+            bind_camera: false,
+        };
+        let write = |target, port: &str| lunco_cosim_core::commands::SetPorts {
+            target,
+            writes: vec![(port.to_owned(), 1.0)],
+            seq: 1,
+            tick: 0,
+            producer_id: None,
+        };
+        let asked = |world: &World, command: &dyn PartialReflect, name: &str| {
+            authorize_beyond_controls(world, command, name, SessionId(7)).is_ok()
+        };
+        assert!(
+            asked(&world, &acquire(company), "AcquireControl")
+                && asked(&world, &write(company, "cash"), "SetPorts"),
+            "without a rule nothing changes"
+        );
+
+        world
+            .resource::<lunco_hooks::HookRegistry>()
+            .register(lunco_hooks::RegisteredHook {
+                id: lunco_core_session::AUTHORIZE_HOOK.into(),
+                backend: "rust".into(),
+                deterministic: false,
+                hook: std::sync::Arc::new(ControlsOnly),
+            });
+        assert!(asked(&world, &acquire(rover), "AcquireControl"));
+        assert!(asked(&world, &write(rover, "throttle"), "SetPorts"));
+        assert!(!asked(&world, &write(rover, "dig_x"), "SetPorts"));
+        assert!(!asked(&world, &acquire(company), "AcquireControl"));
+        assert!(!asked(&world, &write(company, "cash"), "SetPorts"));
+        let claim = lunco_core_session::commands::ClaimControl { target: company };
+        assert!(!asked(&world, &claim, "ClaimControl"));
     }
 
     /// The host reports each paused system once with all of its members, in an

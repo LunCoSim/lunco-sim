@@ -10034,6 +10034,7 @@ dependencies = [
  "lunco-celestial",
  "lunco-celestial-spatial-core",
  "lunco-command-contracts",
+ "lunco-control-core",
  "lunco-core",
  "lunco-core-runtime",
  "lunco-core-session",

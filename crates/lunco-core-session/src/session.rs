@@ -2663,6 +2663,13 @@ pub mod capability {
     /// [`CommandPolicyRegistry::set_override`]
     /// (`"AssetOffer"`).
     pub const ASSET_OFFER: &str = "AssetOffer";
+    /// A remote session wants to control an endpoint that has no authored controls
+    /// (`Controls` scope): a model or a machine rather than a vehicle. Only the
+    /// scripted rule ([`super::AUTHORIZE_HOOK`]) is asked.
+    pub const CONTROL_ANYTHING: &str = "ControlAnything";
+    /// A remote session writes an input port that the authored controls of the
+    /// endpoint do not name. Only the scripted rule is asked.
+    pub const WRITE_ANY_PORT: &str = "WriteAnyPort";
 }
 
 /// The [`lunco_hooks`] id of the optional **scripted authorization** hook.

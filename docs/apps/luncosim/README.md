@@ -239,6 +239,7 @@ option. An option and its value are separate arguments: `--camera Sweep`, not
 | `--record-fps <N>` | Set the recorded output rate; requires `--record-offline`. Defaults to 60. |
 | `--record-frames <N>` | Stop a one-shot recording after `N` frames; requires `--record-offline`. |
 | `--record-size <WxH>` | Set the offscreen render target size. Defaults to 1280x720. A bad value ends the run with exit code 1. |
+| `--record-scale <F>` | Set the size of the interface in an offscreen take. Defaults to 1. A bad value ends the run with exit code 1. |
 | `--record-preset <ultrafast\|veryfast\|medium>` | H.264 preset of a direct video take. Defaults to `ultrafast`. |
 | `--record-encoder <x264\|card>` | Who compresses a direct video take: x264 on the processor (default) or the graphics card's encoder. Without a card encoder that works, x264 does it and a warning says so. |
 | `--record-bitrate <kbit/s>` | Hold a direct video take at this rate, with a key picture every two seconds and pictures in the order of time, as a live stream needs. Such a take does not wait for finer terrain. |
