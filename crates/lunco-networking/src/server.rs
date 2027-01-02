@@ -700,13 +700,14 @@ fn broadcast_program_models(
         .push((SyncChannel::CommandBus, SyncEnvelope::ProgramModels(report)));
 }
 
-/// Broadcast the values the host's programs published whenever one changes.
+/// Broadcast the values the host's programs published that changed.
 /// Reliable channel. Host-only (registered in `setup_host`). A client drops them
 /// with the scene, so a scene without values needs no message.
 fn broadcast_session_values(
     values: Res<lunco_core_session::SessionValues>,
     facts: lunco_networking_sync::scope::SceneScopeFacts,
     mut outbox: ResMut<SyncOutbox>,
+    mut told: Local<Option<SessionValuesMsg>>,
 ) {
     if values.0.is_empty() {
         return;
@@ -714,11 +715,28 @@ fn broadcast_session_values(
     let Some(scope) = facts.host_scene_scope() else {
         return;
     };
+    let scope = lunco_networking_sync::scope::wire_scope(scope);
+    let before = told
+        .as_ref()
+        .filter(|told| told.scope == scope && told.values.keys().all(|k| values.0.contains_key(k)));
+    let changed = values
+        .0
+        .iter()
+        .filter(|(key, value)| before.and_then(|told| told.values.get(*key)) != Some(*value))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let whole = before.is_none();
+    *told = Some(SessionValuesMsg {
+        scope: scope.clone(),
+        values: values.0.clone(),
+        whole: true,
+    });
     outbox.0.push((
         SyncChannel::CommandBus,
         SyncEnvelope::SessionValues(SessionValuesMsg {
-            scope: lunco_networking_sync::scope::wire_scope(scope),
-            values: values.0.clone(),
+            scope,
+            values: changed,
+            whole,
         }),
     ));
 }
@@ -1049,6 +1067,7 @@ fn on_server_connected(
             &SyncEnvelope::SessionValues(SessionValuesMsg {
                 scope: lunco_networking_sync::scope::wire_scope(scope),
                 values: values.0.clone(),
+                whole: true,
             }),
         );
     }

@@ -56,6 +56,7 @@ pub(crate) struct ProtocolPlugin;
 impl Plugin for ProtocolPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(keep_confirmations);
+        crate::window::build(app);
 
         app.register_message::<Frame>()
             .add_direction(NetworkDirection::Bidirectional);

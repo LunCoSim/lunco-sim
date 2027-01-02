@@ -50,6 +50,8 @@ pub mod single_instance;
 /// digest — lightyear's built-in `WebTransportClientIo` only dials
 /// `https://{SocketAddr}` (IP-only). Native keeps lightyear's IO.
 #[cfg(feature = "networking")]
+mod window;
+#[cfg(feature = "networking")]
 mod wt_client;
 
 /// How this process participates in the session.

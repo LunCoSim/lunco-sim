@@ -9952,6 +9952,7 @@ dependencies = [
  "js-sys",
  "lightyear",
  "lightyear_aeronet",
+ "lightyear_messages",
  "lunco-api-transport",
  "lunco-assets-core",
  "lunco-assets-datasets",

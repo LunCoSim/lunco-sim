@@ -233,7 +233,7 @@ pub struct DespawnReplicationMsg {
 /// Current positional codec and ordered-control contract.
 /// Bump for wire shape or semantics changes, including command input ordering.
 /// Only this exact version may enter a session.
-pub const WIRE_VERSION: u32 = 18;
+pub const WIRE_VERSION: u32 = 19;
 
 fn validate_wire_version(version: u32) -> Result<(), String> {
     if version != WIRE_VERSION {
@@ -543,12 +543,14 @@ pub fn paused_system_entries(
         .collect()
 }
 
-/// Host → clients: every value the host's programs published for this scene. The
-/// whole set, sent to a joining peer and on every change.
+/// Host → clients: values the host's programs published for this scene. A joining
+/// peer gets the whole set, afterwards everybody gets those that changed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionValuesMsg {
     pub scope: crate::scope::WireSceneScope,
     pub values: std::collections::BTreeMap<String, lunco_telemetry_core::TelemetryValue>,
+    /// Whether a value that is not in this message is gone.
+    pub whole: bool,
 }
 
 /// Host → clients: every joint that broke on the host. The whole list, sent to a
@@ -2103,7 +2105,7 @@ pub fn drain_sync_inbox(
                 if role.is_host() {
                     continue;
                 }
-                for changed in ctx.session_values.adopt(message.values) {
+                for changed in ctx.session_values.adopt(message.values, message.whole) {
                     commands.trigger(changed);
                 }
             }
@@ -3590,6 +3592,7 @@ mod codec_roundtrip {
                 TelemetryValue::Array(vec![TelemetryValue::F64(1.5), TelemetryValue::I64(9)]),
             )]
             .into(),
+            whole: true,
         };
         let bytes = serialize_env(&SyncEnvelope::SessionValues(message.clone())).unwrap();
         match deserialize_env(&bytes) {

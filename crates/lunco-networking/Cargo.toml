@@ -160,6 +160,8 @@ getrandom_v04 = { package = "getrandom", version = "0.4", features = ["wasm_js"]
 ignored = ["getrandom_v02", "getrandom_v04"]
 
 [dev-dependencies]
+# The tests of the channels run without the rest of lightyear, which does not pass this plugin on.
+lightyear_messages = { version = "0.31.0", default-features = false }
 tempfile = { workspace = true }
 
 [lints]

@@ -66,16 +66,22 @@ pub struct SessionValues(pub BTreeMap<String, TelemetryValue>);
 
 impl SessionValues {
     /// Take the host's values and return the event for each one that changed.
+    /// Values that are not among them stay, unless these are the `whole` set.
     pub fn adopt(
         &mut self,
         values: BTreeMap<String, TelemetryValue>,
+        whole: bool,
     ) -> Vec<OrderedTelemetryEvent> {
         let changed = values
             .iter()
             .filter(|(key, value)| self.0.get(*key) != Some(*value))
             .map(|(key, _)| value_event(key))
             .collect();
-        self.0 = values;
+        if whole {
+            self.0 = values;
+        } else {
+            self.0.extend(values);
+        }
         changed
     }
 }
@@ -173,4 +179,26 @@ register_commands!(on_ask_host, on_refuse_request, on_publish_session_value);
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<SessionValues>();
     register_all_commands(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_of_the_values_leaves_the_others_as_they_are() {
+        let value = |n| TelemetryValue::I64(n);
+        let mut ours = SessionValues::default();
+        let all = BTreeMap::from([("a".to_owned(), value(1)), ("b".to_owned(), value(2))]);
+        assert_eq!(ours.adopt(all, true).len(), 2);
+        let part = BTreeMap::from([("b".to_owned(), value(3))]);
+        assert_eq!(ours.adopt(part.clone(), false).len(), 1);
+        assert_eq!(ours.0.get("a"), Some(&value(1)));
+        assert_eq!(ours.0.get("b"), Some(&value(3)));
+        ours.adopt(part, true);
+        assert!(
+            !ours.0.contains_key("a"),
+            "the whole set replaces everything"
+        );
+    }
 }
