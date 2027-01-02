@@ -7,7 +7,8 @@
 //
 // `Looped` repeats the same turn, half a second ahead. `PlaySkelAnimation` holds
 // it at one moment and then fades it into `Up`, an animation that the scene does
-// not bind. A prim that is no animation is refused and changes nothing.
+// not bind. Then it plays the turn from a moment to come, and from one long past.
+// A prim that is no animation is refused and changes nothing.
 //
 // Negative case: the animation of `Broken` gives no translation for its joint.
 // Its hand stays where it is authored and the scene runs on. An edit that gives
@@ -15,6 +16,7 @@
 // reported and puts the hand back.
 const TEST_KIND = "headless";
 const TURN_S = 2.0;
+const TURN = "/World/Looped/Bones/Bend";
 // One fixed step for the sample to arrive, and one for the script to read it.
 const LATE_S = 0.05;
 const NEAR_M = 0.0001;
@@ -58,7 +60,7 @@ fn finish() {
 }
 
 fn on_start(me, ctx) {
-    this.checks = []; this.rejected = ""; this.doc = ();
+    this.checks = []; this.rejected = ""; this.start = 0.0; this.early = false; this.doc = ();
     subscribe("usd-skel-rejected");
     this.enter("turning");
 }
@@ -134,6 +136,27 @@ fn on_tick(me, ctx) {
     if this.phase == "chosen" {
         if waited < 0.7 { return; }
         this.check(is_at("Looped/Hand", [1.0, 6.2, 0.0]), "the chosen animation plays: " + place("Looped/Hand"));
+        this.start = mission + 0.4;
+        let timed = this.play(#{ animation: TURN, start_secs: this.start });
+        this.check(timed.ok == true, "an animation is chosen for a moment to come: " + timed);
+        this.enter("timed");
+        return;
+    }
+    if this.phase == "timed" {
+        if mission < this.start - 0.1 { if waited > 0.15 && !is_at("Looped/Hand", [1.0, 6.2, 0.0]) { this.early = true; } return; }
+        let part = (mission - this.start) / TURN_S;
+        if part < 0.3 { return; }
+        this.check(!this.early, "until that moment the figure goes on as before");
+        let off = vlen(vsub(place("Looped/Hand"), looped(part)));
+        this.check(off < 1.2 * 1.6 * LATE_S / TURN_S + NEAR_M, "the animation runs from its moment: " + off + " m off at " + mission + " s");
+        let past = this.play(#{ animation: TURN, start_secs: mission - 9.0 });
+        this.check(past.ok == true, "an animation that is long over is chosen: " + past);
+        this.enter("over");
+        return;
+    }
+    if this.phase == "over" {
+        if waited < 0.2 { return; }
+        this.check(is_at("Looped/Hand", looped(1.0)), "it shows its last key: " + place("Looped/Hand"));
         let set = cmd("SetMissionEpoch", #{ epoch_jd: 2451546.0 });
         this.check(set.ok == true, "the script sets the mission epoch: " + set);
         this.enter("again");
