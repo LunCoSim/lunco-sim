@@ -594,20 +594,25 @@ fn start_camera_paths_when_recording_starts(
     *was_active = true;
 }
 
-/// Keep terrain cover selection aligned to every logical capture frame. Workers
+/// Keep terrain cover selection aligned to every logical capture frame, except in
+/// a broadcast: there the ground is refined beside the pictures, as in a window,
+/// because a picture that waits for its ground is missing on the screens. Workers
 /// remain bounded and nonblocking; `report_terrain_stream_status` publishes
 /// readiness to the shared status bus, which the recorder waits on before it
 /// captures an advanced frame.
 fn mirror_recording_to_terrain_frame_driven(
     recording: Res<lunco_capture::screenshot::OfflineRecordingState>,
+    sampling: Res<lunco_render::OfflineImageSampling>,
     mut frame_driven: ResMut<lunco_terrain_surface::TerrainStreamFrameDriven>,
 ) {
-    if frame_driven.0 != recording.active {
-        frame_driven.0 = recording.active;
+    let wanted = recording.active && !sampling.broadcast;
+    if frame_driven.0 != wanted {
+        frame_driven.0 = wanted;
         info!(
-            "[terrain] frame-driven selection {} (offline recording {})",
-            if recording.active { "ON" } else { "OFF" },
-            if recording.active { "started" } else { "ended" },
+            "[terrain] frame-driven selection {} (offline recording {}{})",
+            if wanted { "ON" } else { "OFF" },
+            if recording.active { "runs" } else { "ended" },
+            if sampling.broadcast { ", a broadcast" } else { "" },
         );
     }
 }

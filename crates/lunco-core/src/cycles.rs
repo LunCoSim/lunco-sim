@@ -4,12 +4,17 @@
 //! `lunco-runtime-context`, where scripting backends can consume them without
 //! depending on the ECS runtime.
 
-use bevy::ecs::schedule::SystemSet;
+use bevy::ecs::{resource::Resource, schedule::SystemSet};
 
 pub use lunco_runtime_context::{
     RuntimeClock, RuntimeCycle, RuntimeExecutionContext, RuntimeExecutionContextError,
     RuntimePhase, RuntimeProducerStamp, RuntimeRoute, RuntimeScope,
 };
+
+/// Present in a server that never draws the scene. Programs of the presentation
+/// read it as `execution_context().pictures`, to leave out what only a viewer sees.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct WithoutPictures;
 
 /// Shared Bevy ordering anchors for runtime cycles.
 ///

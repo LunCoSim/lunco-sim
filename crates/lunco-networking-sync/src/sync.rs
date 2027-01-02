@@ -679,25 +679,17 @@ pub struct NetworkConfig {
     /// Area-of-interest recompute rate (Hz). Interest changes slowly vs pose, so
     /// this runs far below `replication_hz`.
     pub interest_hz: f32,
-    /// AOI **enter** radius (world units) around a peer's view center: a body OUTSIDE
-    /// a peer's interest joins it once within this distance. Pair with `aoi_exit_radius`
-    /// (which must be strictly larger) for hysteresis — see that field.
-    pub aoi_radius: f32,
-    /// AOI **exit** radius (world units): a body already IN a peer's interest stays
-    /// until it recedes past this distance. The enter<exit band is hysteresis: it
+    /// AOI **exit** radius over the enter radius, which is
+    /// [`NetworkTimingSettings::view_range_m`]: a body already IN a peer's interest
+    /// stays until it recedes past this multiple of it. The band is hysteresis: it
     /// stops a body hovering near the boundary from flapping in/out of interest every
     /// recompute (each flap is a re-baseline). The band must clear the fastest a body
     /// can travel between recomputes — `(exit − enter) ≥ v_max / interest_hz` — or a
-    /// fast body laps the band in one tick and flaps anyway.
-    pub aoi_exit_radius: f32,
-    /// Force-include radius for **predicted free Dynamic bodies**. A client locally
-    /// predicts nearby ownerless Dynamic bodies (pushed rocks, balloons, cosim
-    /// targets); dropping their authoritative stream silently desyncs the prediction
-    /// even when they sit outside the normal AOI. So any Dynamic, unowned body within
-    /// this (typically ≥ `aoi_exit_radius`) radius of a peer's center is force-kept in
-    /// its interest regardless of the enter/exit test. Owned bodies are force-included
-    /// separately (for their owner) via the ownership table.
-    pub predict_radius: f32,
+    /// fast body laps the band in one tick and flaps anyway. Ownerless Dynamic bodies,
+    /// which a client predicts locally (pushed rocks, balloons, cosim targets), are
+    /// sent up to the exit radius from the start: dropping their authoritative stream
+    /// silently desyncs the prediction.
+    pub aoi_exit_ratio: f32,
 }
 
 impl Default for NetworkConfig {
@@ -707,9 +699,7 @@ impl Default for NetworkConfig {
             only_if_changed: true,
             snapshot_channel: SyncChannel::ControlStream,
             interest_hz: 5.0,
-            aoi_radius: 1000.0,
-            aoi_exit_radius: 1500.0,
-            predict_radius: 1500.0,
+            aoi_exit_ratio: 1.5,
         }
     }
 }
@@ -736,6 +726,11 @@ pub struct NetworkTimingSettings {
     /// ready for it. Each body's period is spread up to half longer so a scene
     /// at rest does not refresh in one burst.
     pub snapshot_refresh_secs: f64,
+    /// Host: distance in metres from what a peer sees up to which the host sends
+    /// it the bodies that move. Farther away a body keeps its last place for that
+    /// peer and leaps when the view comes near, so a world whose users cut
+    /// between distant places sets this to its own size.
+    pub view_range_m: f64,
 }
 
 impl Default for NetworkTimingSettings {
@@ -745,6 +740,7 @@ impl Default for NetworkTimingSettings {
             control_resend_secs: 0.1,
             control_resend_window_secs: 5.0,
             snapshot_refresh_secs: 2.0,
+            view_range_m: 1000.0,
         }
     }
 }
@@ -756,6 +752,8 @@ impl NetworkTimingSettings {
     pub const CONTROL_RESEND_RANGE: std::ops::RangeInclusive<f64> = 0.02..=2.0;
     pub const CONTROL_RESEND_WINDOW_RANGE: std::ops::RangeInclusive<f64> = 1.0..=60.0;
     pub const SNAPSHOT_REFRESH_RANGE: std::ops::RangeInclusive<f64> = 0.2..=60.0;
+    /// Metres. The lower end still covers what a user on the ground drives into.
+    pub const VIEW_RANGE: std::ops::RangeInclusive<f64> = 100.0..=1.0e7;
 }
 
 impl SettingsSection for NetworkTimingSettings {
@@ -793,6 +791,14 @@ impl SettingsSection for NetworkTimingSettings {
             self.snapshot_refresh_secs,
             &Self::SNAPSHOT_REFRESH_RANGE,
         )?;
+        if !Self::VIEW_RANGE.contains(&self.view_range_m) {
+            return Err(format!(
+                "view_range_m is {}; it must be between {} and {} metres",
+                self.view_range_m,
+                Self::VIEW_RANGE.start(),
+                Self::VIEW_RANGE.end()
+            ));
+        }
         if self.control_resend_window_secs <= self.control_resend_secs {
             return Err(format!(
                 "control_resend_window_secs ({}) must be longer than control_resend_secs ({})",
@@ -2817,11 +2823,11 @@ fn snapshot_refresh_period(gid: u64, refresh_secs: f64) -> f64 {
 ///      force-included regardless of distance, so an owner never loses its own
 ///      far-flung vehicle.
 ///   2. **Spatial** bodies within the AOI radius of the peer's view center, with
-///      hysteresis: a body OUTSIDE the set joins within `aoi_radius` (enter), a body
-///      ALREADY in the set stays until it recedes past `aoi_exit_radius` (exit). The
+///      hysteresis: a body OUTSIDE the set joins within `view_range_m` (enter), a body
+///      ALREADY in the set stays until it recedes past `aoi_exit_ratio` times that (exit). The
 ///      enter<exit band stops boundary-hovering bodies from flapping (each flap is a
 ///      re-baseline). Previous set comes from the last `interest.0` value.
-///   3. **Predicted free Dynamic** bodies within `predict_radius` — ownerless
+///   3. **Predicted free Dynamic** bodies within the exit radius — ownerless
 ///      `RigidBody::Dynamic` the client locally predicts; their authoritative stream
 ///      can't be culled by raw distance or the prediction silently desyncs.
 ///
@@ -2830,7 +2836,7 @@ fn snapshot_refresh_period(gid: u64, refresh_secs: f64) -> f64 {
 /// (interested in everything) so the cull can never blind a client.
 pub fn recompute_interest(
     role: Res<NetworkRole>,
-    config: Res<NetworkConfig>,
+    (config, timing): (Res<NetworkConfig>, Res<NetworkTimingSettings>),
     // Real time: a peer that joins a paused host still gets its interest set.
     time: Res<Time<Real>>,
     mut acc: Local<f32>,
@@ -2895,6 +2901,7 @@ pub fn recompute_interest(
     }
     let total = positions.len();
     let sessions: Vec<SessionId> = rbac.sessions.keys().map(|&r| SessionId(r)).collect();
+    let range = timing.view_range_m as f32;
     interest.0 = compute_interest_sets(
         &sessions,
         &positions,
@@ -2903,9 +2910,9 @@ pub fn recompute_interest(
         &centers,
         &followers,
         &interest.0,
-        config.aoi_radius,
-        config.aoi_exit_radius,
-        config.predict_radius,
+        range,
+        range * config.aoi_exit_ratio,
+        range * config.aoi_exit_ratio,
     );
 
     // Throttled diagnostic (~5 s): how much of the broadcast AOI culls in practice.
@@ -4457,6 +4464,10 @@ mod aoi {
             },
             NetworkTimingSettings {
                 snapshot_refresh_secs: f64::NAN,
+                ..defaults.clone()
+            },
+            NetworkTimingSettings {
+                view_range_m: 0.0,
                 ..defaults.clone()
             },
             NetworkTimingSettings {

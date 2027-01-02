@@ -85,6 +85,8 @@ determinism for a model.
   looking for their changes. A live solver looks at least every
   `LIVE_CONDITION_SCAN_SECS`, 1 ms, and then locates a change to roundoff. A change
   that comes and goes in less time can stay unseen.
+  A model without continuous states that reads neither the time nor a delayed value
+  can change only at its events: it is looked at once in a step.
 
 A realtime-safe program cannot use a slower exchange to hide its cost.
 

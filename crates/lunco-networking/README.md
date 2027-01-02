@@ -161,6 +161,7 @@ startup. A host or client on a slow link widens it there:
 | `control_resend_secs` | 0.1 | 0.02–2 | client | Interval at which the newest unacknowledged control action is sent again. |
 | `control_resend_window_secs` | 5 | 1–60 | client | Time after which the resend stops and is reported. Longer than the interval. |
 | `snapshot_refresh_secs` | 2 | 0.2–60 | host | Time after which a body's unchanged pose is sent again. |
+| `view_range_m` | 1000 | 100–10 000 000 | host | Distance in metres from what a user sees up to which moving bodies are sent. Farther away a body keeps its last place there and leaps when the view comes near; a world whose users cut between distant places sets it to its own size. |
 
 A section with a value outside its range is refused with a warning, removed
 from the file, and the defaults apply.

@@ -59,6 +59,8 @@ pub(super) fn install(app: &mut App) {
                     _ => true,
                 })
             });
+            // A page has no store of compiled pipelines.
+            #[cfg(not(target_family = "wasm"))]
             if idle && !shutdown.0.idle.load(Ordering::Acquire) {
                 lunco_render_bevy::save_compiled_pipelines(world);
             }

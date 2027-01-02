@@ -167,6 +167,36 @@ fn live_with_constructor(
     })
 }
 
+/// Whether nothing in this model can move between two events. That holds when it
+/// has no continuous state, reads neither the time nor a delayed value, and calls
+/// no foreign code: then every value follows from the inputs, which are constant
+/// within one advance, and from discrete values, which change at events only.
+pub fn changes_only_at_events(dae: &Dae) -> bool {
+    use rumoca_ir_dae::{CoordinateView as Coordinate, ExpressionOperation as Operation};
+    dae.inspect(|view| {
+        view.delay_count() == 0
+            && view
+                .variables()
+                .all(|(_, variable)| variable.role() != VariableRole::State)
+            && (0..view.function_count())
+                .filter_map(|index| view.function(view.function_id(index)?))
+                .all(|function| !function.is_external())
+            && (0..view.expression_count())
+                .filter_map(|index| view.expression(view.expression_id(index)?))
+                .all(|expression| {
+                    !matches!(
+                        expression.operation(),
+                        Operation::Coordinate(
+                            Coordinate::Time
+                                | Coordinate::State(_)
+                                | Coordinate::Derivative(_)
+                                | Coordinate::Delay(_)
+                        )
+                    )
+                })
+    })
+}
+
 /// Construct the session implementation selected by LunCo's solver registry.
 pub fn live_for_solver(
     dae: &Dae,

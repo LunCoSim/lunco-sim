@@ -101,6 +101,7 @@ export function startPicture(picture) {
  * without the file opens nothing. `"interface": "simple"` offers
  * a new user only the scene, until they ask for all tools. Shape:
  *   { "connect": ":5888",
+ *     "digest": "the SHA-256 of a self-signed certificate; none for one of an authority",
  *     "interface": "simple",
  *     "default": "lunco://twins/moonbase/moonbase_scene.usda",
  *     "scenes": [ { "name": "Moonbase",
@@ -124,7 +125,7 @@ async function openFirstScene(screen) {
         await request('LoadScene', { path });
         await followScene(screen, async () => true);
     };
-    const join = (address) => followServer(screen, () => request('JoinServer', { address }));
+    const join = (address, digest = '') => followServer(screen, () => request('JoinServer', { address, digest }));
     const scene = query.get('scene');
     if (scene === 'none') return;
     if (query.has('connect')) {
@@ -138,7 +139,7 @@ async function openFirstScene(screen) {
     if (config.interface === 'simple') await request('OfferSimpleInterface');
     if (config.connect) {
         // ":5888" is a port on the host that serves this page.
-        return join(config.connect.startsWith(':') ? location.hostname + config.connect : config.connect);
+        return join(config.connect.startsWith(':') ? location.hostname + config.connect : config.connect, config.digest);
     }
     if (config.default) return load(config.default);
 }

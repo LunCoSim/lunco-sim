@@ -998,17 +998,62 @@ fn request_startup_assets(
         }
     };
     state.startup_ids = entries.iter().map(|entry| entry.id.clone()).collect();
-    for entry in entries {
-        if entry.available() {
-            continue;
-        }
+    if entries.iter().any(|entry| !entry.available()) {
         state.startup_notice_open = true;
-        if matches!(entry.state, DatasetState::Missing) {
-            commands.trigger(lunco_assets_datasets::RequestDataset {
-                id: entry.id.clone(),
-            });
-        }
     }
+    for entry in missing(&entries) {
+        commands.trigger(lunco_assets_datasets::RequestDataset {
+            id: entry.id.clone(),
+        });
+    }
+}
+
+/// The same maps for a renderer without a window (`--offscreen`). It has nobody
+/// to show a notice to, so it only asks for what is missing: without this the
+/// Earth of every film and stream stayed a plain blue ball on a computer that had
+/// never opened the window.
+#[cfg(all(feature = "api-transport", not(target_arch = "wasm32")))]
+fn request_offscreen_assets(
+    ready: On<lunco_assets_datasets::DatasetScopeReady>,
+    registry: Res<DatasetRegistry>,
+    policies: Res<ScriptedPolicyRegistry>,
+    mut commands: Commands,
+) {
+    if ready.scope != DatasetScope::Engine {
+        return;
+    }
+    let Some(policy) = policies.application_hook(STARTUP_SELECTION_HOOK) else {
+        return;
+    };
+    match startup_selection(policy, &registry) {
+        Ok(entries) => {
+            for entry in missing(&entries) {
+                info!("[startup assets] '{}' is missing and is fetched", entry.id);
+                commands.trigger(lunco_assets_datasets::RequestDataset {
+                    id: entry.id.clone(),
+                });
+            }
+        }
+        Err(error) => warn!("[startup assets] {error}"),
+    }
+}
+
+/// Those of the selected datasets that nobody has asked for yet.
+#[cfg(not(target_arch = "wasm32"))]
+fn missing<'a>(
+    entries: &[&'a lunco_assets_datasets::DatasetEntry],
+) -> Vec<&'a lunco_assets_datasets::DatasetEntry> {
+    entries
+        .iter()
+        .copied()
+        .filter(|entry| !entry.available() && matches!(entry.state, DatasetState::Missing))
+        .collect()
+}
+
+/// For the renderer without a window.
+#[cfg(all(feature = "api-transport", not(target_arch = "wasm32")))]
+pub(crate) fn install_offscreen(app: &mut App) {
+    app.add_observer(request_offscreen_assets);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1081,6 +1126,33 @@ pub(crate) fn install(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Earth was a plain blue ball in films and streams: without a window nobody
+    /// asked for its map. Which maps are asked for is the startup policy's choice
+    /// (`test_download_policies.rhai`).
+    #[test]
+    fn a_renderer_without_a_window_fetches_the_missing_maps_once() {
+        let mut registry = DatasetRegistry::default();
+        let map = |key: &str| {
+            serde_json::json!({ "name": key, "url": "https://example.org/map.jpg",
+                "dest": format!("no-such-folder-of-a-test/{key}.jpg") })
+        };
+        let catalog = serde_json::from_value(
+            serde_json::json!({ "earth": map("earth"), "moon": map("moon") }),
+        )
+        .expect("a catalog");
+        assert_eq!(registry.register(catalog, "celestial"), 2);
+        let asked = |registry: &DatasetRegistry| -> Vec<String> {
+            missing(&registry.entries().iter().collect::<Vec<_>>())
+                .into_iter()
+                .map(|entry| entry.key.clone())
+                .collect()
+        };
+        assert_eq!(asked(&registry), ["earth", "moon"]);
+        let earth = registry.entries()[0].id.clone();
+        assert!(registry.set_state(&earth, DatasetState::Queued));
+        assert_eq!(asked(&registry), ["moon"]);
+    }
 
     #[test]
     fn scene_lifecycle_dataset_projection_input_ticks_and_new_facts() {

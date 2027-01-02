@@ -287,6 +287,10 @@ fn advance_playback_clock(
 /// Covers first sight, a long stall, and authoritative discontinuities.
 const PROXY_SNAP_DIST: f64 = 2.0;
 
+/// The same as time on the body's own way: a ship that sinks at 45 m/s is 2 m off
+/// after a hiccup of 44 ms. Without this every late snapshot teleported fast bodies.
+const PROXY_SNAP_SECS: f64 = 0.25;
+
 /// Time constant (seconds) for easing a proxy's residual position/orientation error
 /// onto its curve. The proxy moves at the curve's **feed-forward velocity** (the
 /// host's authoritative chassis velocity) and this softly corrects the small
@@ -301,12 +305,34 @@ const PROXY_CORRECT_TAU: f64 = 0.08;
 /// big velocity; gross errors are handled by the teleport branch, not this.
 const PROXY_CORRECT_MAX: f64 = 4.0;
 
-/// Absolute cap (m/s) on a proxy's commanded velocity. No rover moves this fast;
-/// the cap exists so a *diverging authoritative body* (e.g. a runaway cosim
-/// balloon whose host-side physics blew up — a separate, known bug) can't fling
-/// its proxy across the scene at hundreds of m/s. Past this the body is far enough
-/// off that the teleport branch reseats it instead.
+/// The same as a share of the body's own speed, so that a fast body also closes a
+/// gap within a second and not in many.
+const PROXY_CORRECT_SHARE: f64 = 0.25;
+
+/// Cap (m/s) on a proxy's commanded velocity while the host's body is slower: a
+/// backstop for the correction. A body that the host itself moves faster, such as
+/// a ship that climbs away, is followed at its own speed plus the correction; with
+/// a fixed cap it fell behind and was teleported several times a second.
 const PROXY_MAX_SPEED: f64 = 50.0;
+
+/// Velocity (m/s) that takes a proxy `gap` metres off its curve back onto it while
+/// the curve itself moves on at `lv` ([`PROXY_CORRECT_TAU`]): the host's speed and
+/// a soft correction. `None`: the gap is too large to close with a velocity, and
+/// the proxy is seated on its curve. `advancing`: the render instant moves.
+fn proxy_velocity(gap: DVec3, lv: DVec3, advancing: bool) -> Option<DVec3> {
+    let speed = lv.length();
+    if gap.length() > PROXY_SNAP_DIST.max(speed * PROXY_SNAP_SECS) {
+        return None;
+    }
+    let most = PROXY_CORRECT_MAX.max(speed * PROXY_CORRECT_SHARE);
+    let correction = (gap / PROXY_CORRECT_TAU).clamp_length_max(most);
+    let wanted = if advancing {
+        lv + correction
+    } else {
+        correction
+    };
+    Some(wanted.clamp_length_max(PROXY_MAX_SPEED.max(speed + most)))
+}
 
 /// Angular velocity (rad/s, world axis-angle) that rotates `from` onto `to` in one
 /// step of `h` seconds: `ω = axis · θ / h` where `q_err = to · from⁻¹`. Takes the
@@ -730,8 +756,18 @@ pub fn drive_kinematic_proxies(
         };
 
         // avian `Position` is grid-absolute — same frame as the curve's `GridPos`.
-        let off = (pos.0 - here.0).length();
-        if snapped || off > PROXY_SNAP_DIST {
+        let follow = (!snapped)
+            .then(|| proxy_velocity(here.0 - pos.0, lv, advancing))
+            .flatten();
+        if let Some(v) = follow {
+            // Feed-forward curve velocity + soft position correction over TAU (NOT
+            // deadbeat: the old `(target−pos)/h` commanded ~50 m/s → jitter +
+            // contact tunnelling). The body moves at the host's real chassis speed
+            // and the small residual error eases in.
+            lin.0 = v.as_vec3();
+            let track = ang_vel_to_track(rot.0, here_rot, PROXY_CORRECT_TAU);
+            ang.0 = if advancing { av + track } else { track }.as_vec3();
+        } else {
             // Teleport: seat pose, kill velocity. Covers first sight / long stall /
             // authoritative discontinuity — closing this gap with one tick of
             // velocity would be a violent kick into anything in contact.
@@ -739,24 +775,6 @@ pub fn drive_kinematic_proxies(
             rot.0 = here_rot;
             lin.0 = Vec3::ZERO;
             ang.0 = Vec3::ZERO;
-        } else {
-            // Feed-forward curve velocity + soft position correction over TAU (NOT
-            // deadbeat: the old `(target−pos)/h` commanded ~50 m/s → jitter +
-            // contact tunnelling). The body moves at the host's real chassis speed
-            // and the small residual error eases in.
-            let mut corr = (here.0 - pos.0) / PROXY_CORRECT_TAU;
-            let cl = corr.length();
-            if cl > PROXY_CORRECT_MAX {
-                corr *= PROXY_CORRECT_MAX / cl;
-            }
-            let mut v = if advancing { lv + corr } else { corr };
-            let vl = v.length();
-            if vl > PROXY_MAX_SPEED {
-                v *= PROXY_MAX_SPEED / vl; // backstop a diverging authoritative body
-            }
-            lin.0 = v.as_vec3();
-            let track = ang_vel_to_track(rot.0, here_rot, PROXY_CORRECT_TAU);
-            ang.0 = if advancing { av + track } else { track }.as_vec3();
         }
 
         // Animation hint = authoritative chassis velocity (moved here from
@@ -4636,6 +4654,30 @@ mod pose_write_tests {
             (x - 32.0).abs() < 0.1,
             "expected mid-bracket lerp x≈32 (proof of tick-space interpolation), got {x}"
         );
+    }
+
+    /// A ship that sinks at 45 m/s or climbs at 70 m/s is followed with a velocity,
+    /// also after a late snapshot. It used to be teleported several times a second.
+    #[test]
+    fn a_fast_body_is_followed_and_not_teleported() {
+        let sink = DVec3::new(0.0, -45.0, 0.0);
+        let climb = DVec3::new(0.0, 70.0, 0.0);
+        for lv in [sink, climb] {
+            // A hiccup of 0.1 s.
+            let v = proxy_velocity(lv * 0.1, lv, true).expect("followed");
+            assert!(
+                v.length() > lv.length() && v.length() <= lv.length() * 1.3,
+                "{v}"
+            );
+            // On its curve it moves at exactly the host's speed.
+            assert_eq!(proxy_velocity(DVec3::ZERO, lv, true), Some(lv));
+            // Half a second is a discontinuity.
+            assert_eq!(proxy_velocity(lv * 0.5, lv, true), None);
+        }
+        // What is slow is still seated when it is more than 2 m off.
+        let drive = DVec3::new(1.4, 0.0, 0.0);
+        assert!(proxy_velocity(DVec3::X * 1.9, drive, true).is_some());
+        assert_eq!(proxy_velocity(DVec3::X * 2.1, drive, true), None);
     }
 
     /// A snapshot's rotation crosses the wire as a raw quaternion. One that is

@@ -3624,6 +3624,9 @@ fn drive_offline_clock(
     // begun, ground that is still being refined is shown as it is, because a film
     // that stands still is worse than a coarse stone.
     let broadcast = state.requested > 0 && video.is_some_and(|video| video.bitrate.is_some());
+    if sampling.broadcast != broadcast {
+        sampling.broadcast = broadcast;
+    }
     // Renderer faults, visual refinement and the rendered loading-overlay
     // acknowledgement keep this logical image fixed: the held clock receives
     // no grant and no dirty image is numbered.

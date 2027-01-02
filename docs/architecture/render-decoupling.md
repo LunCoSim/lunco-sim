@@ -139,7 +139,8 @@ A reader that asks whether a merged part is on the screen follows
 `part_at(triangle_index)`.
 
 A recording merges nothing: merging follows the clock of the computer, and each
-take of a scene has the same pictures. The path tracer traces the parts and ignores
+take of a scene has the same pictures. A broadcast (`--record-bitrate`) follows
+that clock itself and merges like a window. The path tracer traces the parts and ignores
 the pieces.
 
 The Graphics setting "Draw still parts together" and the command

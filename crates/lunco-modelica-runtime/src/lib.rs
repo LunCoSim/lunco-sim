@@ -80,6 +80,12 @@ pub const LIVE_CONDITION_SCAN_SPAN_SECS: f64 = LIVE_CONDITION_SCAN_SECS * 64.0;
 /// Maximum interval one live worker transaction may integrate: 32 internal steps.
 pub const MAX_MACRO_STEP_DT: f64 = LIVE_INTERNAL_STEP_SECS * 32.0;
 
+/// The same span for a model whose conditions only change at events: one look at
+/// the end of each step is enough. With the looks of
+/// [`LIVE_CONDITION_SCAN_SECS`] a large model that works once a second was
+/// evaluated a thousand times a second.
+pub const LIVE_SAMPLED_SCAN_SPAN_SECS: f64 = MAX_MACRO_STEP_DT * 64.0;
+
 /// Worker cache budgets. Insert before `ModelicaExecutionPlugin` to configure them.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelicaCacheLimits {
@@ -1061,6 +1067,54 @@ impl ModelicaModel {
             }
         }
         Ok(end.max(first))
+    }
+
+    /// May the result of the step under way enter the simulation?
+    ///
+    /// A step is solved while the ticks of its interval run, because its inputs
+    /// are latched at the interval's start. Its result belongs to the end: an
+    /// early one waits for the tick that closes the interval, so the state never
+    /// depends on the speed of the solver. A model whose clock stands, or that
+    /// is about to be replaced, gets its result at once: that tick would not come.
+    pub fn in_flight_step_is_due(&self) -> bool {
+        self.in_flight_step.as_ref().is_none_or(|step| {
+            self.paused
+                || !self.is_compiled
+                || self.is_compiling
+                || self.take_over.is_some()
+                || self.master_clock.elapsed_ticks() >= step.stop_tick
+        })
+    }
+
+    /// Keep the end of the step under way on the live clock. After a change of
+    /// the simulation rate the interval closes on the last tick that does not
+    /// pass the solver's endpoint; the next step starts from that endpoint.
+    pub fn refit_in_flight_step(&mut self) {
+        let now = self.master_clock.elapsed_ticks();
+        let Some(mut step) = self.in_flight_step.take() else {
+            return;
+        };
+        let passes = |tick| self.master_clock.seconds_at(tick) > step.stop_time + COMMUNICATION_EPS;
+        if now < step.stop_tick {
+            while step.stop_tick > now && passes(step.stop_tick) {
+                step.stop_tick -= 1;
+            }
+            while !passes(step.stop_tick + 1) {
+                step.stop_tick += 1;
+            }
+        }
+        self.in_flight_step = Some(step);
+    }
+
+    /// Seconds at which the next step starts: the last communication point, or
+    /// the solver's own endpoint when a rate change left them less than one
+    /// interval apart.
+    pub fn next_step_start_secs(&self) -> f64 {
+        let point = self.master_clock.seconds_at(self.communication_tick);
+        match &self.last_accepted_step {
+            Some(_) if (self.current_time - point).abs() > COMMUNICATION_EPS => self.current_time,
+            _ => point,
+        }
     }
 
     /// The communication point of a model whose results the simulation does not

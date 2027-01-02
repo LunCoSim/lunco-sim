@@ -432,12 +432,13 @@ struct Scene<'w, 's> {
 
 impl Scene<'_, '_> {
     /// Merging follows the clock of the computer, and a recording has the same
-    /// pictures on every computer, so a recording draws every part by itself.
+    /// pictures on every computer, so a recording draws every part by itself. A
+    /// broadcast follows that clock as well.
     fn merges(&self) -> bool {
         let recording = self
             .sampling
             .as_ref()
-            .is_some_and(|sampling| sampling.capture_settings.is_some());
+            .is_some_and(|sampling| sampling.capture_settings.is_some() && !sampling.broadcast);
         self.settings.enabled && !self.profile.is_fast() && !recording
     }
 
@@ -1563,6 +1564,11 @@ mod tests {
         assert!(bench.pieces().is_empty());
         let report = bench.app.world().resource::<PartMergeReport>();
         assert_eq!(*report, PartMergeReport::default());
+        // One that people watch while it is made draws the pieces again.
+        let mut sampling = bench.app.world_mut().resource_mut::<OfflineImageSampling>();
+        sampling.broadcast = true;
+        bench.rest();
+        assert_eq!(bench.pieces().len(), 1);
     }
 
     #[test]

@@ -118,6 +118,48 @@ pub(crate) fn update_wheel_spin(
         else {
             continue;
         };
+        // A vehicle that follows the host has no wheel loads, motor torques or
+        // contacts of its own here, so there is no axle balance to solve: each
+        // wheel rolls with the speed of its own hub. That is the speed at which the
+        // vehicle moves on THIS peer: after a late snapshot it catches up with the
+        // host, and with the host's speed the wheels would slide meanwhile.
+        if let Ok((lin, ang, pos, rot, center_of_mass, _, RigidBody::Kinematic, Some(_))) =
+            q_chassis.get(mount.body)
+        {
+            let wheel_local_rotation = mount.local.rotation * wheel.heading_rotation;
+            let chassis_rot = GridRot(rot.0.as_dquat());
+            let (hub_pos, _) = wheel_hub_pose(
+                GridPos(pos.0),
+                chassis_rot,
+                mount.local.translation,
+                wheel_local_rotation,
+            );
+            let Some((wheel_forward, _)) = wheel_heading(
+                chassis_rot,
+                wheel_local_rotation,
+                wheel.axle_axis,
+                wheel.heading_axis,
+            ) else {
+                continue;
+            };
+            let hub_velocity = body_point_velocity(
+                lin.0.as_dvec3(),
+                ang.0.as_dvec3(),
+                hub_pos,
+                GridPos(pos.0),
+                chassis_rot,
+                center_of_mass.0.as_dvec3(),
+            );
+            let speed = hub_velocity.dot(wheel_forward) / r;
+            if speed.is_finite() {
+                wheel.spin_velocity = speed;
+                wheel.spin_angle = (wheel.spin_angle + speed * dt).rem_euclid(TAU);
+                if let Ok(mut speed_port) = q_ports.p1().get_mut(wheel.speed_port) {
+                    speed_port.value = speed;
+                }
+            }
+            continue;
+        }
         let Some(inertia) = wheel.axle_inertia() else {
             continue;
         };
@@ -437,6 +479,18 @@ mod tests {
     /// `wheel_gtf_translation`, which varies independently from the hub's
     /// simulation pose. The spin must depend only on the body pose and mount.
     fn run_raycast_spin(ang: DVec3, wheel_local: Vec3, wheel_gtf_translation: Vec3) -> f64 {
+        run_wheel(ang, wheel_local, wheel_gtf_translation, None)
+    }
+
+    /// With `followed`, the chassis is a proxy that moves like this on the client
+    /// and a wheel without any load. The host reports twice that motion, as while
+    /// the client catches up.
+    fn run_wheel(
+        ang: DVec3,
+        wheel_local: Vec3,
+        wheel_gtf_translation: Vec3,
+        followed: Option<lunco_core_session::ReplicatedChassisMotion>,
+    ) -> f64 {
         // dt = 0.1 s, chosen so the expected gripped ω below is exact arithmetic
         // (inertia/dt = 10). One fixed tick per `app.update()`.
         let mut app = app_on_fixed_clock(0.1);
@@ -470,6 +524,17 @@ mod tests {
                 OutputPorts::default(),
             ))
             .id();
+        if let Some(motion) = followed {
+            app.world_mut().entity_mut(chassis).insert((
+                RigidBody::Kinematic,
+                LinearVelocity(motion.lin.as_vec3()),
+                AngularVelocity(motion.ang.as_vec3()),
+                lunco_core_session::ReplicatedChassisMotion {
+                    lin: motion.lin * 2.0,
+                    ang: motion.ang * 2.0,
+                },
+            ));
+        }
         app.world_mut().spawn((
             WheelRaycast {
                 suspension_port: port,
@@ -482,7 +547,8 @@ mod tests {
                 wheel_radius: 0.5,
                 wheel_width: 0.28,
                 visual_mount_basis: Some(Quat::from_rotation_arc(Vec3::Y, Vec3::X)),
-                last_normal_force: 100.0, // Positive load with a valid native hit.
+                // Positive load with a valid native hit; a proxy never has one.
+                last_normal_force: if followed.is_some() { 0.0 } else { 100.0 },
                 spin_angle: 0.0,
                 spin_velocity: 0.0,
                 mass: 8.0,
@@ -645,6 +711,29 @@ mod tests {
         assert!(
             (w - expected).abs() < 0.05,
             "free wheel must follow the torque/bearing integration law: {w} vs {expected}"
+        );
+    }
+
+    /// A wheel of a vehicle that follows the host rolls with the speed at which the
+    /// vehicle moves on this peer, although this peer never computes a load for it.
+    #[test]
+    fn a_wheel_of_a_followed_vehicle_rolls_with_its_hub() {
+        let motion =
+            |lin: DVec3, ang: DVec3| Some(lunco_core_session::ReplicatedChassisMotion { lin, ang });
+        let hub = Vec3::new(2.0, 0.0, 0.0);
+        let forward = run_wheel(
+            DVec3::ZERO,
+            hub,
+            hub,
+            motion(DVec3::new(0.0, 0.0, -1.0), DVec3::ZERO),
+        );
+        assert!((forward - 2.0).abs() < 1e-6, "1 m/s on 0.5 m: {forward}");
+        // Turning left on the spot, the right wheel goes forward.
+        let turning = run_wheel(DVec3::ZERO, hub, hub, motion(DVec3::ZERO, DVec3::Y * 0.5));
+        assert!((turning - 2.0).abs() < 1e-6, "{turning}");
+        assert_eq!(
+            run_wheel(DVec3::ZERO, hub, hub, motion(DVec3::ZERO, DVec3::ZERO)),
+            0.0
         );
     }
 

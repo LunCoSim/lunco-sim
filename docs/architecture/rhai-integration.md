@@ -70,7 +70,8 @@ share the prelude, source registry and tools, and refresh together when the tool
 changes. Each entity has its own AST and persistent scope, so one source can run on many entities.
 
 `execution_context()` returns the caller's scope, cycle, phase and clock; nested functions, hooks
-and deferred commands keep it. Rules are in
+and deferred commands keep it. Its `pictures` is false on a server without pictures, where a program
+may leave out what only a viewer sees. Rules are in
 [62 §2](62-deterministic-runtime-and-async-boundaries.md#2-cycles-clocks-and-invocation-context).
 
 ### 3.4 Security
