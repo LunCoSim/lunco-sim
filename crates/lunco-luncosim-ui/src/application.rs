@@ -1326,6 +1326,10 @@ fn build_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> Result
             |world, event| world.trigger(event),
         );
         lunco_luncosim_runtime::forward_event_to_presentation::<lunco_workspace::TwinClosed>(app);
+        // The documents of a joined scene, which no open Twin declares.
+        lunco_luncosim_runtime::forward_event_to_presentation::<
+            lunco_assets_runtime::SceneDocumentsChanged,
+        >(app);
         // SetSceneView and SetSceneParticipation run in the simulation,
         // where scripts read the values back; their view writes are
         // presentation and land on the window's entities too.

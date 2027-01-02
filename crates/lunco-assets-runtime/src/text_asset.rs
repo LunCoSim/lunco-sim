@@ -678,6 +678,10 @@ impl Plugin for TextAssetPlugin {
             .init_resource::<TextAssetReadiness>()
             .add_observer(load_twin_text_assets)
             .add_observer(release_twin_text_assets)
+            .init_resource::<crate::scene_documents::SceneDocuments>()
+            .add_observer(crate::scene_documents::request_scene_documents)
+            .add_observer(crate::scene_documents::retire_scene_documents)
+            .add_systems(Update, crate::scene_documents::read_scene_documents)
             .add_systems(
                 Update,
                 (discover_text_assets, publish_json_asset_changes).chain(),

@@ -7996,6 +7996,7 @@ dependencies = [
  "lunco-assets-datasets",
  "lunco-assets-path",
  "lunco-core",
+ "lunco-core-session",
  "lunco-settings",
  "lunco-storage",
  "lunco-twin",

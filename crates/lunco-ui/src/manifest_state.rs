@@ -21,6 +21,11 @@ pub struct RuntimeUiManifestState {
     // Application source survives scene teardown; Twin sources survive restart
     // and are retired by exact TwinClosed identity.
     pub(crate) scopes: HashMap<Option<TwinId>, Result<Option<RuntimeUiManifest>, String>>,
+    /// The interface of the scene that a host sent. It is used while no Twin is
+    /// open here; a Twin open here keeps its own.
+    pub(crate) scene_layer: Option<Result<RuntimeUiManifest, String>>,
+    /// The user chose the application's interface for the joined scene.
+    pub(crate) scene_layer_set_aside: bool,
     pub(crate) revision: u64,
     pub(crate) application_revision: u64,
     pub(crate) applied_application: Option<u64>,
@@ -174,6 +179,13 @@ impl RuntimeUiManifestState {
         &self,
         selected: Option<TwinId>,
     ) -> Result<Option<&RuntimeUiManifest>, String> {
+        if selected.is_none() {
+            return self
+                .scene_layer
+                .as_ref()
+                .map(|layer| layer.as_ref().map_err(Clone::clone))
+                .transpose();
+        }
         selected
             .and_then(|id| self.scopes.get(&Some(id)))
             .map(|layer| layer.as_ref().map(Option::as_ref).map_err(Clone::clone))
@@ -301,7 +313,11 @@ impl RuntimeUiManifestState {
         }
 
         let app = self.scopes.get(&None);
-        if app.is_none() && !selected.is_some_and(|id| self.scopes.contains_key(&Some(id))) {
+        let layered = match selected {
+            Some(id) => self.scopes.contains_key(&Some(id)),
+            None => self.scene_layer.is_some(),
+        };
+        if app.is_none() && !layered {
             return Ok(None);
         }
         let mut manifest = app
@@ -352,6 +368,104 @@ impl RuntimeUiCapabilities {
     }
 }
 
+/// Read the interface document of a scope and qualify its files with the scope's
+/// root. `application` is what the engine library's manifest may require; a Twin
+/// has none.
+fn read_manifest(
+    document: Option<&lunco_assets_runtime::JsonAssetRecord>,
+    asset_root_uri: &str,
+    application: Option<&RuntimeUiCapabilities>,
+) -> Result<Option<RuntimeUiManifest>, String> {
+    let Some(document) = document else {
+        if application.is_some() {
+            return Err(format!(
+                "{} declares no {} document",
+                lunco_twin::ENGINE_DOCUMENTS_FILENAME,
+                lunco_twin::DocumentRole::RuntimeUi
+            ));
+        }
+        return Ok(None);
+    };
+    let text = document.checked_text()?;
+    let parts = document.parts.iter().map(|part| {
+        let content = part.content.as_deref().map_err(String::as_str);
+        (part.asset_uri.as_str(), content)
+    });
+    let mut manifest = parse_runtime_ui_manifest_parts(&document.asset_uri, text, parts)?;
+    if let Some(capabilities) = application {
+        capabilities.admit(&mut manifest);
+    } else if let Some(surface) = manifest.surfaces.iter().find(|s| s.requires.is_some()) {
+        return Err(format!(
+            "surface `{}` declares `requires`, which only the engine library's manifest may use",
+            surface.id
+        ));
+    }
+    for surface in &manifest.surfaces {
+        require_application_files(surface)?;
+    }
+    for surface in &mut manifest.surfaces {
+        for path in [&mut surface.template, &mut surface.stylesheet] {
+            if !path.contains("://") {
+                *path = format!("{}{path}", asset_root_uri);
+            }
+        }
+        for collection in &mut surface.collections {
+            for template in collection.templates_mut() {
+                if !template.contains("://") {
+                    *template = format!("{}{template}", asset_root_uri);
+                }
+            }
+        }
+        for template in surface
+            .diagrams
+            .iter_mut()
+            .flat_map(|diagram| diagram.kinds.values_mut())
+            .filter_map(|kind| kind.template.as_mut())
+        {
+            if !template.contains("://") {
+                *template = format!("{}{template}", asset_root_uri);
+            }
+        }
+        if let Some(workspace) = &mut surface.workspace {
+            for page in &mut workspace.pages {
+                for path in [&mut page.template, &mut page.stylesheet] {
+                    if !path.contains("://") {
+                        *path = format!("{}{path}", asset_root_uri);
+                    }
+                }
+                for collection in &mut page.collections {
+                    for template in collection.templates_mut() {
+                        if !template.contains("://") {
+                            *template = format!("{}{template}", asset_root_uri);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(Some(manifest))
+}
+
+/// The interface of the host's Twin comes with the joined scene and leaves with
+/// it.
+pub(crate) fn admit_scene_runtime_ui_manifest(
+    event: On<lunco_assets_runtime::SceneDocumentsChanged>,
+    mut state: ResMut<RuntimeUiManifestState>,
+) {
+    let layer = read_manifest(
+        event.document(lunco_twin::DocumentRole::RuntimeUi),
+        &event.asset_root_uri,
+        None,
+    );
+    let layer = layer.transpose();
+    if layer.is_none() && state.scene_layer.is_none() {
+        return;
+    }
+    state.scene_layer = layer;
+    state.scene_layer_set_aside = false;
+    state.revision += 1;
+}
+
 pub(crate) fn admit_runtime_ui_manifest(
     event: On<JsonAssetScopeChanged>,
     capabilities: Res<RuntimeUiCapabilities>,
@@ -365,76 +479,11 @@ pub(crate) fn admit_runtime_ui_manifest(
             return;
         }
     }
-    let result = (|| -> Result<Option<RuntimeUiManifest>, String> {
-        let Some(document) = scope.document(lunco_twin::DocumentRole::RuntimeUi) else {
-            if scope.twin_id.is_none() {
-                return Err(format!(
-                    "{} declares no {} document",
-                    lunco_twin::ENGINE_DOCUMENTS_FILENAME,
-                    lunco_twin::DocumentRole::RuntimeUi
-                ));
-            }
-            return Ok(None);
-        };
-        let text = document.checked_text()?;
-        let parts = document.parts.iter().map(|part| {
-            let content = part.content.as_deref().map_err(String::as_str);
-            (part.asset_uri.as_str(), content)
-        });
-        let mut manifest = parse_runtime_ui_manifest_parts(&document.asset_uri, text, parts)?;
-        if scope.twin_id.is_none() {
-            capabilities.admit(&mut manifest);
-        } else if let Some(surface) = manifest.surfaces.iter().find(|s| s.requires.is_some()) {
-            return Err(format!(
-                "surface `{}` declares `requires`, which only the engine library's manifest may use",
-                surface.id
-            ));
-        }
-        for surface in &manifest.surfaces {
-            require_application_files(surface)?;
-        }
-        for surface in &mut manifest.surfaces {
-            for path in [&mut surface.template, &mut surface.stylesheet] {
-                if !path.contains("://") {
-                    *path = format!("{}{path}", scope.asset_root_uri);
-                }
-            }
-            for collection in &mut surface.collections {
-                for template in collection.templates_mut() {
-                    if !template.contains("://") {
-                        *template = format!("{}{template}", scope.asset_root_uri);
-                    }
-                }
-            }
-            for template in surface
-                .diagrams
-                .iter_mut()
-                .flat_map(|diagram| diagram.kinds.values_mut())
-                .filter_map(|kind| kind.template.as_mut())
-            {
-                if !template.contains("://") {
-                    *template = format!("{}{template}", scope.asset_root_uri);
-                }
-            }
-            if let Some(workspace) = &mut surface.workspace {
-                for page in &mut workspace.pages {
-                    for path in [&mut page.template, &mut page.stylesheet] {
-                        if !path.contains("://") {
-                            *path = format!("{}{path}", scope.asset_root_uri);
-                        }
-                    }
-                    for collection in &mut page.collections {
-                        for template in collection.templates_mut() {
-                            if !template.contains("://") {
-                                *template = format!("{}{template}", scope.asset_root_uri);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Ok(Some(manifest))
-    })();
+    let result = read_manifest(
+        scope.document(lunco_twin::DocumentRole::RuntimeUi),
+        &scope.asset_root_uri,
+        scope.twin_id.is_none().then_some(&*capabilities),
+    );
     // The Twin settings check needs the keys this manifest names.
     match &result {
         Ok(manifest) => settings.declare(
@@ -537,7 +586,8 @@ pub(crate) fn sync_runtime_ui_manifest(
     mut twin_interface: ResMut<lunco_workbench_core::TwinInterface>,
 ) {
     let selected = workspace.as_ref().and_then(|w| w.active_twin);
-    let set_aside = default_interface.covers(selected.map(TwinId::raw));
+    let set_aside = default_interface.covers(selected.map(TwinId::raw))
+        || (selected.is_none() && state.scene_layer_set_aside);
     if state.applied == Some(state.revision)
         && state.selected == selected
         && state.default_interface == set_aside
@@ -714,5 +764,38 @@ mod tests {
             .admit(&mut manifest);
         let left: Vec<_> = manifest.surfaces.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(left, ["everywhere", "here"]);
+    }
+
+    #[test]
+    fn a_joined_scene_brings_its_interface_unless_a_twin_is_open_here() {
+        let mut app = App::new();
+        app.init_resource::<RuntimeUiManifestState>()
+            .add_observer(admit_scene_runtime_ui_manifest);
+        let text = r#"{"kind":"lunco.runtime-ui-manifest.v1","mode":"replace","surfaces":[
+            {"id":"host-top","title":"Top","namespace":"host-top","template":"ui/top.html",
+             "stylesheet":"ui/hud.css","placement":{"mode":"viewport"}}]}"#;
+        let document = lunco_assets_runtime::JsonAssetRecord {
+            role: lunco_twin::DocumentRole::RuntimeUi,
+            declared: "twin.toml [documents] runtime_ui = \"ui/surfaces.json\"".into(),
+            asset_uri: "twin://host/ui/surfaces.json".into(),
+            content: Ok(text.into()),
+            parts: Vec::new(),
+        };
+        app.world_mut()
+            .trigger(lunco_assets_runtime::SceneDocumentsChanged {
+                asset_root_uri: "twin://host/".into(),
+                documents: vec![document],
+            });
+        let state = app.world().resource::<RuntimeUiManifestState>();
+        let layer = state.workspace_layer(None).unwrap().expect("the host's");
+        assert_eq!(layer.surfaces[0].template, "twin://host/ui/top.html");
+        assert_eq!(state.declares_namespace(None, "host-top"), Ok(Some(true)));
+        let open = Some(TwinId::new(7));
+        assert!(state.workspace_layer(open).unwrap().is_none());
+
+        app.world_mut()
+            .trigger(lunco_assets_runtime::SceneDocumentsChanged::default());
+        let state = app.world().resource::<RuntimeUiManifestState>();
+        assert!(state.workspace_layer(None).unwrap().is_none());
     }
 }

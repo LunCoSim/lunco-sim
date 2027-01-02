@@ -15,6 +15,7 @@ pub mod discovery;
 pub mod font;
 pub mod library;
 pub mod models;
+pub mod scene_documents;
 pub mod script_source;
 pub mod scripting;
 pub mod text_asset;
@@ -35,6 +36,7 @@ pub use dataset_artifact::{
 pub use lunco_assets_core::closure::{
     FileClosureError, FileClosureLimits, transitive_file_closure, transitive_file_closure_with,
 };
+pub use scene_documents::SceneDocumentsChanged;
 pub use text_asset::{
     JsonAssetPart, JsonAssetRecord, JsonAssetScopeChanged, JsonAssetScopeLoading, TextAsset,
     TextAssetCatalog, TextAssetEntry, TextAssetLoader, TextAssetPlugin,

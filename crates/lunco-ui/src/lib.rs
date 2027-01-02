@@ -356,6 +356,7 @@ impl Plugin for RuntimeUiPlugin {
             // clears resolved presentation while open source scopes remain reusable.
             .init_scene_resource::<RuntimeUiManifestState>()
             .add_observer(admit_runtime_ui_manifest)
+            .add_observer(admit_scene_runtime_ui_manifest)
             .add_observer(retire_runtime_ui_manifest)
             .add_observer(on_runtime_ui_form_owner_closed)
             .add_systems(lunco_core::SceneTeardown, retire_scene_ui_content)

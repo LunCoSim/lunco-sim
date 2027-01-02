@@ -152,6 +152,7 @@ fn on_system_layer_action(
     workspace: Option<Res<WorkspaceResource>>,
     mut layer: ResMut<SystemLayer>,
     mut default_interface: ResMut<DefaultInterface>,
+    mut manifest: ResMut<RuntimeUiManifestState>,
     mut commands: Commands,
 ) {
     let twin = workspace.as_ref().and_then(|w| w.active_twin);
@@ -161,6 +162,10 @@ fn on_system_layer_action(
         "system.dismiss" => layer.dismissed = layer.problem.clone(),
         "system.interface" => {
             layer.show(false);
+            if twin.is_none() {
+                manifest.scene_layer_set_aside = !manifest.scene_layer_set_aside;
+                return;
+            }
             let chosen = twin
                 .map(TwinId::raw)
                 .filter(|twin| !default_interface.covers(Some(*twin)));
@@ -270,13 +275,19 @@ fn publish_system_layer(
     menu.property("has_fault", problem.is_some());
     menu.property(
         "interface_label",
-        if default_interface.covers(twin.map(TwinId::raw)) {
+        if default_interface.covers(twin.map(TwinId::raw))
+            || (twin.is_none() && manifest.scene_layer_set_aside)
+        {
             "Use this Twin's interface"
         } else {
             "Use default interface"
         },
     );
     menu.property("twin_open", twin.is_some());
+    menu.property(
+        "interface_choice",
+        twin.is_some() || manifest.scene_layer.is_some(),
+    );
     menu.property(
         "close_twin_label",
         if layer.confirm == Some(Discards::CloseTwin) {

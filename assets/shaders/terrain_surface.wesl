@@ -271,7 +271,8 @@ fn surface_annotation_tints(data: texture_2d<f32>, p: vec2<f32>, show_all: bool)
     for (var depth = 0u; depth < u32(header.y); depth += 1u) {
         if (cell.y >= 0.0) { break; }
         let middle = (lo + hi) * 0.5;
-        let quadrant = vec2<u32>(select(vec2<u32>(0u), vec2<u32>(1u), p >= middle));
+        // WebGL can only mix floats, so a `select` of whole numbers fails there.
+        let quadrant = vec2<u32>(p >= middle);
         cell = annotation_texel(data, u32(cell.x) + quadrant.y * 2u + quadrant.x);
         lo = select(lo, middle, quadrant == vec2<u32>(1u));
         hi = select(middle, hi, quadrant == vec2<u32>(1u));
