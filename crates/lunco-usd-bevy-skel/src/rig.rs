@@ -12,7 +12,7 @@ use lunco_usd_bevy_mesh::build_usd_mesh_with_points;
 use lunco_usd_bevy_stage::{StageView, UsdRead, project_transform_matrix_d, stage_convention};
 use openusd::gf;
 use openusd::sdf::Path as SdfPath;
-use openusd::usd::{PrimPredicate, SchemaBase, TimeCode};
+use openusd::usd::{Prim, PrimPredicate, SchemaBase, TimeCode};
 use openusd_schemas::geom::XformCache;
 use openusd_schemas::skel::{
     AnimMapper, AnimQuery, Animation, BindingAPI, BlendShapeQuery, Cache, InfluenceInterpolation,
@@ -35,6 +35,9 @@ pub(crate) enum Follow {
 /// A prim that one set of joint influences moves as a whole.
 pub(crate) struct RigidPart {
     query: SkinningQuery,
+    /// The prim that gets the transform: the bound prim, or the one above it
+    /// that holds only prims which move alike.
+    moved: Prim,
     /// Skeleton space to the space of the prim's parent, unless it moves.
     to_parent: Option<gf::Mat4d>,
     /// Its influences, or the prims between it and the skeleton, have time
@@ -186,6 +189,7 @@ impl Rig {
                         .push(format!("{}: {problem}", target.prim().path())),
                 }
             }
+            let parts = move_together(view, &query, root, parts);
             let mut skeleton = Skeleton {
                 path,
                 query,
@@ -273,10 +277,11 @@ impl Rig {
                         .unwrap_or_default()
                 });
             let to_parent = (!moving_frames)
-                .then(|| skeleton_to_parent(skeleton, query, None))
+                .then(|| skeleton_to_parent(skeleton, query.prim(), None))
                 .transpose()?;
             Follow::Rigid(RigidPart {
                 query: query.clone(),
+                moved: query.prim().clone(),
                 to_parent,
                 follows_scene: authors_influences || moving_frames,
             })
@@ -498,6 +503,110 @@ fn between(a: &gf::Mat4d, b: &gf::Mat4d, share: f64) -> gf::Mat4d {
     gf::Mat4d(matrix.to_cols_array())
 }
 
+/// Move a prim once instead of each prim directly below it, where all of them
+/// take the same place and turn from the skeleton.
+fn move_together(
+    view: &StageView<'_>,
+    skeleton: &SkeletonQuery,
+    root: &SdfPath,
+    mut parts: Vec<Part>,
+) -> Vec<Part> {
+    let mut shared = Vec::new();
+    for part in &parts {
+        if let Some(above) = part.path.parent()
+            && above != *root
+            && above.has_prefix(root)
+            && !shared.contains(&above)
+        {
+            shared.push(above);
+        }
+    }
+    for above in shared {
+        let below = |part: &Part| part.path.parent().as_ref() == Some(&above);
+        let Some(moved) = common_move(view, skeleton, &above, parts.iter().filter(|p| below(p)))
+        else {
+            continue;
+        };
+        parts.retain(|part| !below(part));
+        parts.push(Part {
+            path: above,
+            follow: Follow::Rigid(moved),
+            shapes: None,
+        });
+    }
+    parts
+}
+
+/// The move of `above` that gives every one of `parts`, the bound prims
+/// directly below it, the place its own influences ask for. `None` where they
+/// differ or where something else below `above` would move too.
+fn common_move<'a>(
+    view: &StageView<'_>,
+    skeleton: &SkeletonQuery,
+    above: &SdfPath,
+    parts: impl Iterator<Item = &'a Part>,
+) -> Option<RigidPart> {
+    let mut rigid = Vec::new();
+    for part in parts {
+        let Follow::Rigid(follow) = &part.follow else {
+            return None;
+        };
+        // A transform of its own would be added to the shared one.
+        let in_place = XformCache::new(None)
+            .local_transform(follow.query.prim())
+            .is_ok_and(|(local, _)| local == gf::Mat4d::IDENTITY)
+            && !view
+                .transform_might_be_time_varying(&part.path)
+                .unwrap_or(true);
+        if part.shapes.is_some() || follow.follows_scene || !in_place {
+            return None;
+        }
+        rigid.push((&part.path, &follow.query));
+    }
+    let (&(_, first), others) = rigid.split_first()?;
+    if others.is_empty() || view.resets_xform_stack(above).unwrap_or(true) {
+        return None;
+    }
+    let influences = |query: &SkinningQuery| {
+        Some((
+            query.joint_influences(None).ok()??,
+            query.geom_bind_transform(None).ok()?,
+            query.joint_order().map(<[String]>::to_vec),
+            query.skinning_method(),
+        ))
+    };
+    let wanted = influences(first)?;
+    let alike = others
+        .iter()
+        .all(|(_, query)| influences(query).is_some_and(|own| own == wanted));
+    let nothing_else = view
+        .children(above)
+        .iter()
+        .all(|child| rigid.iter().any(|(path, _)| *path == child) || has_no_place(view, child));
+    if !alike || !nothing_else {
+        return None;
+    }
+    let moved = first.prim().parent()?;
+    let to_parent = skeleton_to_parent(skeleton, &moved, None).ok()?;
+    Some(RigidPart {
+        query: first.clone(),
+        moved,
+        to_parent: Some(to_parent),
+        follows_scene: false,
+    })
+}
+
+/// Whether a prim and all prims below it are materials or folders of them.
+fn has_no_place(view: &StageView<'_>, path: &SdfPath) -> bool {
+    matches!(
+        view.type_name(path).as_deref(),
+        Some("Scope" | "Material" | "Shader" | "NodeGraph")
+    ) && view
+        .children(path)
+        .iter()
+        .all(|child| has_no_place(view, child))
+}
+
 /// The prims whose own transforms place a part's parent against the skeleton.
 fn frames_between(part: &SdfPath, skeleton: &SdfPath) -> Vec<SdfPath> {
     let parent = part.parent();
@@ -515,10 +624,10 @@ fn frames_between(part: &SdfPath, skeleton: &SdfPath) -> Vec<SdfPath> {
         .collect()
 }
 
-/// Skeleton space to the space of the parent of `query`'s prim.
+/// Skeleton space to the space of the parent of `prim`.
 fn skeleton_to_parent(
     skeleton: &SkeletonQuery,
-    query: &SkinningQuery,
+    prim: &Prim,
     time: Option<TimeCode>,
 ) -> Result<gf::Mat4d, String> {
     let mut frames = XformCache::new(time);
@@ -528,7 +637,7 @@ fn skeleton_to_parent(
             .map_err(|error| error.to_string())
     };
     let skeleton = world(skeleton.skeleton().prim())?;
-    let parent = match query.prim().parent() {
+    let parent = match prim.parent() {
         Some(parent) => world(&parent)?,
         None => gf::Mat4d::IDENTITY,
     };
@@ -776,7 +885,7 @@ impl RigidPart {
         skeleton: &Skeleton,
         pose: &SkeletonPose,
     ) -> Result<(Transform, bevy::math::DVec3), String> {
-        let path = self.query.prim().path();
+        let path = self.moved.path();
         let skinned = self
             .query
             .skinned_transform(&pose.skinning, pose.scene)
@@ -784,7 +893,7 @@ impl RigidPart {
             .ok_or_else(|| format!("{path}: the joint influences name no joint"))?;
         let to_parent = match self.to_parent {
             Some(fixed) => fixed,
-            None => skeleton_to_parent(&skeleton.query, &self.query, Some(pose.scene))?,
+            None => skeleton_to_parent(&skeleton.query, &self.moved, Some(pose.scene))?,
         };
         canonical_pose(view, skinned * to_parent, path)
     }
@@ -1117,6 +1226,76 @@ def SkelRoot "Arm" (prepend apiSchemas = ["SkelBindingAPI"])
             bent.translation
                 .abs_diff_eq(Vec3::new(1.0, -0.3, -0.5), 1e-5)
         );
+    }
+
+    /// `ARM` with a hand of two shapes that take their influences from it.
+    fn hand(ring: &str, more: &str) -> String {
+        let hand = format!(
+            r#"    def Xform "Hand" (prepend apiSchemas = ["SkelBindingAPI"])
+    {{
+        int[] primvars:skel:jointIndices = [1] (elementSize = 1 interpolation = "constant")
+        float[] primvars:skel:jointWeights = [1] (elementSize = 1 interpolation = "constant")
+        matrix4d primvars:skel:geomBindTransform = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (150, 0, 0, 1))
+        double3 xformOp:translate = (150, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Scope "Looks" {{ def Material "Skin" {{}} }}
+        def Sphere "Palm" {{}}
+        def Sphere "Ring" (prepend apiSchemas = ["SkelBindingAPI"]) {{ {ring} }}
+        {more}
+    }}
+"#
+        );
+        ARM.replacen(
+            "    def Mesh \"Face\"",
+            &(hand + "    def Mesh \"Face\""),
+            1,
+        )
+    }
+
+    #[test]
+    fn shapes_that_move_alike_move_once() {
+        let moved = |usda: &str| {
+            let stage = stage(usda);
+            let view = stage.view();
+            let rig = Rig::read(&view, &arm()).unwrap();
+            assert!(rig.problems.is_empty(), "{:?}", rig.problems);
+            let skeleton = &rig.skeletons[0];
+            let pose = skeleton.pose(at(10.0)).unwrap();
+            let mut poses = std::collections::BTreeMap::new();
+            for part in &skeleton.parts {
+                if let Follow::Rigid(rigid) = &part.follow {
+                    let (pose, _) = rigid.pose(&view, skeleton, &pose).unwrap();
+                    poses.insert(part.path.to_string(), pose);
+                }
+            }
+            poses.remove("/Arm/Parts/Cap");
+            poses
+        };
+        let together = moved(&hand("", ""));
+        assert_eq!(together.keys().collect::<Vec<_>>(), ["/Arm/Hand"]);
+
+        // Another joint, a place of its own, or something that stays behind.
+        let other_joint = r#"int[] primvars:skel:jointIndices = [0] (elementSize = 1 interpolation = "constant")"#;
+        let own_place = r#"double3 xformOp:translate = (0, 9, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]"#;
+        for apart in [
+            hand(other_joint, ""),
+            hand(own_place, ""),
+            hand("", r#"def Xform "Mount" {}"#),
+        ] {
+            let apart = moved(&apart);
+            assert_eq!(
+                apart.keys().collect::<Vec<_>>(),
+                ["/Arm/Hand/Palm", "/Arm/Hand/Ring"]
+            );
+            // `Hand` stays at its rest place and the palm moves below it.
+            let rest = Transform::from_xyz(1.5, 0.0, 0.0);
+            let palm = rest * apart["/Arm/Hand/Palm"];
+            assert!(
+                palm.to_matrix()
+                    .abs_diff_eq(together["/Arm/Hand"].to_matrix(), 1e-5)
+            );
+        }
     }
 
     #[test]

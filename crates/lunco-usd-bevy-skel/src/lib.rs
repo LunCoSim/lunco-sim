@@ -2,7 +2,8 @@
 //!
 //! A `SkelRoot` prim is read with the UsdSkel queries of OpenUSD. A prim that
 //! one set of joint influences moves as a whole gets its transform from the
-//! skeleton and is drawn as any other prim. A mesh with joint weights per point
+//! skeleton and is drawn as any other prim. Prims below one `Xform` that move
+//! alike are moved once, through that `Xform`. A mesh with joint weights per point
 //! becomes a Bevy skinned mesh over joint entities below its `Skeleton`, and
 //! blend shapes become morph targets. Both are blended by the renderer.
 //!
