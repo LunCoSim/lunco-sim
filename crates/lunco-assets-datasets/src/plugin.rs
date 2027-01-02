@@ -16,12 +16,10 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
 use std::collections::VecDeque;
 use std::collections::{BTreeSet, HashMap};
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::DatasetScopeReady;
 use crate::{AssetCatalog, DatasetScope};
 use crate::{
-    DatasetInstalled, DatasetRegistry, DatasetScopeRemoved, SceneDatasetRequirements,
-    dataset_failed,
+    DatasetInstalled, DatasetRegistry, DatasetScopeReady, DatasetScopeRemoved,
+    SceneDatasetRequirements, dataset_failed,
 };
 use std::sync::Arc;
 
@@ -783,9 +781,12 @@ fn admit_delivered_twins(
         else {
             continue;
         };
-        if let Err(error) = roots.replace_asset_routes(authority, Vec::new()) {
-            registry.mark_scope_scanned(scope);
-            registry.record_failure(error.to_string());
+        // The mount publishes where its files are; until then nobody can read it.
+        if roots
+            .has_asset_route(authority, std::path::Path::new("."))
+            .is_err()
+        {
+            *revision = None;
             continue;
         }
         registry.register_discovered_scope(scope.clone(), Ok(Vec::new()));
@@ -866,9 +867,18 @@ mod delivered_twin_tests {
     fn a_mounted_twin_is_discovered_without_a_catalog_and_retired_with_its_mount() {
         #[derive(Resource, Default)]
         struct Ready(usize);
-        let folder = std::env::temp_dir();
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(
+            folder.path().join("twin.toml"),
+            "name = \"Delivered\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let lunco_twin::TwinMode::Twin(twin) = lunco_twin::TwinMode::open(folder.path()).unwrap()
+        else {
+            panic!("the folder is a Twin");
+        };
         let roots = lunco_assets_core::TwinRoots::default();
-        let authority = roots.register_authority("delivered", &folder).unwrap();
+        let authority = roots.register_twin(&twin).unwrap();
         let mut app = App::new();
         app.insert_resource(roots.clone())
             .init_resource::<DatasetRegistry>()
@@ -877,21 +887,19 @@ mod delivered_twin_tests {
             .add_observer(retire_registry_scope)
             .add_systems(Update, admit_delivered_twins);
         app.update();
-        app.update();
         let scopes = live_dataset_scopes(&roots, None).unwrap();
         assert_eq!(scopes.len(), 1);
+        // The mount has not said yet where its files are.
+        assert_eq!(app.world().resource::<Ready>().0, 0);
+        roots.replace_asset_routes(&authority, Vec::new()).unwrap();
+        app.update();
+        app.update();
         assert!(
             app.world()
                 .resource::<DatasetRegistry>()
                 .is_scope_scanned(&scopes[0])
         );
         assert_eq!(app.world().resource::<Ready>().0, 1);
-        // Readers of the Twin find no route that only a download could fill.
-        assert!(
-            !roots
-                .has_asset_route(&authority, std::path::Path::new("terrain/site"))
-                .unwrap()
-        );
         roots.unregister_authority(&authority).unwrap();
         app.update();
         assert!(

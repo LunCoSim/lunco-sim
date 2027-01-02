@@ -339,6 +339,10 @@ pub fn read_twin_scope(
 }
 
 /// Read policy-selected Twin routes from browser storage before mounting.
+///
+/// A page has no cache of prepared datasets: whoever delivers the Twin puts their
+/// files into its folder, at the address that the scene uses. Only routes inside
+/// the folder remain.
 #[cfg(target_arch = "wasm32")]
 pub async fn read_twin_asset_routes(
     scope: &DatasetScope,
@@ -364,7 +368,9 @@ pub async fn read_twin_asset_routes(
         .map_err(|error| format!("Twin catalog {} is not UTF-8: {error}", path.display()))?;
     let catalog =
         decode(&text).map_err(|error| format!("Twin catalog {}: {error}", path.display()))?;
-    DatasetRegistry::catalog_asset_routes(&catalog, scope)
+    let mut routes = DatasetRegistry::catalog_asset_routes(&catalog, scope)?;
+    routes.retain(|route| route.storage() == lunco_assets_core::TwinAssetStorage::Twin);
+    Ok(routes)
 }
 
 #[cfg(test)]

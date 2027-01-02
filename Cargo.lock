@@ -7902,6 +7902,7 @@ dependencies = [
  "lunco-settings",
  "lunco-storage",
  "lunco-telemetry-core",
+ "lunco-twin",
  "lunco-workspace",
  "serde",
  "serde_json",

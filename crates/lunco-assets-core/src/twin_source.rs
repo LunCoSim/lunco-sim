@@ -208,6 +208,11 @@ impl TwinAssetRoute {
             storage_path,
         })
     }
+
+    /// The owner of the files of this mapping.
+    pub fn storage(&self) -> TwinAssetStorage {
+        self.storage
+    }
 }
 
 // A display name becomes one URI component. Unreserved ASCII stays readable;
