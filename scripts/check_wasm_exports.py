@@ -101,6 +101,20 @@ def first_call(data, body):
     return reader.number() if reader.byte() == 0x10 else None
 
 
+def does_nothing(data, code, imports, index, depth=4):
+    """Whether a function is empty or only calls such ones. wasm-bindgen puts one in
+    front of its exports, and the compiler does not always remove the call."""
+    if index < imports or depth == 0:
+        return False
+    reader = Reader(data, code[index - imports])
+    if reader.number():
+        return False
+    while (step := reader.byte()) == 0x10:
+        if not does_nothing(data, code, imports, reader.number(), depth - 1):
+            return False
+    return step == 0x0b
+
+
 def repeated(path):
     with open(path, "rb") as file:
         data = file.read()
@@ -109,7 +123,9 @@ def repeated(path):
     code = bodies(data, at[10])
     exports = [index - imports for index in exported_functions(data, at[7]) if index >= imports]
     calls = Counter(first_call(data, code[index]) for index in exports)
-    most = max((count for callee, count in calls.items() if callee is not None and callee >= imports), default=0)
+    most = max((count for callee, count in calls.items()
+                if callee is not None and callee >= imports
+                and not does_nothing(data, code, imports, callee)), default=0)
     return most, len(exports)
 
 
