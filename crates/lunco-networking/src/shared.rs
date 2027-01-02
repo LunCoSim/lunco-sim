@@ -50,7 +50,7 @@ fn parse_netcode_key(value: &str) -> Result<[u8; 32], String> {
 /// Native deployments use `LUNCO_NETCODE_KEY` or
 /// `LUNCO_NETCODE_KEY_FILE`. A missing value selects the explicitly-limited
 /// loopback development key. Browser builds may provide the key at compile
-/// time through the same variable; otherwise they use that development key.
+/// time through the same variable.
 pub(crate) fn netcode_key() -> Result<[u8; 32], String> {
     #[cfg(not(target_family = "wasm"))]
     {
@@ -86,16 +86,17 @@ pub(crate) fn netcode_key() -> Result<[u8; 32], String> {
     Ok(DEV_NETCODE_KEY)
 }
 
-/// The key of the public server ([`lunco_core_session::PUBLIC_SERVER_ADDRESS`]).
+/// The key of public servers, such as [`lunco_core_session::PUBLIC_SERVER_ADDRESS`].
 /// It is published with the source, so it admits everyone who has LunCoSim and
 /// protects nothing: a private server needs a key of its own.
 const PUBLIC_SERVER_KEY: &str = include_str!("../keys/public-server.key");
 
 /// The key a client dials `server` with: the configured one, else the published
-/// key for the public server and the development key for any other address.
+/// key, and the development key on this computer: a host without a key listens
+/// nowhere else, so no other server can have that one.
 pub(crate) fn client_netcode_key(server: &crate::ConnectEndpoint) -> Result<[u8; 32], String> {
     let key = netcode_key()?;
-    if is_dev_netcode_key(&key) && server.address() == lunco_core_session::PUBLIC_SERVER_ADDRESS {
+    if is_dev_netcode_key(&key) && !server.is_loopback() {
         return parse_netcode_key(PUBLIC_SERVER_KEY);
     }
     Ok(key)
@@ -291,14 +292,17 @@ mod tests {
     }
 
     #[test]
-    fn only_the_public_server_is_dialed_with_the_published_key() {
+    fn servers_elsewhere_are_dialed_with_the_published_key() {
         let key = |address: &str| {
             client_netcode_key(&crate::ConnectEndpoint::parse(address).expect("address"))
                 .expect("key")
         };
         let public = key(lunco_core_session::PUBLIC_SERVER_ADDRESS);
         assert!(!is_dev_netcode_key(&public));
-        assert!(is_dev_netcode_key(&key("127.0.0.1:5888")));
+        assert_eq!(key("moon.example:5890"), public);
+        for here in ["127.0.0.1:5888", "[::1]:5888", "localhost"] {
+            assert!(is_dev_netcode_key(&key(here)), "{here}");
+        }
     }
 
     #[test]

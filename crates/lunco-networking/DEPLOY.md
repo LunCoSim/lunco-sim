@@ -260,7 +260,9 @@ global server** dials it from every LunCoSim, with the key published in
 [`keys/public-server.key`](keys/public-server.key) and normal certificate
 validation. Run it with `LUNCO_NETCODE_KEY_FILE` pointing at a copy of that
 file and with the CA certificate of step 5. The key is public: it protects
-nothing, so a private server needs a key of its own.
+nothing, so a private server needs a key of its own. Every LunCoSim without a
+configured key dials other computers with the published one, so any server that runs
+with it is open to everybody.
 
 ---
 

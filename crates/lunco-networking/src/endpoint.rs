@@ -1,6 +1,6 @@
 //! Validated WebTransport destinations shared by CLI, browser and command admission.
 
-#[cfg(all(feature = "networking", not(target_family = "wasm")))]
+#[cfg(feature = "networking")]
 use url::Host;
 use url::Url;
 
@@ -93,6 +93,18 @@ impl ConnectEndpoint {
     #[cfg(all(feature = "networking", not(target_family = "wasm")))]
     pub(crate) fn is_bare_ip(&self) -> bool {
         matches!(self.url.host(), Some(Host::Ipv4(_) | Host::Ipv6(_)))
+    }
+
+    /// Whether this names the computer itself, the only place where a host
+    /// without a key listens.
+    #[cfg(feature = "networking")]
+    pub(crate) fn is_loopback(&self) -> bool {
+        match self.url.host() {
+            Some(Host::Domain(name)) => name == "localhost",
+            Some(Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        }
     }
 }
 
