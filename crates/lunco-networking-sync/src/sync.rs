@@ -169,7 +169,6 @@ fn snapshot_sample_in_active_frame(
     SnapshotSample {
         gid: entry.gid,
         tick,
-        t: position.as_vec3().to_array(),
         r: rotation.as_quat().to_array(),
         lv: transform
             .transform_vector(DVec3::from_array(entry.lv))

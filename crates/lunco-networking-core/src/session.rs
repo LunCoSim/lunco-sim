@@ -52,7 +52,6 @@ pub struct SnapshotSample {
     /// e.g. when the sending peer's window is unfocused) still reconstructs smooth
     /// motion instead of collapsing to one effective sample per burst.
     pub tick: u64,
-    pub t: [f32; 3],
     pub r: [f32; 4],
     /// Canonical f64 linear velocity from the native backend in this peer's active physics frame.
     pub lv: [f64; 3],
@@ -65,8 +64,7 @@ pub struct SnapshotSample {
     /// integrated `last_input_seq` (0 = none).
     pub input_steps: u32,
     /// Authoritative f64 position after automatic conversion into this peer's
-    /// `ActivePhysicsFrame`. `t` is only the terminal f32 render projection;
-    /// `pos` is the physics truth seated into Avian.
+    /// `ActivePhysicsFrame`: the physics truth seated into Avian.
     pub pos: [f64; 3],
 }
 

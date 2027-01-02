@@ -96,16 +96,10 @@ struct InterpSample {
     /// Host generation time in seconds (`SimulationTimeline::seconds_at(tick)`). The
     /// interpolation/extrapolation clock (`render_t`) lives in this same timebase.
     gen_t: f64,
-    /// f32 RENDER-LOCAL pose — deliberately NOT a frame newtype: this is the wire
-    /// `t` offset currency (cell-relative), kept raw so
-    /// `reconcile_owned_prediction` compares it against the f32
-    /// predicted-Transform history apples-to-apples. Never mix with `pos_world`.
-    pos: Vec3,
     rot: Quat,
-    /// Authoritative **grid-absolute** position (avian f64 `Position`, gap A) —
-    /// the remote-proxy interpolation seats `Position` from this so
-    /// lunar/orbital-scale bodies keep f64 precision instead of collapsing to the
-    /// f32 render-local `pos`.
+    /// Authoritative position in the active physics frame, as avian's f64
+    /// `Position` holds it. A `Transform` is local to a BigSpace cell, and each
+    /// peer splits its cells by itself: never compare the two.
     pos_world: GridPos,
     /// Authoritative velocities from the snapshot (owned-rover prediction uses
     /// these; remote interpolation ignores them).
@@ -461,8 +455,7 @@ pub fn ingest_snapshots(
         let rotation = Quat::from_array(s.r);
         let linear = DVec3::from_array(s.lv);
         let angular = DVec3::from_array(s.av);
-        if !Vec3::from(s.t).is_finite()
-            || !lunco_physics::avian_backend_pose_is_valid(position, rotation.as_dquat())
+        if !lunco_physics::avian_backend_pose_is_valid(position, rotation.as_dquat())
             || !lunco_physics::avian_backend_vector_is_valid(linear)
             || !lunco_physics::avian_backend_vector_is_valid(angular)
         {
@@ -500,7 +493,6 @@ pub fn ingest_snapshots(
         freshest = freshest.max(gen_t);
         buf.push_back(InterpSample {
             gen_t,
-            pos: Vec3::from(s.t),
             rot: rotation,
             // Wire boundary: `s.pos` is the raw grid-absolute [f64;3] (byte-locked
             // serde array) — it becomes typed here, at ingest.
@@ -580,8 +572,10 @@ pub fn interpolate_proxies(
             With<lunco_core_session::PredictedDynamic>,
         )>,
     >,
+    grids: Query<&big_space::prelude::Grid>,
     mut q: Query<(
         &mut Transform,
+        Option<(&big_space::prelude::CellCoord, &ChildOf)>,
         Option<&mut Position>,
         Option<&mut Rotation>,
         // Animation motion hint: stamp the snapshot's authoritative chassis
@@ -608,7 +602,7 @@ pub fn interpolate_proxies(
         if q_local_sim.contains(e) {
             continue; // locally simulated (owned rover or predicted prop), not interpolated
         }
-        let Ok((mut tf, pos, rot, motion, has_rb)) = q.get_mut(e) else {
+        let Ok((mut tf, cell, pos, rot, motion, has_rb)) = q.get_mut(e) else {
             continue;
         };
         if has_rb {
@@ -622,12 +616,15 @@ pub fn interpolate_proxies(
             continue;
         };
 
-        // Seat the precise f64 physics `Position`; the f32 render `Transform`
-        // write is SANCTIONED here (proxy interpolation, render frame) — it is
-        // the grid-absolute projection (cell-relative — identical to absolute
-        // while cells stay 0; once recentering is enabled this must subtract the
-        // body's cell origin).
-        tf.translation = out_world.0.as_vec3();
+        // The sanctioned render write of an interpolated node: its `Transform`
+        // is the offset from the origin of its own BigSpace cell.
+        let cell_origin = cell
+            .and_then(|(cell, parent)| {
+                let grid = grids.get(parent.parent()).ok()?;
+                Some(grid.cell_to_float(cell))
+            })
+            .unwrap_or(DVec3::ZERO);
+        tf.translation = (out_world.0 - cell_origin).as_vec3();
         tf.rotation = out_rot;
         if let Some(mut p) = pos {
             p.0 = out_world.0;
@@ -1969,7 +1966,7 @@ fn predicts_locally(owns: bool, last_active: u64, now: u64, grace: u64) -> bool 
 #[derive(Clone, Copy)]
 struct PredictedState {
     step: u64,
-    pos: Vec3,
+    pos: DVec3,
     rot: Quat,
     lv: DVec3,
     av: DVec3,
@@ -1988,7 +1985,7 @@ struct BodyPredictionLog {
 
 impl BodyPredictionLog {
     /// Move the whole recorded trajectory by a correction that was just parked.
-    fn shift(&mut self, dpos: Vec3, drot: Quat, dlv: DVec3, dav: DVec3) {
+    fn shift(&mut self, dpos: DVec3, drot: Quat, dlv: DVec3, dav: DVec3) {
         for state in &mut self.ring {
             state.pos += dpos;
             state.rot = (drot * state.rot).normalize();
@@ -2100,20 +2097,9 @@ pub fn forget_step_clock_when_following(
     }
 }
 
-/// One post-step state of a body this client simulates beside its own, in the
-/// grid-absolute frame of the snapshots.
-#[derive(Clone, Copy)]
-struct FreePredictedState {
-    step: u64,
-    pos: DVec3,
-    rot: Quat,
-    lv: DVec3,
-    av: DVec3,
-}
-
 #[derive(Default)]
 struct FreePredictionLog {
-    ring: VecDeque<FreePredictedState>,
+    ring: VecDeque<PredictedState>,
     /// Host time of the newest snapshot that was compared.
     last_sample: Option<f64>,
 }
@@ -2173,7 +2159,7 @@ pub fn record_free_predicted_state(
             }
         };
         let ring = &mut log.0.entry(gid.get()).or_default().ring;
-        ring.push_back(FreePredictedState {
+        ring.push_back(PredictedState {
             step: step.0,
             pos: position.0 + pending.pos.as_dvec3(),
             rot: (pending.rot * rotation.0).normalize(),
@@ -2190,8 +2176,8 @@ pub fn record_free_predicted_state(
 /// Client predict-own: record the owned rover's post-step state each fixed
 /// tick, and the step that first integrated each new input frame.
 /// Runs in `FixedPostUpdate` after avian writeback, after
-/// [`reconcile_owned_prediction`]. Reads `Transform` (post-writeback = the
-/// avian pose, f32) so it never touches avian's f64 `Rotation` component.
+/// [`reconcile_owned_prediction`]. Reads avian's own pose: a `Transform` is
+/// local to a BigSpace cell, so its translation jumps where the body crosses one.
 pub fn record_predicted_state(
     role: Res<lunco_core_session::NetworkRole>,
     mut step: ResMut<PredictionStep>,
@@ -2200,7 +2186,8 @@ pub fn record_predicted_state(
     q: Query<
         (
             &lunco_core::GlobalEntityId,
-            &Transform,
+            &Position,
+            &Rotation,
             Option<&LinearVelocity>,
             Option<&AngularVelocity>,
             Option<&PendingCorrection>,
@@ -2216,7 +2203,7 @@ pub fn record_predicted_state(
         return;
     }
     step.0 += 1;
-    for (gid, tf, lin, ang, pending, sleeping) in q.iter() {
+    for (gid, position, rotation, lin, ang, pending, sleeping) in q.iter() {
         // A frame committed since the previous step was first integrated by
         // this one. Only a step this peer simulated counts: a frame committed
         // while the body still followed the host waits for the first step
@@ -2234,8 +2221,8 @@ pub fn record_predicted_state(
         let awake = |velocity: DVec3| if sleeping { DVec3::ZERO } else { velocity };
         vlog.ring.push_back(PredictedState {
             step: step.0,
-            pos: tf.translation + pending.pos,
-            rot: (pending.rot * tf.rotation).normalize(),
+            pos: position.0 + pending.pos.as_dvec3(),
+            rot: (pending.rot * rotation.0).normalize(),
             lv: awake(lin.map_or(DVec3::ZERO, |v| v.0.as_dvec3())),
             av: awake(ang.map_or(DVec3::ZERO, |v| v.0.as_dvec3())),
         });
@@ -2281,9 +2268,8 @@ pub fn reconcile_owned_prediction(
         ),
     >,
     mut q: Query<(
-        &mut Transform,
-        Option<&mut Position>,
-        Option<&mut Rotation>,
+        &mut Position,
+        &mut Rotation,
         Option<&mut LinearVelocity>,
         Option<&mut AngularVelocity>,
         Option<&mut PendingCorrection>,
@@ -2379,16 +2365,19 @@ pub fn reconcile_owned_prediction(
         let Some(e) = registry.resolve(&lunco_core::GlobalEntityId::from_raw(g)) else {
             continue;
         };
-        let Ok((mut tf, pos, rot, lin, ang, off)) = q.get_mut(e) else {
+        let Ok((mut pos, mut rot, lin, ang, off)) = q.get_mut(e) else {
             continue;
         };
 
+        // The decision works on the error itself: the positions are f64 and only
+        // their difference is narrowed.
+        let error = sample.pos_world.0 - hs.pos;
         let decision = crate::reconcile_decision(
-            hs.pos,
+            Vec3::ZERO,
             hs.rot,
-            tf.translation,
-            tf.rotation,
-            sample.pos,
+            Vec3::ZERO,
+            rot.0,
+            error.as_vec3(),
             sample.rot,
             sample.lv.length() as f32,
             crate::ReconcileParams::default(),
@@ -2397,7 +2386,7 @@ pub fn reconcile_owned_prediction(
         // prediction error, so this is the honest per-body divergence — recorded
         // on every compared snapshot, InSync included, so the gauge shows the
         // healthy baseline too.
-        let err_m = (sample.pos - hs.pos).length();
+        let err_m = error.length() as f32;
         // Along the host's travel: how far ahead the host is, and how much faster.
         let heading = sample.lv.normalize_or_zero();
         trace!(
@@ -2407,9 +2396,9 @@ pub fn reconcile_owned_prediction(
             err_m * 1000.0,
             (sample.lv - hs.lv).length() * 1000.0,
             sample.lv.length(),
-            (sample.pos - hs.pos).dot(heading.as_vec3()) * 1000.0,
+            error.dot(heading) * 1000.0,
             (sample.lv - hs.lv).dot(heading) * 1000.0,
-            (sample.pos - hs.pos) * 1000.0,
+            error * 1000.0,
             (sample.lv - hs.lv) * 1000.0,
             (sample.rot * hs.rot.inverse()).to_scaled_axis() * 1000.0,
         );
@@ -2430,11 +2419,10 @@ pub fn reconcile_owned_prediction(
             // smoothly. Writing the pose (or `Transform`) here instead pops the
             // body and resets `bevy_transform_interpolation`'s easing.
             crate::Reconciliation::Correct {
-                pos: new_pos,
+                pos: dpos,
                 rot: new_rot,
             } => {
-                let dpos = new_pos - tf.translation;
-                let drot = (new_rot * tf.rotation.inverse()).normalize();
+                let drot = (new_rot * rot.0.inverse()).normalize();
                 match off {
                     Some(mut pc) => {
                         pc.pos += dpos;
@@ -2459,29 +2447,19 @@ pub fn reconcile_owned_prediction(
                 if let Some(mut a) = ang {
                     a.0 = (a.0.as_dvec3() + dav).as_vec3();
                 }
-                vlog.shift(dpos, drot, dlv, dav);
+                vlog.shift(dpos.as_dvec3(), drot, dlv, dav);
             }
-            // Gross desync: teleport semantics — seat pose and velocity directly
-            // (Transform included; the interpolation easing-reset on a real
-            // teleport is exactly what we want) and drop any queued residual.
-            crate::Reconciliation::Snap {
-                pos: new_pos,
-                rot: new_rot,
-            } => {
+            // Gross desync: seat pose and velocity on the host's and drop any
+            // queued residual. The next writeback carries the pose to `Transform`.
+            crate::Reconciliation::Snap { .. } => {
                 divergence.note_rebaseline(g);
                 warn!(
                     "[desync] owned gid={g:x} REBASELINED (snap {:.1} m to authority at ack \
                      seq={ack}) — prediction grossly desynced",
-                    (sample.pos - tf.translation).length()
+                    (sample.pos_world.0 - pos.0).length()
                 );
-                tf.translation = new_pos;
-                tf.rotation = new_rot;
-                if let Some(mut p) = pos {
-                    p.0 = sample.pos_world.0;
-                }
-                if let Some(mut r) = rot {
-                    r.0 = new_rot;
-                }
+                pos.0 = sample.pos_world.0;
+                rot.0 = sample.rot;
                 if let Some(mut l) = lin {
                     l.0 = sample.lv.as_vec3();
                 }
@@ -3972,7 +3950,7 @@ mod pose_write_tests {
             .ring
             .push_back(PredictedState {
                 step: 5,
-                pos: Vec3::ZERO,
+                pos: DVec3::ZERO,
                 rot: predicted,
                 lv: DVec3::ZERO,
                 av: DVec3::ZERO,
@@ -3985,7 +3963,6 @@ mod pose_write_tests {
             .or_default()
             .push_back(InterpSample {
                 gen_t: 0.0,
-                pos: Vec3::ZERO,
                 rot: authoritative,
                 pos_world: GridPos(DVec3::ZERO),
                 lv: DVec3::ZERO,
@@ -4113,7 +4090,7 @@ mod pose_write_tests {
             .ring
             .push_back(PredictedState {
                 step: 580,
-                pos: Vec3::ZERO,
+                pos: DVec3::ZERO,
                 rot: Quat::IDENTITY,
                 lv: DVec3::ZERO,
                 av: DVec3::ZERO,
@@ -4155,7 +4132,6 @@ mod pose_write_tests {
                 .or_default()
                 .push_back(InterpSample {
                     gen_t: 1.0,
-                    pos: at.as_vec3(),
                     rot: Quat::IDENTITY,
                     pos_world: GridPos(at),
                     lv,
@@ -4233,7 +4209,6 @@ mod pose_write_tests {
                     .id();
                 let sample = |gen_t: f64, lv: DVec3| InterpSample {
                     gen_t,
-                    pos: Vec3::ZERO,
                     rot: Quat::IDENTITY,
                     pos_world: GridPos(DVec3::new(2.0, 1.0, 0.0)),
                     lv,
@@ -4540,7 +4515,6 @@ mod pose_write_tests {
             .or_default()
             .push_back(InterpSample {
                 gen_t: 0.0,
-                pos: Vec3::ZERO,
                 rot: target,
                 pos_world: GridPos(DVec3::ZERO),
                 lv: DVec3::ZERO,
@@ -4613,14 +4587,12 @@ mod pose_write_tests {
             let tick = 12 + k * 3; // 12,15,…,30  ⇒ gen_t 0.20,0.25,…,0.50
             let gen_t = lunco_core_runtime::SimulationTimeline::default()
                 .seconds_at(lunco_core_runtime::SimTick(tick));
-            let x = (gen_t * 100.0) as f32;
             world
                 .resource_mut::<IncomingSnapshots>()
                 .0
                 .push(SnapshotSample {
                     gid,
                     tick,
-                    t: [x, 0.0, 0.0],
                     r: identity_r,
                     lv: [100.0, 0.0, 0.0], // unused here (we bracket, never extrapolate)
                     av: [0.0; 3],
@@ -4697,7 +4669,6 @@ mod pose_write_tests {
         let sample = |r: [f32; 4]| SnapshotSample {
             gid: 7,
             tick: 12,
-            t: [1.0, 0.0, 0.0],
             r,
             lv: [0.0; 3],
             av: [0.0; 3],
@@ -4780,7 +4751,7 @@ mod pose_write_tests {
         let ring = &mut log.0.entry(gid).or_default().ring;
         for step in 10..=20u64 {
             let moving = step > 12;
-            ring.push_back(FreePredictedState {
+            ring.push_back(PredictedState {
                 step,
                 pos: DVec3::new(0.01 * step.saturating_sub(12) as f64, 0.0, 0.0),
                 rot: Quat::IDENTITY,
@@ -4803,7 +4774,6 @@ mod pose_write_tests {
             .or_default()
             .push_back(InterpSample {
                 gen_t: 0.10 + f64::from(steps_after) * secs_per_tick,
-                pos: Vec3::new(x as f32, 0.0, 0.0),
                 rot: Quat::IDENTITY,
                 pos_world: GridPos(DVec3::new(x, 0.0, 0.0)),
                 lv,
@@ -4990,7 +4960,6 @@ mod pose_write_tests {
                 .into_iter()
                 .map(|(gen_t, up)| InterpSample {
                     gen_t,
-                    pos: Vec3::ZERO,
                     rot: Quat::IDENTITY,
                     pos_world: GridPos(DVec3::ZERO),
                     lv: DVec3::new(100.0, up, 0.0),
@@ -5135,7 +5104,7 @@ mod pose_write_tests {
         for step in 5..=20u64 {
             ring.push_back(PredictedState {
                 step,
-                pos: Vec3::new(0.1 * step as f32, 0.0, 0.0),
+                pos: DVec3::new(0.1 * step as f64, 0.0, 0.0),
                 rot: Quat::IDENTITY,
                 lv: DVec3::new(6.0, 0.0, 0.0),
                 av: DVec3::ZERO,
@@ -5152,7 +5121,6 @@ mod pose_write_tests {
             .or_default()
             .push_back(InterpSample {
                 gen_t,
-                pos: Vec3::new(x, 0.0, 0.0),
                 rot: Quat::IDENTITY,
                 pos_world: GridPos(DVec3::new(f64::from(x), 0.0, 0.0)),
                 lv: DVec3::new(6.0, 0.0, 0.0),
@@ -5205,6 +5173,48 @@ mod pose_write_tests {
             (parked_again.pos.x - parked.pos.x - left * blend).abs() < 1e-5,
             "the second correction covers the remaining error only; got {parked_again:?}"
         );
+    }
+
+    /// A vehicle away from the origin lies in another BigSpace cell, and its
+    /// `Transform` holds only the offset in it. The host's state is compared with
+    /// the physics position, and a correction leaves the offset to the writeback.
+    #[test]
+    fn a_vehicle_in_another_cell_is_compared_where_it_is() {
+        let gid = 0x00DD_0004u64;
+        let (mut world, e) = held_input_world(gid, 0.0);
+        world.init_resource::<PredictionStep>();
+        world.insert_resource(lunco_core_session::NetworkRole::Client);
+        world.resource_mut::<PredictionStep>().0 = 20;
+        world.entity_mut(e).insert((
+            Transform::from_xyz(417.0, 0.0, 0.0),
+            big_space::prelude::CellCoord::new(-2, 0, 0),
+            Position(DVec3::new(-3583.0, 0.0, 0.0)),
+        ));
+        world
+            .resource_mut::<PredictedStateLog>()
+            .0
+            .get_mut(&gid)
+            .unwrap()
+            .ring
+            .clear();
+        world.run_system_once(record_predicted_state).unwrap();
+
+        // Local step 21 is the 17th of the input that step 5 took up first.
+        held_input_snapshot(&mut world, gid, 0.10, 17, -3583.0);
+        world.run_system_once(reconcile_owned_prediction).unwrap();
+        assert!(world.entity(e).get::<PendingCorrection>().is_none());
+        assert_eq!(
+            world.entity(e).get::<Position>().unwrap().0.x,
+            -3583.0,
+            "the host agrees with this client"
+        );
+
+        world.run_system_once(record_predicted_state).unwrap();
+        held_input_snapshot(&mut world, gid, 0.15, 18, -3483.0);
+        world.run_system_once(reconcile_owned_prediction).unwrap();
+        let body = world.entity(e);
+        assert_eq!(body.get::<Position>().unwrap().0.x, -3483.0);
+        assert_eq!(body.get::<Transform>().unwrap().translation.x, 417.0);
     }
 
     /// A client that lost steps while an input is held is behind every snapshot.
@@ -5407,7 +5417,7 @@ mod pose_write_tests {
             .ring
             .push_back(PredictedState {
                 step: 5,
-                pos: Vec3::ZERO,
+                pos: DVec3::ZERO,
                 rot: Quat::IDENTITY,
                 lv: DVec3::ZERO,
                 av: DVec3::ZERO,
@@ -5421,7 +5431,6 @@ mod pose_write_tests {
             .or_default()
             .push_back(InterpSample {
                 gen_t: 0.0,
-                pos: Vec3::new(100.0, 0.0, 0.0),
                 rot: Quat::IDENTITY,
                 pos_world: GridPos(DVec3::new(100.0, 0.0, 0.0)),
                 lv: DVec3::ZERO,
@@ -5448,7 +5457,6 @@ mod pose_write_tests {
             .or_default()
             .push_back(InterpSample {
                 gen_t: 0.1,
-                pos: Vec3::new(100.0, 0.0, 0.0),
                 rot: Quat::IDENTITY,
                 pos_world: GridPos(DVec3::new(100.0, 0.0, 0.0)),
                 lv: DVec3::ZERO,
@@ -5650,7 +5658,6 @@ mod step1_curve_tests {
     fn sample(gen_t: f64, pos: DVec3, lv: DVec3, rot: Quat) -> InterpSample {
         InterpSample {
             gen_t,
-            pos: pos.as_vec3(),
             rot,
             pos_world: GridPos(pos),
             lv,
