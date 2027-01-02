@@ -15,6 +15,7 @@ use bevy::{
         system::ScheduleSystem,
         world::World,
     },
+    light::{CascadeRest, SimulationLightSystems},
     pbr::{
         EARLY_SHADOW_PASS, GpuMeshPreprocessPlugin, LATE_SHADOW_PASS, LightEntity,
         PreprocessBindGroups, RetainedShadowMaps, Shadow, ShadowMapTolerance, ShadowView,
@@ -24,8 +25,8 @@ use bevy::{
         per_view_shadow_pass, prepare_lights, shared_shadow_pass, unpack_bins,
     },
     prelude::{
-        App, DetectChangesMut, Entity, Has, IntoScheduleConfigs, IntoSystem, Or, Query, Res,
-        ResMut, With, Without,
+        App, DetectChangesMut, Entity, Has, IntoScheduleConfigs, IntoSystem, Or, PostUpdate, Query,
+        Res, ResMut, With, Without,
     },
     render::{
         Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
@@ -37,7 +38,7 @@ use bevy::{
         view::{ExtractedView, NoIndirectDrawing},
     },
 };
-use lunco_render::{SPOT_SHADOW_LAYERS, ShadowMapCounts, ShadowMapWork};
+use lunco_render::{LodMorphSlope, SPOT_SHADOW_LAYERS, ShadowMapCounts, ShadowMapWork};
 use lunco_time::RecordingClockState;
 
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
@@ -265,6 +266,10 @@ fn end_shadow_span<const SHARED: bool, const IS_LATE: bool>(
 }
 
 pub(super) fn build(app: &mut App) {
+    app.init_resource::<CascadeRest>().add_systems(
+        PostUpdate,
+        rest_sun_cascades.before(SimulationLightSystems::UpdateDirectionalLightCascades),
+    );
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
         return;
     };
@@ -289,16 +294,34 @@ pub(super) fn build(app: &mut App) {
 /// How far a lamp or an object may creep before its shadow is drawn again. Parked
 /// vehicles creep by micrometres a second. The finest shadow texel of a lamp is
 /// several times as wide as this, some centimetres in front of it.
+///
+/// The slope is the least that is assumed. It also covers rocks, which fade over hundreds
+/// of metres: the camera moves by four texels at most before they are drawn again.
 const RESTING: ShadowMapTolerance = ShadowMapTolerance {
     distance: 2.0e-5,
+    lod_slope: 1.0 / 256.0,
     texels: 1.0 / 64.0,
 };
+
+/// The Sun's cascades stay in place while the camera has room in them, so that the
+/// casters at rest needn't be drawn again. In a take they follow the camera exactly,
+/// as the maps do in [`extract_shadow_map_policy`].
+fn rest_sun_cascades(clock: Option<Res<RecordingClockState>>, mut rest: ResMut<CascadeRest>) {
+    rest.set_if_neq(if clock.is_some_and(|clock| clock.held) {
+        CascadeRest::default()
+    } else {
+        CascadeRest {
+            texels: RESTING.texels,
+        }
+    });
+}
 
 /// A picture of a take must not depend on what was drawn before it. While a recorder
 /// holds the clock, any change gives a new map, the size of a map follows from the
 /// current frame alone, and all casters are drawn in one pass.
 fn extract_shadow_map_policy(
     clock: Extract<Option<Res<RecordingClockState>>>,
+    ground: Extract<Query<&LodMorphSlope>>,
     mut tolerance: ResMut<ShadowMapTolerance>,
     mut spot_maps: ResMut<SpotLightShadowMaps>,
 ) {
@@ -306,7 +329,13 @@ fn extract_shadow_map_policy(
     let wanted = if recorded {
         ShadowMapTolerance::default()
     } else {
-        RESTING
+        ShadowMapTolerance {
+            lod_slope: ground
+                .iter()
+                .map(|slope| slope.0)
+                .fold(RESTING.lod_slope, f32::max),
+            ..RESTING
+        }
     };
     tolerance.set_if_neq(wanted);
     let live = SpotLightShadowMaps {

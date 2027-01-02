@@ -3008,6 +3008,16 @@ pub(crate) struct TerrainDrawBounds {
     pub parent_displacement: DVec3,
 }
 
+impl TerrainDrawBounds {
+    /// How far a vertex can move at most while the camera moves by a metre, if the
+    /// tile takes its parent's shape between these distances.
+    fn morph_slope(&self, start: f32, end: f32) -> f32 {
+        // The steepest part of the shader's `smoothstep`.
+        const STEEPEST: f64 = 1.5;
+        (STEEPEST * self.parent_displacement.length() / f64::from(end - start)) as f32
+    }
+}
+
 fn terrain_draw_bounds(fine: &[[f32; 3]], parent: &[[f32; 3]]) -> Option<TerrainDrawBounds> {
     if fine.is_empty() || parent.len() != fine.len() {
         return None;
@@ -3049,7 +3059,7 @@ fn assemble_baked_tile(
         tile_mesh.positions,
         tile_mesh.normals,
         tile_mesh.uvs,
-        &surface.topology.indices,
+        &surface.topology.draw_indices(),
         bevy::asset::RenderAssetUsages::RENDER_WORLD,
     );
     mesh.insert_attribute(ATTRIBUTE_MORPH_TARGET, tile_mesh.morph_targets);
@@ -7466,6 +7476,18 @@ pub fn update_lod_tiles(
                             }
                         }
                     }
+                }
+                if admitted && changed {
+                    let slopes = candidate.iter().map(|entry| {
+                        let (start, end, _) = snap_band(entry.morph_end, morph_ratio);
+                        match environment.draw_geometry.get(entry.entity) {
+                            Ok((.., Some(bounds))) => bounds.morph_slope(start, end),
+                            _ => f32::INFINITY,
+                        }
+                    });
+                    commands
+                        .entity(terrain)
+                        .try_insert(lunco_render::LodMorphSlope(slopes.fold(0.0, f32::max)));
                 }
                 let changes = tiles.publish_draw_partition(&candidate, morph_ratio, admitted);
                 if admitted && !changes.visibility.is_empty() {
