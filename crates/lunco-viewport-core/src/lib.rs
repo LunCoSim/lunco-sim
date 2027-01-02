@@ -25,6 +25,9 @@ pub struct SceneViewport {
     /// The camera bound to the main scene output. `None` is an intentional no-camera
     /// state and is never replaced by an implicit camera choice.
     pub active_camera: Option<Entity>,
+    /// The camera that is shown next. What is made for a single view is made for
+    /// it too, so that a cut to it starts from a complete picture.
+    pub standby_camera: Option<Entity>,
     /// Whether the host layout requests the main scene view.
     pub visible: bool,
     /// Monotonic start of initial scene preparation while the workbench covers
@@ -43,6 +46,7 @@ impl Default for SceneViewport {
     fn default() -> Self {
         Self {
             active_camera: None,
+            standby_camera: None,
             visible: true,
             loading_since: None,
             rendering_behind_cover: false,

@@ -203,10 +203,18 @@ fn publish_default_shadow_origin(
 
 fn publish_main_view_demand(
     viewport: Option<Res<lunco_viewport_core::SceneViewport>>,
-    cameras: Query<(Entity, &Camera, Option<&SceneViewDemand>), With<SceneCamera>>,
+    cameras: Query<
+        (
+            Entity,
+            &Camera,
+            Option<&SceneViewDemand>,
+            Has<CameraRetiring>,
+        ),
+        With<SceneCamera>,
+    >,
     mut commands: Commands,
 ) {
-    for (entity, camera, demand) in &cameras {
+    for (entity, camera, demand, retiring) in &cameras {
         let selected = viewport
             .as_ref()
             .is_some_and(|v| v.visible && v.active_camera == Some(entity))
@@ -215,18 +223,49 @@ fn publish_main_view_demand(
                 camera.output_mode,
                 bevy::camera::CameraOutputMode::Write { .. }
             );
-        if selected {
+        // A camera that was on standby stays so until it is switched on: selecting
+        // it and switching it on may happen in different frames.
+        let prepared = demand.is_some_and(|d| d.output == SceneViewOutput::Standby);
+        let standby = !retiring
+            && viewport.as_ref().is_some_and(|v| {
+                v.visible
+                    && (v.standby_camera == Some(entity)
+                        || (prepared && v.active_camera == Some(entity)))
+            });
+        if selected || standby {
             let next = SceneViewDemand {
                 source: entity,
-                output: SceneViewOutput::MainViewport,
+                output: if selected {
+                    SceneViewOutput::MainViewport
+                } else {
+                    SceneViewOutput::Standby
+                },
             };
             if demand != Some(&next) {
                 commands.entity(entity).insert(next);
             }
-        } else if demand.is_some_and(|d| d.output == SceneViewOutput::MainViewport) {
+        } else if demand.is_some_and(|d| {
+            matches!(
+                d.output,
+                SceneViewOutput::MainViewport | SceneViewOutput::Standby
+            )
+        }) {
             commands.entity(entity).remove::<SceneViewDemand>();
         }
     }
+}
+
+/// Whether the geometry made for one output serves the other. That of a camera on
+/// standby is for the main viewport, so the camera keeps it at the cut.
+fn keeps_geometry(before: &SceneViewDemand, now: &SceneViewDemand) -> bool {
+    let of_the_viewport = |demand: &SceneViewDemand| {
+        matches!(
+            demand.output,
+            SceneViewOutput::MainViewport | SceneViewOutput::Standby
+        )
+    };
+    before == now
+        || (before.source == now.source && of_the_viewport(before) && of_the_viewport(now))
 }
 
 #[derive(Default)]
@@ -290,7 +329,7 @@ fn publish_scene_view_layers(world: &mut World, mut allocator: Local<SceneViewLa
         .iter(world)
         .filter(|(_, camera, demand, retiring)| {
             !*retiring
-                && camera.is_active
+                && (camera.is_active || demand.output == SceneViewOutput::Standby)
                 && matches!(
                     camera.output_mode,
                     bevy::camera::CameraOutputMode::Write { .. }
@@ -317,7 +356,7 @@ fn publish_scene_view_layers(world: &mut World, mut allocator: Local<SceneViewLa
             (world.get::<SceneViewLayers>(*entity).is_none()
                 || !active
                     .iter()
-                    .any(|(active, current)| active == entity && current == demand))
+                    .any(|(active, current)| active == entity && keeps_geometry(demand, current)))
             .then_some(*entity)
         })
         .collect::<Vec<_>>();
@@ -342,6 +381,7 @@ fn publish_scene_view_layers(world: &mut World, mut allocator: Local<SceneViewLa
     }
     for (entity, demand) in active {
         let layer = if let Some((_, layer)) = allocator.leases.get(&entity).copied() {
+            allocator.leases.insert(entity, (demand, layer));
             layer
         } else {
             let available = (64..320).find(|candidate| {
@@ -1049,6 +1089,53 @@ mod view_output_tests {
             app.world().get::<SceneViewDemand>(second).unwrap().source,
             second
         );
+        // A camera on standby draws nothing and has its layer already; the cut
+        // to it changes neither the layer nor the geometry on it.
+        {
+            let mut camera = app.world_mut().get_mut::<Camera>(first).unwrap();
+            camera.is_active = false;
+        }
+        app.world_mut()
+            .resource_mut::<lunco_viewport_core::SceneViewport>()
+            .standby_camera = Some(first);
+        app.update();
+        assert_eq!(
+            app.world().get::<SceneViewDemand>(first).unwrap().output,
+            SceneViewOutput::Standby
+        );
+        let prepared = app.world().get::<SceneViewLayers>(first).unwrap().layer;
+        assert_ne!(
+            app.world().get::<SceneViewLayers>(second).unwrap().layer,
+            prepared
+        );
+        {
+            let mut viewport = app
+                .world_mut()
+                .resource_mut::<lunco_viewport_core::SceneViewport>();
+            viewport.active_camera = Some(first);
+            viewport.standby_camera = None;
+        }
+        // Selected, but not switched on yet.
+        app.update();
+        assert_eq!(
+            app.world().get::<SceneViewDemand>(first).unwrap().output,
+            SceneViewOutput::Standby
+        );
+        app.world_mut().get_mut::<Camera>(first).unwrap().is_active = true;
+        app.update();
+        assert_eq!(
+            app.world().get::<SceneViewDemand>(first).unwrap().output,
+            SceneViewOutput::MainViewport
+        );
+        assert_eq!(
+            app.world().get::<SceneViewLayers>(first).unwrap().layer,
+            prepared
+        );
+        assert!(app.world().get::<SceneViewLayers>(second).is_none());
+        app.world_mut()
+            .resource_mut::<lunco_viewport_core::SceneViewport>()
+            .active_camera = Some(second);
+        app.update();
         app.world_mut()
             .resource_mut::<lunco_viewport_core::SceneViewport>()
             .visible = false;

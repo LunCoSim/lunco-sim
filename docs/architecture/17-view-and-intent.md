@@ -107,6 +107,7 @@ scene change. A missing camera gives no picture and a diagnostic, never another 
 | Director | `SetActiveCamera { name }`, Rhai `set_camera("Name")`, `CameraTrack` | selects authored cameras; waits while the operator owns the view |
 | Operator | `SetUserCamera { name }`, `ObserveAvatar`, the camera keys | takes ownership |
 | Back | `ResumeCameraDirector` | returns to the authored track |
+| Whoever cuts | `PrepareCamera { name }` | names the camera that is shown next; the terrain of its view is made while another one is shown, and is kept at the cut |
 
 Without a selection or track, the Rhai policy `camera.default_presentation` prefers the
 local avatar's camera, then the first camera in path order.

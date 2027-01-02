@@ -396,6 +396,8 @@ impl SelectionClip {
 #[derive(Clone)]
 struct VisualDemand {
     entity: Entity,
+    /// The camera is shown next and draws nothing yet.
+    standby: bool,
     render_layer: usize,
     source: Entity,
     terrain_poses: HashMap<Entity, (DVec3, DVec3)>,
@@ -604,7 +606,7 @@ impl TerrainDetailDemands {
     pub fn near_covers_ready(&self, terrain: Entity, tiles: Option<&LodTiles>) -> bool {
         self.visual
             .iter()
-            .filter(|demand| demand.terrain_poses.contains_key(&terrain))
+            .filter(|demand| !demand.standby && demand.terrain_poses.contains_key(&terrain))
             .all(|demand| {
                 tiles
                     .and_then(|tiles| tiles.views.get(&demand.entity))
@@ -618,6 +620,11 @@ impl TerrainDetailDemands {
             .iter()
             .find(|demand| demand.entity == camera)
             .map(|demand| demand.projection)
+    }
+    pub(crate) fn is_standby(&self, camera: Entity) -> bool {
+        self.visual
+            .iter()
+            .any(|demand| demand.entity == camera && demand.standby)
     }
     pub(crate) fn has_preparation(&self, camera: Entity, terrain: Entity) -> bool {
         self.visual
@@ -858,7 +865,8 @@ pub(crate) fn collect_terrain_detail_demands(
         .and_then(|quality| quality.validated_profile().ok());
     let mut findings = Vec::new();
     for (entity, camera, projection, output, layers) in &cameras {
-        if !camera.is_active {
+        let standby = output.output == lunco_render::camera::SceneViewOutput::Standby;
+        if !camera.is_active && !standby {
             continue;
         }
         let Some(size) = camera.physical_viewport_size() else {
@@ -1026,6 +1034,7 @@ pub(crate) fn collect_terrain_detail_demands(
         }
         demands.visual.push(VisualDemand {
             entity,
+            standby,
             source: output.source,
             render_layer: layers.layer,
             terrain_poses,
@@ -1051,6 +1060,7 @@ pub(crate) fn collect_terrain_detail_demands(
     }
     let mut selection_pending = 0;
     let mut presentation_pending = 0;
+    let mut standby_pending = 0;
     for (terrain, field, mut tiles, frozen) in &mut terrain_views {
         for demand in demands
             .visual
@@ -1059,6 +1069,7 @@ pub(crate) fn collect_terrain_detail_demands(
         {
             let Some(view) = tiles.views.get_mut(&demand.entity) else {
                 selection_pending += 1;
+                standby_pending += usize::from(demand.standby);
                 continue;
             };
             view.publish_latest_demand(
@@ -1070,11 +1081,14 @@ pub(crate) fn collect_terrain_detail_demands(
                 frozen,
             );
             selection_pending += usize::from(!view.latest_ready());
+            standby_pending += usize::from(demand.standby && !view.latest_ready());
             presentation_pending += usize::from(view.presentation_pending);
         }
     }
     if let Some(status) = stream_status.as_deref_mut() {
         status.publish_selection_pending(selection_pending);
+        status.standby = demands.visual.iter().filter(|view| view.standby).count();
+        status.standby_pending = standby_pending;
         status.presentation_pending = presentation_pending;
     }
     if let Some(diagnostics) = diagnostics.as_deref_mut() {
@@ -4345,6 +4359,12 @@ pub struct TerrainStreamStatus {
     /// pending work only for an offline recording: an interactive view shows
     /// the page it has until the next one arrives.
     pub relief_pending: usize,
+    /// Cameras on standby: each is shown next and has its own ground already.
+    pub standby: usize,
+    /// Grounds of these cameras that are not complete yet.
+    pub standby_pending: usize,
+    /// Relief pages of these cameras that are not the ones of their poses.
+    pub standby_relief_pending: usize,
     /// Views retaining their published partition while a candidate awaits stationary camera clearance.
     pub presentation_pending: usize,
     /// Obsolete in-flight requests dropped this frame after selection moved on.
@@ -8207,6 +8227,7 @@ mod draw_partition_tests {
         let demands = TerrainDetailDemands {
             visual: vec![VisualDemand {
                 entity: camera,
+                standby: false,
                 source: camera,
                 render_layer: 64,
                 terrain_poses: HashMap::from_iter([(terrain, (DVec3::Y, DVec3::NEG_Z))]),
@@ -9780,6 +9801,7 @@ mod draw_partition_tests {
         let mut demands = TerrainDetailDemands {
             visual: vec![VisualDemand {
                 entity: camera,
+                standby: false,
                 source: camera,
                 render_layer: 64,
                 terrain_poses: HashMap::from_iter([(terrain, (DVec3::Y, DVec3::NEG_Z))]),
@@ -10755,6 +10777,7 @@ mod draw_partition_tests {
     #[test]
     fn finite_terrain_keeps_a_demand_when_camera_is_beyond_its_edge() {
         let camera = VisualDemand {
+            standby: false,
             render_layer: 64,
             source: Entity::PLACEHOLDER,
             terrain_poses: HashMap::default(),

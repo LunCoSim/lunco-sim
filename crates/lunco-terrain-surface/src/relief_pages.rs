@@ -636,6 +636,15 @@ fn update_pages(
                 })
         })
         .count();
+    stream_status.standby_relief_pending = requests
+        .iter()
+        .filter(|(key, spec, _, _)| {
+            demands.is_standby(key.1)
+                && pages.views.get(key).is_none_or(|state| {
+                    state.current.as_ref().is_none_or(|page| page.spec != *spec)
+                })
+        })
+        .count();
     if frame_driven.0 {
         stream_status.pending += stream_status.relief_pending;
     }

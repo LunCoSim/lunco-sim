@@ -197,9 +197,18 @@ pub struct CameraFeedCamera(pub SceneCamera);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SceneViewOutput {
     MainViewport,
-    Observation { id: u64 },
-    Preview { id: u64 },
-    Capture { id: u64 },
+    /// The camera that the main viewport shows next. It draws nothing; geometry
+    /// that is made for each view, such as terrain, is made for it beforehand.
+    Standby,
+    Observation {
+        id: u64,
+    },
+    Preview {
+        id: u64,
+    },
+    Capture {
+        id: u64,
+    },
 }
 
 /// Presentation lease on the actual render camera. The camera entity's

@@ -570,6 +570,17 @@ pub struct SetUserCamera {
     pub name: String,
 }
 
+/// Name the camera that is shown next, or none with an empty name.
+///
+/// It draws nothing until it is selected, but the terrain of its view is made
+/// for it. Place it, wait until `TerrainLodStatus` reports nothing pending for
+/// the standby, and select it: the cut then starts from a complete picture.
+#[Command(default, window)]
+pub struct PrepareCamera {
+    /// Camera name (full USD prim path or its leaf).
+    pub name: String,
+}
+
 /// Explicitly show the local avatar camera.
 #[Command(default, window)]
 pub struct ObserveAvatar {}
@@ -914,6 +925,31 @@ pub fn on_set_user_camera(
         Err(message) => {
             record_camera_error(&mut status, message, "camera-selection", &mut commands);
         }
+    }
+}
+
+#[on_command(PrepareCamera)]
+pub fn on_prepare_camera(
+    trigger: On<PrepareCamera>,
+    q_cams: Query<(Entity, &Name), With<SceneCamera>>,
+    mut viewport: ResMut<SceneViewport>,
+    mut status: ResMut<CameraSelectionStatus>,
+    mut commands: Commands,
+) {
+    let want = trigger.event().name.trim();
+    let next = if want.is_empty() {
+        None
+    } else {
+        match resolve_named_camera(want, &q_cams) {
+            Ok(target) => Some(target),
+            Err(message) => {
+                record_camera_error(&mut status, message, "camera-selection", &mut commands);
+                return;
+            }
+        }
+    };
+    if viewport.standby_camera != next {
+        viewport.standby_camera = next;
     }
 }
 

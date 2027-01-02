@@ -160,6 +160,7 @@ impl Plugin for UsdCameraPlugin {
 lunco_core::register_commands!(
     camera_switch::on_set_active_camera,
     camera_switch::on_set_user_camera,
+    camera_switch::on_prepare_camera,
     camera_switch::on_observe_avatar,
     camera_switch::on_resume_camera_director,
     camera_switch::on_present_camera_selection,

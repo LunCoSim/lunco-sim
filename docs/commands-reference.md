@@ -5343,6 +5343,20 @@ actually call, with the fields the deserializer actually accepts. See the
 - *defined in:* `crates/lunco-usd-bevy-camera/src/camera_switch.rs`
 - *fields:* none — call with `ObserveAvatar` (no params)
 
+#### `PrepareCamera`
+
+ Name the camera that is shown next, or none with an empty name.
+
+ It draws nothing until it is selected, but the terrain of its view is made
+ for it. Place it, wait until `TerrainLodStatus` reports nothing pending for
+ the standby, and select it: the cut then starts from a complete picture.
+
+- *defined in:* `crates/lunco-usd-bevy-camera/src/camera_switch.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `String` |  Camera name (full USD prim path or its leaf). |
+
 #### `PresentCameraSelection`
 
  The window's camera selection, for a simulation World that shows no scene
