@@ -3,11 +3,17 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bevy::prelude::Resource;
+use bevy::prelude::{Component, Resource};
 
 /// The most layers of the Sun's shadow texture that the maps of spot lights share.
 /// Each map is as large as the views need and at most one layer.
 pub const SPOT_SHADOW_LAYERS: u32 = 8;
+
+/// How far a vertex of this ground can move at most while the camera moves by a metre,
+/// because its tiles change their shape with the distance. The owner of the tiles sets
+/// it. Shadow maps with such ground stay only while that shift can't be seen.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct LodMorphSlope(pub f32);
 
 /// What the renderer did with the shadow maps in one frame, and in all frames so far.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

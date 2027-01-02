@@ -15,6 +15,7 @@
 //! Pure + Bevy-free → unit-tested and wasm-safe; the plugin runs it off-thread
 //! and assembles the attributes into a Bevy `Mesh`.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -65,6 +66,29 @@ impl TileTopology {
         }
         grids.insert(res, Arc::downgrade(&built));
         built
+    }
+
+    /// The same triangles in the order for the GPU, which shades vertices for small
+    /// batches of successive triangles and reuses none between batches. A row of a
+    /// grid shares few vertices within itself, a square block many.
+    pub(crate) fn draw_indices(&self) -> Cow<'_, [u32]> {
+        /// A batch has 32 triangles on common hardware, as this many quads squared.
+        const BLOCK: usize = 4;
+        const QUAD: usize = 6;
+        if !self.is_grid {
+            return Cow::Borrowed(&self.indices);
+        }
+        let side = (self.indices.len() / QUAD).isqrt();
+        let starts = || (0..side).step_by(BLOCK);
+        let block = |start: usize| start..(start + BLOCK).min(side);
+        let mut indices = Vec::with_capacity(self.indices.len());
+        for (z0, x0) in starts().flat_map(|z| starts().map(move |x| (z, x))) {
+            for z in block(z0) {
+                let (first, last) = (z * side + block(x0).start, z * side + block(x0).end);
+                indices.extend_from_slice(&self.indices[first * QUAD..last * QUAD]);
+            }
+        }
+        Cow::Owned(indices)
     }
 
     pub(crate) fn bytes(&self) -> usize {
@@ -1555,6 +1579,30 @@ mod tests {
                 assert!((m.morph_targets[i][1] - (x0 + ix as f64 * step) as f32).abs() < 1e-2);
             }
         }
+    }
+
+    #[test]
+    fn the_draw_order_keeps_the_triangles_and_shares_more_vertices() {
+        // Seven quads to a side don't fill the last block.
+        for res in [65, 8] {
+            let grid = TileTopology::grid(res);
+            let drawn = grid.draw_indices();
+            let triangles = |indices: &[u32]| {
+                let mut all: Vec<[u32; 3]> = indices.as_chunks::<3>().0.to_vec();
+                all.sort_unstable();
+                all
+            };
+            assert_eq!(triangles(&drawn), triangles(&grid.indices));
+        }
+        let shaded = |indices: &[u32]| -> usize {
+            indices
+                .chunks(32 * 3)
+                .map(|batch| batch.iter().collect::<std::collections::HashSet<_>>().len())
+                .sum()
+        };
+        let grid = TileTopology::grid(65);
+        assert_eq!(shaded(&grid.draw_indices()), 25 * 16 * 16);
+        assert!(shaded(&grid.indices) > 33 * 16 * 16);
     }
 
     #[test]

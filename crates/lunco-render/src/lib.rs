@@ -50,7 +50,7 @@ pub use quality::{
     estimate_directional_shadow_bytes, estimate_shadow_allocation_bytes,
 };
 pub use quality_policy::{RenderQualityPolicyPlugin, RenderQualityPolicySet};
-pub use shadow_maps::{SPOT_SHADOW_LAYERS, ShadowMapCounts, ShadowMapWork};
+pub use shadow_maps::{LodMorphSlope, SPOT_SHADOW_LAYERS, ShadowMapCounts, ShadowMapWork};
 pub use sun::LunarSunShadow;
 
 /// Producer of the findings about the renderer's own health.

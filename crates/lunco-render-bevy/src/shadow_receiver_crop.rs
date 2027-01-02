@@ -14,7 +14,7 @@ use bevy::{
         CascadeShadowConfig, Cascades, DirectionalLightShadowMap, ShadowFilteringMethod,
         SimulationLightSystems, cascade::Cascade,
     },
-    math::DVec2,
+    math::{DVec2, Vec4Swizzles as _},
     pbr::{
         ExtractedDirectionalLight, LightEntity, MeshMaterial3d, ShadowMapScissors,
         StandardMaterial, ViewLightEntities, prepare_lights,
@@ -364,6 +364,15 @@ fn project_receiver_bounds(
                 } else {
                     None
                 };
+                // A cascade that stays in place has its casters culled to a region that
+                // stays too. Drawing exactly that lets the map be kept.
+                let rect = rect.map(|rect| match cascade.region {
+                    Some(region) => scissor(region.union(URect {
+                        min: rect.xy(),
+                        max: rect.xy() + rect.zw(),
+                    })),
+                    None => rect,
+                });
                 if let Some(rect) = rect {
                     status.cropped_cascades += 1;
                     status.rasterized_texels += u64::from(rect.z) * u64::from(rect.w);
@@ -384,6 +393,11 @@ fn project_receiver_bounds(
     if output.0 != *next {
         std::mem::swap(&mut output.0, &mut *next);
     }
+}
+
+fn scissor(rect: URect) -> UVec4 {
+    let size = rect.size();
+    UVec4::new(rect.min.x, rect.min.y, size.x, size.y)
 }
 
 /// Use native frustum corners and the exact native cascade. Double arithmetic

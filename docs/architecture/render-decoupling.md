@@ -1109,8 +1109,25 @@ the moving casters on top; the nearer depth wins, as it does when all are drawn.
 caster counts as moving from its first motion beyond the tolerance until it has stood
 still for 30 frames. A copy is made once the casters at rest and the lamp have not
 changed for two frames, and dropped when it is no longer of use. A take draws all
-casters in one pass instead. The maps of the Sun have no copies: their cascades follow
-the camera.
+casters in one pass instead.
+
+The cascades of the Sun follow the camera, which would give new maps whenever it moves.
+With Bevy's `CascadeRest` a cascade stays in place instead while its slice of the view
+fits into it, and its map holds a margin around that slice. Its texels are as large as
+without that. These maps are kept as those of lamps are, with two differences:
+
+- A caster may be off by 1/64 of a texel of its cascade. Ground that changes its shape
+  with the distance counts too. `LodMorphSlope`, which the terrain stream sets when it
+  publishes tiles, says how far a vertex moves at most per metre of the camera, so the
+  map is drawn again before that exceeds the limit. Rocks fade over hundreds of metres
+  and wait until the camera has moved by four texels.
+- To copy a whole cascade takes as long as to draw it. So a copy is made after eight
+  quiet frames, and while only some casters move, the pass restores and draws just the
+  rectangle that they left or entered.
+
+A camera that goes more than 1/1024 of the map in a frame gets its cascades placed anew
+in each frame, with no margin. So does a take, which must not depend on earlier frames.
+The owner of the limits is `rest_sun_cascades` in `shadow_view_schedule.rs`.
 
 `RenderInventory.shadow_maps` reports the maps `drawn` and `kept` in the last
 rendered frame, how many of the drawn ones began with a copy (`drawn_on_copy`), and
