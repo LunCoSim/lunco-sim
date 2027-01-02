@@ -167,14 +167,27 @@ impl ArmProbe<'_, '_, '_, '_, '_> {
         let clearance = self.subject_radius_m + self.camera_radius_m;
         let mut filter = self.filter.clone();
         let mut passed = EntityHashSet::default();
-        let focus = self.reach(
-            subject,
-            self.to_physics.transform_vector(self.focus_offset),
-            if focus_passes { clearance } else { 0.0 },
-            remembered,
-            &mut filter,
-            &mut passed,
-        )?;
+        // A vehicle's origin can lie on the ground, where the camera sphere starts
+        // inside the terrain and may leave it only along the terrain's own up axis.
+        // The surface's up axis leans away from that one with the distance from the
+        // terrain's origin, so the focus goes up first and aside after that.
+        let offset = self.to_physics.transform_vector(self.focus_offset);
+        let rise = self
+            .terrain
+            .sample(GridPos(subject))
+            .and_then(|(terrain, _)| self.terrain.terrain_up(terrain))
+            .map_or(DVec3::ZERO, |up| up * offset.dot(up).max(0.0));
+        let mut focus = subject;
+        for step in [rise, offset - rise] {
+            focus = self.reach(
+                focus,
+                step,
+                if focus_passes { clearance } else { 0.0 },
+                remembered,
+                &mut filter,
+                &mut passed,
+            )?;
+        }
         let shortest = arm_clearance(focus - subject, direction, clearance).min(self.distance);
         let (required, sight_lines) = if margin {
             (
@@ -594,5 +607,43 @@ mod tests {
         assert_eq!(planes.len(), 2);
         let held = slide_along(DVec3::new(-0.01, 0.0, 0.1), &planes);
         assert!(held.length() < 1.0e-5, "{held}");
+    }
+
+    /// A vehicle whose origin lies on the ground, far from the terrain's origin:
+    /// the surface's up axis leans, and the camera sphere starts in the ground.
+    #[test]
+    fn an_arm_leaves_the_ground_where_the_up_axis_leans() {
+        use lunco_terrain_surface::oracle::SurfaceOracle;
+        use lunco_terrain_surface::{DemHeightField, HeightGrid, TerrainPoseInPhysicsFrame};
+        let (mut world, _) = boxes(&[]);
+        let frame = world.resource::<lunco_spatial::ActivePhysicsFrame>().0;
+        let res = 64;
+        let ground = SurfaceOracle::bare(std::sync::Arc::new(HeightGrid {
+            res,
+            half_extent: 100.0,
+            heights: vec![0.0; res * res],
+        }));
+        world.spawn((
+            DemHeightField(std::sync::Arc::new(ground)),
+            TerrainPoseInPhysicsFrame {
+                frame,
+                position: DVec3::ZERO,
+                rotation: DQuat::IDENTITY,
+            },
+        ));
+        for lean in [0.0, 0.002, 0.1] {
+            let up = DQuat::from_rotation_z(lean) * DVec3::Y;
+            let arm = probe(&mut world, |probe| {
+                ArmProbe {
+                    terrain_budget: 1_000_000,
+                    focus_offset: up * 2.0,
+                    ..*probe
+                }
+                .measure(view(), &EntityHashSet::default())
+            })
+            .unwrap();
+            assert!(arm.focus.distance(up * 2.0) < 1.0e-6, "lean {lean}");
+            assert!(arm.free && (arm.boom.length() - DISTANCE_M).abs() < 0.01);
+        }
     }
 }
