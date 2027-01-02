@@ -20,6 +20,7 @@
 use crate::shader_material::ShaderMaterial;
 use bevy::asset::AssetId;
 use bevy::camera::visibility::RenderLayers;
+use bevy::ecs::entity::EntityHashMap;
 use bevy::pbr::MeshMaterial3d;
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
@@ -46,6 +47,20 @@ struct TerrainEngineInputs {
     horizon_march: Vec4,
 }
 
+impl TerrainEngineInputs {
+    /// Whether the Sun moved by what a terrain can show since these directions.
+    fn sun_moved_from(&self, sun_dir: Vec3, sun_dir_world: Vec3) -> bool {
+        // A small elevation change at sunrise resolves a visible fraction
+        // of the disc. Publish it at the native render precision.
+        let near_horizon = self.sun_dir.y.abs()
+            <= self.sun_tan_radius * self.sun_dir.xz().length() + SUN_DIR_EPSILON;
+        (near_horizon && sun_dir.y != self.sun_dir.y)
+            || (sun_dir.y <= 0.0) != (self.sun_dir.y <= 0.0)
+            || (sun_dir - self.sun_dir).length() > SUN_DIR_EPSILON
+            || (sun_dir_world - self.sun_dir_world).length() > SUN_DIR_EPSILON
+    }
+}
+
 fn terrain_material_needs_engine_inputs(
     material: &ShaderMaterial,
     inputs: &TerrainEngineInputs,
@@ -55,18 +70,12 @@ fn terrain_material_needs_engine_inputs(
         || material
             .get_scalar("shadow_cache_on")
             .is_none_or(|value| (value - inputs.shadow_cache_on).abs() > 1.0e-3)
-        || material.get_vec3("sun_dir").is_none_or(|value| {
-            // A small elevation change at sunrise resolves a visible fraction
-            // of the disc. Publish it at the native render precision.
-            let near_horizon = inputs.sun_dir.y.abs()
-                <= inputs.sun_tan_radius * inputs.sun_dir.xz().length() + SUN_DIR_EPSILON;
-            (near_horizon && value.y != inputs.sun_dir.y)
-                || (value.y <= 0.0) != (inputs.sun_dir.y <= 0.0)
-                || (value - inputs.sun_dir).length() > SUN_DIR_EPSILON
-        })
+        || material
+            .get_vec3("sun_dir")
+            .is_none_or(|value| value != inputs.sun_dir)
         || material
             .get_vec3("sun_dir_world")
-            .is_none_or(|value| (value - inputs.sun_dir_world).length() > SUN_DIR_EPSILON)
+            .is_none_or(|value| value != inputs.sun_dir_world)
         || material
             .get_scalar("sun_tan_radius")
             .is_none_or(|value| value != inputs.sun_tan_radius)
@@ -284,6 +293,9 @@ pub fn wire_terrain_materials(
     // the render sun revision remain unchanged; entries follow the terrain's
     // lifecycle cleanup below.
     mut sun_projection_cache: Local<TerrainSunProjectionCache>,
+    // The Sun that the materials of each terrain have. All of them get a new one in
+    // the same frame, so tiles of one terrain never differ in it (`ground_pass`).
+    mut published: Local<EntityHashMap<(Vec3, Vec3)>>,
     mut removed_terrains: RemovedComponents<HorizonMap>,
 ) {
     for e in removed_terrains.read() {
@@ -300,6 +312,7 @@ pub fn wire_terrain_materials(
         materials.clear();
     }
     streamed_materials.retain(|owner, _| terrains.get(*owner).is_ok());
+    published.retain(|owner, _| terrains.get(*owner).is_ok());
     for (owner, material) in &tile_materials {
         streamed_materials
             .entry(owner.0)
@@ -403,6 +416,16 @@ pub fn wire_terrain_materials(
             shadow_cache_on,
             horizon_march,
         };
+
+        match published.get(&entity) {
+            Some(&(sun_dir, sun_dir_world)) if !inputs.sun_moved_from(sun_dir, sun_dir_world) => {
+                inputs.sun_dir = sun_dir;
+                inputs.sun_dir_world = sun_dir_world;
+            }
+            _ => {
+                published.insert(entity, (inputs.sun_dir, inputs.sun_dir_world));
+            }
+        }
 
         // Compare before `get_mut`: this is a change-driven material feed even
         // though the tile set itself is dynamic. The handle, heightfield/cache
@@ -1175,6 +1198,44 @@ mod tests {
             .and_then(|material| material.get_vec3("sun_dir"))
             .expect("a newly streamed terrain tile must receive the owner projection");
         assert!(tile_sun.abs_diff_eq(expected, 1.0e-6));
+
+        // The Sun moves by less than a terrain shows. A tile that comes now still has
+        // the same Sun as the others. After a larger step all of them have the new one.
+        let suns = |app: &App, tiles: &[&Handle<ShaderMaterial>]| -> Vec<Option<Vec3>> {
+            let materials = app.world().resource::<Assets<ShaderMaterial>>();
+            tiles
+                .iter()
+                .map(|tile| materials.get(*tile)?.get_vec3("sun_dir_world"))
+                .collect()
+        };
+        let small = Quat::from_rotation_y(SUN_DIR_EPSILON * 0.5) * Vec3::X;
+        app.insert_resource(lunco_environment::SunRenderState {
+            direction_to_sun_world: Some(small),
+            revision: 2,
+        });
+        let late = app
+            .world_mut()
+            .resource_mut::<Assets<ShaderMaterial>>()
+            .add(ShaderMaterial::default());
+        app.world_mut().spawn((
+            lunco_terrain_surface::LodTileOf(terrain),
+            MeshMaterial3d(late.clone()),
+        ));
+        app.update();
+        assert_eq!(
+            suns(&app, &[&handle, &tile_handle, &late]),
+            [Some(Vec3::X); 3]
+        );
+        let large = Quat::from_rotation_y(SUN_DIR_EPSILON * 2.0) * Vec3::X;
+        app.insert_resource(lunco_environment::SunRenderState {
+            direction_to_sun_world: Some(large),
+            revision: 3,
+        });
+        app.update();
+        assert_eq!(
+            suns(&app, &[&handle, &tile_handle, &late]),
+            [Some(large); 3]
+        );
     }
 
     /// A `ShaderMaterial` on a mesh with NO `HorizonMap` must still get the sun.

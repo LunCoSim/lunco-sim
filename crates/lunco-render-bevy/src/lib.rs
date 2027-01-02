@@ -22,6 +22,7 @@ mod failed_pipelines;
 mod glass;
 mod gpu_culling;
 mod gpu_memory;
+mod ground_pass;
 mod horizon_cache;
 pub mod horizon_shade;
 mod light_texture;
@@ -258,6 +259,7 @@ impl Plugin for LuncoRenderPlugin {
         glass::build(app);
         sky_picture::build(app);
         scene_depth::build(app);
+        ground_pass::build(app);
         gpu_culling::build(app);
         data_texture::build(app);
         horizon_cache::build(app);

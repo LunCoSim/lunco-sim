@@ -253,7 +253,7 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-luncosim-edit-inspector-core`** | The Inspector's readouts and change gate. |
 | **`lunco-luncosim-edit-inspector-ui`** | The Inspector and Environment panels and authored USD editing. |
 | **`lunco-render`** | Appearance as data: `PbrLook`, `SceneCamera`, `WorldLabel`, `PartMerge`, `ProceduralSkybox`, `RenderingQualitySettings`, texture updates. Names `Mesh3d`, never `MeshMaterial3d`. |
-| **`lunco-render-bevy`** | Binds looks to Bevy materials and cameras: `ShaderMaterial`, `shader_compile`, `pipeline_store`, `part_merge`, `traced_functions`, terrain shadows, volumes, shadow and light culling. |
+| **`lunco-render-bevy`** | Binds looks to Bevy materials and cameras: `ShaderMaterial`, `ground_pass` (ground shaded once per pixel), `shader_compile`, `pipeline_store`, `part_merge`, `traced_functions`, terrain shadows, volumes, shadow and light culling. |
 | **`lunco-render-api`** | `RenderInventory` and `ReadSky`. |
 | **`lunco-render-recovery`** | Handles GPU errors: lowers shadow resolution after an allocation failure, stops presentation when errors persist. |
 | **`lunco-web`** | The browser loading and error screen, `WebReadyPlugin`, adaptive picture resolution, `mountRhaiTool`. |

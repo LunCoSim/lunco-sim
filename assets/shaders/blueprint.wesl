@@ -434,7 +434,7 @@ fn shade(in: VertexOutput, is_front: bool, globe_direction: vec3<f32>, surface_n
     @if((VERTEX_UVS_A)) let site_weight = terrain_continuation_weight(
         in.uv, mat.terrain_half_extent, mat.site_blend_widths_m);
     @if((VERTEX_UVS_A)) continuation_weight = mat.site_base_color.a * site_weight;
-    @if((VERTEX_UVS_A)) let site_grad = terrain_continuation_gradients(in.uv);
+    @if((VERTEX_UVS_A)) let site_grad = terrain_continuation_gradients(in.uv, dpdx(in.uv), dpdy(in.uv));
     @if((VERTEX_UVS_A)) let site_uv = clamp(in.uv, vec2(0.0), vec2(1.0));
     @if((VERTEX_UVS_A)) var continuation_color = mat.site_base_color.rgb;
     @if((VERTEX_UVS_A && !WEBGL2)) if (mat.site_weight_albedo > 0.0) {

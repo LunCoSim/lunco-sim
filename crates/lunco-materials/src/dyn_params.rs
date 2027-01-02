@@ -73,7 +73,7 @@ impl ParamType {
         }
     }
     /// Size in bytes (vec3 occupies 12, aligns 16).
-    fn size(self) -> usize {
+    pub fn size(self) -> usize {
         match self {
             ParamType::F32 | ParamType::I32 | ParamType::U32 => 4,
             ParamType::Vec2 => 8,
