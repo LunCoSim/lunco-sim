@@ -687,6 +687,11 @@ counter that steps each frame, so the simulation and the window agree. A restart
 mission time plays the last change again. Loading the scene again forgets the choice. A
 client of a shared session does not receive it.
 
+Figures that move alike share one `SkelAnimation`: bind or play the same prim, of the
+same scene, on each of them. To join short movements into a long one, end each where the
+next begins and give each its `start_secs`. A script that does so on every computer shows
+the same pose on all of them, and may ask for the next movement before its time.
+
 A skeleton moves pictures, not bodies. A hinge or slide of a machine is a joint with a
 controller ([50](50-usd-driven-visuals.md)). Wrong data is reported as
 `usd-skel-rejected` with the path of the prim, and that prim stays at rest.
