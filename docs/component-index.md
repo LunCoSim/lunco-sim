@@ -24,7 +24,7 @@ rg -n "^ *(model|function|block|connector) " assets/models/LunCo   # Modelica cl
 | `Atmosphere` | `standardAtmosphere1976`, `speedOfSound1976` (-5 to 120 km); `marsAtmosphere`, `marsSpeedOfSound` (0 to 60 km); `windPowerLaw`. A height outside the range stops the run |
 | `Comms` | `CommsLink` (Friis budget and telemetry queue), `Transmitter`, `AntennaGain`, `BoundedDataStore`, `DataBuffer` |
 | `Effects` | State that the volume shaders draw; no force on anything. `EntryShockLayer`, `HeatShieldTile`, `CloudGrowth`, `GroundCloud`, `VentPuff`, `VentPlume`, `ColdWallFog`, `VacuumDust` |
-| `Electrical` | `Pin`, `Battery`, `BatteryUnit`, `BatteryUnitCharge`, `SolarPanel`, `SolarChargeController`, `DCMotor`, `RegulatedLoad`, `EquipmentLoad`, `OnboardComputer`, `CameraPayload`, `HeadlightController`, `IdealVoltageSource` |
+| `Electrical` | `Pin`, `Battery`, `BatteryUnit`, `BatteryUnitCharge`, `SolarPanel`, `SolarChargeController`, `DCMotor`, `RegulatedLoad`, `EquipmentLoad`, `ComputeLoad` (servers that slow as they heat up), `OnboardComputer`, `CameraPayload`, `HeadlightController`, `IdealVoltageSource`; `Examples.PolarEdgeDataCenter` |
 | `Flight` | `PlanetFixedFlight`: a point mass in axes that turn with the planet |
 | `GNC` | `GatedLandingGuidance` (braking burn, gate, descent, cutoff), `PoweredDescentGuidance`, `GravityTurnGuidance`, `PositionPID3D`, `PropellantLimitedHop`, `LanderNavigation`, `LanderPID`, `ThrusterMapper`; `PIDAxis` and `AccelerationLimiter` as blocks |
 | `Geometry` | `Segment3D`, `CoincidentPointTranslation3D`: relations for design constraints |

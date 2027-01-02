@@ -191,6 +191,14 @@ The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
 
+### 3.5.0 (2027-01-02)
+
+- Added `LunCo.Electrical.ComputeLoad`, servers whose work slows as they heat up,
+  and the runnable `LunCo.Electrical.Examples.PolarEdgeDataCenter`.
+  `assets/scenarios/tests/polar_edge_data_center.rhai` is the gate.
+- `LunCo.Electrical.RegulatedLoad`: a restart on a source with series resistance
+  no longer stops the run; the load's own inrush cannot undo the restart.
+
 ### 3.4.0 (2027-01-01)
 
 - `LunCo.Storage.TankLiquid`: new input `flow_kgs` and parameters `diffuser_m` and `shown_mps`; new outputs

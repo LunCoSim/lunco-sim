@@ -76,7 +76,7 @@ fn on_tick(me,params) {
         "memory.power_draw_w","link.rate_bps","link.delivered_rate_bps","link.snr_valid"];
     let names=balances+off_names;
     for spec in specs {if !names.contains(spec[0]) {names.push(spec[0]);}}
-    for name in ["link.buffer_bits","link.tx_active","link.lost_bits","body_temperature_k"] {
+    for name in ["link.buffer_bits","link.tx_active","link.lost_bits","link_offered_bits","body_temperature_k"] {
         if !names.contains(name) {names.push(name);}
     }
     let result=query("GetExperimentResult",#{experiment_id:params.run,variables:names,max_points:64});
@@ -91,8 +91,12 @@ fn on_tick(me,params) {
     if !complete {fail_fast("incomplete or nonfinite trajectories","STORAGE POWER","STORAGE_POWER");this.done=true;return;}
     let checks=[t_true(complete && times[0]==0.0 && abs(times[times.len()-1]-7.0)<1.0e-8,
         "complete finite trajectories cover initial outage through restart")];
+    // The solver keeps a balance only to its relative tolerance (1e-6) of what flowed. The link
+    // counts about 3e7 bits, so its limit is a share of them; the other totals are below 1e3.
+    let link_limit=1.0e-9*s.link_offered_bits[times.len()-1];
     for name in balances {
-        checks.push(t_true(window_near(times,s[name],0.0,7.0,0.0,1.0e-5),name+" conserves its domain"));
+        let limit=if name=="link_balance_bits" {link_limit} else {1.0e-5};
+        checks.push(t_true(window_near(times,s[name],0.0,7.0,0.0,limit),name+" conserves its domain"));
     }
     for spec in specs {
         checks.push(t_true(window_near(times,s[spec[0]],spec[1],spec[2],spec[3],spec[4]),
