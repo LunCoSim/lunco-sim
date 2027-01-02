@@ -40,12 +40,19 @@ workspace-members = [
 ]
 
 # Macros, the crates that build scripts use and the tool that finishes a web
-# build run on the building computer.
-# With the shared list they would compile Bevy a second time for it.
+# build run on the building computer: with the shared list they would compile
+# Bevy a second time for it. Also base crates whose dependencies (optional, dev
+# and target ones included) share no external package with workspace-hack and
+# whose workspace deps are also listed here: depending on workspace-hack would
+# only put Bevy/wgpu behind dependency-free crates for no feature unification.
 [final-excludes]
 workspace-members = [
+    "lunco-behavior",
+    "lunco-celestial-data",
     "lunco-command-macro",
     "lunco-engineering-values",
+    "lunco-hash",
     "lunco-usd-data",
     "lunco-wasm-thread",
+    "lunco-worker-transport",
 ]

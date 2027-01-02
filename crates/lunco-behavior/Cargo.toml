@@ -10,8 +10,5 @@ description = "Language- and engine-agnostic behaviour-tree kernel (node model +
 # scripting layer supplies a `Ctx` (world access + callable invocation) and drives
 # the same tree. Do NOT add rhai / pyo3 / avian / bevy here.
 
-[dependencies]
-workspace-hack = { version = "0.1", path = "../workspace-hack" }
-
 [lints]
 workspace = true

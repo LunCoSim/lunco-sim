@@ -74,7 +74,6 @@ bevy = { workspace = true, features = [
     "bevy_gizmos_render",
     "keyboard",
     "png",
-    "webgl2",
 ] }
 bevy_egui = { workspace = true, features = ["render"] }
 bevy_winit = { version = "0.20" }
@@ -218,6 +217,9 @@ ignored = ["image", "resvg", "usvg"]
 tempfile.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# WebGL2 wgpu backend for browser builds; native builds keep vulkan/metal/dx12
+# and must not pull wgpu's wasm WebGL feature set.
+bevy = { workspace = true, features = ["webgl2"] }
 js-sys = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true, features = ["Window", "Location"] }
