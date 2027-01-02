@@ -304,6 +304,7 @@ impl Plugin for CoSimPlugin {
             .add_observer(mark_causal_state_sink::<TorqueActuator>)
             .add_observer(mark_joint_torque_port)
             .add_observer(on_control_authority_changed)
+            .add_observer(on_controller_silent)
             .add_observer(on_release_control_inputs);
         // Every built-in port owner installs its lifecycle hooks in the backend
         // module. Avian groups additionally carry their hooks beside their
@@ -2503,7 +2504,23 @@ fn on_control_authority_changed(
     identities: Res<lunco_core::GlobalEntityIndex>,
     mut commands: Commands,
 ) {
-    let mut released = trigger.event().released.clone();
+    release_inputs_of(&trigger.event().released, &identities, &mut commands);
+}
+
+fn on_controller_silent(
+    trigger: On<lunco_core_session::ControllerSilent>,
+    identities: Res<lunco_core::GlobalEntityIndex>,
+    mut commands: Commands,
+) {
+    release_inputs_of(&trigger.event().targets, &identities, &mut commands);
+}
+
+fn release_inputs_of(
+    targets: &[u64],
+    identities: &lunco_core::GlobalEntityIndex,
+    commands: &mut Commands,
+) {
+    let mut released = targets.to_vec();
     released.sort_unstable();
     released.dedup();
 
@@ -2603,6 +2620,7 @@ mod authority_input_release_tests {
         app.init_resource::<lunco_core::GlobalEntityIndex>()
             .init_resource::<ReleasedTargets>()
             .add_observer(on_control_authority_changed)
+            .add_observer(on_controller_silent)
             .add_observer(record_release);
         let high = app.world_mut().spawn(GlobalEntityId::from_raw(22)).id();
         let low = app.world_mut().spawn(GlobalEntityId::from_raw(11)).id();

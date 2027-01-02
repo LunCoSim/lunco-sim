@@ -41,8 +41,8 @@ The gate checks, through each peer's own API:
 - while the host simulates slower than real time, the client keeps its pace: it
   says that the host is slow, the rover it drives stays near the host's and is
   not pulled back, and both return to real time together;
-- a client that falls silent loses its rover after the silence time of the
-  host's settings file, before its connection times out;
+- the rover of a client that falls silent stops after the silence time of the
+  host's settings file; the client keeps it and drives on when it is back;
 - a rover the host pauses while the client drives it is shown as paused on the
   client with the host's reason, holds there where the host has it however the
   client drives, and is shown as paused to a client that joins later;
@@ -157,15 +157,14 @@ WHEEL_TURN_TOLERANCE = 0.06
 # 40 mm to the side. A rover that still settles after a stop is shown about one
 # snapshot period late and is up to 0.3 mrad off meanwhile.
 RESTING_CHASSIS_ROTATION_TOLERANCE_RAD = 1.0e-4
-# The host frees a silent client's rover after the `control_silence_secs` of its
-# settings file, set here to another value than the default 1.5 s, and an exited
-# client's rover at once. Its transport gives a connection up after 5 s.
+# The host stops a silent client's rover after the `control_silence_secs` of its
+# settings file, set here to another value than the default 1.5 s, and frees an
+# exited client's rover at once.
 HOST_CONTROL_SILENCE_S = 2.5
 # The host counts the silence from the client's last frame. A client that holds
 # an input resends it every `control_resend_secs`, 0.1 s by default, so its last
 # frame is up to that old when the gate freezes the client.
 CLIENT_CONTROL_RESEND_S = 0.1
-SILENCE_RELEASE_LIMIT_S = 4.0
 EXIT_RELEASE_LIMIT_S = 2.0
 # The gate slows the host below this share of real time. The client may then be
 # this much simulated time ahead of the host with the rover it drives, and may
@@ -1065,41 +1064,24 @@ def main() -> None:
             client.process.send_signal(signal.SIGSTOP)
             try:
                 frozen = time.monotonic()
-                wait_until(
-                    "the host to release the silent client's rover",
-                    lambda: {"gid": comet, "session": me} not in network(host)["control"],
-                    SILENCE_RELEASE_LIMIT_S,
-                    0.05,
-                )
+                wait_until("the silent client's rover to stop on the host", lambda: is_frozen(host, comet), 20, 0)
                 silent = time.monotonic() - frozen
-                print(f"  rover released {silent:.1f} s after the client fell silent "
+                print(f"  rover at rest {silent:.1f} s after the client fell silent "
                       f"(the host's setting is {HOST_CONTROL_SILENCE_S:g} s)")
                 if silent < HOST_CONTROL_SILENCE_S - CLIENT_CONTROL_RESEND_S:
                     raise RuntimeError(
-                        f"the rover was released after {silent:.2f} s, before the "
+                        f"the rover stopped after {silent:.2f} s, before the "
                         f"{HOST_CONTROL_SILENCE_S:g} s of the host's settings file"
                     )
-                if network(host)["peers"] != 1:
-                    raise RuntimeError("the rover was released by the connection timeout, not by the silence rule")
+                if {"gid": comet, "session": me} not in network(host)["control"]:
+                    raise RuntimeError("the silent client lost its rover although its connection is open")
             finally:
-                # Before the transport gives the silent connection up.
                 client.process.send_signal(signal.SIGCONT)
-            # The client is back and no longer holds the rover, so only the
-            # host's release can stop it.
-            wait_until("the released rover to stop on the host", lambda: is_frozen(host, comet), 20, 0)
-            wait_until(
-                "the client to learn that it lost its rover",
-                lambda: network(client)["connected"] and {"gid": comet, "session": me} not in network(client)["control"],
-                15,
-            )
-            print("  the client is back and knows it lost the rover")
-
-            execute(client, "AcquireControl", target=comet, bind_camera=False)
-            wait_until(
-                "the host to record the client's control again",
-                lambda: {"gid": comet, "session": me} in network(host)["control"],
-                10,
-            )
+            drive(client, comet, 7004, 0.1, 0.0)
+            wait_until("the client that is back to drive on", lambda: not is_frozen(host, comet), 15, 0)
+            if {"gid": comet, "session": me} not in network(host)["control"]:
+                raise RuntimeError("the client that is back lost its rover")
+            print("  the client is back, still has the rover and drives on")
             print("object pause:")
             pause_driven_rover(host, client, comet, 7005)
             require_healthy(host, "host")

@@ -75,6 +75,14 @@ pub struct ControlAuthorityChanged {
     pub released: Vec<u64>,
 }
 
+/// The host has not heard from the client that controls these endpoints. They
+/// must stop acting on its last input; the client keeps its authority over them.
+#[derive(Event, Clone, Debug, PartialEq, Eq)]
+pub struct ControllerSilent {
+    /// Endpoints whose inputs go to rest, as stable global ids.
+    pub targets: Vec<u64>,
+}
+
 /// Why a session could not claim or release an endpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlAuthorityError {

@@ -149,10 +149,10 @@ warning, shows a notification and lists the refusal in `NetworkStatus`
 
 A session's control ends with the session. A client that leaves or exits closes
 its connection first, so the host frees its endpoints at once. A client the host
-has not heard from for `control_silence_secs` (1.5 s) loses its
-control while its connection stays open: its vehicle stops and does not drive
-on with the last input until the transport times the connection out (5 s). When
-that client returns it sees the ownership change and has to ask again.
+has not heard from for `control_silence_secs` (1.5 s) keeps its control, but
+its vehicle stops acting on the last input. So a web page that loads something
+for some seconds drives on when it is back. The control ends with the
+connection, after 30 s without a message from the client.
 
 The timing of a session is the `network_timing` section of the settings file
 (`settings.json` in the configuration directory, `LUNCOSIM_CONFIG`), read at
@@ -160,7 +160,7 @@ startup. A host or client on a slow link widens it there:
 
 | Setting | Default | Range | Read by | Meaning |
 |---|---|---|---|---|
-| `control_silence_secs` | 1.5 | 0.5–4.5 | host | Silence after which a client loses the controls it holds. |
+| `control_silence_secs` | 1.5 | 0.5–4.5 | host | Silence after which the vehicle a client controls stops acting on its last input. |
 | `control_resend_secs` | 0.1 | 0.02–2 | client | Interval at which the newest unacknowledged control action is sent again. |
 | `control_resend_window_secs` | 5 | 1–60 | client | Time after which the resend stops and is reported. Longer than the interval. |
 | `snapshot_refresh_secs` | 2 | 0.2–60 | host | Time after which a body's unchanged pose is sent again. |

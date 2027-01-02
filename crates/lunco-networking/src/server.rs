@@ -7,7 +7,6 @@ use lightyear::netcode::NetcodeServer;
 use lightyear::netcode::server_plugin::NetcodeConfig;
 use lightyear::prelude::server::*;
 use lightyear::prelude::*;
-use lightyear::webtransport::prelude::endpoint::WebTransportEndpoint;
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
@@ -166,6 +165,44 @@ fn resolve_cert_paths(
             "TLS: {ENV_TLS_CERT} and {ENV_TLS_KEY} must both contain paths"
         )),
     }
+}
+
+/// Seconds without any packet after which a connection is given up. The
+/// WebTransport endpoint of lightyear gives up after 5 s; a user whose line is
+/// gone for a moment would have to start again.
+const PATIENCE_SECS: u64 = 30;
+
+/// The address that clients connect to. Takes the place of lightyear's
+/// `WebTransportEndpoint`, whose plugin still accepts the sessions.
+#[derive(Component)]
+struct PatientEndpoint {
+    /// TLS identity of the server.
+    certificate: Identity,
+}
+
+fn open_endpoint(
+    trigger: On<LinkStart>,
+    query: Query<(Entity, &PatientEndpoint, &LocalAddr), (Without<Linking>, Without<Linked>)>,
+    mut commands: Commands,
+) {
+    let Ok((entity, endpoint, address)) = query.get(trigger.entity) else {
+        return;
+    };
+    let (certificate, address) = (endpoint.certificate.clone_identity(), address.0);
+    commands.queue(move |world: &mut World| {
+        let config = aeronet_webtransport::server::ServerConfig::builder()
+            .with_bind_address(address)
+            .with_identity(certificate)
+            .keep_alive_interval(Some(core::time::Duration::from_secs(1)))
+            .max_idle_timeout(Some(core::time::Duration::from_secs(PATIENCE_SECS)))
+            .expect("a valid time")
+            .build();
+        let server = world.spawn((
+            lightyear_aeronet::AeronetLinkOf(entity),
+            Name::from("WebTransportServer"),
+        ));
+        aeronet_webtransport::server::WebTransportServer::open(config).apply(server);
+    });
 }
 
 /// Explicit certificate failures reject host admission. Omitted certificate
@@ -458,9 +495,10 @@ pub(crate) fn setup_host(app: &mut App, prepared: PreparedHost) {
                 ..default()
             }),
             LocalAddr(server_addr),
-            WebTransportEndpoint {
+            PatientEndpoint {
                 certificate: identity,
             },
+            lightyear::link::endpoint::Endpoint::default(),
         ))
         .id();
     info!("[net] host listening on {server_addr}");
@@ -508,6 +546,7 @@ pub(crate) fn setup_host(app: &mut App, prepared: PreparedHost) {
     app.init_resource::<PendingJournalReplay>();
     app.add_systems(Startup, spawn_initial_scenario_manifest);
 
+    app.add_observer(open_endpoint);
     app.add_observer(on_server_connected);
     app.add_observer(on_server_disconnected);
     app.add_observer(on_twin_added_host);
@@ -516,7 +555,7 @@ pub(crate) fn setup_host(app: &mut App, prepared: PreparedHost) {
     app.add_systems(Update, report_missing_twin_uuid);
     app.add_systems(
         PreUpdate,
-        release_silent_controllers
+        rest_silent_controllers
             .after(LinkSystems::Receive)
             .before(ConnectionSystems::Receive),
     );
@@ -1438,49 +1477,52 @@ fn host_send_direct(
     }
 }
 
-/// Release the controls of a client the host has not heard from for
+/// Let go of the inputs of a client the host has not heard from for
 /// [`NetworkTimingSettings::control_silence_secs`], so its vehicle does not drive on
-/// with the last input until the transport gives the connection up. A live
+/// with the last input. The client keeps the control: a web page that loads
+/// something is silent for seconds and then drives on. The control ends with the
+/// connection, which the transport gives up after 30 s of silence. A live
 /// client sends keep-alive packets many times a second whatever it is doing;
 /// the transport's own keep-alive runs on another thread and so does not show
 /// that the client's simulation is alive.
 ///
 /// Runs between the link's receive and the connection's, where the packets of
 /// this frame are still in the link buffer.
-fn release_silent_controllers(
+fn rest_silent_controllers(
     real: Res<Time<Real>>,
     timing: Res<NetworkTimingSettings>,
     links: Query<(Entity, &Link, &RemoteId), With<ClientOf>>,
     assigned: Res<AssignedSessions>,
-    mut heard: Local<std::collections::HashMap<Entity, f64>>,
-    mut registry: ResMut<SessionRegistry>,
+    mut heard: Local<std::collections::HashMap<Entity, (f64, bool)>>,
+    registry: Res<SessionRegistry>,
     mut commands: Commands,
 ) {
     let now = real.elapsed_secs_f64();
     heard.retain(|connection, _| links.contains(*connection));
     for (connection, link, remote) in &links {
-        let last = heard.entry(connection).or_insert(now);
+        let (last, resting) = heard.entry(connection).or_insert((now, false));
         if link.recv.len() > 0 {
-            *last = now;
+            (*last, *resting) = (now, false);
             continue;
         }
         let silent = now - *last;
-        if silent < timing.control_silence_secs {
+        if *resting || silent < timing.control_silence_secs {
             continue;
         }
         let Some(session) = assigned.get(peer_to_session(remote.0).0) else {
             continue;
         };
-        if registry.gids_of(session).is_empty() {
+        let targets = registry.gids_of(session);
+        if targets.is_empty() {
             continue;
         }
-        let change = lunco_core_session::release_control(&mut registry, session);
+        *resting = true;
         warn!(
-            "[net] session {} has been silent for {silent:.1} s; released its control of {} entities",
+            "[net] session {} has been silent for {silent:.1} s; the inputs of its {} entities rest until it is back",
             session.0,
-            change.released.len()
+            targets.len()
         );
-        commands.trigger(change);
+        commands.trigger(lunco_core_session::ControllerSilent { targets });
     }
 }
 

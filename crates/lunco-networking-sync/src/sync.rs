@@ -714,10 +714,9 @@ impl Default for NetworkConfig {
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NetworkTimingSettings {
-    /// Host: seconds without a packet from a client after which the host
-    /// releases the controls that client holds. Shorter than the transport's
-    /// connection timeout, so a vehicle does not drive on with the last input
-    /// of a client that has gone silent.
+    /// Host: seconds without a packet from a client after which the vehicle it
+    /// controls stops acting on its last input. The client keeps the control
+    /// until its connection ends.
     pub control_silence_secs: f64,
     /// Client: seconds between resends of its newest control action for an
     /// endpoint while the host has not acknowledged it.
@@ -751,8 +750,8 @@ impl Default for NetworkTimingSettings {
 }
 
 impl NetworkTimingSettings {
-    /// Seconds each timing may take. The transport drops a connection it has
-    /// not heard from for 5 s, so a longer silence limit would never apply.
+    /// Seconds each timing may take. A vehicle must not
+    /// drive on for long with the last input of a client that is gone.
     pub const CONTROL_SILENCE_RANGE: std::ops::RangeInclusive<f64> = 0.5..=4.5;
     pub const CONTROL_RESEND_RANGE: std::ops::RangeInclusive<f64> = 0.02..=2.0;
     pub const CONTROL_RESEND_WINDOW_RANGE: std::ops::RangeInclusive<f64> = 1.0..=60.0;
