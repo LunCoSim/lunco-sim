@@ -1739,6 +1739,11 @@ fn collect_scenario_input(
         );
     }
 
+    // The index leaves `twin.toml` out, but it declares the Twin's documents, such
+    // as the interface that a client shows with the scene.
+    let declaration = Path::new(lunco_twin::MANIFEST_FILENAME);
+    by_abs.insert(twin.root.join(declaration), media_type_for(declaration));
+
     let default_scene_raw = selected_scene.map(str::to_owned);
 
     Ok(Some(ScenarioBuildInput {
@@ -2672,6 +2677,8 @@ mod tests {
         let (manifest, _) = bevy::tasks::block_on(task).unwrap();
         assert_eq!(manifest.name, "Polar Works");
         assert_eq!(manifest.scenario_id[..4], [0x7b, 0x4d, 0xba, 0x35]);
+        let sent: Vec<_> = manifest.assets.iter().map(|a| a.path.as_str()).collect();
+        assert_eq!(sent, ["notes.txt", "twin.toml"]);
     }
 
     /// A page prepares no datasets: it gets the prepared files with the scene,
