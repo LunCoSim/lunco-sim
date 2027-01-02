@@ -12,6 +12,7 @@ lunco-usd-bevy-scene-ports = { path = "../lunco-usd-bevy-scene-ports" }
 lunco-usd-commands = { path = "../lunco-usd-commands" }
 lunco-usd-bevy = { path = "../lunco-usd-bevy" }
 lunco-usd-bevy-animation = { path = "../lunco-usd-bevy-animation" }
+lunco-usd-bevy-skel = { path = "../lunco-usd-bevy-skel" }
 lunco-usd-bevy-diagnostics = { path = "../lunco-usd-bevy-diagnostics" }
 lunco-usd-avian = { path = "../lunco-usd-avian" }
 lunco-usd-sim = { path = "../lunco-usd-sim", optional = true }

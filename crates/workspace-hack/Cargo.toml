@@ -393,7 +393,6 @@ rand = { version = "0.10" }
 regex = { version = "1" }
 rustix = { version = "1", features = ["event", "net", "pipe", "process", "shm", "system", "termios", "time"] }
 scopeguard = { version = "1" }
-syn-dff4ba8e3ae991db = { package = "syn", version = "1", features = ["extra-traits", "visit"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tower = { version = "0.5", default-features = false, features = ["log", "make", "util"] }
 tracing = { version = "0.1", default-features = false, features = ["log"] }

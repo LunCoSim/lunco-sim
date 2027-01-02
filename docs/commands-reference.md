@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §4 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**485 commands** across **65** crates. All documented.
+**487 commands** across **67** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -109,6 +109,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-networking-core`](#lunco-networking-core) (1 command)
 - [`lunco-networking-sync`](#lunco-networking-sync) (2 commands)
 - [`lunco-notifications-core`](#lunco-notifications-core) (1 command)
+- [`lunco-render-bevy`](#lunco-render-bevy) (1 command)
 - [`lunco-scene-authoring`](#lunco-scene-authoring) (6 commands)
 - [`lunco-scene-camera`](#lunco-scene-camera) (2 commands)
 - [`lunco-scene-catalog`](#lunco-scene-catalog) (2 commands)
@@ -121,6 +122,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-telemetry`](#lunco-telemetry) (1 command)
 - [`lunco-usd-bevy-camera`](#lunco-usd-bevy-camera) (6 commands)
 - [`lunco-usd-bevy-runtime-core`](#lunco-usd-bevy-runtime-core) (6 commands)
+- [`lunco-usd-bevy-skel`](#lunco-usd-bevy-skel) (1 command)
 - [`lunco-usd-core`](#lunco-usd-core) (13 commands)
 - [`lunco-usd-viewport-core`](#lunco-usd-viewport-core) (18 commands)
 - [`lunco-viz`](#lunco-viz) (9 commands)
@@ -4565,6 +4567,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | `kind` | `String` |  Visual style: "info" (default), "success", "warn", or "error". |
 | `secs` | `f32` |  Seconds to display; `0` uses the default (~4.5s). |
 
+### `lunco-render-bevy` <a id="lunco-render-bevy"></a>
+
+#### `SetPartMerging`
+
+ Switches the merging of still parts for this viewer, as the Graphics settings
+ do. The report is in `RenderInventory`.
+
+- *defined in:* `crates/lunco-render-bevy/src/part_merge.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `enabled` | `bool` |   |
+
 ### `lunco-scene-authoring` <a id="lunco-scene-authoring"></a>
 
 #### `CreateShader`
@@ -5496,6 +5511,25 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `reason` | `String` |  Authored reason to show, or an empty string to clear it. |
+
+### `lunco-usd-bevy-skel` <a id="lunco-usd-bevy-skel"></a>
+
+#### `PlaySkelAnimation`
+
+ Choose the animation of a figure and how it plays, without an edit of the
+ scene. What is left out stays as it is, so `{target, rate: 0}` holds the pose
+ and `{target, rate: 0, at_secs: 1.5}` shows one moment.
+
+- *defined in:* `crates/lunco-usd-bevy-skel/src/play.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `target` | `Entity` |  The `SkelRoot`. |
+| `animation` | `Option < String >` |  Path of a `SkelAnimation` in the same scene. It starts at its first key. |
+| `looping` | `Option < bool >` |  Start again after the last key. A new animation does not, unless asked. |
+| `rate` | `Option < f64 >` |  Seconds of animation in one second of simulation; 0 holds the pose. |
+| `at_secs` | `Option < f64 >` |  Go to this many seconds after the first key. |
+| `blend_secs` | `Option < f64 >` |  Seconds of the change from the pose before. Without it the change is instant. |
 
 ### `lunco-usd-core` <a id="lunco-usd-core"></a>
 

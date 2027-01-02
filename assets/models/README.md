@@ -136,6 +136,11 @@ outputs to `components/propulsion/cold_gas_jet.usda`, which shows the gas where 
 lights it (`LunCo.Propulsion.ColdGasJet`). `LunCo.GNC.pulseShare` gives the length of a pulse
 from the error, for an autopilot of your own. `attitude_pilot.usda` is the gate.
 
+`LunCo.Storage.TankLiquid` says where the liquid in a tank is without gravity: how much
+floats, how much a push has settled, how it sloshes, whether it covers the outlet, the
+currents of filling and draining, and the force it puts on the tank. `components/propulsion/tank_liquid.usda` draws it, and
+`tank_liquid.usda` in `scenes/tests` is the gate.
+
 `LunCo/Acoustics/` has the sound and the shaking of a rocket, from the thrust, engines,
 air and place that the scene's other models give. All of it runs in real time.
 
@@ -185,6 +190,17 @@ commit.
 The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
+
+### 3.4.0 (2027-01-01)
+
+- `LunCo.Storage.TankLiquid`: new input `flow_kgs` and parameters `diffuser_m` and `shown_mps`; new outputs
+  `swell_m`, `current` and `current_m`, the swell over an inlet, the dip over an outlet and the currents.
+  `covered_m` is less by the dip.
+
+### 3.3.0 (2027-01-01)
+
+- Added `LunCo.Storage.TankLiquid`: liquid that floats, settles and sloshes in a tank without
+  gravity, and whether it covers the outlet.
 
 ### 3.2.0 (2027-01-01)
 

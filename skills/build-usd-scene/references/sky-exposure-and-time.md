@@ -38,5 +38,11 @@ Author ordinary USD time samples, `double3 xformOp:translate`. The sample time i
 from the epoch × `timeCodesPerSecond` (24 when omitted). Do not write a trajectory
 component.
 
+People, animals and bending shapes use `UsdSkel`: a `SkelRoot` with a `Skeleton`, a
+`SkelAnimation` and bound meshes. Files exported from Blender or Maya work as they are. For a
+walk that repeats apply `LunCoSkelPlaybackAPI` to the `SkelRoot`; to change what a figure does
+send `PlaySkelAnimation { target, animation, looping, blend_secs }`. See
+[skeletons](../../../docs/architecture/21-domain-usd.md#skeletons).
+
 For parts that appear by phase or year use sampled `visibility`, or a variant. See
 [stages of a scene](../../../docs/architecture/21-domain-usd.md#stages-of-a-scene-timed-visibility-or-a-variant).

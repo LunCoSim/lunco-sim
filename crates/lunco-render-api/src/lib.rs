@@ -135,7 +135,7 @@ impl ApiQueryProvider for RenderInventoryProvider {
         ApiQuerySchema {
             name: self.name().to_owned(),
             description: Some(
-                "Read the render-relevant size of the scene: entity count, mesh entities with their current view visibility and shadow participation, lights by kind with shadow maps, the shadow maps that the last rendered frame drew and those it kept because their light and casters did not change (absent without a renderer), every camera, and the scene parts that contribute the most mesh entities. ViewVisibility is the union over all views of the last completed frame."
+                "Read the render-relevant size of the scene: entity count, mesh entities with their current view visibility and shadow participation, lights by kind with shadow maps, the shadow maps that the last rendered frame drew and those it kept because their light and casters did not change (absent without a renderer), how many parts are drawn together in how many pieces and why other parts are not, every camera, and the scene parts that contribute the most mesh entities. ViewVisibility is the union over all views of the last completed frame."
                     .to_owned(),
             ),
             parameters: Some(vec![
@@ -144,7 +144,7 @@ impl ApiQueryProvider for RenderInventoryProvider {
             ]),
             exactly_one_of: Vec::new(),
             response: Some(
-                "{ entities: usize, meshes: { total: usize, visible: usize, shadow_casters: usize, visible_shadow_casters: usize }, lights: { directional: { count, shadows }, point: { count, shadows }, spot: { count, shadows } }, shadow_maps: { drawn: usize, kept: usize, drawn_on_copy: usize, drawn_in_total: usize, drawn_on_copy_in_total: usize, spot_sizes: [usize] } | (), cameras: [{ name: string | (), entity: u64, order: isize, active: bool, target: \"window\" | \"image\" | \"texture_view\" | \"none\" }], mesh_groups: [{ name: string, meshes: usize, visible: usize, shadow_casters: usize }] } with cameras in order and groups by descending mesh count, then name."
+                "{ entities: usize, meshes: { total: usize, visible: usize, shadow_casters: usize, visible_shadow_casters: usize }, lights: { directional: { count, shadows }, point: { count, shadows }, spot: { count, shadows } }, shadow_maps: { drawn: usize, kept: usize, drawn_on_copy: usize, drawn_in_total: usize, drawn_on_copy_in_total: usize, spot_sizes: [usize] } | (), merging: { merged_parts: usize, pieces: usize, meshes: usize, separate: { reason: usize } } | (), cameras: [{ name: string | (), entity: u64, order: isize, active: bool, target: \"window\" | \"image\" | \"texture_view\" | \"none\" }], mesh_groups: [{ name: string, meshes: usize, visible: usize, shadow_casters: usize }] } with cameras in order and groups by descending mesh count, then name."
                     .to_owned(),
             ),
         }
@@ -254,6 +254,20 @@ impl ApiQueryProvider for RenderInventoryProvider {
                         .iter()
                         .map(|size| *size as usize)
                         .collect::<Vec<_>>(),
+                })
+            }),
+            "merging": world.get_resource::<lunco_render::PartMergeReport>().map(|report| {
+                api_value!({
+                    "merged_parts": report.merged_parts,
+                    "pieces": report.pieces,
+                    "meshes": report.meshes,
+                    "separate": ApiValue::Map(
+                        report
+                            .separate
+                            .iter()
+                            .map(|(reason, parts)| ((*reason).into(), api_value!(*parts)))
+                            .collect(),
+                    ),
                 })
             }),
             "cameras": cameras

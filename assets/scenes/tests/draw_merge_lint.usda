@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    defaultPrim = "DrawMergeLint"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "DrawMergeLint" (
+    doc = "Runner of the lint gate for the choice whether parts are drawn together."
+)
+{
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/draw_merge_lint.rhai@
+    }
+}

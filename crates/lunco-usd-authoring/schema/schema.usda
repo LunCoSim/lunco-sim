@@ -1465,6 +1465,25 @@ class "LunCoCameraPathAPI" (
     )
 }
 
+class "LunCoSkelPlaybackAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "How a figure plays its bound `SkelAnimation`, applied to the\n    `SkelRoot`. UsdSkel names the animation and its keys; it has no repeat. Without\n    this API the keys follow the time of the scene, as all `timeSamples`."
+)
+{
+    bool lunco:skel:loop = true (
+        doc = "Start again after the last key. Author the last key equal to the\n        first for a loop without a jump."
+    )
+    double lunco:skel:rate = 1.0 (
+        doc = "Seconds of animation in one second of simulation; 0 holds the pose."
+    )
+    double lunco:skel:offset = 0.0 (
+        doc = "Seconds after the first key at the start of the simulation, so that\n        two figures with one animation do not move in step."
+    )
+}
+
 class "LunCoCameraTrackAPI" (
     inherits = </APISchemaBase>
     customData = {
@@ -1527,6 +1546,20 @@ class "LunCoSurfaceAPI" (
     )
     double lunco:surface:volumeResolution = 1.0 (
         doc = "Size of the image that a marched volume is drawn into, as a share\n        of the picture's width and height: 1 (full), 0.5 or 0.25. A smaller image\n        costs a quarter or a sixteenth of the marching; it is scaled up along the\n        edges of solid parts. Only for geometry whose material connects\n        `outputs:volume`. Another value is an error."
+    )
+}
+
+class "LunCoDrawAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "How the renderer may draw a prim and everything below it. It changes\n    the speed of drawing only, never the picture or the simulation."
+)
+{
+    uniform token lunco:draw:merge = "auto" (
+        allowedTokens = ["auto", "never", "together"]
+        doc = "Whether parts that do not move against each other are drawn as one\n        piece. `auto` waits until the parts have been still for a while, `together`\n        does not wait, `never` draws every part on its own. The nearest choice\n        above a part applies, its own included."
     )
 }
 

@@ -6,6 +6,7 @@ authored verdict and, for each gate, its rejected-value case.
 | Change | Gate |
 |---|---|
 | Transform order, suffixes, animation | `native_xform_animation` |
+| Skeletons, rigid and bent parts | `skeletal_animation` |
 | Reset stack | `native_reset_stack` |
 | Visibility | `native_visibility` |
 | Purpose and collision | `native_purpose_inheritance` scene |
