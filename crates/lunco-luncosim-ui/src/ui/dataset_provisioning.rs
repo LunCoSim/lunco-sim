@@ -1012,7 +1012,7 @@ fn request_startup_assets(
 /// to show a notice to, so it only asks for what is missing: without this the
 /// Earth of every film and stream stayed a plain blue ball on a computer that had
 /// never opened the window.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "api-transport", not(target_arch = "wasm32")))]
 fn request_offscreen_assets(
     ready: On<lunco_assets_datasets::DatasetScopeReady>,
     registry: Res<DatasetRegistry>,
@@ -1051,7 +1051,7 @@ fn missing<'a>(
 }
 
 /// For the renderer without a window.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "api-transport", not(target_arch = "wasm32")))]
 pub(crate) fn install_offscreen(app: &mut App) {
     app.add_observer(request_offscreen_assets);
 }

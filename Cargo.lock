@@ -169,7 +169,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "50cb33e1aa8db9442c5e39c64adf397001d661c56ddc20bfc6e256684b667f1d"
 dependencies = [
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
  "bytes",
@@ -185,7 +185,7 @@ checksum = "34f864e52f611f5ed6a4975b61f9f8d63fe9f1aefe08f5c85d4f32a7098a351e"
 dependencies = [
  "aeronet_io",
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "blocking",
  "bytes",
@@ -202,7 +202,7 @@ version = "0.22.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf22457a0287a116b5ab5a9a1e41d2dbb179c8c003bc4adfa040093b92cb2c37"
 dependencies = [
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "gloo-timers",
  "tokio",
  "wasm-bindgen-futures",
@@ -217,7 +217,7 @@ dependencies = [
  "aeronet_io",
  "aeronet_tokio_runtime",
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bytes",
  "cfg-if",
@@ -246,7 +246,7 @@ dependencies = [
  "aeronet_tokio_runtime",
  "base64 0.22.1",
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
  "bytes",
@@ -1117,7 +1117,20 @@ dependencies = [
  "accesskit 0.25.2",
  "bevy_app",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_reflect",
+ "serde",
+]
+
+[[package]]
+name = "bevy_a11y"
+version = "0.20.0"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
+dependencies = [
+ "accesskit 0.25.2",
+ "bevy_app",
+ "bevy_derive",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_reflect",
  "serde",
 ]
@@ -1139,11 +1152,11 @@ checksum = "9409aa300e8b023281b78759b3aed4124ec745dc7e1c9f96cbb445110e4b32ad"
 dependencies = [
  "bevy_animation_macros",
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_color",
  "bevy_curve",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_math",
  "bevy_platform",
  "bevy_reflect",
@@ -1183,17 +1196,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f4df27fadf88e6ff72bf63a5e80e3921536eabfcde3196db347c31b6bbb39606"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
- "bevy_core_pipeline",
+ "bevy_core_pipeline 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_derive",
  "bevy_diagnostic",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_extract",
  "bevy_image",
  "bevy_math",
  "bevy_reflect",
- "bevy_render",
+ "bevy_render 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_shader",
  "bevy_utils",
  "tracing",
@@ -1206,10 +1219,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2489da2972d57cccd19060d7faa44c4c4cfb296a657c84ee6ab8bde2b1c0115"
 dependencies = [
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
- "bevy_tasks",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_utils",
  "console_error_panic_hook",
  "ctrlc",
@@ -1237,10 +1250,52 @@ dependencies = [
  "bevy_app",
  "bevy_asset_macros",
  "bevy_diagnostic",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
- "bevy_tasks",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_utils",
+ "bitflags 2.13.0",
+ "blake3",
+ "crossbeam-channel",
+ "derive_more",
+ "disqualified",
+ "downcast-rs 2.0.2",
+ "either",
+ "futures-io",
+ "futures-lite",
+ "futures-util",
+ "js-sys",
+ "notify-debouncer-full",
+ "serde",
+ "stackfuture",
+ "thiserror 2.0.18",
+ "tracing",
+ "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
+name = "bevy_asset"
+version = "0.20.0"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
+dependencies = [
+ "async-broadcast",
+ "async-channel",
+ "async-fs",
+ "async-io",
+ "async-lock",
+ "atomicow",
+ "bevy_android",
+ "bevy_app",
+ "bevy_asset_macros",
+ "bevy_diagnostic",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_platform",
+ "bevy_reflect",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_utils",
  "bitflags 2.13.0",
  "blake3",
@@ -1283,8 +1338,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd16f2ac779d6ce5fdcc951c314141d37deff54cef213197872054259fc3a031"
 dependencies = [
  "bevy_app",
- "bevy_asset",
- "bevy_ecs",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_math",
  "bevy_reflect",
  "bevy_transform",
@@ -1295,19 +1350,19 @@ dependencies = [
 [[package]]
 name = "bevy_camera"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691#3289622326a1811e0ef8238f0c32c4e14df2a691"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_color",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_image",
  "bevy_math",
  "bevy_mesh",
  "bevy_reflect",
  "bevy_shape",
- "bevy_tasks",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_transform",
  "bevy_utils",
  "bevy_window",
@@ -1327,7 +1382,7 @@ checksum = "f0267b0beafd7e587a1b25b5ce14b271577f5fc1d8fd7828b2b66f0cf5dd649b"
 dependencies = [
  "arboard",
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_log",
  "bevy_platform",
  "wasm-bindgen",
@@ -1358,20 +1413,49 @@ version = "0.20.0"
 source = "git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691#3289622326a1811e0ef8238f0c32c4e14df2a691"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
  "bevy_derive",
  "bevy_diagnostic",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_extract",
  "bevy_image",
- "bevy_light",
+ "bevy_light 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_log",
  "bevy_math",
  "bevy_platform",
  "bevy_reflect",
- "bevy_render",
+ "bevy_render 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_shader",
+ "bevy_transform",
+ "bevy_utils",
+ "bevy_window",
+ "bitflags 2.13.0",
+ "indexmap",
+ "nonmax",
+]
+
+[[package]]
+name = "bevy_core_pipeline"
+version = "0.20.0"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
+dependencies = [
+ "bevy_app",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_camera",
+ "bevy_color",
+ "bevy_derive",
+ "bevy_diagnostic",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_extract",
+ "bevy_image",
+ "bevy_light 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_log",
+ "bevy_math",
+ "bevy_platform",
+ "bevy_reflect",
+ "bevy_render 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_shader",
  "bevy_transform",
  "bevy_utils",
@@ -1415,30 +1499,30 @@ checksum = "c166963d672c45b34cf71f2cab3df627ec61f7ed06df451f008c9519f87e2e34"
 dependencies = [
  "bevy_animation",
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_audio",
  "bevy_camera",
  "bevy_color",
  "bevy_diagnostic",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_extract",
  "bevy_image",
  "bevy_input",
- "bevy_light",
+ "bevy_light 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_log",
  "bevy_math",
  "bevy_mesh",
- "bevy_picking",
+ "bevy_picking 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
- "bevy_render",
+ "bevy_render 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_shader",
  "bevy_sprite",
  "bevy_state",
- "bevy_text",
+ "bevy_text 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_time",
  "bevy_transform",
- "bevy_ui",
+ "bevy_ui 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_ui_widgets",
  "bevy_window",
  "bevy_world_serialization",
@@ -1454,9 +1538,9 @@ checksum = "7f8851dc1b253b350bf941695457007e6e44ad4b8f075bf52a1ef202e6866b6a"
 dependencies = [
  "atomic-waker",
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
- "bevy_tasks",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_time",
  "const-fnv1a-hash",
  "log",
@@ -1474,7 +1558,34 @@ dependencies = [
  "bevy_platform",
  "bevy_ptr",
  "bevy_reflect",
- "bevy_tasks",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_utils",
+ "bitflags 2.13.0",
+ "bumpalo",
+ "concurrent-queue",
+ "derive_more",
+ "fixedbitset",
+ "indexmap",
+ "log",
+ "nonmax",
+ "serde",
+ "slotmap",
+ "smallvec",
+ "thiserror 2.0.18",
+ "variadics_please",
+]
+
+[[package]]
+name = "bevy_ecs"
+version = "0.20.0"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
+dependencies = [
+ "arrayvec",
+ "bevy_ecs_macros",
+ "bevy_platform",
+ "bevy_ptr",
+ "bevy_reflect",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_utils",
  "bitflags 2.13.0",
  "bumpalo",
@@ -1524,24 +1635,24 @@ version = "0.43.2"
 source = "git+https://github.com/LunCoSim/bevy_egui?rev=6e4db5e74b54a3622a1470e2bc36616679839e1e#6e4db5e74b54a3622a1470e2bc36616679839e1e"
 dependencies = [
  "arboard",
- "bevy_a11y",
+ "bevy_a11y 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
- "bevy_core_pipeline",
+ "bevy_core_pipeline 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_extract",
  "bevy_image",
  "bevy_input",
  "bevy_log",
  "bevy_math",
  "bevy_mesh",
- "bevy_picking",
+ "bevy_picking 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
- "bevy_render",
+ "bevy_render 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_shader",
  "bevy_shape",
  "bevy_time",
@@ -1549,7 +1660,7 @@ dependencies = [
  "bevy_ui_render",
  "bevy_utils",
  "bevy_window",
- "bevy_winit",
+ "bevy_winit 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bytemuck",
  "crossbeam-channel",
  "egui",
@@ -1612,7 +1723,7 @@ dependencies = [
  "bevy_app",
  "bevy_camera",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_extract_macros",
  "bevy_log",
  "bevy_platform",
@@ -1640,25 +1751,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c4566f226580b5d852e3fa4fdb821e45367f598c0c6090896d686e446fa91f4"
 dependencies = [
  "accesskit 0.24.1",
- "bevy_a11y",
+ "bevy_a11y 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_input",
  "bevy_input_focus",
  "bevy_log",
  "bevy_math",
- "bevy_picking",
+ "bevy_picking 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
- "bevy_render",
+ "bevy_render 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_scene",
  "bevy_shader",
- "bevy_text",
- "bevy_ui",
+ "bevy_text 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_ui 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_ui_render",
  "bevy_ui_widgets",
  "bevy_window",
@@ -1672,7 +1783,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7fd5042c7babaabdc67455901d172818301bffe20d664c069f9dbcac1d471f72"
 dependencies = [
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_flair_core",
  "bevy_flair_css_parser",
  "bevy_flair_style",
@@ -1685,16 +1796,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edc2bde8eb96dfecbc23bcc3d8b656fef58b11a9876302ae80f3d1fe88aa91c3"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_flair_core_macros",
  "bevy_image",
  "bevy_math",
  "bevy_reflect",
- "bevy_text",
- "bevy_ui",
+ "bevy_text 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_ui 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "rustc-hash 2.1.3",
  "serde",
  "smallvec",
@@ -1721,17 +1832,17 @@ source = "git+https://github.com/LunCoSim/bevy_flair?rev=747e715770b7addf0b85ada
 dependencies = [
  "ariadne",
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_flair_core",
  "bevy_flair_style",
  "bevy_image",
  "bevy_math",
  "bevy_reflect",
- "bevy_text",
- "bevy_ui",
+ "bevy_text 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_ui 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "cssparser",
  "cssparser-color",
  "derive_more",
@@ -1752,20 +1863,20 @@ version = "0.9.0"
 source = "git+https://github.com/LunCoSim/bevy_flair?rev=747e715770b7addf0b85ada02956e6b9e88855dc#747e715770b7addf0b85ada02956e6b9e88855dc"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
  "bevy_curve",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_flair_core",
  "bevy_image",
  "bevy_input_focus",
  "bevy_math",
- "bevy_picking",
+ "bevy_picking 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_reflect",
- "bevy_text",
+ "bevy_text 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_time",
- "bevy_ui",
+ "bevy_ui 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_ui_widgets",
  "bevy_utils",
  "bevy_window",
@@ -1789,7 +1900,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c7a8c6c22d01a7b2e949ac1be313fffca62a23ae0b802a884f009e6dc70a4cea"
 dependencies = [
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_input",
  "bevy_platform",
  "bevy_time",
@@ -1805,11 +1916,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dfc92f635ec5eaef5733afee45e6a0452e8c65de42d818dc7269dc5265087689"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
  "bevy_curve",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_gizmos_macros",
  "bevy_input",
  "bevy_log",
@@ -1841,11 +1952,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "42f5be0c9f114dc9b2c929076517d088e059b971edec5dfff4d5a225df6796df"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
- "bevy_core_pipeline",
- "bevy_ecs",
+ "bevy_core_pipeline 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_extract",
  "bevy_gizmos",
  "bevy_image",
@@ -1853,9 +1964,9 @@ dependencies = [
  "bevy_material",
  "bevy_math",
  "bevy_mesh",
- "bevy_pbr",
+ "bevy_pbr 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_reflect",
- "bevy_render",
+ "bevy_render 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_shader",
  "bevy_shape",
  "bevy_sprite_render",
@@ -1874,19 +1985,19 @@ dependencies = [
  "async-lock",
  "base64 0.23.1",
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
  "bevy_curve",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_image",
- "bevy_light",
+ "bevy_light 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_material",
  "bevy_math",
  "bevy_mesh",
  "bevy_platform",
  "bevy_reflect",
- "bevy_tasks",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_transform",
  "bevy_world_serialization",
  "fixedbitset",
@@ -1921,7 +2032,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32125a34c4dfbfbb97cd2b1c52e57978dcd890e2c72f475951f900d7bc38f65d"
 dependencies = [
  "bevy",
- "bevy_picking",
+ "bevy_picking 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "nom 7.1.3",
  "owo-colors",
  "thiserror 1.0.69",
@@ -1934,9 +2045,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bb818dd8d705809d54adea08e346edce81a51ddbf06406ddf12a72ee467a3855"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_color",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_math",
  "bevy_platform",
  "bevy_reflect",
@@ -1963,7 +2074,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "261ca5cc8a0bf228bfe4e841570db18a3ab1d034ce089772b8ec49c163ae74ea"
 dependencies = [
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_math",
  "bevy_platform",
  "bevy_reflect",
@@ -1982,10 +2093,10 @@ checksum = "83c81d369d0ab3ec17ba14bab1e07da7cacf3751a3104a93b1a3cd99d887887b"
 dependencies = [
  "bevy_app",
  "bevy_camera",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_input",
  "bevy_math",
- "bevy_picking",
+ "bevy_picking 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_reflect",
  "bevy_window",
  "log",
@@ -1998,20 +2109,20 @@ version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a4ed1cb58d1761426a077a8aff55e6a2e0cdfd19e411211d4b0217409330bb84"
 dependencies = [
- "bevy_a11y",
+ "bevy_a11y 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_android",
  "bevy_anti_alias",
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_clipboard",
  "bevy_color",
- "bevy_core_pipeline",
+ "bevy_core_pipeline 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_curve",
  "bevy_derive",
  "bevy_dev_tools",
  "bevy_diagnostic",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_extract",
  "bevy_feathers",
  "bevy_gilrs",
@@ -2021,18 +2132,18 @@ dependencies = [
  "bevy_image",
  "bevy_input",
  "bevy_input_focus",
- "bevy_light",
+ "bevy_light 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_log",
  "bevy_material",
  "bevy_math",
  "bevy_mesh",
- "bevy_pbr",
- "bevy_picking",
+ "bevy_pbr 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_picking 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_post_process",
  "bevy_ptr",
  "bevy_reflect",
- "bevy_render",
+ "bevy_render 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_scene",
  "bevy_shader",
  "bevy_shape",
@@ -2040,16 +2151,16 @@ dependencies = [
  "bevy_sprite",
  "bevy_sprite_render",
  "bevy_state",
- "bevy_tasks",
- "bevy_text",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_text 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_time",
  "bevy_transform",
- "bevy_ui",
+ "bevy_ui 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_ui_render",
  "bevy_ui_widgets",
  "bevy_utils",
  "bevy_window",
- "bevy_winit",
+ "bevy_winit 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_world_serialization",
 ]
 
@@ -2059,11 +2170,38 @@ version = "0.20.0"
 source = "git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691#3289622326a1811e0ef8238f0c32c4e14df2a691"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
  "bevy_curve",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_gizmos",
+ "bevy_image",
+ "bevy_log",
+ "bevy_math",
+ "bevy_mesh",
+ "bevy_platform",
+ "bevy_reflect",
+ "bevy_shape",
+ "bevy_transform",
+ "bevy_utils",
+ "half",
+ "smallvec",
+ "tracing",
+ "wgpu-types",
+]
+
+[[package]]
+name = "bevy_light"
+version = "0.20.0"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
+dependencies = [
+ "bevy_app",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_camera",
+ "bevy_color",
+ "bevy_curve",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_gizmos",
  "bevy_image",
  "bevy_log",
@@ -2088,7 +2226,7 @@ checksum = "a87d5152292b0e581a589cffb6b7e83e0afe345279d4126545ce7b786bd8a47a"
 dependencies = [
  "android_log-sys",
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_utils",
  "tracing",
@@ -2118,9 +2256,9 @@ version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5be7ee4b2f4764e8d58a59afb47a3ba8bae36f955f409f08c658cace2808ef40"
 dependencies = [
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_material_macros",
  "bevy_mesh",
  "bevy_platform",
@@ -2170,9 +2308,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09358ac9a3ede5855568c10eaba6bcf126bf86639e786fb21b413457ebec5f26"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_encase_derive",
  "bevy_math",
  "bevy_mikktspace",
@@ -2206,27 +2344,72 @@ source = "git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c
 dependencies = [
  "arrayvec",
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
- "bevy_core_pipeline",
+ "bevy_core_pipeline 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_derive",
  "bevy_diagnostic",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_extract",
  "bevy_gltf",
  "bevy_image",
- "bevy_light",
+ "bevy_light 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_log",
  "bevy_material",
  "bevy_math",
  "bevy_mesh",
  "bevy_platform",
  "bevy_reflect",
- "bevy_render",
+ "bevy_render 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_shader",
  "bevy_shape",
- "bevy_tasks",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_transform",
+ "bevy_utils",
+ "bitflags 2.13.0",
+ "bytemuck",
+ "derive_more",
+ "fixedbitset",
+ "half",
+ "indexmap",
+ "nonmax",
+ "offset-allocator",
+ "smallvec",
+ "static_assertions",
+ "thiserror 2.0.18",
+ "tracing",
+ "wgpu-types",
+]
+
+[[package]]
+name = "bevy_pbr"
+version = "0.20.0"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
+dependencies = [
+ "arrayvec",
+ "bevy_app",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_camera",
+ "bevy_color",
+ "bevy_core_pipeline 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_derive",
+ "bevy_diagnostic",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_extract",
+ "bevy_gltf",
+ "bevy_image",
+ "bevy_light 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_log",
+ "bevy_material",
+ "bevy_math",
+ "bevy_mesh",
+ "bevy_platform",
+ "bevy_reflect",
+ "bevy_render 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_shader",
+ "bevy_shape",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_transform",
  "bevy_utils",
  "bitflags 2.13.0",
@@ -2250,10 +2433,34 @@ version = "0.20.0"
 source = "git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691#3289622326a1811e0ef8238f0c32c4e14df2a691"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_input",
+ "bevy_math",
+ "bevy_mesh",
+ "bevy_platform",
+ "bevy_reflect",
+ "bevy_shape",
+ "bevy_time",
+ "bevy_transform",
+ "bevy_window",
+ "crossbeam-channel",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "bevy_picking"
+version = "0.20.0"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
+dependencies = [
+ "bevy_app",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_camera",
+ "bevy_derive",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_input",
  "bevy_math",
  "bevy_mesh",
@@ -2299,19 +2506,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d684c2ac93e94d9b7ba767ce02ea435ef244677a24746241726de2aa552ba1a4"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
- "bevy_core_pipeline",
+ "bevy_core_pipeline 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_curve",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_extract",
  "bevy_image",
  "bevy_math",
  "bevy_platform",
  "bevy_reflect",
- "bevy_render",
+ "bevy_render 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_shader",
  "bevy_utils",
  "smallvec",
@@ -2334,7 +2541,7 @@ dependencies = [
  "assert_type_match",
  "bevy_platform",
  "bevy_ptr",
- "bevy_reflect_derive",
+ "bevy_reflect_derive 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_utils",
  "derive_more",
  "disqualified",
@@ -2368,18 +2575,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "bevy_reflect_derive"
+version = "0.20.0"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
+dependencies = [
+ "bevy_macro_utils",
+ "indexmap",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.118",
+ "uuid",
+]
+
+[[package]]
 name = "bevy_render"
 version = "0.20.0"
 source = "git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691#3289622326a1811e0ef8238f0c32c4e14df2a691"
 dependencies = [
  "async-channel",
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
  "bevy_derive",
  "bevy_diagnostic",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_encase_derive",
  "bevy_extract",
  "bevy_extract_macros",
@@ -2394,7 +2614,64 @@ dependencies = [
  "bevy_render_macros",
  "bevy_shader",
  "bevy_shape",
- "bevy_tasks",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_time",
+ "bevy_transform",
+ "bevy_utils",
+ "bevy_window",
+ "bitflags 2.13.0",
+ "bytemuck",
+ "derive_more",
+ "downcast-rs 2.0.2",
+ "encase",
+ "glam 0.33.12",
+ "image",
+ "indexmap",
+ "itertools 0.14.0",
+ "js-sys",
+ "nonmax",
+ "offset-allocator",
+ "send_wrapper",
+ "smallvec",
+ "static_assertions",
+ "thiserror 2.0.18",
+ "tracing",
+ "variadics_please",
+ "wasm-bindgen",
+ "weak-table",
+ "web-sys",
+ "wgpu",
+ "wgpu-types",
+]
+
+[[package]]
+name = "bevy_render"
+version = "0.20.0"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
+dependencies = [
+ "async-channel",
+ "bevy_app",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_camera",
+ "bevy_color",
+ "bevy_derive",
+ "bevy_diagnostic",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_encase_derive",
+ "bevy_extract",
+ "bevy_extract_macros",
+ "bevy_image",
+ "bevy_log",
+ "bevy_material",
+ "bevy_material_macros",
+ "bevy_math",
+ "bevy_mesh",
+ "bevy_platform",
+ "bevy_reflect",
+ "bevy_render_macros",
+ "bevy_shader",
+ "bevy_shape",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_time",
  "bevy_transform",
  "bevy_utils",
@@ -2467,9 +2744,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98c4b1677c948e4c1453883f4441136003c53fd9caa44e0f7d78b37618bdb9ad"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_log",
  "bevy_platform",
  "bevy_reflect",
@@ -2497,9 +2774,9 @@ dependencies = [
 [[package]]
 name = "bevy_shader"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691#3289622326a1811e0ef8238f0c32c4e14df2a691"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
 dependencies = [
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
  "bevy_utils",
@@ -2530,25 +2807,25 @@ dependencies = [
 [[package]]
 name = "bevy_solari"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691#3289622326a1811e0ef8238f0c32c4e14df2a691"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
 dependencies = [
  "bevy_anti_alias",
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
- "bevy_core_pipeline",
+ "bevy_core_pipeline 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_derive",
  "bevy_diagnostic",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_image",
- "bevy_light",
+ "bevy_light 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_math",
  "bevy_mesh",
- "bevy_pbr",
+ "bevy_pbr 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
- "bevy_render",
+ "bevy_render 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_shader",
  "bevy_transform",
  "bevy_utils",
@@ -2565,17 +2842,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "24dc4f69160513952a1969a3df5b4a2c729acfe0caf773854acea4a8c71f0918"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_image",
  "bevy_log",
  "bevy_math",
  "bevy_mesh",
  "bevy_reflect",
- "bevy_text",
+ "bevy_text 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_transform",
  "bevy_window",
  "radsort",
@@ -2586,15 +2863,15 @@ dependencies = [
 [[package]]
 name = "bevy_sprite_render"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691#3289622326a1811e0ef8238f0c32c4e14df2a691"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
- "bevy_core_pipeline",
+ "bevy_core_pipeline 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_extract",
  "bevy_image",
  "bevy_material",
@@ -2602,11 +2879,11 @@ dependencies = [
  "bevy_mesh",
  "bevy_platform",
  "bevy_reflect",
- "bevy_render",
+ "bevy_render 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_shader",
  "bevy_shape",
  "bevy_sprite",
- "bevy_text",
+ "bevy_text 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_transform",
  "bevy_utils",
  "bitflags 2.13.0",
@@ -2626,7 +2903,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09292e08e1eb34d2dd915630fb3c04ba75220c7819943c9f213d3a5f9a8be1e8"
 dependencies = [
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
  "bevy_state_macros",
@@ -2666,16 +2943,63 @@ dependencies = [
 ]
 
 [[package]]
+name = "bevy_tasks"
+version = "0.20.0"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
+dependencies = [
+ "async-channel",
+ "async-executor",
+ "async-task",
+ "atomic-waker",
+ "bevy_platform",
+ "concurrent-queue",
+ "crossbeam-queue",
+ "derive_more",
+ "futures-lite",
+ "heapless 0.9.3",
+ "wasm-bindgen-futures",
+ "web-task",
+]
+
+[[package]]
 name = "bevy_text"
 version = "0.20.0"
 source = "git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691#3289622326a1811e0ef8238f0c32c4e14df2a691"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_clipboard",
  "bevy_color",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_image",
+ "bevy_log",
+ "bevy_math",
+ "bevy_platform",
+ "bevy_reflect",
+ "bevy_utils",
+ "parley",
+ "serde",
+ "smallvec",
+ "smol_str",
+ "swash",
+ "sys-locale",
+ "thiserror 2.0.18",
+ "tracing",
+ "wgpu-types",
+]
+
+[[package]]
+name = "bevy_text"
+version = "0.20.0"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
+dependencies = [
+ "bevy_app",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_clipboard",
+ "bevy_color",
+ "bevy_derive",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_image",
  "bevy_log",
  "bevy_math",
@@ -2700,7 +3024,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13901174b792bb7848d8e088075f0009ea409b99179934c0d5bdd2b95622694e"
 dependencies = [
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
  "crossbeam-channel",
@@ -2715,10 +3039,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "83379023d77a0739569a5bcb859eed652781a1b3271e94a86dfbb56fc5d067e0"
 dependencies = [
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_math",
  "bevy_reflect",
- "bevy_tasks",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_utils",
  "derive_more",
  "serde",
@@ -2742,23 +3066,61 @@ version = "0.20.0"
 source = "git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691#3289622326a1811e0ef8238f0c32c4e14df2a691"
 dependencies = [
  "accesskit 0.25.2",
- "bevy_a11y",
+ "bevy_a11y 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_image",
  "bevy_input",
  "bevy_input_focus",
  "bevy_log",
  "bevy_math",
- "bevy_picking",
+ "bevy_picking 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
  "bevy_sprite",
- "bevy_text",
+ "bevy_text 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_time",
+ "bevy_transform",
+ "bevy_utils",
+ "bevy_window",
+ "derive_more",
+ "parley",
+ "serde",
+ "smallvec",
+ "swash",
+ "taffy",
+ "thiserror 2.0.18",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "bevy_ui"
+version = "0.20.0"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
+dependencies = [
+ "accesskit 0.25.2",
+ "bevy_a11y 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_app",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_camera",
+ "bevy_color",
+ "bevy_derive",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_image",
+ "bevy_input",
+ "bevy_input_focus",
+ "bevy_log",
+ "bevy_math",
+ "bevy_picking 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_platform",
+ "bevy_reflect",
+ "bevy_sprite",
+ "bevy_text 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_time",
  "bevy_transform",
  "bevy_utils",
@@ -2777,16 +3139,16 @@ dependencies = [
 [[package]]
 name = "bevy_ui_render"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691#3289622326a1811e0ef8238f0c32c4e14df2a691"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
 dependencies = [
- "bevy_a11y",
+ "bevy_a11y 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_color",
- "bevy_core_pipeline",
+ "bevy_core_pipeline 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_extract",
  "bevy_image",
  "bevy_input_focus",
@@ -2794,13 +3156,13 @@ dependencies = [
  "bevy_mesh",
  "bevy_platform",
  "bevy_reflect",
- "bevy_render",
+ "bevy_render 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_shader",
  "bevy_sprite",
  "bevy_sprite_render",
- "bevy_text",
+ "bevy_text 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_transform",
- "bevy_ui",
+ "bevy_ui 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_utils",
  "bytemuck",
  "derive_more",
@@ -2812,23 +3174,23 @@ dependencies = [
 [[package]]
 name = "bevy_ui_widgets"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691#3289622326a1811e0ef8238f0c32c4e14df2a691"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
 dependencies = [
  "accesskit 0.25.2",
- "bevy_a11y",
+ "bevy_a11y 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_app",
  "bevy_camera",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_input",
  "bevy_input_focus",
  "bevy_log",
  "bevy_math",
- "bevy_picking",
+ "bevy_picking 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
- "bevy_text",
+ "bevy_text 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_time",
- "bevy_ui",
+ "bevy_ui 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_window",
  "parley",
  "smol_str",
@@ -2856,8 +3218,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc9a83f3cbaa04155b5dc9b247819c0e215aee754451a4324b82ddeb80dc53f1"
 dependencies = [
  "bevy_app",
- "bevy_asset",
- "bevy_ecs",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_image",
  "bevy_input",
  "bevy_math",
@@ -2876,18 +3238,46 @@ dependencies = [
  "accesskit 0.25.2",
  "accesskit_winit",
  "approx 0.5.1",
- "bevy_a11y",
+ "bevy_a11y 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691)",
  "bevy_android",
  "bevy_app",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_input",
  "bevy_input_focus",
  "bevy_log",
  "bevy_math",
  "bevy_platform",
  "bevy_reflect",
- "bevy_tasks",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_window",
+ "js-sys",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
+ "winit",
+]
+
+[[package]]
+name = "bevy_winit"
+version = "0.20.0"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
+dependencies = [
+ "accesskit 0.25.2",
+ "accesskit_winit",
+ "approx 0.5.1",
+ "bevy_a11y 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_android",
+ "bevy_app",
+ "bevy_derive",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_input",
+ "bevy_input_focus",
+ "bevy_log",
+ "bevy_math",
+ "bevy_platform",
+ "bevy_reflect",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_window",
  "js-sys",
  "tracing",
@@ -2899,13 +3289,13 @@ dependencies = [
 [[package]]
 name = "bevy_world_serialization"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691#3289622326a1811e0ef8238f0c32c4e14df2a691"
+source = "git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a#7edc0262be681b0473d84ceb85fcdbfe3566105a"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
  "bevy_transform",
@@ -2924,13 +3314,13 @@ dependencies = [
  "async-channel",
  "bevy_app",
  "bevy_color",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_input",
  "bevy_log",
  "bevy_math",
  "bevy_platform",
  "bevy_reflect",
- "bevy_tasks",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_time",
  "bevy_transform",
  "bevy_utils",
@@ -6883,7 +7273,7 @@ checksum = "5db2892ed6e3f14682c9959df4e9f22a11513df470fe40e66ad00ecffabe057e"
 dependencies = [
  "aeronet_io",
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "console_error_panic_hook",
  "document-features",
  "getrandom 0.2.17",
@@ -6932,7 +7322,7 @@ checksum = "f0443f22dc0a10f7f2726270daf181388cf51b02e77a80c1f89c9d23ef05e720"
 dependencies = [
  "aeronet_io",
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_reflect",
  "lightyear_core",
  "lightyear_link",
@@ -6949,7 +7339,7 @@ dependencies = [
  "avian2d",
  "bevy_app",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_math",
  "bevy_time",
  "bevy_transform",
@@ -6974,7 +7364,7 @@ dependencies = [
  "avian3d",
  "bevy_app",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_math",
  "bevy_time",
  "bevy_transform",
@@ -6997,7 +7387,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e49de244a0c19eee7783ebb0c0c5ec3af2bcdb7dab85ac85b796f17a88bc91a5"
 dependencies = [
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
  "bytes",
@@ -7018,7 +7408,7 @@ checksum = "840cf1305f21154f776294e3b709a5b760f6f2daf7b041f15d4ec8930b07f9d0"
 dependencies = [
  "bevy_app",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
  "bevy_time",
@@ -7038,7 +7428,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2f1478bd86a30a8f61726e752bc4e10d010a1e51580d3ce18dc52d6f7f6d80ef"
 dependencies = [
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_replicon",
  "lightyear_connection",
  "lightyear_core",
@@ -7063,7 +7453,7 @@ checksum = "a8dee459ab81605e0e8b3c737f092c4da8b030408e1c0d87cb2e705f4ca7ff11"
 dependencies = [
  "bevy_app",
  "bevy_curve",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_math",
  "bevy_platform",
  "bevy_reflect",
@@ -7084,7 +7474,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4132613989c6d23cc11e789fe4ab0ebad1902bc8ff68398d35d1a47296acf02c"
 dependencies = [
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
  "bevy_time",
@@ -7108,7 +7498,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "26e5350e0978897c13d0c00a893c9005b52c69b1583bb5ffbe3a54b87910021d"
 dependencies = [
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_enhanced_input",
  "bevy_reflect",
  "bevy_replicon",
@@ -7132,7 +7522,7 @@ checksum = "4486ac26274813af614ee09a423decfe23ecbbddc4e9b64a69befcc5832f7827"
 dependencies = [
  "bevy_app",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_input",
  "bevy_math",
  "bevy_platform",
@@ -7154,7 +7544,7 @@ checksum = "cde42985fd1624bce3bb97c57284c85e53ee53d7a1d53d71f6d899c2498cbcb1"
 dependencies = [
  "bevy_app",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_reflect",
  "lightyear_core",
  "lightyear_inputs",
@@ -7171,7 +7561,7 @@ dependencies = [
  "bevy_app",
  "bevy_curve",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_math",
  "bevy_platform",
  "bevy_reflect",
@@ -7198,7 +7588,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "31ef93ca7d4736ae4bcfb88b58abc75eec97f7c0357c8725233633125fca3f75"
 dependencies = [
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_reflect",
  "bevy_utils",
  "bytes",
@@ -7215,7 +7605,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "405c978e7c1de6e6b9fa63e614e6712cc6b86483bf2ebc2df289d6eb6f28cd2f"
 dependencies = [
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_reflect",
  "bevy_replicon",
  "bevy_utils",
@@ -7239,12 +7629,12 @@ checksum = "b68b73a18f23b754108058704c176c84f0e8ab6c23ac6b1b7a113f719051a3dc"
 dependencies = [
  "bevy_app",
  "bevy_color",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
- "bevy_text",
+ "bevy_text 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_time",
- "bevy_ui",
+ "bevy_ui 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_utils",
  "metrics",
  "metrics-util",
@@ -7259,7 +7649,7 @@ checksum = "2cf16a8bb3ed7746dc8808a2a6c4d026b7bb174692bb70beaf3c42bbd85cae28"
 dependencies = [
  "aeronet_io",
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_reflect",
  "bevy_time",
  "bytes",
@@ -7284,7 +7674,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "de2c91eca045978014c14a49f114898a4fe2fe43763628c08862cc436e83cb28"
 dependencies = [
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_time",
  "bytes",
  "lightyear_connection",
@@ -7310,7 +7700,7 @@ dependencies = [
  "bevy_curve",
  "bevy_derive",
  "bevy_diagnostic",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_math",
  "bevy_platform",
  "bevy_reflect",
@@ -7341,7 +7731,7 @@ checksum = "c94dd9e5d296ea352a4d319765dee1b799a65ac2035d4cea231863be2a8c169d"
 dependencies = [
  "aeronet_io",
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "lightyear_connection",
  "lightyear_core",
  "lightyear_link",
@@ -7359,7 +7749,7 @@ dependencies = [
  "avian3d",
  "bevy_app",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_math",
  "bevy_platform",
  "bevy_ptr",
@@ -7394,7 +7784,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ef782fc284834c525a8961476a457a8024d9ab24af61423e397f7f3ada275b5"
 dependencies = [
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_ptr",
  "bevy_reflect",
@@ -7418,7 +7808,7 @@ dependencies = [
  "aeronet_io",
  "aeronet_steam",
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "lightyear_aeronet",
  "lightyear_connection",
  "lightyear_core",
@@ -7436,7 +7826,7 @@ dependencies = [
  "bevy_app",
  "bevy_derive",
  "bevy_diagnostic",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_reflect",
  "bevy_time",
  "bevy_utils",
@@ -7459,13 +7849,13 @@ checksum = "f257ea54f5c768df18f5dd8564557aaa60419fd8266e7dcb68482e1fb27da269"
 dependencies = [
  "bevy_app",
  "bevy_color",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_log",
  "bevy_platform",
  "bevy_reflect",
- "bevy_text",
+ "bevy_text 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_time",
- "bevy_ui",
+ "bevy_ui 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_ui_widgets",
  "bevy_utils",
  "lightyear_connection",
@@ -7487,7 +7877,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af892d197389fab9d663f81f023b4db0640ca488d5ac2e6cf7b6db36d2edd40d"
 dependencies = [
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
  "bevy_time",
@@ -7517,7 +7907,7 @@ checksum = "6f1d554a930e8bc697263f7c51cc7c6e82bdffbd3c8b1ed9868b325337189096"
 dependencies = [
  "aeronet_io",
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bytes",
  "lightyear_core",
@@ -7533,7 +7923,7 @@ version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b67653c71cb541e61a617a8757ff3844a68b3070614577ea1de0aa0347fa7ae"
 dependencies = [
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
  "bevy_utils",
@@ -7550,8 +7940,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "84ee347ab6c61378bef7eddc25176ce4f50dac4c70cb78981d5766d3efc4da0e"
 dependencies = [
  "bevy_app",
- "bevy_ecs",
- "bevy_winit",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_winit 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -7565,7 +7955,7 @@ dependencies = [
  "aeronet_io",
  "aeronet_websocket",
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_reflect",
  "lightyear_aeronet",
  "lightyear_core",
@@ -7583,7 +7973,7 @@ dependencies = [
  "aeronet_io",
  "aeronet_webtransport",
  "bevy_app",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_reflect",
  "lightyear_aeronet",
  "lightyear_core",
@@ -8638,7 +9028,7 @@ dependencies = [
 name = "lunco-hooks"
 version = "0.1.0"
 dependencies = [
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "inventory",
  "lunco-runtime-context",
  "serde",
@@ -9266,7 +9656,7 @@ dependencies = [
  "bevy_egui",
  "bevy_flair",
  "bevy_hui",
- "bevy_winit",
+ "bevy_winit 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "image",
  "js-sys",
  "lunco-api",
@@ -11182,7 +11572,7 @@ dependencies = [
 name = "lunco-tools"
 version = "0.1.0"
 dependencies = [
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "serde",
  "workspace-hack",
 ]
@@ -11907,7 +12297,7 @@ dependencies = [
 name = "lunco-usd-geometry"
 version = "0.1.0"
 dependencies = [
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_curve",
  "bevy_log",
  "bevy_math",
@@ -12004,7 +12394,7 @@ dependencies = [
 name = "lunco-usd-sim-authoring"
 version = "0.1.0"
 dependencies = [
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_math",
  "lunco-hooks",
  "lunco-mobility",
@@ -12043,7 +12433,7 @@ dependencies = [
 name = "lunco-usd-sim-core"
 version = "0.1.0"
 dependencies = [
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_math",
  "bevy_reflect",
  "lunco-core",
@@ -17737,22 +18127,22 @@ version = "0.9.0"
 source = "git+https://github.com/LunCoSim/mitchty-transform-gizmo?rev=6d87d6c28ed1ad3bd134c444e8367ce8cf8d7e41#6d87d6c28ed1ad3bd134c444e8367ce8cf8d7e41"
 dependencies = [
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_camera",
- "bevy_core_pipeline",
+ "bevy_core_pipeline 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_derive",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_extract",
  "bevy_image",
  "bevy_input",
  "bevy_log",
  "bevy_math",
  "bevy_mesh",
- "bevy_pbr",
- "bevy_picking",
+ "bevy_pbr 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
+ "bevy_picking 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_platform",
  "bevy_reflect",
- "bevy_render",
+ "bevy_render 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=7edc0262be681b0473d84ceb85fcdbfe3566105a)",
  "bevy_shader",
  "bevy_transform",
  "bevy_utils",
@@ -19571,38 +19961,38 @@ dependencies = [
  "axum",
  "axum-core",
  "bevy",
- "bevy_a11y",
+ "bevy_a11y 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691)",
  "bevy_app",
- "bevy_asset",
+ "bevy_asset 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691)",
  "bevy_clipboard",
  "bevy_color",
- "bevy_core_pipeline",
+ "bevy_core_pipeline 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691)",
  "bevy_curve",
  "bevy_diagnostic",
- "bevy_ecs",
+ "bevy_ecs 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691)",
  "bevy_egui",
  "bevy_image",
  "bevy_input",
  "bevy_input_focus",
  "bevy_internal",
- "bevy_light",
+ "bevy_light 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691)",
  "bevy_math",
  "bevy_mesh",
- "bevy_pbr",
- "bevy_picking",
+ "bevy_pbr 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691)",
+ "bevy_picking 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691)",
  "bevy_platform",
  "bevy_reflect",
- "bevy_reflect_derive",
- "bevy_render",
+ "bevy_reflect_derive 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691)",
+ "bevy_render 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691)",
  "bevy_shape",
- "bevy_tasks",
- "bevy_text",
+ "bevy_tasks 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691)",
+ "bevy_text 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691)",
  "bevy_time",
  "bevy_transform",
- "bevy_ui",
+ "bevy_ui 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691)",
  "bevy_utils",
  "bevy_window",
- "bevy_winit",
+ "bevy_winit 0.20.0 (git+https://github.com/LunCoSim/bevy?rev=3289622326a1811e0ef8238f0c32c4e14df2a691)",
  "bitflags 2.13.0",
  "blake3",
  "block-buffer 0.12.1",

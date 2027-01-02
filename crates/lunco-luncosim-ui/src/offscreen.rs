@@ -67,6 +67,7 @@ impl Plugin for LunCoSimOffscreenPlugin {
         // Labels authored on prims (`lunco:billboard`), in stills and takes that
         // show the interface.
         crate::offscreen_labels::install(app);
+        #[cfg(not(target_arch = "wasm32"))]
         crate::ui::dataset_provisioning::install_offscreen(app);
 
         // The offline recorder itself. The window gets it from

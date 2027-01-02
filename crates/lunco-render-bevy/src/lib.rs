@@ -32,6 +32,7 @@ mod link_markers;
 mod local_light_shadow_relevance;
 pub mod look_cache;
 mod part_merge;
+#[cfg(not(target_family = "wasm"))]
 mod pipeline_store;
 mod planet_air;
 mod planet_shadow;
@@ -62,6 +63,7 @@ mod world_label;
 
 #[cfg(not(target_family = "wasm"))]
 pub use backend::hardware_ray_tracing_available;
+#[cfg(not(target_family = "wasm"))]
 pub use pipeline_store::save_compiled_pipelines;
 pub use scene_camera::scene_camera_format;
 pub use shader_look::ShaderLookCache;
@@ -160,6 +162,7 @@ impl Plugin for LuncoRenderPlugin {
     fn build(&self, app: &mut App) {
         camera_image::build(app);
         failed_pipelines::build(app);
+        #[cfg(not(target_family = "wasm"))]
         pipeline_store::build(app);
         gpu_memory::install(app);
         if !app.is_plugin_added::<lunco_materials::LuncoImagePlugin>() {
