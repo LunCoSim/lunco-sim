@@ -160,7 +160,8 @@ fn fragment(in: forward_io::VertexOutput, @builtin(front_facing) is_front: bool)
     let neutral = vec3<f32>(0.5, 0.5, 0.5) * shade;
     var result = vec4<f32>(mix(neutral, colour * shade, material.opacity) * material.colour_gain * mix(1.0, 0.55, contour), 1.0);
     @if((VERTEX_UVS_A)) {
-        let tint = surface_annotation_tints(surface_annotations, terrain_detail_position(in.uv, material.terrain_half_extent).xz, true).overlay;
+        let mark_p = terrain_detail_position(in.uv, material.terrain_half_extent).xz;
+        let tint = surface_annotation_tints(surface_annotations, mark_p, fwidth(mark_p), true).overlay;
         result = vec4(mix(result.rgb, tint.rgb, tint.a), result.a);
     }
     return result;

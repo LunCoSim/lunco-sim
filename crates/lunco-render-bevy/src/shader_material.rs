@@ -210,6 +210,20 @@ pub struct ShaderMaterial {
     /// resource: [`ShaderKey`] carries it to the pipeline of a see-through volume
     /// (see `volume_resolution`).
     pub volume_resolution: lunco_render::VolumeResolution,
+    /// Part of this material in drawing ground (`ground_pass`). It drives the
+    /// pipeline.
+    pub(crate) ground: GroundPass,
+}
+
+/// What a material does for ground that is shaded once per pixel (`ground_pass`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum GroundPass {
+    #[default]
+    None,
+    /// A tile that only records its place for each pixel, with this fragment stage.
+    Record(Handle<Shader>),
+    /// Shades what the tiles recorded. This vertex stage covers the view.
+    Shade(Handle<Shader>),
 }
 
 /// The shared empty schema (created once). A fresh material carries this until
@@ -256,6 +270,7 @@ impl Default for ShaderMaterial {
             double_sided: false,
             volume_resolution: lunco_render::VolumeResolution::Full,
             radial_normals: false,
+            ground: GroundPass::None,
         }
     }
 }
@@ -368,6 +383,7 @@ pub struct ShaderKey {
     volume_block: Option<u32>,
     /// `true` → the normals are also the globe directions.
     radial_normals: bool,
+    ground: GroundPass,
 }
 
 impl From<&ShaderMaterial> for ShaderKey {
@@ -387,6 +403,7 @@ impl From<&ShaderMaterial> for ShaderKey {
             volume: m.volume_stage.is_some(),
             volume_block: m.volume_resolution.block().filter(|_| reducible),
             radial_normals: m.radial_normals,
+            ground: m.ground.clone(),
         }
     }
 }
@@ -656,6 +673,13 @@ impl Material for ShaderMaterial {
         self.alpha_mode
     }
 
+    fn opaque_render_method(&self) -> bevy::material::OpaqueRendererMethod {
+        match self.ground {
+            GroundPass::Record(_) => bevy::material::OpaqueRendererMethod::Deferred,
+            _ => bevy::material::OpaqueRendererMethod::Forward,
+        }
+    }
+
     /// Custom vertex stages may read the shared material uniform in a depth-only
     /// pass. Register Bevy's native prepass program so its material-binding and
     /// draw selection retain that group before per-instance specialization.
@@ -745,6 +769,35 @@ impl Material for ShaderMaterial {
                 descriptor.depth_stencil = None;
                 descriptor.multisample.count = 1;
             }
+        }
+        match &key.bind_group_data.ground {
+            GroundPass::Record(shader) if is_prepass => {
+                if let Some(fragment) = descriptor.fragment.as_mut() {
+                    fragment.shader = shader.clone();
+                }
+            }
+            GroundPass::Shade(shader) if !is_prepass => {
+                descriptor.vertex.shader = shader.clone();
+                if descriptor.multisample.count == 4 {
+                    descriptor
+                        .vertex
+                        .shader_defs
+                        .push("GROUND_SAMPLES_4".into());
+                }
+                if let Some(fragment) = descriptor.fragment.as_mut() {
+                    fragment.shader_defs.push("GROUND_RESOLVE".into());
+                    if descriptor.multisample.count == 4 {
+                        fragment.shader_defs.push("GROUND_SAMPLES_4".into());
+                    }
+                }
+                descriptor.primitive.cull_mode = None;
+                if let Some(depth) = descriptor.depth_stencil.as_mut() {
+                    depth.depth_compare =
+                        Some(bevy::render::render_resource::CompareFunction::Always);
+                    depth.depth_write_enabled = Some(false);
+                }
+            }
+            _ => {}
         }
         // Authored vertex deformation applies to color, depth, normal, and shadow
         // passes. The source selects Bevy's matching output ABI with PREPASS_PIPELINE.

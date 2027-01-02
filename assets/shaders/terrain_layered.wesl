@@ -1,3 +1,4 @@
+//!@capability lunco.ground.shade-once.v1
 //!@capability lunco.shadow-receiver.surface.v1
 import bevy_pbr::render::{
     forward_io::VertexOutput,
@@ -8,6 +9,8 @@ import bevy_pbr::render::{
     mesh_view_bindings::view,
     mesh_view_bindings::lights,
 };
+@if(GROUND_RESOLVE)
+import super::ground_pass::load_ground;
 import super::fine_craters::fine_craters;
 import super::horizon_march::terrain_horizon_visibility;
 import super::lunar_brdf::regolith_factor;
@@ -260,8 +263,30 @@ var continuation_albedo_tex: texture_2d<f32>;
 @if(!WEBGL2) @group(constants::MATERIAL_BIND_GROUP) @binding(14)
 var continuation_surface_tex: texture_2d<f32>;
 
-@fragment
+@if(!GROUND_RESOLVE) @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
+    var uv_gradients = mat2x2<f32>(vec2<f32>(0.0), vec2<f32>(0.0));
+    @if((VERTEX_UVS_A)) uv_gradients = mat2x2<f32>(dpdx(in.uv), dpdy(in.uv));
+    return shade_ground(in, is_front, uv_gradients);
+}
+
+/// One triangle that covers the view: each pixel shades the ground that the deferred prepass recorded for it.
+@if(GROUND_RESOLVE) @fragment
+fn fragment(at: VertexOutput) -> GroundOutput {
+    let ground = load_ground(at, mat.terrain_half_extent);
+    var out: GroundOutput;
+    out.color = shade_ground(ground.surface, true, ground.uv_gradients);
+    @if(MULTISAMPLED) out.samples = ground.samples;
+    return out;
+}
+
+@if(GROUND_RESOLVE) struct GroundOutput {
+    @location(0) color: vec4<f32>,
+    @if(MULTISAMPLED) @builtin(sample_mask) samples: u32,
+}
+
+/// `uv_gradients`: the change of `in.uv` to the next pixel in x and in y.
+fn shade_ground(in: VertexOutput, is_front: bool, uv_gradients: mat2x2<f32>) -> vec4<f32> {
     // Local maps have no observations outside their crop. Fade their influence
     // across the registered transition instead of extending edge texels over
     // the regional surface.
@@ -281,7 +306,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     var regional_sample = vec4(0.0);
     @if((VERTEX_UVS_A && !WEBGL2)) if (mat.regional_albedo_on > 0.5) {
         let regional_uv = (in.uv - vec2(0.5)) * mat.regional_uv_scale + vec2(0.5);
-        regional_sample = textureSample(regional_albedo_tex, layer_sampler, regional_uv);
+        regional_sample = textureSampleGrad(regional_albedo_tex, layer_sampler, regional_uv,
+            uv_gradients[0] * mat.regional_uv_scale, uv_gradients[1] * mat.regional_uv_scale);
     }
     var local_color_weight = local_map_weight;
     @if((VERTEX_UVS_A)) if (mat.regional_albedo_on > 0.5) {
@@ -294,7 +320,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let world_p = in.world_position.xyz;
     var detail_p = world_p;
     @if((VERTEX_UVS_A)) detail_p = terrain_detail_position(in.uv, mat.terrain_half_extent);
-    let pw = length(fwidth(detail_p));
+    var detail_dx = dpdx(world_p); var detail_dy = dpdy(world_p);
+    @if((VERTEX_UVS_A)) detail_dx = vec3(uv_gradients[0].x, 0.0, uv_gradients[0].y) * (2.0 * mat.terrain_half_extent);
+    @if((VERTEX_UVS_A)) detail_dy = vec3(uv_gradients[1].x, 0.0, uv_gradients[1].y) * (2.0 * mat.terrain_half_extent);
+    let pw = length(abs(detail_dx) + abs(detail_dy));
 
     // Sub-DEM relief comes from the repeatable detail maps below; the mesh
     // normal carries the measured landform.
@@ -311,7 +340,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     // ── Non-destructive raster layers (planar UV; weight 0 = no contribution).
     // Guarded by VERTEX_UVS_A: with no UVs we stay pure procedural.
     @if((VERTEX_UVS_A)) let uv = in.uv;
-    @if((VERTEX_UVS_A)) let site_grad = terrain_continuation_gradients(uv);
+    @if((VERTEX_UVS_A)) let site_grad = terrain_continuation_gradients(uv, uv_gradients[0], uv_gradients[1]);
     @if((VERTEX_UVS_A)) let local_uv = clamp(uv, vec2(0.0), vec2(1.0));
     @if((VERTEX_UVS_A)) var map_n = textureSampleGrad(normal_tex, layer_sampler, local_uv, site_grad[0], site_grad[1]);
     @if((VERTEX_UVS_A)) var map_s = textureSampleGrad(surface_tex, layer_sampler, local_uv, site_grad[0], site_grad[1]);
@@ -403,8 +432,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         // physical texture slot as the camera window translates. Derivatives
         // must precede wrapping, otherwise the wrap seam selects a coarse mip.
         let atlas_uv = page_uv + mat.relief_phase;
-        let page_dx = dpdx(atlas_uv);
-        let page_dy = dpdy(atlas_uv);
+        let page_dx = detail_dx.xz / (2.0 * page_half);
+        let page_dy = detail_dy.xz / (2.0 * page_half);
         @if(!WEBGL2) if (mat.relief_page.z > 0.0) {
             let distance_from_center = max(abs(page_uv.x - 0.5), abs(page_uv.y - 0.5));
             let edge_weight = 1.0 - smoothstep(0.375, 0.5, distance_from_center);
@@ -461,7 +490,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         let detail_span = max(mat.detail_tile_size_m, 0.001);
         let detail_uv = vec2(detail_p.x, -detail_p.z) / detail_span;
         let detail = sample_regolith_detail(detail_albedo_tex, detail_normal_tex,
-            detail_surface_tex, detail_sampler, detail_uv, dpdx(detail_uv), dpdy(detail_uv),
+            detail_surface_tex, detail_sampler, detail_uv,
+            vec2(detail_dx.x, -detail_dx.z) / detail_span, vec2(detail_dy.x, -detail_dy.z) / detail_span,
             with_normal, with_surface, regolith);
         albedo *= regolith_detail_tone(detail, mat.detail_albedo_mean, detail_albedo_weight);
         var axis_x = vec3(1.0, 0.0, 0.0);
@@ -524,7 +554,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     }
     // Wheel marks change the ground reflectance and receive the same shadows.
     var annotations = SurfaceAnnotationTints(vec4<f32>(0.0), vec4<f32>(0.0));
-    @if((VERTEX_UVS_A)) annotations = surface_annotation_tints(surface_annotations, terrain_detail_position(in.uv, mat.terrain_half_extent).xz, false);
+    @if((VERTEX_UVS_A)) annotations = surface_annotation_tints(surface_annotations, terrain_detail_position(in.uv, mat.terrain_half_extent).xz,
+        abs(detail_dx.xz) + abs(detail_dy.xz), false);
     @if((VERTEX_UVS_A)) albedo = mix(albedo, annotations.material.rgb, annotations.material.a);
     pbr_input.material.base_color = vec4(albedo, 1.0);
     pbr_input.material.perceptual_roughness = roughness;
@@ -551,7 +582,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     // drape's alpha is coverage: transparent texels (masked or outside the
     // source) leave the lit terrain visible.
     @if((VERTEX_UVS_A && !WEBGL2)) if (mat.weight_mineral > 0.0) {
-        let m = textureSample(mineral_tex, layer_sampler, uv);
+        let m = textureSampleGrad(mineral_tex, layer_sampler, uv, uv_gradients[0], uv_gradients[1]);
         color = vec4(mix(color.rgb, m.rgb, mat.weight_mineral * m.a * local_map_weight), color.a);
     }
 

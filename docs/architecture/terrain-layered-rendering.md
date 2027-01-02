@@ -715,6 +715,36 @@ two views through one `ParamSet` and applies the collected tile-look changes
 after the terrain state pass. This preserves one authoritative terrain reader
 and one tile writer without allowing an ambiguous overlapping query.
 
+### Shading the ground once per pixel
+
+Streamed tiles have triangles of a pixel or two, and a GPU shades every triangle in blocks of 2 x 2
+pixels. Drawn directly, one ground pixel would be shaded several times. So the ground is drawn in two
+steps (`lunco-render-bevy`, `ground_pass`):
+
+1. The tiles draw only in the deferred prepass. `ground_record.wesl` stores for each sample the place on
+   the DEM, the shading normal, the normal of the triangle and the number of the ground. Solid parts are
+   in the depth prepass before, so ground behind them is not recorded.
+2. One draw per ground covers the view. It runs the fragment shader of the tiles with `GROUND_RESOLVE`,
+   which reads the record through `ground_pass.wesl`. The changes of the texture coordinates to the next
+   pixel come from the plane of the recorded triangle, so textures and craters are filtered as before.
+   Samples of a pixel that show the same triangle are shaded once; others are shaded each, so edges and
+   distant relief stay as smooth as with directly drawn tiles.
+
+A fragment shader takes part when it declares `//!@capability lunco.ground.shade-once.v1` and has an entry
+for `GROUND_RESOLVE`; the vertex shader has to declare `lunco.vertex.lod-morph.v1`. It must take all
+texture gradients as arguments: `dpdx` and `dpdy` mean nothing when one triangle covers the view.
+
+Tiles whose materials differ only in what the vertex shader reads are one ground. A view can show several,
+such as a site inside its region: each has its own number, material and draw. The tiles draw directly,
+with the same picture, when
+
+- the scene has more than 15 grounds (the surplus ones draw directly),
+- the graphics device cannot record with the samples per pixel of a view, or
+- the app runs in a page, where WebGL has no depth that a shader can read.
+
+Only the views that show a recorded ground have the deferred prepass (`scene_depth`). Its texture takes 16
+bytes for each sample.
+
 ## Analysis overlays
 
 ### A field is data; drawing it is one consumer

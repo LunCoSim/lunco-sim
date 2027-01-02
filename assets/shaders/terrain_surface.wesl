@@ -61,9 +61,8 @@ fn terrain_finite_detail_weight(uv: vec2<f32>) -> f32 {
 /// its edge outside coverage. A clamped coordinate alone stretches individual
 /// edge texels across the entire transition surface. Both continuation materials
 /// use this footprint for colour and surface maps before their spatial fade.
-fn terrain_continuation_gradients(uv: vec2<f32>) -> mat2x2<f32> {
-    let dx = dpdx(uv);
-    let dy = dpdy(uv);
+/// `dx` and `dy` are the change of `uv` to the next pixel.
+fn terrain_continuation_gradients(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> mat2x2<f32> {
     let outside = max(abs(uv - vec2(0.5)) - vec2(0.5), vec2(0.0));
     let blur = 2.0 * length(outside);
     if (blur > max(length(dx), length(dy))) {
@@ -253,11 +252,9 @@ struct SurfaceAnnotationTints {
 
 // Traverse the shared index once. In diagnostic mode, overlay contains the
 // strongest mark of either kind, with the original segment order breaking ties.
-fn surface_annotation_tints(data: texture_2d<f32>, p: vec2<f32>, show_all: bool) -> SurfaceAnnotationTints {
+/// `footprint` is `fwidth(p)`: a stroke remains antialiased at grazing angles and when it is narrower than a pixel.
+fn surface_annotation_tints(data: texture_2d<f32>, p: vec2<f32>, footprint: vec2<f32>, show_all: bool) -> SurfaceAnnotationTints {
     var result = SurfaceAnnotationTints(vec4<f32>(0.0), vec4<f32>(0.0));
-    // Derivatives precede nonuniform bounds/cell branches. The stroke remains
-    // antialiased at grazing angles and when its physical width is subpixel.
-    let footprint = fwidth(p);
     if (textureDimensions(data).x != 256u) { return result; }
     let bounds = annotation_texel(data, 0u);
     if (any(p < bounds.xy - footprint) || any(p > bounds.zw + footprint)) { return result; }
