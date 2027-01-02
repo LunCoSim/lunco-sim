@@ -21,7 +21,7 @@ workspace = true
 # Bevy a second time. Every table here is off when `lunco_shipping` is set; see
 # shipping_cargo.sh.
 [target.'cfg(all(target_os = "linux", target_env = "gnu", not(lunco_shipping)))'.dependencies]
-bevy = { version = "0.20", default-features = false, features = ["accesskit_unix", "smaa_luts", "wayland", "webgl2", "x11"] }
+bevy = { version = "0.20", default-features = false, features = ["accesskit_unix", "smaa_luts", "wayland", "x11"] }
 strict-num = { version = "0.1" }
 winit = { version = "0.30" }
 

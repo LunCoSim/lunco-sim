@@ -41,12 +41,6 @@ ui = [
     "bevy/bevy_winit", "bevy/bevy_window", "bevy/x11", "bevy/wayland",
     # DefaultPlugins installs Bevy's window-backed focus dispatch when enabled.
     "bevy/bevy_input_focus",
-    # wasm GPU backend for the egui render pass. Since the workspace made render
-    # opt-in (bevy default no longer bundles a wgpu backend), the web build linked
-    # bevy_render with NO backend and panicked at startup ("No wgpu backend
-    # feature ... was enabled"). WebGL2 matches the sandbox web build; native is
-    # unaffected (it uses vulkan/metal/dx12).
-    "bevy/webgl2",
 ]
 # Compile the transport-free API contracts. The native HTTP listener is a
 # separate feature on `lunco-api-transport`; its wasm bridge is target-selected.
@@ -216,6 +210,12 @@ mimalloc = { version = "3.7.3", features = ["no_thp"], optional = true }
 # Web-specific: wasm32-unknown-unknown needs JS interop for console output,
 # panic hooks, and RNG (std::time is unavailable).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# wasm GPU backend for the egui render pass. Since the workspace made render
+# opt-in (bevy default no longer bundles a wgpu backend), the web build linked
+# bevy_render with NO backend and panicked at startup ("No wgpu backend
+# feature ... was enabled"). WebGL2 matches the sandbox web build; target-scoped
+# so native builds keep vulkan/metal/dx12 without wgpu/webgl.
+bevy = { workspace = true, features = ["webgl2"] }
 wasm-bindgen = { workspace = true }
 # bevy_math → rand pulls getrandom 0.3, which on wasm needs an explicit backend.
 # This package links Bevy on wasm, so the browser-crypto (`wasm_js`) feature
