@@ -67,12 +67,25 @@ pub struct WorldShellSet;
 
 /// The persistent frame of the single `FloatingOrigin`.
 ///
-/// This is itself a grid-direct origin-tracking frame. The viewport reconciler
-/// keeps its `(CellCoord, Transform)` split at the selected camera's `WorldGrid`
-/// pose, within [`RENDER_ORIGIN_REACH_M`]. The marker sits on a child at this
-/// frame's centre: BigSpace renders relative to the *cell centre* of the marked
-/// entity, so a marker directly in `WorldGrid` would leave the camera up to a
-/// cell away from the render origin, at a new offset whenever it changes cell.
+/// This is itself a grid-direct origin-tracking frame. It hangs in the grid the
+/// selected camera stands in, and the viewport reconciler keeps its
+/// `(CellCoord, Transform)` split at the camera's pose there, within
+/// [`RENDER_ORIGIN_REACH_M`]. Without a camera it rests at the centre of the
+/// [`ActivePhysicsFrame`].
+///
+/// The grid matters. A site turns and travels with its body through the
+/// `WorldGrid`. Seen from an origin in the `WorldGrid`, everything that stands
+/// on the site would get a new render pose with every celestial step, rounded
+/// differently each time, and would be culled, extracted and shadowed anew. Seen
+/// from an origin in the site's own grid it stands still, and only the sky moves.
+///
+/// The marker sits on a child at this frame's centre: BigSpace renders relative
+/// to the *cell centre* of the marked entity, so a marker directly in the
+/// camera's grid would leave the camera up to a cell away from the render
+/// origin, at a new offset whenever it changes cell.
+///
+/// A grid that is despawned takes the anchor below it along;
+/// [`WorldShellPlugin`] then puts a new one into the `WorldGrid`.
 /// The camera never receives or removes `FloatingOrigin`. Keeping the marker on this valid
 /// `Grid` avoids mixing render presentation ownership with BigSpace hierarchy
 /// ownership and also works without a camera.
@@ -92,7 +105,7 @@ pub const RENDER_ORIGIN_REACH_M: f64 = 64.0;
 /// The camera whose authoritative pose currently drives [`OriginAnchor`].
 ///
 /// The viewport owner publishes this binding only after resolving the complete
-/// camera pose into `world_grid`, and removes it when that binding is absent.
+/// camera pose below `world_grid`, and removes it when that binding is absent.
 /// Spatial admission uses the identity; it never chooses a presentation camera.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RenderOriginController {
@@ -257,11 +270,19 @@ pub fn ensure_world_root(world: &mut World) -> Entity {
         ))
         .id();
 
-    // The persistent origin-tracking grid. Its `(CellCoord, Transform)` split
-    // is updated from the active viewport camera by lunco-usd-bevy-camera; on a
-    // headless server it stays at the world origin. It is a Grid so that the
-    // FloatingOrigin at its centre stays a valid grid-direct entity and the
-    // anchor's full offset, not only its cell, places the render origin.
+    spawn_origin_anchor(world, grid, cfg);
+
+    grid
+}
+
+/// Put an [`OriginAnchor`] with the `FloatingOrigin` into the `WorldGrid`.
+///
+/// Its grid and `(CellCoord, Transform)` split follow the active viewport camera
+/// through lunco-usd-bevy-camera, and the physics frame where there is none. It is
+/// a Grid so that the FloatingOrigin at its centre stays a valid grid-direct
+/// entity and the anchor's full offset, not only its cell, places the render
+/// origin.
+fn spawn_origin_anchor(world: &mut World, grid: Entity, cfg: WorldGridConfig) {
     let anchor = world
         .spawn((
             OriginAnchor,
@@ -281,8 +302,57 @@ pub fn ensure_world_root(world: &mut World) -> Entity {
         Name::new("RenderOrigin"),
         ChildOf(anchor),
     ));
+}
 
-    grid
+/// Keep the world with an origin when the grid that held it is despawned, as the
+/// site of a scene is when another scene is loaded.
+fn replace_removed_origin_anchor(_: On<Remove<OriginAnchor>>, mut commands: Commands) {
+    commands.queue(|world: &mut World| {
+        let mut anchors = world.query_filtered::<(), With<OriginAnchor>>();
+        if anchors.iter(world).next().is_some() {
+            return;
+        }
+        let mut grids = world.query_filtered::<Entity, With<WorldGrid>>();
+        let Ok(grid) = grids.single(world) else {
+            return;
+        };
+        let cfg = world
+            .get_resource::<WorldGridConfig>()
+            .copied()
+            .unwrap_or_default();
+        spawn_origin_anchor(world, grid, cfg);
+    });
+}
+
+/// Rest the origin at the centre of the physics frame while no camera drives it:
+/// in a world without a picture, what stands on the site then keeps its pose
+/// while the body travels.
+fn rest_origin_without_camera(
+    mut commands: Commands,
+    frame: Option<Res<ActivePhysicsFrame>>,
+    grids: Query<(), With<Grid>>,
+    world_grid: Query<Entity, With<WorldGrid>>,
+    anchors: Query<
+        (Entity, &ChildOf, &CellCoord, &Transform),
+        (With<OriginAnchor>, Without<RenderOriginController>),
+    >,
+) {
+    let Ok((anchor, parent, cell, transform)) = anchors.single() else {
+        return;
+    };
+    let Some(home) = frame
+        .map(|frame| frame.0)
+        .filter(|frame| grids.contains(*frame))
+        .or_else(|| world_grid.single().ok())
+    else {
+        return;
+    };
+    if parent.parent() != home || *cell != CellCoord::default() || *transform != Transform::IDENTITY
+    {
+        commands
+            .entity(anchor)
+            .insert((ChildOf(home), CellCoord::default(), Transform::IDENTITY));
+    }
 }
 
 /// Installs the world shell: registers the markers/config and guarantees the
@@ -311,8 +381,11 @@ impl Plugin for WorldShellPlugin {
             // is reported at its owner before BigSpace propagates the hierarchy.
             .add_systems(
                 PostUpdate,
-                validate_origin_anchor_contract.before(BigSpaceSystems::RecenterLargeTransforms),
-            );
+                (rest_origin_without_camera, validate_origin_anchor_contract)
+                    .chain()
+                    .before(BigSpaceSystems::RecenterLargeTransforms),
+            )
+            .add_observer(replace_removed_origin_anchor);
 
         // Named companion to big_space's validator: that one dumps component
         // lists but no `Name`s, which makes chasing a violation a guessing
@@ -365,6 +438,7 @@ fn validate_origin_anchor_contract(
         ),
     >,
     q_parents: Query<&ChildOf>,
+    q_grids: Query<(), With<Grid>>,
     q_world_roots: Query<Entity, With<WorldRoot>>,
     q_world_grids: Query<Entity, With<WorldGrid>>,
     q_valid_world_roots: Query<
@@ -471,15 +545,13 @@ fn validate_origin_anchor_contract(
             errors.push(("world-origin", format!(
                 "[world-origin] OriginAnchor {anchor:?} must be a Grid-direct frame with Grid, CellCoord, Transform, GlobalTransform, and ChildOf"
             )));
-        } else if q_parents
-            .get(anchor)
-            .ok()
-            .is_none_or(|parent| q_valid_world_grids.get(parent.parent()).is_err())
-        {
+        } else if q_parents.get(anchor).ok().is_none_or(|parent| {
+            !grid_is_below_world_grid(parent.parent(), &q_valid_world_grids, &q_grids, &q_parents)
+        }) {
             errors.push((
                 "world-origin",
                 format!(
-                    "[world-origin] OriginAnchor {anchor:?} must be a direct child of WorldGrid"
+                    "[world-origin] OriginAnchor {anchor:?} must be a direct child of WorldGrid or of a grid below it"
                 ),
             ));
         }
@@ -514,6 +586,28 @@ fn validate_origin_anchor_contract(
         });
         diagnostics.replace_producer("world-shell", findings);
     }
+}
+
+/// Whether an unbroken chain of grids leads from `grid` up to a `WorldGrid`.
+fn grid_is_below_world_grid<F: bevy::ecs::query::QueryFilter>(
+    mut grid: Entity,
+    world_grids: &Query<Entity, F>,
+    grids: &Query<(), With<Grid>>,
+    parents: &Query<&ChildOf>,
+) -> bool {
+    for _ in 0..crate::coords::MAX_SPATIAL_HIERARCHY_DEPTH {
+        if world_grids.contains(grid) {
+            return true;
+        }
+        if !grids.contains(grid) {
+            return false;
+        }
+        let Ok(parent) = parents.get(grid) else {
+            return false;
+        };
+        grid = parent.parent();
+    }
+    false
 }
 
 /// Once-per-entity dedup for [`audit_cells_under_non_grid_parents`].
@@ -638,7 +732,7 @@ mod tests {
     }
 
     #[test]
-    fn misparented_origin_anchor_is_reported_even_when_its_parent_is_a_grid() {
+    fn origin_rests_in_the_physics_frame_and_returns_when_it_is_despawned() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_plugins(BigSpaceMinimalPlugins)
@@ -646,17 +740,51 @@ mod tests {
             .add_plugins(WorldShellPlugin);
         app.update();
         let grid_config = *app.world().resource::<WorldGridConfig>();
-
-        let world_grid = {
-            let world = app.world_mut();
-            let mut query = world.query_filtered::<Entity, With<WorldGrid>>();
-            query.single(world).expect("canonical WorldGrid")
-        };
-        let nested_grid = app
+        let world_grid = ensure_world_root(app.world_mut());
+        let site = app
             .world_mut()
             .spawn((
                 grid_config.grid(),
-                CellCoord::default(),
+                CellCoord::new(66_429_911, 1414, -32_178_779),
+                Transform::default(),
+                GlobalTransform::default(),
+                ChildOf(world_grid),
+            ))
+            .id();
+        app.insert_resource(ActivePhysicsFrame(site));
+        app.update();
+
+        let parent_of_anchor = |app: &mut App| {
+            let world = app.world_mut();
+            let mut anchors = world.query_filtered::<&ChildOf, With<OriginAnchor>>();
+            anchors.single(world).expect("one OriginAnchor").parent()
+        };
+        assert_eq!(parent_of_anchor(&mut app), site);
+
+        app.world_mut().entity_mut(site).despawn();
+        assert_eq!(parent_of_anchor(&mut app), world_grid);
+        app.update();
+        assert_eq!(parent_of_anchor(&mut app), world_grid);
+        assert!(
+            app.world()
+                .resource::<RuntimeDiagnostics>()
+                .findings
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn origin_anchor_outside_the_grids_is_reported() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(BigSpaceMinimalPlugins)
+            .init_resource::<RuntimeDiagnostics>()
+            .add_plugins(WorldShellPlugin);
+        app.update();
+        let world_grid = ensure_world_root(app.world_mut());
+        let plain = app
+            .world_mut()
+            .spawn((
                 Transform::default(),
                 GlobalTransform::default(),
                 ChildOf(world_grid),
@@ -667,9 +795,14 @@ mod tests {
             let mut query = world.query_filtered::<Entity, With<OriginAnchor>>();
             query.single(world).expect("canonical OriginAnchor")
         };
-        app.world_mut()
-            .entity_mut(anchor)
-            .insert(ChildOf(nested_grid));
+        app.world_mut().entity_mut(anchor).insert((
+            ChildOf(plain),
+            // A camera drives it, so the resting rule leaves it alone.
+            RenderOriginController {
+                camera: plain,
+                world_grid,
+            },
+        ));
 
         app.update();
 
@@ -678,7 +811,7 @@ mod tests {
             finding.producer == "world-shell"
                 && finding.code == "world-origin"
                 && finding.subject == "OriginAnchor"
-                && finding.message.contains("direct child of WorldGrid")
+                && finding.message.contains("a grid below it")
         }));
         assert!(
             app.world().get::<ChildOf>(anchor).is_some(),

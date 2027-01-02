@@ -1330,11 +1330,9 @@ struct BigSpaceOriginSettlePending(bool);
 
 type LocalOriginPropagationChanges = Or<(
     (With<FloatingOrigin>, Changed<CellCoord>),
-    // The frame the origin sits in, whose whole pose places it.
-    (
-        With<lunco_spatial::OriginAnchor>,
-        Or<(Changed<CellCoord>, Changed<Transform>)>,
-    ),
+    // The frame the origin sits in, whose whole pose places it, and every other
+    // grid: one that moves past the origin has to be placed anew from it.
+    (With<Grid>, Or<(Changed<CellCoord>, Changed<Transform>)>),
     Or<(Changed<ChildOf>, Changed<Children>)>,
     Added<FloatingOrigin>,
     Added<Grid>,

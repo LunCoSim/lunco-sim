@@ -135,7 +135,7 @@ impl ApiQueryProvider for RenderInventoryProvider {
         ApiQuerySchema {
             name: self.name().to_owned(),
             description: Some(
-                "Read the render-relevant size of the scene: entity count, mesh entities with their current view visibility and shadow participation, lights by kind with shadow maps, the shadow maps that the last rendered frame drew and those it kept because their light and casters did not change (absent without a renderer), how many parts are drawn together in how many pieces and why other parts are not, every camera, and the scene parts that contribute the most mesh entities. ViewVisibility is the union over all views of the last completed frame."
+                "Read the render-relevant size of the scene: entity count, mesh entities with their current view visibility and shadow participation, lights by kind with shadow maps, the shadow maps that the last rendered frame drew and those it kept because their light and casters did not change (absent without a renderer), how many parts are drawn together in how many pieces and why other parts are not, every camera, how many world transforms the last frame wrote with the topmost moved entities, and the scene parts that contribute the most mesh entities. ViewVisibility is the union over all views of the last completed frame."
                     .to_owned(),
             ),
             parameters: Some(vec![
@@ -144,7 +144,7 @@ impl ApiQueryProvider for RenderInventoryProvider {
             ]),
             exactly_one_of: Vec::new(),
             response: Some(
-                "{ entities: usize, meshes: { total: usize, visible: usize, shadow_casters: usize, visible_shadow_casters: usize }, lights: { directional: { count, shadows }, point: { count, shadows }, spot: { count, shadows } }, shadow_maps: { drawn: usize, kept: usize, drawn_on_copy: usize, drawn_in_total: usize, drawn_on_copy_in_total: usize, spot_sizes: [usize] } | (), merging: { merged_parts: usize, pieces: usize, meshes: usize, separate: { reason: usize } } | (), cameras: [{ name: string | (), entity: u64, order: isize, active: bool, target: \"window\" | \"image\" | \"texture_view\" | \"none\" }], mesh_groups: [{ name: string, meshes: usize, visible: usize, shadow_casters: usize }] } with cameras in order and groups by descending mesh count, then name."
+                "{ entities: usize, meshes: { total: usize, visible: usize, shadow_casters: usize, visible_shadow_casters: usize }, lights: { directional: { count, shadows }, point: { count, shadows }, spot: { count, shadows } }, shadow_maps: { drawn: usize, kept: usize, drawn_on_copy: usize, drawn_in_total: usize, drawn_on_copy_in_total: usize, spot_sizes: [usize] } | (), moved: { total: usize, ticks_ago: usize, tops: [{ name: string, entities: usize }] }, merging: { merged_parts: usize, pieces: usize, meshes: usize, separate: { reason: usize } } | (), cameras: [{ name: string | (), entity: u64, order: isize, active: bool, target: \"window\" | \"image\" | \"texture_view\" | \"none\" }], mesh_groups: [{ name: string, meshes: usize, visible: usize, shadow_casters: usize }] } with cameras in order and groups by descending mesh count, then name."
                     .to_owned(),
             ),
         }
@@ -230,6 +230,7 @@ impl ApiQueryProvider for RenderInventoryProvider {
 
         Ok(Some(api_value!({
             "entities": world.entities().len() as usize,
+            "moved": moved_inventory(world, group_limit),
             "meshes": {
                 "total": total,
                 "visible": visible,
@@ -291,6 +292,59 @@ impl ApiQueryProvider for RenderInventoryProvider {
                 .collect::<Vec<_>>(),
         })))
     }
+}
+
+/// Change ticks between the systems of one propagation pass. Each system that
+/// runs takes one, and a frame takes thousands.
+const PASS_TICKS: u32 = 400;
+
+/// How many world transforms the last propagation pass wrote, and the topmost
+/// of them. What hangs below a moved entity is placed, culled and extracted
+/// anew, so one busy node near the root costs as much as if the whole scene
+/// moved.
+fn moved_inventory(world: &World, limit: usize) -> ApiValue {
+    let now = world.read_change_tick().get();
+    let age = |entity: Entity| {
+        world
+            .get_entity(entity)
+            .ok()
+            .and_then(|entity| entity.get_change_ticks::<GlobalTransform>())
+            .map(|ticks| now.wrapping_sub(ticks.changed.get()))
+    };
+    let latest = QueryState::<Entity, With<GlobalTransform>>::try_new(world)
+        .and_then(|mut placed| placed.iter(world).filter_map(age).min())
+        .unwrap_or(u32::MAX);
+    let moved = |entity: Entity| age(entity).is_some_and(|age| age - latest < PASS_TICKS);
+    let mut tops: BTreeMap<Entity, usize> = BTreeMap::new();
+    let mut total = 0;
+    if let Some(mut placed) = QueryState::<Entity, With<GlobalTransform>>::try_new(world) {
+        for entity in placed.iter(world).filter(|entity| moved(*entity)) {
+            total += 1;
+            let mut top = entity;
+            while let Some(parent) = world
+                .get::<ChildOf>(top)
+                .map(ChildOf::parent)
+                .filter(|parent| moved(*parent))
+            {
+                top = parent;
+            }
+            *tops.entry(top).or_default() += 1;
+        }
+    }
+    let mut tops: Vec<_> = tops
+        .into_iter()
+        .map(|(entity, below)| (group_name(world, entity, 0), below))
+        .collect();
+    tops.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    tops.truncate(limit);
+    api_value!({
+        "total": total as usize,
+        "ticks_ago": latest as usize,
+        "tops": tops
+            .into_iter()
+            .map(|(name, entities)| api_value!({ "name": name, "entities": entities }))
+            .collect::<Vec<_>>(),
+    })
 }
 
 /// `ReadSky`: the light of the scene's computed sky.

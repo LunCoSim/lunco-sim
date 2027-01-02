@@ -1158,7 +1158,7 @@ pub fn on_activate_camera(
 /// presentation; all other presentation cameras are off. An image-target
 /// camera participates only with its exact non-writing lease; ordinary RTT
 /// cameras remain ignored. Also updates the persistent BigSpace
-/// [`OriginAnchor`] to the active camera's `WorldGrid` cell using the
+/// [`OriginAnchor`] to the active camera's grid and cell using the
 /// authoritative f64 hierarchy pose. The camera is a render consumer; it never
 /// owns the origin marker.
 ///
@@ -1297,19 +1297,23 @@ pub fn reconcile_scene_viewport(
 ///
 /// This runs after every camera pose writer, including mounted followers,
 /// avatar rigs, and cinematic paths, but before BigSpace recenters and
-/// propagates transforms. The camera pose is composed in f64 and split exactly
-/// once in the persistent `WorldGrid`; no camera-relative `GlobalTransform` is
-/// read and no camera receives `FloatingOrigin`. The anchor stays where it is
-/// while the camera is within [`lunco_spatial::RENDER_ORIGIN_REACH_M`] of it.
+/// propagates transforms. The anchor hangs in the grid the camera stands in, so a
+/// body that turns and travels under the camera leaves the anchor and everything
+/// beside it at rest. The camera pose is composed in f64 and split exactly once in
+/// that grid; no camera-relative `GlobalTransform` is read and no camera receives
+/// `FloatingOrigin`. The anchor stays where it is while the camera is within
+/// [`lunco_spatial::RENDER_ORIGIN_REACH_M`] of it. Without a camera the world
+/// shell rests it in the physics frame.
 pub fn update_camera_origin(
     vp: Res<SceneViewport>,
     q_grids: Query<&Grid>,
     q_world_grid: Query<Entity, With<WorldGrid>>,
-    mut q_origin: Query<
+    q_origin: Query<
         (
             Entity,
-            &mut CellCoord,
-            &mut Transform,
+            &ChildOf,
+            &CellCoord,
+            &Transform,
             Option<&RenderOriginController>,
         ),
         With<OriginAnchor>,
@@ -1319,60 +1323,43 @@ pub fn update_camera_origin(
     q_spatial: Query<(Option<&CellCoord>, &Transform), Without<OriginAnchor>>,
     diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
 ) {
-    // `FloatingOrigin` is owned by `OriginAnchor`, which is a valid Grid
-    // archetype. The camera pose is composed in f64 and split exactly once in
-    // the persistent `WorldGrid`; no camera-relative GlobalTransform is read.
     let mut origin_errors = Vec::new();
-    let mut world_grid_iter = q_world_grid.iter();
-    let world_grid = world_grid_iter.next();
-    let world_grid_count = usize::from(world_grid.is_some()) + world_grid_iter.count();
-    if let Ok((anchor, mut origin_cell, mut origin_transform, binding)) = q_origin.single_mut() {
+    let world_grid = q_world_grid.single().ok();
+    if let Ok((anchor, anchor_parent, cell, transform, binding)) = q_origin.single() {
         let mut next_binding = None;
-        if let Some(world_grid) = world_grid.filter(|_| world_grid_count == 1) {
-            if let Some(active) = vp.active_camera {
-                if let Some((camera_position, _camera_rotation)) =
-                    lunco_spatial::coords::pose_in_grid(
-                        active, world_grid, &q_parents, &q_grids, &q_spatial,
-                    )
-                {
-                    if let Ok(world_grid_component) = q_grids.get(world_grid) {
-                        let origin_position = world_grid_component
-                            .grid_position_double(&origin_cell, &origin_transform);
-                        if camera_position.distance(origin_position)
-                            > lunco_spatial::RENDER_ORIGIN_REACH_M
-                        {
-                            let (new_cell, new_translation) =
-                                world_grid_component.translation_to_grid(camera_position);
-                            origin_cell.set_if_neq(new_cell);
-                            origin_transform
-                                .set_if_neq(Transform::from_translation(new_translation));
-                        }
-                        next_binding = Some(RenderOriginController {
-                            camera: active,
-                            world_grid,
-                        });
-                    } else {
-                        origin_cell.set_if_neq(CellCoord::default());
-                        origin_transform.set_if_neq(Transform::IDENTITY);
-                        origin_errors.push(
-                            "[camera-origin] the active WorldGrid has no BigSpace Grid component"
-                                .to_string(),
-                        );
-                    }
-                } else {
-                    origin_cell.set_if_neq(CellCoord::default());
-                    origin_transform.set_if_neq(Transform::IDENTITY);
-                    origin_errors.push(format!(
-                        "[camera-origin] active camera {active:?} has no complete f64 pose in WorldGrid"
+        if let (Some(world_grid), Some(camera)) = (world_grid, vp.active_camera) {
+            let placed = q_parents
+                .get(camera)
+                .ok()
+                .and_then(|parent| {
+                    lunco_spatial::coords::ancestor_grid(parent.parent(), &q_parents, &q_grids)
+                })
+                .and_then(|(grid, grid_component)| {
+                    let (position, _) = lunco_spatial::coords::pose_in_grid(
+                        camera, grid, &q_parents, &q_grids, &q_spatial,
+                    )?;
+                    Some((grid, grid_component, position))
+                });
+            if let Some((grid, grid_component, camera_position)) = placed {
+                let held = anchor_parent.parent() == grid
+                    && camera_position
+                        .distance(grid_component.grid_position_double(cell, transform))
+                        <= lunco_spatial::RENDER_ORIGIN_REACH_M;
+                if !held {
+                    let (cell, translation) = grid_component.translation_to_grid(camera_position);
+                    // One write: a cell never meets the axes of another grid.
+                    commands.entity(anchor).insert((
+                        ChildOf(grid),
+                        cell,
+                        Transform::from_translation(translation),
                     ));
                 }
+                next_binding = Some(RenderOriginController { camera, world_grid });
             } else {
-                origin_cell.set_if_neq(CellCoord::default());
-                origin_transform.set_if_neq(Transform::IDENTITY);
+                origin_errors.push(format!(
+                    "[camera-origin] active camera {camera:?} has no complete f64 pose in a BigSpace grid"
+                ));
             }
-        } else {
-            origin_cell.set_if_neq(CellCoord::default());
-            origin_transform.set_if_neq(Transform::IDENTITY);
         }
         if binding.copied() != next_binding {
             if let Some(binding) = next_binding {
@@ -1381,13 +1368,11 @@ pub fn update_camera_origin(
                 commands.entity(anchor).remove::<RenderOriginController>();
             }
         }
-        if vp.active_camera.is_some() && world_grid_count != 1 {
-            origin_errors.push(
-                format!(
-                    "[camera-origin] the persistent WorldGrid contract requires exactly one entity, found {}",
-                    world_grid_count
-                ),
-            );
+        if vp.active_camera.is_some() && world_grid.is_none() {
+            origin_errors.push(format!(
+                "[camera-origin] the persistent WorldGrid contract requires exactly one entity, found {}",
+                q_world_grid.iter().count()
+            ));
         }
     }
     if let Some(mut diagnostics) = diagnostics {
@@ -3576,6 +3561,62 @@ mod tests {
             app.world().resource::<SceneViewport>().active_camera,
             Some(camera)
         );
+    }
+
+    /// A camera on a site of a body that turns and travels: the origin hangs in
+    /// the site's grid and holds still there while the body moves.
+    #[test]
+    fn origin_hangs_in_the_grid_of_the_selected_camera() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<SceneViewport>()
+            .init_resource::<lunco_core::RuntimeDiagnostics>();
+        let world_grid = lunco_spatial::ensure_world_root(app.world_mut());
+        let grid = || lunco_spatial::WorldGridConfig::default().grid();
+        let body = app
+            .world_mut()
+            .spawn((
+                grid(),
+                CellCoord::new(66_429_911, 1414, -32_178_779),
+                Transform::from_rotation(Quat::from_rotation_y(0.7)),
+                ChildOf(world_grid),
+            ))
+            .id();
+        let site = app
+            .world_mut()
+            .spawn((
+                grid(),
+                CellCoord::new(3, -868, 7),
+                Transform::default(),
+                ChildOf(body),
+            ))
+            .id();
+        let mast = app
+            .world_mut()
+            .spawn((Transform::from_xyz(40.0, 2.0, 9.0), ChildOf(site)))
+            .id();
+        let camera = app
+            .world_mut()
+            .spawn((Transform::from_xyz(0.0, 3.0, 0.0), ChildOf(mast)))
+            .id();
+        app.world_mut()
+            .resource_mut::<SceneViewport>()
+            .active_camera = Some(camera);
+        app.add_systems(Update, update_camera_origin);
+
+        for step in 0..3 {
+            let mut place = app.world_mut().get_mut::<Transform>(body).unwrap();
+            place.translation.x = 30.0 * step as f32;
+            place.rotate_y(1.0e-5);
+            app.update();
+            let mut anchors = app
+                .world_mut()
+                .query_filtered::<(&ChildOf, &CellCoord, &Transform), With<OriginAnchor>>();
+            let (parent, cell, transform) = anchors.single(app.world()).unwrap();
+            assert_eq!(parent.parent(), site);
+            assert_eq!(*cell, CellCoord::default());
+            assert_eq!(transform.translation, Vec3::new(40.0, 5.0, 9.0));
+        }
     }
 
     #[test]

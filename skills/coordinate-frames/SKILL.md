@@ -72,6 +72,8 @@ walk to any parent, or add a frame marker to a precision sub-grid.
 
 - The one `FloatingOrigin` is the child of `OriginAnchor`. Cameras never carry it. The anchor follows once the camera is farther than
   `RENDER_ORIGIN_REACH_M`.
+- The anchor hangs in the grid of the camera, so render axes are the axes of that grid, not of `WorldGrid`. What stands on a site
+  keeps its `GlobalTransform` while the body turns. `RenderInventory` shows under `moved` what does not.
 - `Stationary` is for visual tiles that never move. Remove it before you move an entity. Never use it on a camera, avatar or
   physics tile.
 - Code that needs the final render direction of the Sun or terrain runs after `BigSpaceSystems::PropagateLowPrecision`. Bind tile shadows

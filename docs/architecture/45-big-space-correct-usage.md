@@ -34,8 +34,9 @@ declares source and target semantics; it never handles `CellCoord` directly.
 ```text
 WorldRoot (BigSpace + Grid)
 └── WorldGrid (canonical scene mount)
-    └── OriginAnchor (grid-direct frame at the viewing camera)
-        └── RenderOrigin (the one FloatingOrigin, at the anchor's centre)
+    └── … the grid the viewing camera stands in, often WorldGrid itself
+        └── OriginAnchor (grid-direct frame at the viewing camera)
+            └── RenderOrigin (the one FloatingOrigin, at the anchor's centre)
 ```
 
 Celestial projection adds named nested grids under that shell. A body-fixed
@@ -62,14 +63,25 @@ non-rotating grid.
 There is one `FloatingOrigin` per `BigSpace` root. It sits permanently at the
 centre of the grid-direct `OriginAnchor`. BigSpace renders relative to the cell
 centre of the marked entity and ignores its translation, so a marker directly in
-`WorldGrid` would put the camera up to a cell from the render origin. Near a
+the camera's grid would put the camera up to a cell from the render origin. Near a
 spacecraft that crosses a cell per frame, f32 rounding at such an offset shakes
 the picture. The anchor holds still while the camera is within
-`RENDER_ORIGIN_REACH_M` of it. The viewport reconciler composes the selected
-camera's authoritative f64 pose into `WorldGrid` and updates the anchor's
-`(CellCoord, Transform)` split, so rendering recenters on the view without
-moving the semantic world root, site frame, camera hierarchy, or avatar
-identity.
+`RENDER_ORIGIN_REACH_M` of it. The viewport reconciler hangs the anchor in the
+camera's own grid, composes the selected camera's authoritative f64 pose there and
+updates the anchor's `(CellCoord, Transform)` split, so rendering recenters on the
+view without moving the semantic world root, site frame, camera hierarchy, or
+avatar identity.
+
+The grid of the anchor decides what moves in the picture. A site turns and
+travels with its body through `WorldGrid`. From an origin in `WorldGrid` every
+object on the site would get a new `GlobalTransform` with each celestial step,
+rounded differently each time, and would be culled, extracted and shadowed anew.
+From an origin in the site's grid it keeps its `GlobalTransform`, and only the sky
+moves. Render axes are therefore the axes of the camera's grid: take a direction
+from a `GlobalTransform` or from the local origin of its grid, never from
+`WorldGrid` axes. Without a camera the anchor rests at the centre of the
+`ActivePhysicsFrame`. When its grid is despawned, the shell puts a new anchor into
+`WorldGrid`.
 
 The same camera owner publishes `RenderOriginController` on the anchor, binding
 its camera and `WorldGrid`. Near-ground draw admission uses the spatial owner's

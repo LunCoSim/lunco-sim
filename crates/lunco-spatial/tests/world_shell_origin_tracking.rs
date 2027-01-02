@@ -19,6 +19,7 @@
 use bevy::prelude::*;
 use big_space::plugin::BigSpaceMinimalPlugins;
 use big_space::prelude::{CellCoord, Grid};
+use lunco_spatial::world::RenderOriginController;
 use lunco_spatial::{OriginAnchor, WorldGrid, WorldShellPlugin, ensure_world_root};
 
 #[test]
@@ -41,24 +42,28 @@ fn world_grid_global_transform_tracks_traveling_origin() {
     // origin propagation from the already-covered `translation_to_grid`
     // decomposition.
     const CELLS: i64 = 100_000; // 2e8 m — Earth-ish range
-    app.world_mut().spawn((
-        Transform::default(),
-        GlobalTransform::default(),
-        CellCoord::new(CELLS, 0, 0),
-        ChildOf(world_grid),
-    ));
+    let camera = app
+        .world_mut()
+        .spawn((
+            Transform::default(),
+            GlobalTransform::default(),
+            CellCoord::new(CELLS, 0, 0),
+            ChildOf(world_grid),
+        ))
+        .id();
 
     // The camera does not own FloatingOrigin. The persistent origin anchor
-    // follows its authoritative WorldGrid cell instead.
+    // follows its authoritative cell instead.
     let anchor = {
         let mut q = app
             .world_mut()
             .query_filtered::<Entity, With<OriginAnchor>>();
         q.single(app.world()).unwrap()
     };
-    app.world_mut()
-        .entity_mut(anchor)
-        .insert(CellCoord::new(CELLS, 0, 0));
+    app.world_mut().entity_mut(anchor).insert((
+        CellCoord::new(CELLS, 0, 0),
+        RenderOriginController { camera, world_grid },
+    ));
 
     app.update();
     app.update(); // second frame: past any command-flush / tagging latency
@@ -173,6 +178,10 @@ fn render_origin_sits_on_the_anchor_inside_its_cell() {
         app.world_mut().entity_mut(anchor).insert((
             CellCoord::new(cell, 0, 0),
             Transform::from_xyz(at, 40.0, -310.0),
+            RenderOriginController {
+                camera: craft,
+                world_grid,
+            },
         ));
         app.world_mut().entity_mut(craft).insert((
             CellCoord::new(cell, 0, 0),

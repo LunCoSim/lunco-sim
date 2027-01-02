@@ -1767,16 +1767,21 @@ impl RenderPrecisionQuery<'_, '_> {
             .origins
             .single()
             .map_err(|_| "render precision requires one live origin controller")?;
-        if controller.camera != camera || anchor_parent.parent() != controller.world_grid {
+        if controller.camera != camera {
             return Err(
                 "render precision origin-controller lease does not match the proposed camera",
             );
         }
+        // The origin hangs in the camera's own grid. Both branches are bounded up
+        // to the WorldGrid all the same: that covers every grid between them.
         let camera_grid = self
             .parents
             .get(camera)
             .map_err(|_| "render precision camera has no grid parent")?
             .parent();
+        if anchor_parent.parent() != camera_grid {
+            return Err("render precision origin is not in the grid of the proposed camera");
+        }
         let root = self
             .grids
             .get(controller.world_grid)
@@ -2682,12 +2687,12 @@ mod render_precision_tests {
         };
         let initial = DVec3::new(-380.125, -1910.25, -380.375);
         write_local(app.world_mut(), camera, initial);
-        let (initial_root, rotation) = root_pose(app.world_mut(), camera);
-        let edge = f64::from(app.world().get::<Grid>(root).unwrap().cell_edge_length());
-        // Align a short local movement across an actual WorldGrid origin-cell
-        // boundary while retaining all non-round astronomical ancestor poses.
-        let boundary = (initial_root.x / edge).floor() * edge + edge * 0.5;
-        let start = initial + rotation.inverse() * DVec3::X * (boundary - 0.25 - initial_root.x);
+        let edge = f64::from(app.world().get::<Grid>(site).unwrap().cell_edge_length());
+        // Align a short local movement across an actual cell boundary of the grid
+        // that holds the origin while retaining all non-round astronomical
+        // ancestor poses.
+        let boundary = (initial.x / edge).floor() * edge + edge * 0.5;
+        let start = initial.with_x(boundary - 0.25);
         write_local(app.world_mut(), camera, start);
         write_local(app.world_mut(), mesh, start + DVec3::new(20.25, 1.5, -8.75));
         let root_start = root_pose(app.world_mut(), camera).0;
@@ -2699,10 +2704,11 @@ mod render_precision_tests {
         };
         let (old_cell, old_local) = app
             .world()
-            .get::<Grid>(root)
+            .get::<Grid>(site)
             .unwrap()
-            .translation_to_grid(root_start);
+            .translation_to_grid(start);
         app.world_mut().entity_mut(anchor).insert((
+            ChildOf(site),
             old_cell,
             Transform::from_translation(old_local),
             RenderOriginController {
@@ -2727,7 +2733,7 @@ mod render_precision_tests {
             app.world().get::<CellCoord>(camera).unwrap(),
             app.world().get::<Transform>(camera).unwrap(),
         );
-        let end = old_position + rotation.inverse() * DVec3::X * 0.5;
+        let end = old_position + DVec3::X * 0.5;
         let (end_cell, end_local) = app
             .world()
             .get::<Grid>(site)
@@ -2764,12 +2770,7 @@ mod render_precision_tests {
         app.world_mut()
             .entity_mut(camera)
             .insert((end_cell, Transform::from_translation(end_local)));
-        let root_end = root_pose(app.world_mut(), camera).0;
-        let (new_cell, new_local) = app
-            .world()
-            .get::<Grid>(root)
-            .unwrap()
-            .translation_to_grid(root_end);
+        let (new_cell, new_local) = (end_cell, end_local);
         assert_ne!(
             old_cell, new_cell,
             "the test must exercise a real native origin rebase"

@@ -58,7 +58,7 @@ body-fixed frame; it does not introduce a second semantic identity.
 3. The camera is attached to the destination grid with the atomic BigSpace
    mount operation.
 4. The persistent `OriginAnchor` remains the sole `FloatingOrigin` owner. The
-   selected camera's f64 pose updates the anchor cell in `WorldGrid`; no parent
+   selected camera's f64 pose updates the anchor in the camera's own grid; no parent
    grid is re-posed and no next-frame correction is scheduled.
 
 Scene replacement clears the scene-scoped `OrbitalViewPin` before the outgoing
