@@ -105,7 +105,9 @@ impl SkelPlayback {
 
 /// Choose the animation of a figure and how it plays, without an edit of the
 /// scene. What is left out stays as it is, so `{target, rate: 0}` holds the pose
-/// and `{target, rate: 0, at_secs: 1.5}` shows one moment.
+/// and `{target, rate: 0, at_secs: 1.5}` shows one moment. With `start_secs` the
+/// pose depends on the simulation time alone and not on when the command arrives,
+/// so movements that follow one another join, and every computer shows the same.
 #[Command(simulation)]
 pub struct PlaySkelAnimation {
     /// The `SkelRoot`.
@@ -119,6 +121,9 @@ pub struct PlaySkelAnimation {
     pub rate: Option<f64>,
     /// Go to this many seconds after the first key.
     pub at_secs: Option<f64>,
+    /// Simulation time, in seconds, at which the change starts. It may be past or
+    /// still to come: until then the figure goes on as before. Left out, it is now.
+    pub start_secs: Option<f64>,
     /// Seconds of the change from the pose before. Without it the change is instant.
     pub blend_secs: Option<f64>,
 }
@@ -144,6 +149,7 @@ pub(crate) fn on_play_skel_animation(
         for (name, value) in [
             ("rate", request.rate),
             ("at_secs", request.at_secs),
+            ("start_secs", request.start_secs),
             ("blend_secs", request.blend_secs),
         ] {
             if value.is_some_and(|value| !value.is_finite()) {
@@ -169,27 +175,28 @@ pub(crate) fn on_play_skel_animation(
             Some(playing) => Some(playing.clip.clone()),
             None => live.authored.clone(),
         };
+        let since = request.start_secs.unwrap_or(now);
         let clip = match (&request.animation, &before) {
             (Some(animation), _) => SkelClip {
                 animation: Some(animation.clone()),
-                since: now,
+                since,
                 head: request.at_secs.unwrap_or(0.0),
                 rate: request.rate.unwrap_or(1.0),
                 looping: request.looping.unwrap_or(false),
             },
             (None, Some(before)) => SkelClip {
                 animation: before.animation.clone(),
-                since: now,
-                head: request.at_secs.unwrap_or_else(|| before.head_at(now)),
+                since,
+                head: request.at_secs.unwrap_or_else(|| before.head_at(since)),
                 rate: request.rate.unwrap_or(before.rate),
                 looping: request.looping.unwrap_or(before.looping),
             },
             // The bound animation follows the time of the scene until now.
             (None, None) => SkelClip {
                 animation: None,
-                since: now,
+                since,
                 head: request.at_secs.unwrap_or_else(|| {
-                    now - live.rig.first_key().unwrap_or(0.0) / live.time_codes_per_second
+                    since - live.rig.first_key().unwrap_or(0.0) / live.time_codes_per_second
                 }),
                 rate: request.rate.unwrap_or(1.0),
                 looping: request.looping.unwrap_or(false),

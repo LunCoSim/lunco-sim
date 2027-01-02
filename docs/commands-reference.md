@@ -5518,7 +5518,9 @@ actually call, with the fields the deserializer actually accepts. See the
 
  Choose the animation of a figure and how it plays, without an edit of the
  scene. What is left out stays as it is, so `{target, rate: 0}` holds the pose
- and `{target, rate: 0, at_secs: 1.5}` shows one moment.
+ and `{target, rate: 0, at_secs: 1.5}` shows one moment. With `start_secs` the
+ pose depends on the simulation time alone and not on when the command arrives,
+ so movements that follow one another join, and every computer shows the same.
 
 - *defined in:* `crates/lunco-usd-bevy-skel/src/play.rs`
 
@@ -5529,6 +5531,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `looping` | `Option < bool >` |  Start again after the last key. A new animation does not, unless asked. |
 | `rate` | `Option < f64 >` |  Seconds of animation in one second of simulation; 0 holds the pose. |
 | `at_secs` | `Option < f64 >` |  Go to this many seconds after the first key. |
+| `start_secs` | `Option < f64 >` |  Simulation time, in seconds, at which the change starts. It may be past or  still to come: until then the figure goes on as before. Left out, it is now. |
 | `blend_secs` | `Option < f64 >` |  Seconds of the change from the pose before. Without it the change is instant. |
 
 ### `lunco-usd-core` <a id="lunco-usd-core"></a>
