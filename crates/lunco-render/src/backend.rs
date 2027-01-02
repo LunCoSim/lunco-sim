@@ -132,6 +132,10 @@ pub struct OfflineImageSampling {
     pub error: Option<String>,
     /// A take keeps its renderer and sample target until it ends.
     pub capture_settings: Option<RendererSettings>,
+    /// People watch the running take while it is made. Its pictures follow the clock
+    /// of the computer, so nothing may hold one back or make it dearer to have the
+    /// same picture on every computer.
+    pub broadcast: bool,
 }
 
 impl lunco_core::SceneResource for OfflineImageSampling {
@@ -145,6 +149,7 @@ impl lunco_core::SceneResource for OfflineImageSampling {
         self.undrawn_frames = 0;
         self.error = None;
         self.capture_settings = None;
+        self.broadcast = false;
     }
 }
 
@@ -200,6 +205,7 @@ impl OfflineImageSampling {
     pub fn end_capture(&mut self) {
         self.clear();
         self.capture_settings = None;
+        self.broadcast = false;
     }
 
     /// Accept only the current ticket's actual render progress.
