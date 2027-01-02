@@ -167,11 +167,6 @@ fn resolve_cert_paths(
     }
 }
 
-/// Seconds without any packet after which a connection is given up. The
-/// WebTransport endpoint of lightyear gives up after 5 s; a user whose line is
-/// gone for a moment would have to start again.
-const PATIENCE_SECS: u64 = 30;
-
 /// The address that clients connect to. Takes the place of lightyear's
 /// `WebTransportEndpoint`, whose plugin still accepts the sessions.
 #[derive(Component)]
@@ -192,10 +187,7 @@ fn open_endpoint(
     commands.queue(move |world: &mut World| {
         let config = aeronet_webtransport::server::ServerConfig::builder()
             .with_bind_address(address)
-            .with_identity(certificate)
-            .keep_alive_interval(Some(core::time::Duration::from_secs(1)))
-            .max_idle_timeout(Some(core::time::Duration::from_secs(PATIENCE_SECS)))
-            .expect("a valid time")
+            .with_custom_transport(certificate, crate::quic::transport())
             .build();
         let server = world.spawn((
             lightyear_aeronet::AeronetLinkOf(entity),

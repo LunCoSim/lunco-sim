@@ -36,6 +36,8 @@ mod diagnostics;
 #[cfg(feature = "networking")]
 mod protocol;
 #[cfg(all(feature = "networking", not(target_family = "wasm")))]
+mod quic;
+#[cfg(all(feature = "networking", not(target_family = "wasm")))]
 mod server;
 #[cfg(feature = "networking")]
 mod shared;

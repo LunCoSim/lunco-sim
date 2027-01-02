@@ -124,7 +124,8 @@ lightyear = { workspace = true, optional = true, features = [
 # route through lunco-storage (shared dep, see above); rustls-pemfile turns the
 # PEM into DER for wtransport's sync `Identity::new`.
 # Match the transport type used by Lightyear 0.31 and Aeronet 0.22.
-wtransport = { version = "0.7.2", optional = true }
+# `quinn` opens the transport settings (`quic.rs`).
+wtransport = { version = "0.7.2", features = ["quinn"], optional = true }
 rustls-pemfile = { version = "2", optional = true }
 # Single-instance IPC for `luncosim://` deep-links: forward a clicked link to the
 # already-running app over a local socket (Unix domain socket / Windows named
@@ -163,6 +164,8 @@ ignored = ["getrandom_v02", "getrandom_v04"]
 # The tests of the channels run without the rest of lightyear, which does not pass this plugin on.
 lightyear_messages = { version = "0.31.0", default-features = false }
 tempfile = { workspace = true }
+# `quic.rs` measures a line with both ends of a connection.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 
 [lints]
 workspace = true

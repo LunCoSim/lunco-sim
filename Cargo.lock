@@ -9979,6 +9979,7 @@ dependencies = [
  "rustls-pemfile",
  "serde",
  "tempfile",
+ "tokio",
  "url",
  "wtransport",
 ]

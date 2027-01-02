@@ -107,7 +107,6 @@ fn native_client_config(
     cert_digest: Option<[u8; 32]>,
 ) -> ClientConfig {
     use aeronet_webtransport::wtransport::tls::Sha256Digest;
-    use core::time::Duration;
 
     let url = endpoint.url();
 
@@ -137,17 +136,11 @@ fn native_client_config(
         config.with_native_certs()
     };
 
+    let mut config = config.build();
     config
-        .keep_alive_interval(Some(Duration::from_secs(1)))
-        // 30s (was 5s): a client's frame loop legitimately stalls past a few
-        // seconds during heavy startup (USD scene load + Modelica cosim compile)
-        // or under host load, which stops keepalives and got the connection
-        // dropped almost immediately. 30s tolerates those hitches while still
-        // reaping a truly-dead peer. Must stay ≥ the server netcode client
-        // timeout (see `NetcodeConfig` in server.rs) so neither layer races ahead.
-        .max_idle_timeout(Some(Duration::from_secs(30)))
-        .expect("valid idle timeout")
-        .build()
+        .quic_config_mut()
+        .transport_config(std::sync::Arc::new(crate::quic::transport()));
+    config
 }
 
 /// `None` leaves DNS resolution on the transport's documented dual-stack default.
