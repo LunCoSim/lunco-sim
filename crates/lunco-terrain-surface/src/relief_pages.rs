@@ -732,7 +732,7 @@ fn bind_page(
     }
 }
 
-pub(crate) fn bind_pages(
+fn bind_pages(
     mut pages: ResMut<TerrainReliefPages>,
     mut tiles: ParamSet<(
         Query<TileLook, Without<TerrainDiagnosticTile>>,
