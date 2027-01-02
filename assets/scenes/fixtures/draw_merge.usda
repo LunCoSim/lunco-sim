@@ -1,0 +1,32 @@
+#usda 1.0
+(
+    defaultPrim = "Parts"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "Parts" (
+    doc = "Lint fixture: the choice whether the parts below a prim are drawn together."
+)
+{
+    def Cube "Good" (
+        doc = "Control: a known value with its schema."
+        prepend apiSchemas = ["LunCoDrawAPI"]
+    )
+    {
+        uniform token lunco:draw:merge = "never"
+    }
+    def Cube "Unknown" (
+        doc = "Fault: no such value."
+        prepend apiSchemas = ["LunCoDrawAPI"]
+    )
+    {
+        uniform token lunco:draw:merge = "sometimes"
+    }
+    def Cube "Bare" (
+        doc = "Fault: the schema is not applied."
+    )
+    {
+        custom token lunco:draw:merge = "together"
+    }
+}

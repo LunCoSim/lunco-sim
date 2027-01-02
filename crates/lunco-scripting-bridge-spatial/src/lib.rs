@@ -215,7 +215,12 @@ pub fn viewport_position(gid: u64) -> Option<Vec2> {
 
 fn read_viewport_position(
     In(entity): In<Entity>,
-    q_transforms: Query<(&GlobalTransform, &ViewVisibility)>,
+    q_transforms: Query<(
+        &GlobalTransform,
+        Option<&ViewVisibility>,
+        Option<&lunco_render::MergedInto>,
+    )>,
+    q_drawn: Query<&ViewVisibility>,
     q_cameras: Query<
         (&Camera, &GlobalTransform),
         (With<Camera3d>, With<lunco_render::SceneCamera>),
@@ -227,7 +232,8 @@ fn read_viewport_position(
     if !camera.is_active {
         return None;
     }
-    let (transform, view_visibility) = q_transforms.get(entity).ok()?;
+    let (transform, view_visibility, piece) = q_transforms.get(entity).ok()?;
+    let view_visibility = view_visibility.or_else(|| q_drawn.get(piece?.0).ok())?;
     if !view_visibility.get() {
         return None;
     }

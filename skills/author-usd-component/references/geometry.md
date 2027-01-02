@@ -87,6 +87,13 @@ with `prototypes`, `protoIndices`, `positions`, and optional
 arrays, animated prototypes and prototype subtrees are refused visibly.
 `instanceable = true`, `Points` and `GeomSubset` are not supported.
 
+## Parts drawn together
+
+Author the parts as separate prims; the renderer draws still, opaque, untextured
+parts of one body [as one piece](../../../docs/architecture/50-usd-driven-visuals.md#parts-drawn-together--luncodrawmerge).
+Do not join meshes by hand for speed. `LunCoDrawAPI` with `lunco:draw:merge` is
+for the exception.
+
 ## Revolved profiles
 
 `RevolveProfileMesh.axis` is a nonzero local direction; profile heights follow

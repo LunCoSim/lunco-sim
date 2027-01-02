@@ -69,6 +69,7 @@ UsdOp ──► UsdDocumentRegistry::apply        journals and inverts
         UsdProjectionPlugin                 structure and look, every host
         UsdVisualPlugin                     meshes, presentation hosts only
         UsdAnimationPlugin                  timeSamples
+        UsdSkelPlugin                       skeletons, blend shapes
 ```
 
 - On first load a worker composes the layers into an immutable

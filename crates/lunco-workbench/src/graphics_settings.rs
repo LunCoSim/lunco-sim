@@ -668,7 +668,7 @@ fn rejection(settings: &Quality, ctx: &PanelCtx) -> Option<String> {
 }
 
 fn viewer_rows(rows: &mut Rows, ctx: &PanelCtx) {
-    use lunco_render::{CommunicationLineSettings, CommunicationLines};
+    use lunco_render::{CommunicationLineSettings, CommunicationLines, PartMergeSettings};
     use lunco_settings::TerrainSettings;
     if rows.section("viewer", "Scene view", true) {
         if let Some(settings) = ctx.resource::<CommunicationLineSettings>() {
@@ -683,6 +683,15 @@ fn viewer_rows(rows: &mut Rows, ctx: &PanelCtx) {
                         (CommunicationLines::Hidden, "Hide".to_owned()),
                     ],
                     change(|settings: &mut CommunicationLineSettings, lines| settings.lines = lines),
+                );
+        }
+        if let Some(settings) = ctx.resource::<PartMergeSettings>() {
+            rows.hint("Parts that do not move against each other are drawn as one piece, which is much faster. Selecting and editing single parts works as before. The setting affects only this viewer.")
+                .flag(
+                    "merge_parts",
+                    "Draw still parts together",
+                    settings.enabled,
+                    change(|settings: &mut PartMergeSettings, enabled| settings.enabled = enabled),
                 );
         }
         let Some(terrain) = ctx.resource::<TerrainSettings>() else {

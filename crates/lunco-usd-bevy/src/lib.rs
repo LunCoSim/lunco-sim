@@ -813,6 +813,7 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
             }
         };
         project_usd_prim_kind(reader, &sdf_path, entity, commands);
+        project_part_merge(reader, &sdf_path, entity, commands);
         project_spawnable_selectable(reader, &sdf_path, entity, commands);
 
         // M1 identity (Ph1). Three projection scopes:
@@ -912,6 +913,15 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
 
         // Get prim type (Cube, Cylinder, Sphere, etc.)
         let prim_type = reader.type_name(&sdf_path);
+        if prim_type.as_deref() == Some("SkelRoot") {
+            commands
+                .entity(entity)
+                .try_insert(lunco_usd_bevy_scene::UsdSkelRoot);
+        } else {
+            commands
+                .entity(entity)
+                .try_remove::<lunco_usd_bevy_scene::UsdSkelRoot>();
+        }
 
         // `UsdGeomPointInstancer` is an aggregate, not a Gprim. Its required
         // arrays and prototype relationship are decoded by the shared USD
@@ -2040,6 +2050,48 @@ fn project_usd_prim_kind<R: UsdRead>(
         commands
             .entity(entity)
             .try_insert(lunco_core::UsdPrimKind(kind));
+    }
+}
+
+/// Project the author's choice whether the parts below a prim are drawn
+/// together. The linter reports another value; here it is an error of the scene
+/// and the default applies.
+fn project_part_merge(
+    reader: &impl UsdRead,
+    path: &SdfPath,
+    entity: Entity,
+    commands: &mut Commands,
+) {
+    use lunco_render::PartMerge;
+    let choice = match reader.attr_value(path, PartMerge::PROPERTY) {
+        None => None,
+        Some(openusd::sdf::Value::Token(token)) => {
+            let choice = PartMerge::from_token(token.as_str());
+            if choice.is_none() {
+                let message = format!(
+                    "{path}: `{}` must be auto, never or together, not `{}`",
+                    PartMerge::PROPERTY,
+                    token.as_str()
+                );
+                warn!("[usd-bevy] {message}");
+                lunco_core::trigger_runtime_error(commands, "usd-part-merge-invalid", message);
+            }
+            choice
+        }
+        Some(_) => {
+            let message = format!("{path}: `{}` must be a token", PartMerge::PROPERTY);
+            warn!("[usd-bevy] {message}");
+            lunco_core::trigger_runtime_error(commands, "usd-part-merge-invalid", message);
+            None
+        }
+    };
+    match choice {
+        Some(choice) => {
+            commands.entity(entity).try_insert(choice);
+        }
+        None => {
+            commands.entity(entity).try_remove::<PartMerge>();
+        }
     }
 }
 

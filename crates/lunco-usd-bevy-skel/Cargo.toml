@@ -1,0 +1,27 @@
+[package]
+name = "lunco-usd-bevy-skel"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "Render-free UsdSkel projection into Bevy joints, skinned meshes and morph targets"
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_asset", "bevy_camera", "bevy_mesh"] }
+bevy_mesh = { workspace = true, features = ["morph"] }
+lunco-command-contracts = { path = "../lunco-command-contracts" }
+lunco-core = { path = "../lunco-core" }
+lunco-render = { path = "../lunco-render" }
+lunco-spatial = { path = "../lunco-spatial" }
+lunco-time = { path = "../lunco-time" }
+lunco-usd-bevy-mesh = { path = "../lunco-usd-bevy-mesh" }
+lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
+lunco-usd-bevy-stage = { path = "../lunco-usd-bevy-stage" }
+openusd = { workspace = true }
+openusd-schemas = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
+
+[dev-dependencies]
+lunco-usd-compose = { path = "../lunco-usd-compose" }
+
+[lints]
+workspace = true

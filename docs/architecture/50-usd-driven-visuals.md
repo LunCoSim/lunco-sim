@@ -1083,6 +1083,26 @@ casting, and `material:binding` is not the place to say so.
 > `PhysxRigidBodyAPI` and `PhysxPhysicsGearJoint`; rover motion remains an authored
 > program over generic joints and ports rather than a vendor vehicle mode.
 
+## Parts drawn together — `lunco:draw:merge`
+
+The renderer [draws parts together](render-decoupling.md#parts-that-are-drawn-together)
+when they do not move against each other. That needs no authoring. `LunCoDrawAPI`
+overrides it for a prim and everything below it; the nearest choice applies:
+
+| `lunco:draw:merge` | Effect |
+|---|---|
+| `auto` (default) | the parts join after they have been still for a while |
+| `together` | the parts join without waiting |
+| `never` | every part is drawn by itself |
+
+The choice changes the speed of drawing, never the picture or the simulation. It
+cannot join parts of different bodies or parts with see-through, textured or
+shader-driven looks. The linter reports another value (`draw-merge-unknown`) and a
+value without the schema (`draw-merge-without-schema`). Test: `draw_merge_lint`.
+Recent Events warns (`draw-merge-together-refused`) when parts below a prim with
+`together` stay separate, with their number and the reasons. A part that arrives late
+or fits again after a change joins a piece that is there, if it has room.
+
 ## Unlit is a USD-authored geometry intent
 
 A beam, a plume, a trajectory line is a **symbol**, not a surface: asking how the sun

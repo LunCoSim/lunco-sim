@@ -178,8 +178,8 @@ The file parsed and composed; it would load and then behave wrongly. Fix the aut
   `wheel-visual-contract`, `joint-drive-invalid-parameters`, `joint-drive-negative-stiffness`,
   `joint-drive-negative-damping`, `joint-armature-invalid`, `invalid-gear-drive`, `invalid-network-synthesizer`,
   `light-stands-for-missing`, `light-stands-for-not-a-volume`, `light-stands-for-ambiguous`,
-  `volume-light-not-a-volume`, `shader-stage-refused`, `air-not-on-root`, `air-without-body`, `air-body-twice`;
-- **warning**: `air-on-airless-body`, `air-with-flat-light`, `volume-light-input-unread`,
+  `volume-light-not-a-volume`, `draw-merge-unknown`, `shader-stage-refused`, `air-not-on-root`, `air-without-body`, `air-body-twice`;
+- **warning**: `air-on-airless-body`, `air-with-flat-light`, `volume-light-input-unread`, `draw-merge-without-schema`,
   `dynamic-body-no-collider`, `mass-outside-any-body`, `inertia-principal-axes-unpaired`, `shape-under-shape`,
   `kind-outside-model-hierarchy`, `lunco-property-undeclared`, `axle-inertia-too-small`.
 

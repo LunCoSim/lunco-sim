@@ -3022,7 +3022,8 @@ fn authored_runtime_surfaces(
         };
         let (reader, generation) = canonical.reader_for(stage, stage_asset);
         let reader: &dyn UsdReadObject = &reader;
-        let surface_id = index.fact(entity, stage, generation, &prim_path.path, || {
+        let plan = &stage_asset.projection_plan;
+        let surface_id = index.fact(entity, stage, generation, plan, &prim_path.path, || {
             SdfPath::new(&prim_path.path).ok().and_then(|path| {
                 reader
                     .text(&path, "lunco:ui:surfaceId")

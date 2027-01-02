@@ -101,8 +101,8 @@ browser shows a worker's console.
 
 ## Size and start time
 
-`[profile.web-release]` uses `opt-level = "s"`. Level 3 drew no more frames per second
-and adds 2.5 to 3.5 MB per module. A `wasm-opt -O2` pass makes the file smaller on disk
+`[profile.web-release]` takes `opt-level = 3` from `[profile.release]`, with the same
+list of packages that are compiled for size. A `wasm-opt -O2` pass makes the file smaller on disk
 but larger when compressed. `index.html` streams the download into the compiler.
 
 | `luncosim_bg.wasm`, December 2026 | Size |

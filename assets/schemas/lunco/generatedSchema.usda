@@ -561,6 +561,13 @@ class "LunCoCameraPathAPI"
     rel lunco:path:aim:targets
 }
 
+class "LunCoSkelPlaybackAPI"
+{
+    bool lunco:skel:loop = true
+    double lunco:skel:rate = 1.0
+    double lunco:skel:offset = 0.0
+}
+
 class "LunCoCameraTrackAPI"
 {
     token lunco:activeCamera = ""
@@ -585,6 +592,13 @@ class "LunCoSurfaceAPI"
         allowedTokens = ["behind", "normal", "front"]
     )
     double lunco:surface:volumeResolution = 1.0
+}
+
+class "LunCoDrawAPI"
+{
+    uniform token lunco:draw:merge = "auto" (
+        allowedTokens = ["auto", "never", "together"]
+    )
 }
 
 class "LunCoDomainSynthesisAPI"

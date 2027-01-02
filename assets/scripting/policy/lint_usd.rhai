@@ -140,6 +140,8 @@
 //       is bound to a material with a shader on `outputs:volume`.
 //
 //   facts.volume_lights[] #{ path, volume, authored_inputs[] }
+//   facts.draw_choices[] #{ path, merge, schema }
+//       prims that author `lunco:draw:merge`.
 //       every prim with `VolumeLightAPI`. `volume` as above, of the prim itself.
 //       `authored_inputs` holds the names of its own `inputs:` that are authored.
 //
@@ -536,6 +538,7 @@ fn lint_usd(facts) {
     for f in facts.sight_line_contract() { out.push(f); }
     for f in facts.stand_in_light_contract() { out.push(f); }
     for f in facts.volume_light_contract() { out.push(f); }
+    for f in facts.draw_choice_contract() { out.push(f); }
     for f in facts.atmosphere_contract() { out.push(f); }
     for f in facts.direction_consumer_contract() { out.push(f); }
     for f in facts.connection_contract() { out.push(f); }
@@ -1252,6 +1255,21 @@ fn volume_light_contract() {
             if !(name in VOLUME_LIGHT_INPUTS) { continue; }
             out.push(finding("volume-light-input-unread", "warn", light.path,
                 "a volume light authors `" + name + "`, which no renderer reads: the emission of its material is the light. Set the emission there."));
+        }
+    }
+    out
+}
+
+fn draw_choice_contract() {
+    let out = [];
+    for choice in this.draw_choices {
+        if !(choice.merge in ["auto", "never", "together"]) {
+            out.push(finding("draw-merge-unknown", "error", choice.path,
+                "`lunco:draw:merge` must be the token auto, never or together, not `" + choice.merge + "`."));
+        }
+        if !choice.schema {
+            out.push(finding("draw-merge-without-schema", "warn", choice.path,
+                "`lunco:draw:merge` is authored without its schema: prepend apiSchemas = [LunCoDrawAPI]."));
         }
     }
     out

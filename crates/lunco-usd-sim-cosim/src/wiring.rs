@@ -1,6 +1,5 @@
 use super::*;
 use lunco_usd_bevy_scene::{UsdPreviewOnly, UsdSceneAwaitingStage};
-use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct WiringFactsKey {
@@ -10,11 +9,13 @@ struct WiringFactsKey {
 }
 
 #[derive(Resource, Default)]
-pub(super) struct WiringFactsCache(std::collections::HashMap<WiringFactsKey, StageWiringFacts>);
+pub(super) struct WiringFactsCache(
+    bevy::platform::collections::HashMap<WiringFactsKey, StageWiringFacts>,
+);
 
 #[derive(Default)]
 struct StageWiringFacts {
-    prims: std::collections::HashMap<String, PrimWiringFacts>,
+    prims: bevy::platform::collections::HashMap<String, PrimWiringFacts>,
 }
 
 struct PrimWiringFacts {
@@ -660,7 +661,7 @@ pub(super) fn rewire_usd_connections(
             &wiring.instance_roots,
         )
     };
-    let mut active_cache_keys = HashSet::new();
+    let mut active_cache_keys = bevy::platform::collections::HashSet::new();
 
     // Editor previews can project the same stage-relative paths as the mounted
     // scene, but they do not own runtime connections or simulation endpoints.
@@ -688,8 +689,10 @@ pub(super) fn rewire_usd_connections(
     //
     // The instance key still keeps two runtime spawns of one stage distinct;
     // the stage key keeps independently composed stages distinct.
-    let mut by_path: HashMap<(bevy::asset::AssetId<UsdStageAsset>, Option<u64>, &str), Entity> =
-        HashMap::new();
+    let mut by_path: bevy::platform::collections::HashMap<
+        (bevy::asset::AssetId<UsdStageAsset>, Option<u64>, &str),
+        Entity,
+    > = bevy::platform::collections::HashMap::with_capacity(live_endpoints.len());
     // A generated network is one Modelica participant, while its composed
     // member paths remain valid USD addresses for presentation and external
     // scalar consumers. This table translates those member output addresses to
@@ -778,9 +781,6 @@ pub(super) fn rewire_usd_connections(
             let sink_instance = instance_of(entity);
             let (reader, generation) = canonical.reader_for(id, stage_asset);
             let view: &dyn UsdReadObject = &reader;
-            let Ok(sink_sdf) = SdfPath::new(&prim_path.path) else {
-                continue;
-            };
             let cache_key = WiringFactsKey {
                 stage: id,
                 generation,
@@ -789,6 +789,9 @@ pub(super) fn rewire_usd_connections(
             active_cache_keys.insert(cache_key);
             let stage_facts = facts_cache.0.entry(cache_key).or_default();
             if !stage_facts.prims.contains_key(&prim_path.path) {
+                let Ok(sink_sdf) = SdfPath::new(&prim_path.path) else {
+                    continue;
+                };
                 let _span = bevy::log::info_span!(
                     "usd_cosim_wiring_read_prim_facts",
                     path = %prim_path.path
@@ -799,17 +802,18 @@ pub(super) fn rewire_usd_connections(
                     read_prim_wiring_facts(view, &sink_sdf),
                 );
             }
-            let is_modelica_member = {
-                let _span = bevy::log::info_span!("usd_cosim_wiring_modelica_membership").entered();
-                network_members
-                    .get_or_insert_with(id, generation, || {
-                        lunco_usd_bevy_core::program::modelica_network_member_paths(view)
-                    })
-                    .contains(&prim_path.path)
-            };
             let Some(prim_facts) = stage_facts.prims.get(&prim_path.path) else {
                 continue;
             };
+            // Most endpoints declare no port in USD and have nothing to wire.
+            if prim_facts.attributes.is_empty() && generated.is_none() {
+                continue;
+            }
+            let is_modelica_member = network_members
+                .get_or_insert_with(id, generation, || {
+                    lunco_usd_bevy_core::program::modelica_network_member_paths(view)
+                })
+                .contains(&prim_path.path);
             // `LunCoEvent.inputs:trigger` is a standard USD connection, but its
             // consumer is the event projector below rather than the scalar
             // SimConnection fabric.

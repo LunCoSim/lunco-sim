@@ -13,6 +13,7 @@
 | set the mission date | `SetMissionEpoch` |
 | move only the sky | `SetCelestialClock` |
 | scrub an animation | `ControlAnimation` |
+| hold, scrub, loop or change a figure | `PlaySkelAnimation` ([21](21-domain-usd.md#skeletons)) |
 
 Invalid requests are refused before anything changes.
 

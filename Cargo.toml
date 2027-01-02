@@ -90,6 +90,7 @@ members = [
     "crates/lunco-usd-bevy-mesh",
     "crates/lunco-usd-queries",
     "crates/lunco-usd-bevy-animation",
+    "crates/lunco-usd-bevy-skel",
     "crates/lunco-usd-bevy-runtime",
     "crates/lunco-usd-bevy-light",
     "crates/lunco-usd-bevy-camera",
@@ -356,7 +357,7 @@ tiff = "0.11"
 # Native Rust USD composition and generated standard-schema views.
 # Exact versions keep the pre-1.0 core and schema APIs aligned.
 openusd = "=0.8.0"
-openusd-schemas = { version = "=0.8.0", features = ["physics", "geom", "shade", "lux"] }
+openusd-schemas = { version = "=0.8.0", features = ["physics", "geom", "shade", "lux", "skel"] }
 truck-geometry = "0.5.0"
 # The version and the feature set SHARED by both wire targets. `lunco-networking`
 # builds lightyear twice — a native client+server block and a wasm client-only one
@@ -429,7 +430,7 @@ anyhow = "1.0"
 # that compiles, and the code it writes must fit the engine of every target.
 # Its functions call the C library of the computer. `lunco-hooks-rhai` registers
 # ones with the same bits on every computer in their place.
-rhai = { version = "1.25.1", features = ["sync", "serde", "metadata"] }
+rhai = { version = "1.28.1", features = ["sync", "serde", "metadata"] }
 toml = "1.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 indexmap = { version = "2.14", features = ["serde"] }
@@ -697,10 +698,9 @@ opt-level = 3
 debug-assertions = true
 overflow-checks = true
 
-# ── Release profile (native, speed-first) ────────────────────────────
-# Default `cargo build --release` targets native binaries. Wants runtime
-# speed, not binary size. The wasm tuning lives in `[profile.web-release]`
-# below; the wasm build scripts use that.
+# ── Release profile (every platform, speed-first) ────────────────────
+# `cargo build --release` builds native binaries with it, and the page's
+# `[profile.web-release]` below inherits it.
 #
 # - codegen-units = 1: each crate holds one copy of a generic function.
 [profile.release]
@@ -820,9 +820,6 @@ opt-level = "s"
 [profile.release.package.lunco-luncosim-edit-ui]
 opt-level = "s"
 
-[profile.release.package.lunco-luncosim-ui]
-opt-level = "s"
-
 [profile.release.package.lunco-modelica-api]
 opt-level = "s"
 
@@ -922,9 +919,6 @@ opt-level = "s"
 [profile.release.package.lunco-twin-journal]
 opt-level = "s"
 
-[profile.release.package.lunco-ui]
-opt-level = "s"
-
 [profile.release.package.lunco-updater]
 opt-level = "s"
 
@@ -953,9 +947,6 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.lunco-usd-viewport-ui]
-opt-level = "s"
-
-[profile.release.package.lunco-workbench]
 opt-level = "s"
 
 [profile.release.package.lunco-workbench-browser]
@@ -1054,19 +1045,15 @@ opt-level = "s"
 [profile.release.package.zvariant]
 opt-level = "s"
 
-# Wasm web build: optimise for download/compile-in-browser size. Used by
-# `scripts/build_web.sh` and `scripts/build_rover.sh` via `--profile
-# web-release`. Output lands in `target/wasm32-unknown-unknown/web-release/`.
+# Wasm web build. Used by `scripts/build_web.sh build <bin> --release`. Output lands
+# in `target/wasm32-unknown-unknown/web-release/`.
 #
-# - opt-level = "s": small code that still inlines. A browser refuses a module
-#   of more than a million functions, and "z" leaves the simulator above that.
-# - codegen-units = 1 (from `release`): each crate holds one copy of a generic
-#   function.
-# - lto = "thin" (from `release`): removes dead code across crates. The page
-#   holds the whole application, and one "fat" link of it needs more than 15 GB.
+# The speed, the small packages, the one copy of each generic function and the
+# "thin" link come from `release`, so a page and a desktop run equally optimised
+# code. The page holds the whole application, and one "fat" link of it needs more
+# than 15 GB.
 [profile.web-release]
 inherits = "release"
-opt-level = "s"
 strip = true
 # `panic = "abort"` drops the unwinding tables and panic-formatting
 # machinery from the wasm. Typical gain: ~5–10 % on a release build.
@@ -1111,26 +1098,26 @@ strip = "none"
 # - reflect_derive: one compiled copy of the methods of a reflected type
 # - render, tasks, winit: a browser page with threads, and one whose tab is hidden
 # - camera, core_pipeline, render: a smaller scene picture enlarged into the window, and shared main textures written once
-bevy_a11y = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_asset = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_world_serialization = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_core_pipeline = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_ecs = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_reflect_derive = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_tasks = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_ui_widgets = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
-bevy_winit = { git = "https://github.com/LunCoSim/bevy", rev = "17ad369ddf625509cb5131e659ecc42522e8d560" }
+bevy_a11y = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_asset = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_world_serialization = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_camera = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_core_pipeline = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_ecs = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_reflect_derive = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_tasks = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_ui = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_ui_render = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_ui_widgets = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
+bevy_winit = { git = "https://github.com/LunCoSim/bevy", rev = "3289622326a1811e0ef8238f0c32c4e14df2a691" }
 # egui 0.37, whose handles of dropped files may cross threads in a browser.
 bevy_egui = { git = "https://github.com/LunCoSim/bevy_egui", rev = "6e4db5e74b54a3622a1470e2bc36616679839e1e" }
 # `TaffyTree` resolves `calc()` lengths through a caller-supplied function.

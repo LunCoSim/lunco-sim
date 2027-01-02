@@ -8,6 +8,8 @@ description = "The bevy_pbr binding layer for LunCoSim. Domain crates state appe
 [dependencies]
 lunco-settings = { path = "../lunco-settings" }
 lunco-assets-core = { path = "../lunco-assets-core" }
+# The checksummed blob store of the shared cache folder.
+lunco-precompute = { path = "../lunco-precompute" }
 # THE ONLY `bevy_pbr` IN THE WORKSPACE'S DOMAIN GRAPH. If you find yourself adding
 # it to another crate's feature list, that crate is binding a material it should be
 # *declaring* instead — see docs/architecture/render-decoupling.md.
@@ -33,6 +35,9 @@ lunco-assets-core = { path = "../lunco-assets-core" }
 # fills) — see `lunco-usd-bevy-light::light`.
 bevy = { workspace = true, features = ["bevy_pbr", "bevy_gltf", "bevy_ui_render", "bevy_mesh", "bevy_light", "bevy_image", "bevy_post_process", "bevy_anti_alias", "bevy_solari", "tonemapping_luts", "bevy_text", "bevy_sprite_render", "default_font", "bevy_gizmos", "bevy_gizmos_render", "zstd_rust"] }
 bytemuck = "1"
+half = "2"
+# `RigidBody` only, as the sign of what moves (`part_merge.rs`).
+avian3d = { workspace = true }
 lunco-render = { path = "../lunco-render" }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
 lunco-usd-bevy-stage = { path = "../lunco-usd-bevy-stage" }

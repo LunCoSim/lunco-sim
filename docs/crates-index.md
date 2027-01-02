@@ -162,6 +162,7 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-usd-bevy-mesh`** | Meshes for USD primitives, `UsdGeomMesh`, curves and NURBS patches. Meshes without vertices are reported once by prim path and kept from the renderer. |
 | **`lunco-usd-bevy-lathe`** | Parametric NURBS/lathe surfaces that keep their definition and rebuild their mesh when it changes. |
 | **`lunco-usd-bevy-animation`** | Plays `timeSamples` for transform, visibility and material (`UsdAnimationPlugin`). |
+| **`lunco-usd-bevy-skel`** | Plays `UsdSkel`: skeletons, skinned meshes and blend shapes (`UsdSkelPlugin`). |
 | **`lunco-usd-bevy-light`** | UsdLux lights, dome lights, and the computed sky of a body with air (`site_sky`). |
 | **`lunco-usd-bevy-camera`** | `UsdGeomCamera` projection, mounted, aimed and cinematic cameras, camera tracks, and the single viewport-camera reconciler. |
 | **`lunco-usd-bevy-diagnostics`** | Visible placeholders for glTF assets that failed to load. |
@@ -251,8 +252,8 @@ responsibility or adds, renames or removes a crate.
 | **`lunco-luncosim-edit-gizmo-ui`** | The transform gizmo. Drags become body-drag commands or USD ops; `scene.gizmo.commit` decides whether a move is kept. |
 | **`lunco-luncosim-edit-inspector-core`** | The Inspector's readouts and change gate. |
 | **`lunco-luncosim-edit-inspector-ui`** | The Inspector and Environment panels and authored USD editing. |
-| **`lunco-render`** | Appearance as data: `PbrLook`, `SceneCamera`, `WorldLabel`, `ProceduralSkybox`, `RenderingQualitySettings`, texture updates. Names `Mesh3d`, never `MeshMaterial3d`. |
-| **`lunco-render-bevy`** | Binds looks to Bevy materials and cameras: `ShaderMaterial`, `shader_compile`, `traced_functions`, terrain shadows, volumes, shadow and light culling. |
+| **`lunco-render`** | Appearance as data: `PbrLook`, `SceneCamera`, `WorldLabel`, `PartMerge`, `ProceduralSkybox`, `RenderingQualitySettings`, texture updates. Names `Mesh3d`, never `MeshMaterial3d`. |
+| **`lunco-render-bevy`** | Binds looks to Bevy materials and cameras: `ShaderMaterial`, `shader_compile`, `pipeline_store`, `part_merge`, `traced_functions`, terrain shadows, volumes, shadow and light culling. |
 | **`lunco-render-api`** | `RenderInventory` and `ReadSky`. |
 | **`lunco-render-recovery`** | Handles GPU errors: lowers shadow resolution after an allocation failure, stops presentation when errors persist. |
 | **`lunco-web`** | The browser loading and error screen, `WebReadyPlugin`, adaptive picture resolution, `mountRhaiTool`. |
