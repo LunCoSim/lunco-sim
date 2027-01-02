@@ -737,7 +737,7 @@ It returns `revision` and per surface `state` (`pending`, `ready`, `failed`), `e
 | Mode | Use |
 |---|---|
 | `viewport` | full-window overlay |
-| `window` | fixed rectangle at a corner or centre with `offset`, `width` and `height` |
+| `window` | fixed rectangle at a corner or centre with `offset`, `width` and `height`; in a smaller target it gets smaller and keeps its distance to that edge |
 | `panel` | a dock tab of its own; see [HTML dock panels](#html-dock-panels) |
 | `dock_panel` | aligned to a panel that another owner registers, with an optional `inset` |
 

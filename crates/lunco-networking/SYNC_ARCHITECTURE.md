@@ -125,6 +125,16 @@ owner, the folder of the host's Twin in it and the files of the manifest. The
 script runtime loads `tools/*.rhai` from it, and nothing that the manifest does not
 name. `ReplicationOwnerRetired` takes these libraries away again.
 
+The text asset runtime reads the `twin.toml` of the same folder and its declared
+documents and publishes them as `SceneDocumentsChanged`; from them the client shows
+the interface of the host's Twin while the scene is mounted. A Twin that is open on
+the client keeps its own interface. The retired owner takes the documents away too.
+
+A host also sends the prepared files of each terrain dataset that the active scene
+uses, under the path that `Assets.toml` of its Twin gives them. A client registers
+them as prepared and starts no download or preparation of its own: a page can do
+neither. Their routes must stay inside the Twin.
+
 `mount_scenario_twin` returns `ScenarioTwinMount` with its stable scene URI,
 actual internal authority, root, and ownership. It acquires retirement ownership only for a newly
 registered authority; existing exact cache mounts retain their previous owner.

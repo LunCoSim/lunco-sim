@@ -274,7 +274,18 @@ pub(crate) fn resolve_placement(
             // after a resize, on a small display, or under a larger DPI scale.
             let (region_origin, region_size) =
                 runtime_window_region(*region, rects, scale, window_size);
-            let size = Vec2::new(width.max(1.0), height.max(1.0)).min(region_size);
+            // The distance from its edge stays, so that it does not slide over
+            // what stands at that edge; half of the target is always allowed.
+            let inward = match anchor {
+                RuntimeUiWindowAnchor::TopLeft => *offset,
+                RuntimeUiWindowAnchor::TopRight => Vec2::new(-offset.x, offset.y),
+                RuntimeUiWindowAnchor::TopCenter => Vec2::new(0.0, offset.y),
+                RuntimeUiWindowAnchor::BottomLeft => Vec2::new(offset.x, -offset.y),
+                RuntimeUiWindowAnchor::BottomRight => -*offset,
+                RuntimeUiWindowAnchor::BottomCenter => Vec2::new(0.0, -offset.y),
+            };
+            let room = (region_size - inward.max(Vec2::ZERO)).max(region_size * 0.5);
+            let size = Vec2::new(width.max(1.0), height.max(1.0)).min(room);
             let base = match anchor {
                 RuntimeUiWindowAnchor::TopLeft => Vec2::ZERO,
                 RuntimeUiWindowAnchor::TopCenter => Vec2::new((region_size.x - size.x) * 0.5, 0.0),

@@ -3252,11 +3252,11 @@ fn system_and_interface_scale_compose_into_one_point_size() {
 #[test]
 fn scaled_window_surface_shrinks_to_the_scaled_target() {
     // 1000x900 physical at 2x is 500x450 points: the 480-point card
-    // shrinks to stay on screen instead of being clipped.
+    // shrinks to stay on screen, 12 points from its edge, instead of being clipped.
     let window = window_with((1000, 900), 1.0);
     let resolved = resolve_placement(&bottom_right_card(), None, None, Some(&window), 2.0)
         .expect("the window is a valid target");
-    assert_eq!(resolved.rect.size(), egui::vec2(380.0, 450.0));
+    assert_eq!(resolved.rect.size(), egui::vec2(380.0, 438.0));
     assert!(resolved.rect.max.x <= 500.0 && resolved.rect.max.y <= 450.0);
     assert!(resolved.rect.min.x >= 0.0 && resolved.rect.min.y >= 0.0);
 }
@@ -3365,7 +3365,7 @@ fn oversized_window_surface_is_shrunk_and_kept_reachable() {
 
     assert_eq!(
         resolved.rect,
-        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(320.0, 180.0))
+        egui::Rect::from_min_max(egui::pos2(0.0, 34.0), egui::pos2(320.0, 180.0))
     );
 }
 
@@ -3749,4 +3749,24 @@ fn a_system_surface_takes_its_files_from_the_application() {
     };
     assert!(admit("ui/prompt.html").is_ok());
     assert!(admit("twin://someone/ui/prompt.html").is_err());
+}
+
+#[test]
+fn a_window_too_tall_for_the_target_keeps_the_distance_to_its_edge() {
+    let mut window = Window::default();
+    window.resolution.set(1280.0, 633.0);
+    let placement = RuntimeUiPlacement::Window {
+        anchor: RuntimeUiWindowAnchor::TopLeft,
+        region: RuntimeUiWindowRegion::Application,
+        offset: Vec2::new(132.0, 94.0),
+        width: 440.0,
+        height: 760.0,
+    };
+
+    let rect = resolve_placement(&placement, None, None, Some(&window), 1.0)
+        .unwrap()
+        .rect;
+
+    assert_eq!((rect.min.x, rect.min.y), (132.0, 94.0));
+    assert_eq!((rect.width(), rect.max.y), (440.0, 633.0));
 }
